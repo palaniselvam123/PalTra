@@ -560,6 +560,12 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   "Trend quality picks", "Most active saved scan"…; a pick run's starter as `via`) into `_run_dict`'s `source`. The
   Backtests list tags each run (`BacktestRuns.RunSourceTag`), filters by it ("Started from"), and the run detail / PDF
   ("Started from" row) show it; Run again keeps the origin. Runs saved before read from their rule, else "Replay".
+  **Source run and notes** (display only; owner's request): Run again and Queue send `from_run` (the run they repeat;
+  `ReplayStart.from_run`, also on `QueueReplay`) and Run again asks for an optional `run_note`, both saved on the new
+  run's settings; `_run_dict` gives `from_run` / `note`. The list shows a "from run #N" tag (opens that run) and the
+  note under the run number; the run detail has a Notes box (`BacktestRuns.RunNotes`, `PUT /api/replay/runs/{id}/note`,
+  `replay.set_run_note`, blank clears, at most 2,000 characters; a pick run's settings rewrite keeps it); the PDF has
+  "From run" / "Notes" rows.
   A replay plays one bot's settings and armed stocks (`ReplayStart.bot`, 1-4,
   default 1; `ReplayEngine(bot=)` reads that bot's settings row, never writes it,
   and tags its trades with that bot). Each terminal desk starts and follows only

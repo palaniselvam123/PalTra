@@ -134,6 +134,7 @@ from replay import (
     close_orphan_replay_rows,
     resumable_runs,
     delete_run,
+    set_run_note as replay_set_run_note,
     get_run,
     run_market_reads,
     run_trades,
@@ -2846,6 +2847,10 @@ class ReplayStart(BaseModel):
     play_handoffs: bool = True
     #: Where it was started (run_source.ORIGINS), saved on the run for the Backtests tab's source tag; display only.
     origin: str | None = Field(default=None, max_length=32)
+    #: The completed run this one is started from (Run again / Queue again), shown as "from run #N"; display only.
+    from_run: int | None = Field(default=None, ge=1)
+    #: The person's own notes on the new run (editable later on the run detail); display only.
+    run_note: str | None = Field(default=None, max_length=2000)
 
 
 class ScalpPickStart(BaseModel):
@@ -3877,6 +3882,8 @@ async def replay_start(body: ReplayStart):
             **({"as_armed": True} if body.as_armed else {}),
             **({"play_handoffs": True} if body.play_handoffs else {}),
             **({"origin": run_source.clean(body.origin)} if run_source.clean(body.origin) else {}),
+            **({"from_run": body.from_run} if body.from_run else {}),
+            **({"run_note": body.run_note.strip()} if body.run_note and body.run_note.strip() else {}),
         },
         bot=body.bot,
         bot_name=bot_label,
@@ -4054,6 +4061,19 @@ async def replay_run_trend_reads(run_id: int, symbol: str = "", day: str = "", w
     for row in out:
         row["symbol"] = name
     return {"run_id": run_id, "source": "after", "rows": out, "stocks": stocks, "days": days}
+
+
+class RunNote(BaseModel):
+    note: str = Field(default="", max_length=2000)
+
+
+@app.put("/api/replay/runs/{run_id}/note")
+async def replay_run_note(run_id: int, body: RunNote):
+    """Save the person's notes on a backtest run (blank clears them). Display only; the run is not replayed."""
+    out = await asyncio.to_thread(replay_set_run_note, run_id, body.note)
+    if out is None:
+        raise HTTPException(404, "No such replay run")
+    return out
 
 
 @app.delete("/api/replay/runs/{run_id}")
