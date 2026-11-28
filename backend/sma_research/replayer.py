@@ -65,6 +65,7 @@ BASELINE_OFF = {
     "use_level": False,
     "use_fresh": False,
     "use_sideways": False,
+    "use_room": False,
     "use_high52": False,
     "tall_pullback": False,
     "extreme_entry": False,

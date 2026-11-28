@@ -277,6 +277,13 @@ export type SmaConfig = {
   sideways_candles?: number;
   sideways_eff?: number;
   sideways_atr?: number;
+  /** Room and reward check (room_check.py): room to the nearest level in the trade's way and reward : risk. */
+  use_room?: boolean;
+  room_min_atr?: number;
+  room_min_rr?: number;
+  room_levels?: string;
+  room_swing_candles?: number;
+  room_wait_min?: number;
   level_line?: "BB_MIDDLE" | "BB_UPPER" | "PIVOT_P" | "PIVOT_R1" | "CPR" | "PREV_DAY";
   /** Nifty direction check (index_check.py): entries only while Nifty goes the trade's way. */
   use_index?: boolean;
