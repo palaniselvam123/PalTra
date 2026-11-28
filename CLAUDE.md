@@ -568,6 +568,12 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   "Trend quality picks", "Most active saved scan"…; a pick run's starter as `via`) into `_run_dict`'s `source`. The
   Backtests list tags each run (`BacktestRuns.RunSourceTag`), filters by it ("Started from"), and the run detail / PDF
   ("Started from" row) show it; Run again keeps the origin. Runs saved before read from their rule, else "Replay".
+  **Source run and notes** (display only; owner's request): Run again and Queue send `from_run` (the run they repeat;
+  `ReplayStart.from_run`, also on `QueueReplay`) and Run again asks for an optional `run_note`, both saved on the new
+  run's settings; `_run_dict` gives `from_run` / `note`. The list shows a "from run #N" tag (opens that run) and the
+  note under the run number; the run detail has a Notes box (`BacktestRuns.RunNotes`, `PUT /api/replay/runs/{id}/note`,
+  `replay.set_run_note`, blank clears, at most 2,000 characters; a pick run's settings rewrite keeps it); the PDF has
+  "From run" / "Notes" rows.
   A replay plays one bot's settings and armed stocks (`ReplayStart.bot`, 1-4,
   default 1; `ReplayEngine(bot=)` reads that bot's settings row, never writes it,
   and tags its trades with that bot). Each terminal desk starts and follows only
@@ -623,6 +629,13 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   (`&date=&run=` for a replay, `&desk=research`) in a new tab, a read-only
   chart that follows the replay while it plays and shows the replayed day
   afterwards. "Hold view" on the chart keeps its zoom, scroll and stock.
+  **Hide what came after** (`frontend/src/lib/chartCut.ts`, display only; the chart toolbar's button, owner's request: on a
+  finished backtest the later candles and lines give the answer away): press it and click a candle (`cutPick` → `cutAt`, the
+  start of the last candle shown); `StrategyChart` then reads cut copies of the live payload, the past range and the trades
+  (`cutChart`: candles, markers, refused crosses, buyers / executed reads, the bot's notes and trend readings before the cut;
+  an entry whose exit is hidden shows as open; `cutTrades`: later trades dropped, a later exit blanked). The bar under the
+  chart steps one candle either way, jumps to the last candle closed before the next / previous order (`orderAfter` /
+  `orderBefore`) and names the next hidden order; Show all, or another stock, candle size or range, ends it.
   **Drill-down candles** (`components/Terminal/ChartDrill.tsx`, display only; the chart's "Drill down" switch, on by default,
   kept per browser as `sma.chart.drill`): clicking a candle asks for a smaller size that divides it (`drillSizes`: 1 / 2 / 3
   / 5 / 10 / 15 / 30 / 60 under the candle on screen) and whether to split the candle before it too (on by default); the chart
@@ -1317,7 +1330,7 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   reversing (a winner turns as usual, `COLOUR_TURN`; a turn while held only holds), and `_watch_recovery` judges it on the
   colour candles of `pattern_tf` minutes (`_recovery_frame` / `_recovery_minutes`, the bot's own candle being 1 minute in
   that mode), so the target, emergency floors, candle count and hand-off to Bot 2 work there as on a cross. `_watch_recovery`, once per closed candle, runs `recovery.judge`:
-  loss within `recovery_tolerance_pct` (0.15) % of entry or the candle touched the slow SMA → `RECOVERY_TARGET_HIT`;
+  loss within `recovery_tolerance_pct` (0.15) % of entry or the candle touched the slow SMA (only with `recovery_sma_target`, on by default; off = only the loss shrinking counts, owner's DIVISLAB case: a long whose candle sat above SMA 21 "recovered" at a 0.25 % loss; Settings → 7. Advanced, `#sma-recovery-sma`) → `RECOVERY_TARGET_HIT`;
   loss ≥ `recovery_emergency_mult` (1.5) × the loss at the cross, ≥ `recovery_atr_mult` (2.5) × ATR, or
   `recovery_max_candles` (6) candles → `EMERGENCY_RECOVERY_ABORT` and the stock is blocked on that bot for the day
   (`_recovery_blocked`); still held at the entry cut-off → `SQUARE_OFF_CUTOFF`. A LIVE position restored without its

@@ -1136,6 +1136,9 @@ def _run_dict(run: ReplayRun, trades: list[TradeLog], with_days: bool) -> dict:
         "settings": _settings_for_page(run.settings),
         # Where the run came from (run_source.py: Auto-arm · Most active, Strategy lab, ...; display only).
         "source": run_source.describe(_run_settings(run)),
+        # The completed run this one was started from (Run again / Queue again) and the person's own notes; display only.
+        "from_run": _from_run(run),
+        "note": _run_note(run),
         "status": run.status,
         "days_total": run.days_total,
         "days_done": run.days_done,
@@ -1161,6 +1164,42 @@ def _run_dict(run: ReplayRun, trades: list[TradeLog], with_days: bool) -> dict:
 # blocked the shared event loop for seconds once there were many runs.
 _RUN_CACHE: dict[int, tuple[tuple, dict]] = {}
 _RUN_CACHE_MAX = 600
+
+
+#: Longest note kept on a run (characters).
+RUN_NOTE_MAX = 2000
+
+
+def _from_run(run: ReplayRun) -> int | None:
+    value = _run_settings(run).get("from_run")
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
+def _run_note(run: ReplayRun) -> str:
+    value = _run_settings(run).get("run_note")
+    return value if isinstance(value, str) else ""
+
+
+def set_run_note(run_id: int, note: str) -> dict | None:
+    """Save (or, blank, clear) the person's notes on a run. Display only: nothing replays differently. Blocking."""
+    text = (note or "").strip()[:RUN_NOTE_MAX]
+    with session_factory()() as db:
+        run = db.get(ReplayRun, run_id)
+        if run is None:
+            return None
+        data = _run_settings(run)
+        if text:
+            data["run_note"] = text
+        else:
+            data.pop("run_note", None)
+        run.settings = json.dumps(data, default=str)
+        db.commit()
+    _RUN_CACHE.pop(run_id, None)
+    return {"id": run_id, "note": text}
 
 
 def list_runs(limit: int = 50) -> list[dict]:
@@ -1800,6 +1839,12 @@ class ReplaySession:
             run = db.get(ReplayRun, self.run_id)
             if run is None:
                 return
+            # Keep a note typed on the run while it played (set_run_note writes the row, not self._settings).
+            saved = _run_settings(run)
+            if "run_note" in saved:
+                self._settings["run_note"] = saved["run_note"]
+            else:
+                self._settings.pop("run_note", None)
             run.settings = json.dumps(self._settings, default=str)
             run.symbols = ",".join(picked)
             db.commit()
