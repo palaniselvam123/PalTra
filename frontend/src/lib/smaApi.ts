@@ -272,6 +272,11 @@ export type SmaConfig = {
   /** Fresh trend entry check (fresh_entry.py): a new cross, beyond VWAP, the gap widening, volume fresh_rvol x usual. */
   use_fresh?: boolean;
   fresh_rvol?: number;
+  /** Skip sideways candles (sideways_check.py): no entry while the last N closed candles went nowhere. */
+  use_sideways?: boolean;
+  sideways_candles?: number;
+  sideways_eff?: number;
+  sideways_atr?: number;
   level_line?: "BB_MIDDLE" | "BB_UPPER" | "PIVOT_P" | "PIVOT_R1" | "CPR" | "PREV_DAY";
   /** Nifty direction check (index_check.py): entries only while Nifty goes the trade's way. */
   use_index?: boolean;
@@ -2253,6 +2258,11 @@ export type ChartPayload = {
     net_pnl?: number | null;
     /** The same before charges (what the screens show). */
     gross_pnl?: number | null;
+    /** The trade's quantity, charges, entry reason and flip (so a past run's card needs no blotter row). */
+    qty?: number | null;
+    charges?: number | null;
+    entry_reason?: string | null;
+    flipped?: boolean;
     /** Only on EXIT markers: why the trade closed. */
     reason?: string | null;
     /** The trade's id inside its book: N-12 (NSE live), P-12 (simulation), R7-12 (replay run 7). */
@@ -2634,6 +2644,10 @@ export type ReplayRun = {
   id: number;
   /** Where the run came from (Most active auto-arm, Trend quality picks, Strategy lab, ...). Display only. */
   source?: ReplayRunSource;
+  /** The completed run this one was started from (Run again / Queue again); display only. */
+  from_run?: number | null;
+  /** The person's own notes on the run (PUT /api/replay/runs/{id}/note); display only. */
+  note?: string;
   created_at: string | null;
   start_date: string;
   end_date: string;
@@ -3284,6 +3298,9 @@ export const smaApi = {
     as_armed?: boolean;
     play_handoffs?: boolean;
     note?: string;
+    /** The run it is queued again from, saved on the new run as "from run #N". */
+    from_run?: number;
+    run_note?: string;
   }) => request<BacktestQueue & { added: string }>("/api/backtest-queue/replay", { method: "POST", body: JSON.stringify(body) }),
   backtestQueueRemove: (id: string) => request<BacktestQueue>(`/api/backtest-queue/${encodeURIComponent(id)}`, { method: "DELETE" }),
   backtestQueueClear: () => request<BacktestQueue>("/api/backtest-queue/clear", { method: "POST" }),
@@ -3952,7 +3969,9 @@ export const smaApi = {
     asArmed = false,
     playHandoffs = true,
     /** Where it is started from (backend run_source.ORIGINS), shown as the run's source tag. */
-    origin?: ReplayOrigin
+    origin?: ReplayOrigin,
+    /** The completed run it is started from (Run again) and the person's notes on the new run. */
+    extra?: { from_run?: number; run_note?: string }
   ) =>
     request<ReplayInfo>(
       "/api/replay/start",
@@ -3968,6 +3987,8 @@ export const smaApi = {
           ...(asArmed ? { as_armed: true } : {}),
           play_handoffs: playHandoffs,
           ...(origin ? { origin } : {}),
+          ...(extra?.from_run ? { from_run: extra.from_run } : {}),
+          ...(extra?.run_note?.trim() ? { run_note: extra.run_note.trim() } : {}),
         }),
       },
       20000
@@ -4016,6 +4037,9 @@ export const smaApi = {
       15000,
       false
     ),
+  /** Save (blank clears) the person's notes on a backtest run. Display only. */
+  replayRunNote: (id: number, note: string) =>
+    request<{ id: number; note: string }>(`/api/replay/runs/${id}/note`, { method: "PUT", body: JSON.stringify({ note }) }),
   deleteReplayRun: (id: number) => request<{ deleted: number }>(`/api/replay/runs/${id}`, { method: "DELETE" }),
   /** Compare 2-8 runs on the days and stocks they all played: ranking, verdict, by stock / day / exit reason, settings. */
   replayCompare: (runIds: number[], base?: number | null, basis: "gross" | "net" = "gross") =>
@@ -4188,6 +4212,8 @@ export type StrategyLabJob = {
   picks?: Record<string, { symbol: string; at: string; side?: string; why?: string }[]> | null;
   /** load = reading the candles, pick = finding each day's arms, read = reading the picked stocks' trades. */
   phase?: "load" | "pick" | "read";
+  /** The bot's settings in use that the lab does not play (backend strategy_lab.not_played_all); `stocks` = only those stocks have it. */
+  not_played?: { field: string; value: unknown; stocks: string[] }[];
 };
 /** The Trend quality auto-arm rule for the Strategy lab's picks (backend LabAutoArm); unset values = the live auto-arm's. */
 export type LabAutoArmBody = {

@@ -70,6 +70,7 @@ import exit_join as exit_join_mod
 import strategy_presets
 import fast_move
 import fresh_entry
+import sideways_check
 import level_check
 import news_entry
 import arm_log
@@ -133,6 +134,7 @@ from replay import (
     close_orphan_replay_rows,
     resumable_runs,
     delete_run,
+    set_run_note as replay_set_run_note,
     get_run,
     run_market_reads,
     run_trades,
@@ -854,6 +856,11 @@ class ConfigUpdate(BaseModel):
     use_level: bool | None = None
     use_fresh: bool | None = None
     fresh_rvol: float | None = Field(default=None, ge=0, le=fresh_entry.MAX_RVOL)
+    # Skip sideways candles (sideways_check.py): no entry while the last N candles went nowhere.
+    use_sideways: bool | None = None
+    sideways_candles: int | None = Field(default=None, ge=sideways_check.MIN_CANDLES, le=sideways_check.MAX_CANDLES)
+    sideways_eff: float | None = Field(default=None, ge=sideways_check.MIN_EFF, le=sideways_check.MAX_EFF)
+    sideways_atr: float | None = Field(default=None, ge=0, le=sideways_check.MAX_ATR)
     level_line: str | None = Field(default=None, pattern="^(BB_MIDDLE|BB_UPPER|PIVOT_P|PIVOT_R1|CPR|PREV_DAY)$")
     # Nifty direction check (index_check.py): a buy only while Nifty is up, a sell only while it is down.
     use_index: bool | None = None
@@ -2062,6 +2069,10 @@ def _gap_dict(row) -> dict:
         "use_level": bool(getattr(row, "use_level", False)),
         "use_fresh": fresh_entry.on(row),
         "fresh_rvol": fresh_entry.min_rvol(row),
+        "use_sideways": sideways_check.on(row),
+        "sideways_candles": sideways_check.candles(row),
+        "sideways_eff": sideways_check.min_eff(row),
+        "sideways_atr": sideways_check.min_atr(row),
         "use_high52": high52.on(row),
         "high52_side": high52.side_of(row),
         "high52_pct": high52.pct_of(row),
@@ -2838,6 +2849,10 @@ class ReplayStart(BaseModel):
     play_handoffs: bool = True
     #: Where it was started (run_source.ORIGINS), saved on the run for the Backtests tab's source tag; display only.
     origin: str | None = Field(default=None, max_length=32)
+    #: The completed run this one is started from (Run again / Queue again), shown as "from run #N"; display only.
+    from_run: int | None = Field(default=None, ge=1)
+    #: The person's own notes on the new run (editable later on the run detail); display only.
+    run_note: str | None = Field(default=None, max_length=2000)
 
 
 class ScalpPickStart(BaseModel):
@@ -3869,6 +3884,8 @@ async def replay_start(body: ReplayStart):
             **({"as_armed": True} if body.as_armed else {}),
             **({"play_handoffs": True} if body.play_handoffs else {}),
             **({"origin": run_source.clean(body.origin)} if run_source.clean(body.origin) else {}),
+            **({"from_run": body.from_run} if body.from_run else {}),
+            **({"run_note": body.run_note.strip()} if body.run_note and body.run_note.strip() else {}),
         },
         bot=body.bot,
         bot_name=bot_label,
@@ -4046,6 +4063,19 @@ async def replay_run_trend_reads(run_id: int, symbol: str = "", day: str = "", w
     for row in out:
         row["symbol"] = name
     return {"run_id": run_id, "source": "after", "rows": out, "stocks": stocks, "days": days}
+
+
+class RunNote(BaseModel):
+    note: str = Field(default="", max_length=2000)
+
+
+@app.put("/api/replay/runs/{run_id}/note")
+async def replay_run_note(run_id: int, body: RunNote):
+    """Save the person's notes on a backtest run (blank clears them). Display only; the run is not replayed."""
+    out = await asyncio.to_thread(replay_set_run_note, run_id, body.note)
+    if out is None:
+        raise HTTPException(404, "No such replay run")
+    return out
 
 
 @app.delete("/api/replay/runs/{run_id}")
@@ -6175,6 +6205,17 @@ def _lab_rules() -> dict:
     }
 
 
+def _lab_not_played(cfg, symbols: list[str]) -> list[dict]:
+    """The bot's settings in use (shared, and the picked stocks' own) that the Strategy lab does not play."""
+    wanted = {str(s).strip().upper() for s in symbols}
+    own = {name: fields for name, fields in stock_settings(cfg).items() if name.upper() in wanted}
+    try:
+        return strategy_lab.not_played_all(_strategy_fields(_config_dict(cfg)), own, strategy_defaults(), backtest_compare.in_use)
+    except Exception:  # noqa: BLE001 - a note for the page; never stops a run
+        logging.getLogger("sma.strategy_lab").exception("could not list the settings the lab does not play")
+        return []
+
+
 @app.post("/api/strategy-lab/start")
 async def strategy_lab_start(body: StrategyLabStart):
     """Read the picked stocks' past days once (cached candles, read-only, no order) into a table of base trades.
@@ -6218,7 +6259,7 @@ async def strategy_lab_start(body: StrategyLabStart):
     try:
         job = strategy_lab.lab().start(
             body.symbols, first, last, body.bot, cfg_for, fetch, wait=groww_pressure.wait_for_bots, label=body.label,
-            minutes=body.minutes or None, pick_rule=rule,
+            minutes=body.minutes or None, pick_rule=rule, not_played=_lab_not_played(cfg, body.symbols),
         )
     except RuntimeError as exc:
         raise HTTPException(409, str(exc)) from exc
@@ -6273,6 +6314,10 @@ class StrategyLabApply(StrategyLabChoice):
     to_bot: int | None = Field(default=None, ge=1, le=5)
 
 
+#: Fields "Reset the bot's other settings first" leaves as the bot has them: its own daily limits.
+LAB_RESET_KEEPS = ("max_daily_loss", "max_trades_per_day")
+
+
 @app.post("/api/strategy-lab/{job_id}/apply")
 async def strategy_lab_apply(job_id: str, body: StrategyLabApply):
     """Put the lab's choice on a bot (the run's own, or `to_bot`; "Backtest this in the replay" and "Apply to bot"): the switches of `settings_for_choice`
@@ -6295,6 +6340,12 @@ async def strategy_lab_apply(job_id: str, body: StrategyLabApply):
     if body.reset:
         defaults = {k: v for k, v in strategy_defaults().items() if v is not None}
         fields = {**defaults, **strategy_lab.numbers_for_bot(settings, choice), **fields}
+        # The bot's own daily limits stay: the lab tests no loss limit or day cap, so a reset to the defaults
+        # (max loss ₹5,000) used to halt the replay that was meant to prove the lab's result.
+        row = eng.load_config()
+        for name in LAB_RESET_KEEPS:
+            if getattr(row, name, None) is not None:
+                fields[name] = getattr(row, name)
     allowed = set(ConfigUpdate.model_fields) - COPY_SKIP
     fields = {k: v for k, v in fields.items() if k in allowed}
     if isinstance(fields.get("review_check_minutes"), str):

@@ -306,6 +306,7 @@ def test_api_starts_evaluates_recommends_and_deletes(tmp_path, monkeypatch):
             row = db.get(Cfg, 1)
             assert row.use_vwap is False and row.always_in is True and row.sma_fast == 7 and row.flip_orders is True
             row.sma_fast = 9  # the number the run read
+            row.max_daily_loss, row.max_trades_per_day = 5_000_000, 40
             db.commit()
         reset = client.post(f"/api/strategy-lab/{job_id}/apply", json={"entries": ["rsi"], "exits": ["cross"], "stop": "TSL", "qty": 250, "reset": True})
         assert reset.status_code == 200, reset.text
@@ -314,6 +315,7 @@ def test_api_starts_evaluates_recommends_and_deletes(tmp_path, monkeypatch):
             assert row.use_rsi is True and row.use_stop is True and row.stop_type == "TSL" and row.cross_exit is True
             assert row.always_in is False and row.flip_orders is False and row.entry_mode == "SMA"  # back to defaults
             assert row.sma_fast == 9 and row.sma_slow == 21 and row.qty == 250  # the lab's numbers put back
+            assert row.max_daily_loss == 5_000_000 and row.max_trades_per_day == 40  # the bot's own daily limits stay
         # "Apply to bot": another bot, no replay
         import bots
 
@@ -614,3 +616,22 @@ def test_api_starts_a_run_on_auto_arm_picks(tmp_path, monkeypatch):
         assert job["status"] == "DONE" and job["pick"]["min_checks"] == 7 and job["pick"]["max_day"] == 3
         assert job["pick"]["source"] == "TREND" and set(job["picks"]) == {D1.isoformat(), D2.isoformat()}
         assert rules and rules[0].first == dt.time(9, 30) and rules[0].last == dt.time(11, 0)
+
+
+def test_the_lab_names_the_settings_it_does_not_play():
+    """A bot's settings in use that the lab cannot play are listed (why a backtest of the same bot differs)."""
+    import backtest_compare
+    import main
+
+    defaults = main.strategy_defaults()
+    assert lab.not_played(defaults, defaults, backtest_compare.in_use) == []
+    fields = {**defaults, "entry_mode": "COLOUR", "colour_exit_on": True, "join_trend": True, "use_vwap": True,
+              "flow_trigger_pct": 70, "tsl_sl_points": 3, "turn_alert": True, "counter_exit_count": 2}
+    rows = lab.not_played_all(fields, {"SBIN": {"always_in": True}, "TCS": {}}, defaults, backtest_compare.in_use)
+    names = [r["field"] for r in rows]
+    assert names[0] == "entry_mode"
+    assert {"colour_exit_on", "join_trend", "always_in"} <= set(names)
+    # Played rules, numbers whose switch is off and alert-only settings are not listed.
+    assert not {"use_vwap", "flow_trigger_pct", "tsl_sl_points", "turn_alert", "counter_exit_count"} & set(names)
+    assert next(r for r in rows if r["field"] == "always_in")["stocks"] == ["SBIN"]
+    assert next(r for r in rows if r["field"] == "join_trend")["stocks"] == []

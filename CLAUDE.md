@@ -560,6 +560,12 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   "Trend quality picks", "Most active saved scan"…; a pick run's starter as `via`) into `_run_dict`'s `source`. The
   Backtests list tags each run (`BacktestRuns.RunSourceTag`), filters by it ("Started from"), and the run detail / PDF
   ("Started from" row) show it; Run again keeps the origin. Runs saved before read from their rule, else "Replay".
+  **Source run and notes** (display only; owner's request): Run again and Queue send `from_run` (the run they repeat;
+  `ReplayStart.from_run`, also on `QueueReplay`) and Run again asks for an optional `run_note`, both saved on the new
+  run's settings; `_run_dict` gives `from_run` / `note`. The list shows a "from run #N" tag (opens that run) and the
+  note under the run number; the run detail has a Notes box (`BacktestRuns.RunNotes`, `PUT /api/replay/runs/{id}/note`,
+  `replay.set_run_note`, blank clears, at most 2,000 characters; a pick run's settings rewrite keeps it); the PDF has
+  "From run" / "Notes" rows.
   A replay plays one bot's settings and armed stocks (`ReplayStart.bot`, 1-4,
   default 1; `ReplayEngine(bot=)` reads that bot's settings row, never writes it,
   and tags its trades with that bot). Each terminal desk starts and follows only
@@ -615,6 +621,13 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   (`&date=&run=` for a replay, `&desk=research`) in a new tab, a read-only
   chart that follows the replay while it plays and shows the replayed day
   afterwards. "Hold view" on the chart keeps its zoom, scroll and stock.
+  **Hide what came after** (`frontend/src/lib/chartCut.ts`, display only; the chart toolbar's button, owner's request: on a
+  finished backtest the later candles and lines give the answer away): press it and click a candle (`cutPick` → `cutAt`, the
+  start of the last candle shown); `StrategyChart` then reads cut copies of the live payload, the past range and the trades
+  (`cutChart`: candles, markers, refused crosses, buyers / executed reads, the bot's notes and trend readings before the cut;
+  an entry whose exit is hidden shows as open; `cutTrades`: later trades dropped, a later exit blanked). The bar under the
+  chart steps one candle either way, jumps to the last candle closed before the next / previous order (`orderAfter` /
+  `orderBefore`) and names the next hidden order; Show all, or another stock, candle size or range, ends it.
   **Drill-down candles** (`components/Terminal/ChartDrill.tsx`, display only; the chart's "Drill down" switch, on by default,
   kept per browser as `sma.chart.drill`): clicking a candle asks for a smaller size that divides it (`drillSizes`: 1 / 2 / 3
   / 5 / 10 / 15 / 30 / 60 under the candle on screen) and whether to split the candle before it too (on by default); the chart
@@ -1113,6 +1126,16 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   form-fill only, nothing saved until Save): 5-minute candles with the SMA cross entry, the check at 1.5x, late entry
   15 minutes, and the trailing stop in ATR multiples 1.5 / 0.5 with no target. Other checks and exits already on stay on.
   The Strategy lab does not know this check. The stock research baseline keeps it off.
+- `backend/sideways_check.py` – **Skip sideways candles** (`use_sideways`, off by default; `sideways_candles` 6, 3-30;
+  `sideways_eff` 0.5, 0.1-1; `sideways_atr` 1.0, 0-5, 0 = not checked; per bot and per stock, PAPER and LIVE, replays too;
+  entries only; owner's case: SMAs still stacked bullish while the candles had gone flat, bought at the top of the cluster).
+  Wired through `_entry_block` (check name `sideways`, chart ✕ "Sideways"): on the bot's own closed candles over the last N,
+  Kaufman efficiency |net close move| / sum |close moves| at least `sideways_eff` and |net move| at least `sideways_atr` × the
+  last closed `atr_14` (the `trend_phases` rule); either short refuses ("Sideways candles: …", late entry can retry). Direction
+  is not read (the signal and other checks pick the side); not enough candles / no ATR refuses. Settings → 2. Checks before
+  entering, `StrategyConfigPanel.SidewaysCheckCard`, anchor `#sma-sideways-check` (always shown); also a tick in the
+  Sideways starting set-up. Direct orders never read it. The Strategy lab does not know it; the stock research baseline keeps
+  it off.
 - `backend/index_check.py` – **Nifty direction check** (`use_index`, off by default; `index_rule` `SMA` default | `DAY` |
   `BOTH`; per bot and per stock, PAPER and LIVE, replays too; entries only; owner's request: stop buying stocks into a
   falling market). The index is Nifty 50 (`INDEX` "NIFTY"), quotes only, never armed, held or ordered: while a watched
@@ -2107,7 +2130,12 @@ spinning top), body and range) / Matched / Call columns
   back by `settings_for_choice`; a run read before has no answer for them (`missing_rules`, result `missing`): greyed on
   the page ("read the days again") and skipped by `recommend`. `recommend` (`POST …/recommend`, `judge` `NET` | `ROC`): every rule toggled one at a time against the choice ("what
   each rule adds", `delta_net`, and the capital it needs `capital_changed` = peak margin with the return on it `roc_changed` = net ÷ that, %) and a greedy climb (`SEARCH_STEPS`, `SEARCH_MIN_TRADES`) to the best found, judged by net or by return on capital (`_score`); the page shows it above the rule ticks (`StrategyLab.BestFound`: Judge by, default return on capital, Use it).
-  `choice_from_cfg` is the bot's own switches, the run's starting choice. **Auto-arm picks** (`StrategyLabStart.auto_arm`, `LabAutoArm`; owner's request: test on the stocks the Trend quality
+  `choice_from_cfg` is the bot's own switches, the run's starting choice. **What it cannot play** (`not_played` / `not_played_all`, job `not_played`; owner's case: a backtest of the same bot
+  took 50 trades where the lab kept 21): at Start `main._lab_not_played` lists every strategy field of the bot (and of the
+  picked stocks' own settings, `stocks`) that differs from its default, is in use (`backtest_compare.in_use`, `_SWITCH_OF`)
+  and is not one the lab knows (`played_fields`: `settings_for_choice` + `numbers_for_bot` + `_READ_PREFIXES`), plus an
+  entry mode other than SMA; the page's "Will a backtest match this?" box (`StrategyLab.NotPlayed`). A new strategy setting
+  shows there by itself until the lab plays it. **Auto-arm picks** (`StrategyLabStart.auto_arm`, `LabAutoArm`; owner's request: test on the stocks the Trend quality
   auto-arm picks, not the armed ones): the stock lists are what the rule reads; `StrategyLab._pick` loads every tape, then
   each day's picks with `auto_arm.picks_for_day` (TREND source, the rule built by `main._auto_arm_rule` like the auto-arm
   replay, unset values = the live auto-arm's Scalp alerts settings), only the picked stocks are read on their own days and
@@ -2886,7 +2914,7 @@ spinning top), body and range) / Matched / Call columns
   still-valid medium / high NSE filings from `api.newsFeed`). "Good to trade" = busy and strong trend / TRENDING (top 8, with
   the reasons and Arm); `CHOPPY` ones are named under "Sideways, skip for now"; other stocks with news are listed.
 - **Sideways starting set-up** (`StylePicker.SidewaysGuard`, under the style picker on Settings → Strategy; form-fill only):
-  four existing settings with the form's value now and a tick each: ADX check at least 20, `max_trades_per_stock` 3,
+  five existing settings with the form's value now and a tick each: ADX check at least 20, skip sideways candles (`use_sideways`), `max_trades_per_stock` 3,
   `counter_exit_count` 3 with `counter_need_fast`, and (optional, unticked) `chop_losses` 2. "Put the ticked ones in the
   form" sets them through the form's `turnOff` setter; nothing is saved until Save. No new setting or engine change.
 - **What's new page** (desk `/whats-new`, nav "What's new", `components/WhatsNew/WhatsNewPage.tsx`; display only): every
