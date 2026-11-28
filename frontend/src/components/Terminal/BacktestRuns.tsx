@@ -103,6 +103,92 @@ export function RunSourceTag({ run }: { run: ReplayRun }) {
   );
 }
 
+/** "from run #N": the completed run this one was started from (Run again / Queue again). Clicking opens that run. */
+function FromRunTag({ run, onOpen }: { run: ReplayRun; onOpen?: (id: number) => void }) {
+  if (!run.from_run) return null;
+  const id = run.from_run;
+  const text = `from run #${id}`;
+  return onOpen ? (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onOpen(id);
+      }}
+      className="ml-1 rounded border border-slate-600 px-1 text-[11px] text-slate-300 hover:border-sky-400 hover:text-sky-300"
+      title={`Started from backtest run #${id}: open it`}
+    >
+      {text}
+    </button>
+  ) : (
+    <span className="ml-1 rounded border border-slate-600 px-1 text-[11px] text-slate-300" title={`Started from backtest run #${id}`}>
+      {text}
+    </span>
+  );
+}
+
+/** The person's own notes on a run: typed, saved with Save (blank clears). Display only; nothing replays differently. */
+function RunNotes({ run }: { run: ReplayRun }) {
+  const [saved, setSaved] = useState(run.note ?? "");
+  const [text, setText] = useState(run.note ?? "");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  useEffect(() => {
+    setSaved(run.note ?? "");
+    setText(run.note ?? "");
+    setMsg(null);
+  }, [run.id, run.note]);
+  const changed = text.trim() !== saved.trim();
+  const save = () => {
+    setBusy(true);
+    smaApi
+      .replayRunNote(run.id, text)
+      .then((r) => {
+        setSaved(r.note);
+        setText(r.note);
+        setMsg("Saved");
+      })
+      .catch((err: unknown) => setMsg(err instanceof Error ? err.message : "Could not save"))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="mb-3 rounded-lg border border-slate-700 bg-slate-900/40 px-3 py-2 text-xs">
+      <label htmlFor={`run-note-${run.id}`} className="mb-1 flex items-center gap-2 font-semibold text-slate-200">
+        Notes <NewTag id="bt-run-notes" />
+        {run.from_run ? <span className="font-normal text-slate-400">· started from run #{run.from_run}</span> : null}
+      </label>
+      <textarea
+        id={`run-note-${run.id}`}
+        value={text}
+        maxLength={2000}
+        rows={2}
+        onChange={(e) => {
+          setText(e.target.value);
+          setMsg(null);
+        }}
+        placeholder="What you changed or noticed in this run, e.g. tighter stop, 5-minute candles, VWAP check on"
+        className="w-full resize-y rounded border border-slate-700 bg-base px-2 py-1 text-slate-200"
+      />
+      <div className="mt-1 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={save}
+          disabled={busy || !changed}
+          className="rounded bg-sky-600 px-2 py-0.5 text-white disabled:opacity-40"
+        >
+          {busy ? "Saving…" : "Save notes"}
+        </button>
+        {changed ? (
+          <button type="button" onClick={() => setText(saved)} className="text-slate-400 hover:text-slate-200">
+            Undo
+          </button>
+        ) : null}
+        {msg ? <span className="text-slate-400">{msg}</span> : null}
+      </div>
+    </div>
+  );
+}
+
 /** Which backtest made the picks, in words. */
 const SAVED_COLUMN_LABEL: Record<string, string> = {
   rvol: "Vol vs usual", value: "Money traded", buyers: "Buyers % (waiting)", sellers: "Sellers % (waiting)",
@@ -876,8 +962,10 @@ export function BacktestRuns() {
     const ask =
       `Run ${days} again on Bot ${bot} with ${run.symbols.join(", ")}?\n\n` +
       `It uses Bot ${bot}'s settings as they are now (not run #${run.id}'s), so you can compare the two runs. ` +
-      `A replay already playing on Bot ${bot} stops. Practice money only.`;
-    if (!window.confirm(ask)) return;
+      `A replay already playing on Bot ${bot} stops. Practice money only.\n\n` +
+      `The new run is tagged "from run #${run.id}". Notes for it (optional, e.g. what you changed):`;
+    const note = window.prompt(ask, "");
+    if (note === null) return;
     setStarting(run.id);
     smaApi
       .replayStart(
@@ -890,7 +978,8 @@ export function BacktestRuns() {
         Boolean(run.settings.as_armed),
         Boolean(run.settings.play_handoffs),
         // Run again keeps where the run came from (its source tag).
-        (typeof run.settings.origin === "string" ? run.settings.origin : "replay") as ReplayOrigin
+        (typeof run.settings.origin === "string" ? run.settings.origin : "replay") as ReplayOrigin,
+        { from_run: run.id, run_note: note }
       )
       .then(() => {
         setError(null);
@@ -927,6 +1016,7 @@ export function BacktestRuns() {
           as_armed: Boolean(run.settings.as_armed),
           play_handoffs: run.settings.play_handoffs == null ? true : Boolean(run.settings.play_handoffs),
           note: `again from run #${run.id}`,
+          from_run: run.id,
         });
         done += 1;
       }
@@ -965,6 +1055,8 @@ export function BacktestRuns() {
         strategy: strategyLabel(full.settings),
         settings: [
           ["Started from", runSourceText(full)] as [string, string],
+          ...(full.from_run ? [["From run", `#${full.from_run}`] as [string, string]] : []),
+          ...(full.note ? [["Notes", full.note] as [string, string]] : []),
           ...SETTING_ROWS.map(([label, value]) => [label, value(full.settings)] as [string, string]),
           ...bot5Rows(full.settings),
         ],
@@ -1249,7 +1341,13 @@ run: <td className="px-2 py-2 align-top">
                         </div>
                         <div className="mt-0.5">
                           <RunSourceTag run={run} />
+                          <FromRunTag run={run} onOpen={setOpenId} />
                         </div>
+                        {run.note ? (
+                          <div className="mt-0.5 max-w-[14rem] truncate text-slate-300" title={run.note}>
+                            📝 {run.note}
+                          </div>
+                        ) : null}
                         <div className="text-slate-400">
                           {shortDate(run.start_date)}
                           {run.end_date !== run.start_date ? ` → ${shortDate(run.end_date)}` : ""}
@@ -1677,9 +1775,11 @@ function RunDetailBody({
         </h3>
         <span className="flex items-center gap-2">
           {run.id > 0 ? <RunSourceTag run={run} /> : null}
+          {run.id > 0 ? <FromRunTag run={run} /> : null}
           <span className={clsx("font-mono text-sm font-semibold", pnlTone(t.net))}>P&amp;L {signed(t.net)}</span>
         </span>
       </div>
+      {run.id > 0 ? <RunNotes run={run} /> : null}
       {scalpPickOf(run.settings) ? <PickList pick={scalpPickOf(run.settings)!} stocks={stocks} swings={run.day_swings} /> : null}
       {run.fast_move ? (
         <p className="mb-2 rounded-lg border border-violet-400/30 bg-violet-500/10 px-3 py-2 text-xs text-violet-100">
