@@ -1455,8 +1455,9 @@ export type RunAnalysis = {
 export type RunSquareOff = {
   basis: "gross" | "net"; target: number; loss: number; at: string | null;
   total: number; actual: number; change: number; trades: number; actual_trades: number; green: number; red: number;
-  hits: Record<"TARGET" | "LOSS" | "TIME" | "END" | "NO_LOG", number>;
-  days: { day: string; hit: "TARGET" | "LOSS" | "TIME" | "END" | "NO_LOG"; at: string | null; pnl: number; actual: number; trades: number; actual_trades: number }[];
+  net: { start: number; keep: number; start2: number; keep2: number } | null;
+  hits: Record<"TARGET" | "LOSS" | "NET" | "TIME" | "END" | "NO_LOG", number>;
+  days: { day: string; hit: "TARGET" | "LOSS" | "NET" | "TIME" | "END" | "NO_LOG"; at: string | null; pnl: number; actual: number; best: number | null; trades: number; actual_trades: number }[];
 };
 export type PnlDashOptions = { runs: PnlDashRun[]; market_days: string[]; desks: string[]; steps: number[]; keep_days: number };
 export type PnlDashDay = {
@@ -4097,9 +4098,17 @@ export const smaApi = {
   replayRunAnalysis: (id: number, basis: "gross" | "net") =>
     request<RunAnalysis>(`/api/replay/runs/${id}/analysis?basis=${basis}`, undefined, 30000),
   /** The auto square-off calculator on a run's minute P&L log (an estimate; nothing replays). */
-  replayRunSquareOff: (id: number, basis: "gross" | "net", target: number, loss: number, at: string) =>
+  replayRunSquareOff: (
+    id: number,
+    basis: "gross" | "net",
+    target: number,
+    loss: number,
+    at: string,
+    net?: { start: number; keep: number; start2: number; keep2: number }
+  ) =>
     request<RunSquareOff>(
-      `/api/replay/runs/${id}/square-off?basis=${basis}&target=${target}&loss=${loss}${at ? `&at=${encodeURIComponent(at)}` : ""}`,
+      `/api/replay/runs/${id}/square-off?basis=${basis}&target=${target}&loss=${loss}${at ? `&at=${encodeURIComponent(at)}` : ""}` +
+        (net && net.start > 0 ? `&net_start=${net.start}&net_keep=${net.keep}&net_start2=${net.start2}&net_keep2=${net.keep2}` : ""),
       undefined,
       30000
     ),

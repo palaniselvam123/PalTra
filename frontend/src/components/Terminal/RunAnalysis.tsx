@@ -24,7 +24,7 @@ const TIMES = (() => {
   for (let m = 9 * 60 + 30; m <= 15 * 60 + 25; m += 5) out.push(`${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`);
   return out;
 })();
-const HIT_WORDS: Record<string, string> = { TARGET: "Target hit", LOSS: "Loss limit hit", TIME: "Time", END: "Ran to the end", NO_LOG: "No minute log" };
+const HIT_WORDS: Record<string, string> = { TARGET: "Target hit", LOSS: "Loss limit hit", NET: "Profit safety net", TIME: "Time", END: "Ran to the end", NO_LOG: "No minute log" };
 
 const day5 = (d: string) => d.slice(5);
 const tone = (v: number) => (v > 0 ? "text-profit" : v < 0 ? "text-loss" : "text-slate-300");
@@ -286,6 +286,10 @@ function SquareOffCalc({ runId, basis }: { runId: number; basis: "gross" | "net"
   const [target, setTarget] = useState("");
   const [loss, setLoss] = useState("");
   const [at, setAt] = useState("");
+  const [netStart, setNetStart] = useState("");
+  const [netKeep, setNetKeep] = useState("70");
+  const [netStart2, setNetStart2] = useState("");
+  const [netKeep2, setNetKeep2] = useState("75");
   const [out, setOut] = useState<RunSquareOff | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -293,7 +297,12 @@ function SquareOffCalc({ runId, basis }: { runId: number; basis: "gross" | "net"
   const calc = () => {
     setBusy(true);
     smaApi
-      .replayRunSquareOff(runId, basis, num(target), num(loss), at)
+      .replayRunSquareOff(runId, basis, num(target), num(loss), at, {
+        start: num(netStart),
+        keep: Math.min(100, Math.max(1, num(netKeep) || 70)),
+        start2: num(netStart2),
+        keep2: Math.min(100, Math.max(1, num(netKeep2) || 75)),
+      })
       .then((r) => {
         setOut(r);
         setError(null);
@@ -306,7 +315,7 @@ function SquareOffCalc({ runId, basis }: { runId: number; basis: "gross" | "net"
     if (out) calc();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [basis]);
-  const box = "min-h-9 w-32 rounded-md border border-white/15 bg-black/30 px-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none";
+  const box = "min-h-9 rounded-md border border-white/15 bg-black/30 px-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none";
   return (
     <Card
       id="calc"
@@ -317,8 +326,8 @@ function SquareOffCalc({ runId, basis }: { runId: number; basis: "gross" | "net"
       }
     >
       <p className="text-xs text-slate-400">
-        Close everything for the day once the day&apos;s P&amp;L (closed + open trades) reaches a profit target, falls to a loss limit, or at a time,
-        whichever comes first. Each day stops at that minute: you keep its P&amp;L, and trades the bot would have opened later are not taken. Leave a box
+        Close everything for the day once the day&apos;s P&amp;L (closed + open trades) reaches a profit target, falls to a loss limit, falls back to
+        the profit safety net, or at a time, whichever comes first. Each day stops at that minute: you keep its P&amp;L, and trades the bot would have opened later are not taken. Leave a box
         empty to skip that rule. An estimate on the run&apos;s minute-by-minute P&amp;L log, not a new replay.
       </p>
       <form
@@ -330,21 +339,42 @@ function SquareOffCalc({ runId, basis }: { runId: number; basis: "gross" | "net"
       >
         <label className="flex flex-col gap-1 text-xs text-slate-400">
           Day profit target ₹
-          <input inputMode="decimal" value={target} onChange={(e) => setTarget(e.target.value)} placeholder="e.g. 5000" className={box} />
+          <input inputMode="decimal" value={target} onChange={(e) => setTarget(e.target.value)} placeholder="e.g. 5000" className={clsx(box, "w-32")} />
         </label>
         <label className="flex flex-col gap-1 text-xs text-slate-400">
           Day loss limit ₹
-          <input inputMode="decimal" value={loss} onChange={(e) => setLoss(e.target.value)} placeholder="e.g. 3000" className={box} />
+          <input inputMode="decimal" value={loss} onChange={(e) => setLoss(e.target.value)} placeholder="e.g. 3000" className={clsx(box, "w-32")} />
         </label>
         <label className="flex flex-col gap-1 text-xs text-slate-400">
           Square off at
-          <select value={at} onChange={(e) => setAt(e.target.value)} className={box}>
+          <select value={at} onChange={(e) => setAt(e.target.value)} className={clsx(box, "w-32")}>
             <option value="">No time</option>
             {TIMES.map((t) => (
               <option key={t}>{t}</option>
             ))}
           </select>
         </label>
+        <fieldset className="flex flex-wrap items-end gap-3 rounded-lg border border-amber-500/30 px-3 pb-2 pt-1">
+          <legend className="flex items-center gap-1 px-1 text-xs text-amber-300">
+            Profit safety net <NewTag id="bt-calc-profit-net" />
+          </legend>
+          <label className="flex flex-col gap-1 text-xs text-slate-400" title="The net starts once the day's P&L has reached this. Empty = no net.">
+            Starts at ₹
+            <input inputMode="decimal" value={netStart} onChange={(e) => setNetStart(e.target.value)} placeholder="e.g. 5000" className={clsx(box, "w-28")} />
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-slate-400" title="Then close everything if the day's P&L falls to this % of the day's best">
+            Keep % of the best
+            <input inputMode="decimal" value={netKeep} onChange={(e) => setNetKeep(e.target.value)} className={clsx(box, "w-20")} />
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-slate-400" title="Optional second level: once the best reaches this, keep the % on the right instead">
+            Then at ₹
+            <input inputMode="decimal" value={netStart2} onChange={(e) => setNetStart2(e.target.value)} placeholder="optional" className={clsx(box, "w-28")} />
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            keep %
+            <input inputMode="decimal" value={netKeep2} onChange={(e) => setNetKeep2(e.target.value)} className={clsx(box, "w-20")} />
+          </label>
+        </fieldset>
         <button type="submit" disabled={busy} className="min-h-9 rounded-md bg-accentSky px-4 text-sm font-semibold text-on-accent disabled:opacity-60">
           {busy ? "Working it out…" : "Calculate"}
         </button>
@@ -356,7 +386,7 @@ function SquareOffCalc({ runId, basis }: { runId: number; basis: "gross" | "net"
             <Tile label="Final P&L" value={money(out.total)} cls={tone(out.total)} sub={`as run: ${money(out.actual)}`} />
             <Tile label="Change" value={money(out.change)} cls={tone(out.change)} sub={out.change > 0 ? "better than as run" : out.change < 0 ? "worse than as run" : "same"} />
             <Tile label="Trades" value={out.trades} sub={`as run: ${out.actual_trades}`} />
-            <Tile label="Days" value={`${out.green} green · ${out.red} red`} sub={`target ${out.hits.TARGET} · loss ${out.hits.LOSS} · time ${out.hits.TIME} · to the end ${out.hits.END}`} />
+            <Tile label="Days" value={`${out.green} green · ${out.red} red`} sub={`target ${out.hits.TARGET} · loss ${out.hits.LOSS} · net ${out.hits.NET} · time ${out.hits.TIME} · to the end ${out.hits.END}`} />
           </div>
           {out.hits.NO_LOG ? <p className="text-xs text-amber-300">{out.hits.NO_LOG} day(s) have no minute log, so they are counted as they were run.</p> : null}
           <div className="max-h-80 overflow-auto">
@@ -375,7 +405,13 @@ function SquareOffCalc({ runId, basis }: { runId: number; basis: "gross" | "net"
                 {out.days.map((d) => (
                   <tr key={d.day} className="border-t border-white/5">
                     <td className="px-2 py-1 font-mono">{d.day}</td>
-                    <td className={clsx("px-2 py-1", d.hit === "TARGET" ? "text-profit" : d.hit === "LOSS" ? "text-loss" : "text-slate-300")}>{HIT_WORDS[d.hit]}</td>
+                    <td
+                      className={clsx("px-2 py-1", d.hit === "TARGET" ? "text-profit" : d.hit === "LOSS" ? "text-loss" : d.hit === "NET" ? "text-amber-300" : "text-slate-300")}
+                      title={d.hit === "NET" && d.best != null ? `The day's best was ${money(d.best)} before it fell back to the net` : undefined}
+                    >
+                      {HIT_WORDS[d.hit]}
+                      {d.hit === "NET" && d.best != null ? <span className="text-slate-500"> (best {money(d.best)})</span> : null}
+                    </td>
                     <td className="px-2 py-1 font-mono">{d.at ?? "—"}</td>
                     <td className={clsx("px-2 py-1 text-right font-mono", tone(d.pnl))}>{money(d.pnl)}</td>
                     <td className={clsx("px-2 py-1 text-right font-mono", tone(d.actual))}>{money(d.actual)}</td>

@@ -592,7 +592,9 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   (`GET /api/replay/runs/{id}/square-off?basis=&target=&loss=&at=`, `square_off`: each day stops at the first logged
   minute of the run's minute P&L log (`open_pnl_log.replay_points`, closed + open, its "…T09:20" minute read as 09:20)
   whose P&L is ≥ the day target, ≤ −the loss limit or at the time; that minute's P&L is kept and only trades entered by
-  then count; a day without a log keeps its trades as run; an estimate, not a replay), each day's high / low / close
+  then count; a day without a log keeps its trades as run; an estimate, not a replay; plus the **profit safety net**
+  `net_start` / `net_keep` (70) / `net_start2` / `net_keep2` (75): once the day's best reached the start, a fall to that %
+  of the best closes the day (`all_bots_guard.trail_floor`, the all-bots net's own rule; hit `NET`, each day's `best`)), each day's high / low / close
   from the log with when they came and which came first (`GET /api/replay/runs/{id}/analysis`, `analyze`; half-hour
   bars, CSV), and the stocks that lost (or made money) on every day they were traded (`always`, "Traded on at least N
   days"). `REPLAY_STOPPED` rows are left out. Follows the before / after charges switch. Nothing is replayed or ordered.
