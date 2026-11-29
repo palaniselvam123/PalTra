@@ -332,6 +332,17 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   ts, points against at the open, worst), and `_loss_hit` closes at L ÷ qty points (filled at the open when the minute
   opened past it) for any amount and quantity; `settings_for_choice` writes `trade_loss_rs`; a run read before lists
   `loss_limit` in `missing`.
+- `backend/open_lock.py` – **Open-profit lock, per bot** (`open_lock`, off by default; `open_lock_start` ₹5,000,
+  `open_lock_keep` 70 %, `open_lock_start2` ₹0 = no second step, `open_lock_keep2` 75 %; the bot's own, not in
+  `STOCK_FIELDS`; PAPER and LIVE, replays too; Settings → 6. Size, daily limits and times, anchor `#sma-open-lock`; owner's
+  request: let the open trades run past a profit, but close them at a kept part of it once they give it back).
+  `StrategyEngine._watch_open_lock` (every pass, after the held-stock loop, also while not RUNNING) adds up the P&L before
+  charges of every trade the bot holds (`_open_pnl`; a stock with no price = no judgement that pass). Once that reaches the
+  start, the lock is the keep % of the best open profit since (`floor`); at or under it every trade the bot still holds is
+  closed (`OPEN_PROFIT_LOCK` via `_square_off(symbols=…)`, LIVE stops cancelled first) and the bot **keeps trading** (no
+  halt; the lock starts again on new trades). A trade closing on its own takes its part out of the best (`Tracker`), so one
+  trade booking its profit never closes the rest. The best is memory only. `books`-level note in the state's
+  `open_lock_note`. Not the all-bots profit safety net (closed + open of every bot, halts them).
 - `backend/order_gate.py` – **Simple order-flow check** (owner's request: the waiting / executed settings were hard to set
   up together; a separate plain card, the old settings untouched; `og_entry_exec` / `og_entry_exec_pct` 60, `og_entry_wait` /
   `og_entry_wait_pct` 60, `og_exit_exec` / `og_exit_exec_pct` 45, `og_exit_wait` / `og_exit_wait_pct` 45, all off, % 1-99;

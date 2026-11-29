@@ -450,6 +450,11 @@ export type SmaConfig = {
   recovery_max_candles?: number;
   recovery_handoff?: boolean;
   recovery_sma_target?: boolean;
+  open_lock?: boolean;
+  open_lock_start?: number;
+  open_lock_keep?: number;
+  open_lock_start2?: number;
+  open_lock_keep2?: number;
   /** Trend breakout: cut the trade and hand the stock back to Bot 3 (breakout.py). */
   breakout_handoff?: boolean;
   breakout_atr_mult?: number;

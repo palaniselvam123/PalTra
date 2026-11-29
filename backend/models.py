@@ -665,6 +665,12 @@ class BotConfig(Base):
     recovery_max_candles: Mapped[int | None] = mapped_column(Integer, nullable=True, default=6)
     recovery_handoff: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=True)
     recovery_sma_target: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=True)
+    # Open-profit lock, per bot (open_lock.py): keep a % of the best open profit, close the open trades below it.
+    open_lock: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    open_lock_start: Mapped[float | None] = mapped_column(Float, nullable=True, default=5000.0)
+    open_lock_keep: Mapped[float | None] = mapped_column(Float, nullable=True, default=70.0)
+    open_lock_start2: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
+    open_lock_keep2: Mapped[float | None] = mapped_column(Float, nullable=True, default=75.0)
     # All-bots day target / stop loss in ₹ (all_bots_guard.py), read from row 1 only; 0 = off.
     all_bots_target: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
     all_bots_stop: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
