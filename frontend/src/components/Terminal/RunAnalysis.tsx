@@ -8,14 +8,14 @@
  */
 
 import clsx from "clsx";
-import { ArrowLeft, Calculator, Download, Loader2 } from "lucide-react";
+import { ArrowLeft, Calculator, Download, Loader2, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { BacktestBasisSwitch, useBacktestBasis } from "@/components/ui/BacktestBasisSwitch";
 import { NewTag } from "@/components/ui/NewTag";
 import { Bars, C, DayRanges, DivergingBars, Legend, TimeChart, money, short, ticks, Tip, useWidth } from "@/components/PnlDashboard/charts";
 import { saveFile } from "@/lib/chartTable";
-import { smaApi, type RunAnalysis as Analysis, type RunSquareOff } from "@/lib/smaApi";
+import { smaApi, type RunAnalysis as Analysis, type RunSquareOff, type SquareOffBest, type SquareOffPick } from "@/lib/smaApi";
 
 const LINE_COLOURS = ["rgb(var(--c-sky))", "rgb(var(--c-violet))", "rgb(var(--c-amber))", "rgb(var(--c-profit))", "rgb(var(--c-loss))", "rgb(148 163 184)", "#ec4899", "#14b8a6"];
 const MAX_LINES = 8;
@@ -294,14 +294,16 @@ function SquareOffCalc({ runId, basis }: { runId: number; basis: "gross" | "net"
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const num = (v: string) => Math.max(0, Number(v.replace(/[,₹\s]/g, "")) || 0);
-  const calc = () => {
+  type Vals = { target: string; loss: string; at: string; netStart: string; netKeep: string; netStart2: string; netKeep2: string };
+  const calc = (v?: Vals) => {
+    const f = v ?? { target, loss, at, netStart, netKeep, netStart2, netKeep2 };
     setBusy(true);
     smaApi
-      .replayRunSquareOff(runId, basis, num(target), num(loss), at, {
-        start: num(netStart),
-        keep: Math.min(100, Math.max(1, num(netKeep) || 70)),
-        start2: num(netStart2),
-        keep2: Math.min(100, Math.max(1, num(netKeep2) || 75)),
+      .replayRunSquareOff(runId, basis, num(f.target), num(f.loss), f.at, {
+        start: num(f.netStart),
+        keep: Math.min(100, Math.max(1, num(f.netKeep) || 70)),
+        start2: num(f.netStart2),
+        keep2: Math.min(100, Math.max(1, num(f.netKeep2) || 75)),
       })
       .then((r) => {
         setOut(r);
@@ -309,6 +311,27 @@ function SquareOffCalc({ runId, basis }: { runId: number; basis: "gross" | "net"
       })
       .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not work it out"))
       .finally(() => setBusy(false));
+  };
+  /** "Use it" on an auto-calculated pick: fill the form with its numbers and work it out. */
+  const usePick = (p: SquareOffPick) => {
+    const v: Vals = {
+      target: p.target ? String(p.target) : "",
+      loss: p.loss ? String(p.loss) : "",
+      at: p.at ?? "",
+      netStart: p.net_start ? String(p.net_start) : "",
+      netKeep: p.net_keep ? String(p.net_keep) : "70",
+      netStart2: "",
+      netKeep2: "75",
+    };
+    setTarget(v.target);
+    setLoss(v.loss);
+    setAt(v.at);
+    setNetStart(v.netStart);
+    setNetKeep(v.netKeep);
+    setNetStart2("");
+    setNetKeep2("75");
+    calc(v);
+    document.getElementById("calc")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
   // A changed basis works it out again on the same numbers.
   useEffect(() => {
@@ -380,6 +403,7 @@ function SquareOffCalc({ runId, basis }: { runId: number; basis: "gross" | "net"
         </button>
       </form>
       {error ? <p className="text-sm text-loss">{error}</p> : null}
+      <BestPicks runId={runId} basis={basis} onUse={usePick} />
       {out ? (
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -585,5 +609,166 @@ function EveryDay({ data }: { data: Analysis }) {
         </div>
       </div>
     </Card>
+  );
+}
+
+
+const pickWords = (p: SquareOffPick) =>
+  [
+    p.target ? `target ${money(p.target).replace("+", "")}` : null,
+    p.loss ? `loss ${money(p.loss).replace("+", "")}` : null,
+    p.net_start ? `net from ${money(p.net_start).replace("+", "")} keep ${p.net_keep}%` : null,
+    p.at ? `square off ${p.at}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ") || "no rule";
+
+/**
+ * Auto calculate: every combination of a day target, a loss limit, the profit safety net and a time, with numbers drawn
+ * from this run's own day highs and lows, tried on the minute log and ranked: the ones that helped in both halves of
+ * the run first (not one lucky stretch), then by P&L. "Use it" fills the calculator. Read-only.
+ */
+function BestPicks({ runId, basis, onUse }: { runId: number; basis: "gross" | "net"; onUse: (p: SquareOffPick) => void }) {
+  const [best, setBest] = useState<SquareOffBest | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<"best" | "safest" | "alone">("best");
+  const run = () => {
+    setBusy(true);
+    smaApi
+      .replayRunSquareOffBest(runId, basis)
+      .then((b) => {
+        setBest(b);
+        setError(null);
+      })
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not work it out"))
+      .finally(() => setBusy(false));
+  };
+  useEffect(() => {
+    if (best) run();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [basis]);
+  const rows: SquareOffPick[] = best
+    ? view === "best"
+      ? best.best
+      : view === "safest"
+        ? best.safest
+        : (["target", "loss", "net", "time"] as const).map((k) => best.singles[k]).filter((x): x is SquareOffPick => Boolean(x))
+    : [];
+  const base = best?.baseline;
+  return (
+    <div className="space-y-3 rounded-lg border border-sky-500/30 bg-sky-500/[0.04] p-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          onClick={run}
+          disabled={busy}
+          className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-sky-400/50 px-3 text-sm font-semibold text-sky-200 hover:bg-sky-500/10 disabled:opacity-60"
+        >
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+          {best ? "Work it out again" : "Auto calculate the best numbers"}
+        </button>
+        <NewTag id="bt-calc-best" />
+        <span className="text-xs text-slate-400">
+          Tries day targets and loss limits from this run&apos;s own day highs and lows, the profit safety net and square-off times, all together.
+        </span>
+      </div>
+      {error ? <p className="text-sm text-loss">{error}</p> : null}
+      {best ? (
+        <>
+          <ul className="list-disc space-y-0.5 pl-5 text-sm text-slate-200">
+            {best.answer.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+          <p className="text-xs text-slate-400">
+            {best.tried.toLocaleString("en-IN")} combinations tried on {best.logged_days} of {best.days} days. Numbers tried — targets:{" "}
+            {best.levels.targets.map((v) => short(v)).join(", ") || "none"}; loss limits: {best.levels.losses.map((v) => short(v)).join(", ") || "none"}; net
+            starts: {best.levels.net_starts.map((v) => short(v)).join(", ") || "none"} keeping {best.levels.net_keeps.join(" / ")}%; times:{" "}
+            {best.levels.times.join(", ")}. &ldquo;Holds up&rdquo; = better than as run in both the first and the second half of the days; a pick that
+            does not is more likely luck.
+          </p>
+          <div className="flex flex-wrap gap-1 text-xs">
+            {(
+              [
+                ["best", "Best P&L (holding up first)"],
+                ["safest", "Smallest worst day"],
+                ["alone", "Each rule on its own"],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={view === k}
+                onClick={() => setView(k)}
+                className={clsx("min-h-8 rounded-md px-2.5", view === k ? "bg-accentSky/20 font-semibold text-accentSky" : "text-slate-300 hover:bg-white/5")}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="text-slate-400">
+                <tr>
+                  <th className="px-2 py-1 font-normal">Rules</th>
+                  <th className="px-2 py-1 text-right font-normal">P&amp;L</th>
+                  <th className="px-2 py-1 text-right font-normal">vs as run</th>
+                  <th className="px-2 py-1 text-right font-normal">Trades</th>
+                  <th className="px-2 py-1 text-right font-normal">Green / red</th>
+                  <th className="px-2 py-1 text-right font-normal">Worst day</th>
+                  <th className="px-2 py-1 text-right font-normal">1st half</th>
+                  <th className="px-2 py-1 text-right font-normal">2nd half</th>
+                  <th className="px-2 py-1 font-normal">Holds up</th>
+                  <th className="px-2 py-1" />
+                </tr>
+              </thead>
+              <tbody>
+                {base ? (
+                  <tr className="border-t border-white/5 text-slate-400">
+                    <td className="px-2 py-1">As run (no rule)</td>
+                    <td className={clsx("whitespace-nowrap px-2 py-1 text-right font-mono", tone(base.total))}>{money(base.total)}</td>
+                    <td className="px-2 py-1 text-right">—</td>
+                    <td className="px-2 py-1 text-right font-mono">{base.trades}</td>
+                    <td className="px-2 py-1 text-right font-mono">
+                      {base.green} / {base.red}
+                    </td>
+                    <td className={clsx("whitespace-nowrap px-2 py-1 text-right font-mono", tone(base.worst))}>{money(base.worst)}</td>
+                    <td className="whitespace-nowrap px-2 py-1 text-right font-mono">{money(base.first_half)}</td>
+                    <td className="whitespace-nowrap px-2 py-1 text-right font-mono">{money(base.second_half)}</td>
+                    <td className="px-2 py-1" />
+                    <td className="px-2 py-1" />
+                  </tr>
+                ) : null}
+                {rows.map((p, i) => (
+                  <tr key={`${view}-${i}`} className="border-t border-white/5">
+                    <td className="px-2 py-1 text-slate-200">{pickWords(p)}</td>
+                    <td className={clsx("whitespace-nowrap px-2 py-1 text-right font-mono", tone(p.total))}>{money(p.total)}</td>
+                    <td className={clsx("whitespace-nowrap px-2 py-1 text-right font-mono", tone(p.gain))}>{money(p.gain)}</td>
+                    <td className="px-2 py-1 text-right font-mono">{p.trades}</td>
+                    <td className="px-2 py-1 text-right font-mono">
+                      {p.green} / {p.red}
+                    </td>
+                    <td className={clsx("whitespace-nowrap px-2 py-1 text-right font-mono", tone(p.worst))}>{money(p.worst)}</td>
+                    <td className="whitespace-nowrap px-2 py-1 text-right font-mono">{money(p.first_half)}</td>
+                    <td className="whitespace-nowrap px-2 py-1 text-right font-mono">{money(p.second_half)}</td>
+                    <td className={clsx("px-2 py-1", p.holds ? "text-profit" : "text-amber-300")}>{p.holds ? "✓ both halves" : "one half only"}</td>
+                    <td className="px-2 py-1">
+                      <button type="button" onClick={() => onUse(p)} className="min-h-8 rounded border border-sky-400/50 px-2 text-sky-200 hover:bg-sky-500/10">
+                        Use it
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-xs text-slate-500">
+            These numbers fit this run&apos;s past days; try the pick on another run or more days before putting it on a bot (Settings → Bots → All bots: day
+            target, loss quit and profit safety net).
+          </p>
+        </>
+      ) : null}
+    </div>
   );
 }

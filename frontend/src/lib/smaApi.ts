@@ -1459,6 +1459,17 @@ export type RunSquareOff = {
   hits: Record<"TARGET" | "LOSS" | "NET" | "TIME" | "END" | "NO_LOG", number>;
   days: { day: string; hit: "TARGET" | "LOSS" | "NET" | "TIME" | "END" | "NO_LOG"; at: string | null; pnl: number; actual: number; best: number | null; trades: number; actual_trades: number }[];
 };
+export type SquareOffPick = {
+  target: number; loss: number; net_start: number; net_keep: number; at: string | null;
+  total: number; gain: number; trades: number; green: number; red: number; worst: number;
+  first_half: number; second_half: number; rules: number; holds: boolean;
+};
+export type SquareOffBest = {
+  basis: "gross" | "net"; days: number; logged_days: number; tried: number;
+  levels: { targets: number[]; losses: number[]; net_starts: number[]; net_keeps: number[]; times: string[] };
+  baseline: SquareOffPick | null; best: SquareOffPick[]; safest: SquareOffPick[];
+  singles: Record<"target" | "loss" | "net" | "time", SquareOffPick | null>; answer: string[];
+};
 export type PnlDashOptions = { runs: PnlDashRun[]; market_days: string[]; desks: string[]; steps: number[]; keep_days: number };
 export type PnlDashDay = {
   key: string;
@@ -4112,6 +4123,9 @@ export const smaApi = {
       undefined,
       30000
     ),
+  /** Auto calculate: the best square-off rules for a run, tried on its own minute log (read-only). */
+  replayRunSquareOffBest: (id: number, basis: "gross" | "net") =>
+    request<SquareOffBest>(`/api/replay/runs/${id}/square-off/best?basis=${basis}`, undefined, 60000),
   /** Star or un-star a backtest run (display only). */
   replayRunFavorite: (id: number, favorite: boolean) =>
     request<{ id: number; favorite: boolean }>(`/api/replay/runs/${id}/favorite`, { method: "PUT", body: JSON.stringify({ favorite }) }),

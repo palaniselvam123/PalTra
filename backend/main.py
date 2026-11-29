@@ -4078,6 +4078,18 @@ async def replay_run_analysis(run_id: int, basis: Literal["gross", "net"] = "gro
     return out
 
 
+@app.get("/api/replay/runs/{run_id}/square-off/best")
+async def replay_run_square_off_best(run_id: int, basis: Literal["gross", "net"] = "gross"):
+    """Auto calculate: every combination of day target, loss limit, profit safety net and time drawn from the run's own
+    day highs / lows, ranked (holding up in both halves of the run first). Read-only, an estimate on the minute log."""
+    import run_analysis
+
+    out = await asyncio.to_thread(run_analysis.best_rules, run_id, basis)
+    if out is None:
+        raise HTTPException(404, "No such replay run")
+    return out
+
+
 @app.get("/api/replay/runs/{run_id}/square-off")
 async def replay_run_square_off(
     run_id: int,
