@@ -4066,6 +4066,36 @@ async def replay_run(run_id: int):
     return run
 
 
+@app.get("/api/replay/runs/{run_id}/analysis")
+async def replay_run_analysis(run_id: int, basis: Literal["gross", "net"] = "gross"):
+    """One run looked at closely: day-wise and stock-wise P&L, each day's high / low, stocks that lost or made money on
+    every day. Read-only (run_analysis.py)."""
+    import run_analysis
+
+    out = await asyncio.to_thread(run_analysis.analyze, run_id, basis)
+    if out is None:
+        raise HTTPException(404, "No such replay run")
+    return out
+
+
+@app.get("/api/replay/runs/{run_id}/square-off")
+async def replay_run_square_off(
+    run_id: int,
+    basis: Literal["gross", "net"] = "gross",
+    target: float = Query(0, ge=0, le=1e9),
+    loss: float = Query(0, ge=0, le=1e9),
+    at: str | None = Query(None, pattern=r"^\d{1,2}:\d{2}$"),
+):
+    """The auto square-off calculator: each day stopped at the first logged minute that reaches the day target, the
+    loss limit or the time. An estimate on the minute P&L log; nothing is replayed or ordered."""
+    import run_analysis
+
+    out = await asyncio.to_thread(run_analysis.square_off, run_id, basis, target, loss, at)
+    if out is None:
+        raise HTTPException(404, "No such replay run")
+    return out
+
+
 @app.get("/api/replay/runs/{run_id}/trades")
 async def replay_run_trades(run_id: int, symbol: str | None = None):
     """One run's trades with each one's best and worst move from entry (rupees per share)."""

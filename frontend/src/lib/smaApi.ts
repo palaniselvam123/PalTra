@@ -1432,6 +1432,32 @@ export type PnlDashRun = {
   /** Starred in the Backtests list (display only). */
   favorite?: boolean;
 };
+export type RunAnalysisDay = {
+  day: string; pnl: number; trades: number; wins: number; high: number | null; high_at: string | null;
+  low: number | null; low_at: string | null; close: number; first: "HIGH" | "LOW" | null; logged: boolean;
+};
+export type RunAnalysisStock = {
+  symbol: string; pnl: number; trades: number; wins: number; days: number; days_up: number; days_down: number;
+  always: "PROFIT" | "LOSS" | null; by_day: Record<string, number>;
+};
+export type RunAnalysis = {
+  run: { id: number; start_date: string; end_date: string; status: string; symbols: string[] };
+  basis: "gross" | "net";
+  days: RunAnalysisDay[];
+  stocks: RunAnalysisStock[];
+  summary: {
+    days: number; logged_days: number; green: number; red: number; total: number; trades: number;
+    best_day: string | null; worst_day: string | null; avg_high: number | null; avg_low: number | null;
+    avg_close: number | null; avg_give_back: number | null; high_first: number; highest: number | null; lowest: number | null;
+    by_half_hour: { at: string; high: number; low: number }[];
+  };
+};
+export type RunSquareOff = {
+  basis: "gross" | "net"; target: number; loss: number; at: string | null;
+  total: number; actual: number; change: number; trades: number; actual_trades: number; green: number; red: number;
+  hits: Record<"TARGET" | "LOSS" | "TIME" | "END" | "NO_LOG", number>;
+  days: { day: string; hit: "TARGET" | "LOSS" | "TIME" | "END" | "NO_LOG"; at: string | null; pnl: number; actual: number; trades: number; actual_trades: number }[];
+};
 export type PnlDashOptions = { runs: PnlDashRun[]; market_days: string[]; desks: string[]; steps: number[]; keep_days: number };
 export type PnlDashDay = {
   key: string;
@@ -4067,6 +4093,16 @@ export const smaApi = {
   /** Save (blank clears) the person's notes on a backtest run. Display only. */
   replayRunNote: (id: number, note: string) =>
     request<{ id: number; note: string }>(`/api/replay/runs/${id}/note`, { method: "PUT", body: JSON.stringify({ note }) }),
+  /** One run looked at closely: day / stock P&L, day high / low, every-day losers and winners (read-only). */
+  replayRunAnalysis: (id: number, basis: "gross" | "net") =>
+    request<RunAnalysis>(`/api/replay/runs/${id}/analysis?basis=${basis}`, undefined, 30000),
+  /** The auto square-off calculator on a run's minute P&L log (an estimate; nothing replays). */
+  replayRunSquareOff: (id: number, basis: "gross" | "net", target: number, loss: number, at: string) =>
+    request<RunSquareOff>(
+      `/api/replay/runs/${id}/square-off?basis=${basis}&target=${target}&loss=${loss}${at ? `&at=${encodeURIComponent(at)}` : ""}`,
+      undefined,
+      30000
+    ),
   /** Star or un-star a backtest run (display only). */
   replayRunFavorite: (id: number, favorite: boolean) =>
     request<{ id: number; favorite: boolean }>(`/api/replay/runs/${id}/favorite`, { method: "PUT", body: JSON.stringify({ favorite }) }),

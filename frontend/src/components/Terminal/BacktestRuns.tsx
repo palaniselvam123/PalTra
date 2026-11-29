@@ -1501,6 +1501,18 @@ actions: <td className="px-2 py-2 text-right align-top">
                             <Play size={12} aria-hidden /> Resume
                           </button>
                         ) : null}
+                        <a
+                          href={`/terminal/run/?id=${run.id}`}
+                          target="_blank"
+                          rel="noopener"
+                          onClick={(e) => e.stopPropagation()}
+                          aria-label={`Open run ${run.id} analysis in a new page`}
+                          title="Analysis (new page): day-wise and stock-wise P&L charts, an auto square-off calculator, day high / low, stocks that lost or won every day"
+                          className="mr-1 inline-flex min-h-9 min-w-9 items-center justify-center gap-1 rounded-md border border-sky-500/40 px-2 text-xs font-semibold text-sky-300 hover:bg-sky-500/10"
+                        >
+                          <LineChart size={13} aria-hidden />
+                          <span className="hidden lg:inline">Analysis</span>
+                        </a>
                         {run.status !== "RUNNING" && !scalpPickOf(run.settings) && run.symbols.length > 0 ? (
                           <button
                             type="button"
@@ -1886,6 +1898,17 @@ function RunDetailBody({
           </span>
         </h3>
         <span className="flex items-center gap-2">
+          {run.id > 0 && !heading ? (
+            <a
+              href={`/terminal/run/?id=${run.id}`}
+              target="_blank"
+              rel="noopener"
+              className="inline-flex min-h-8 items-center gap-1 rounded-md border border-sky-500/40 px-2 text-xs font-semibold text-sky-300 hover:bg-sky-500/10"
+              title="Opens a new page: day-wise and stock-wise P&L charts, an auto square-off calculator, day high / low, stocks that lost or won every day"
+            >
+              <LineChart size={13} aria-hidden /> Open analysis <NewTag id="bt-run-analysis" link={false} />
+            </a>
+          ) : null}
           {run.id > 0 ? <RunSourceTag run={run} /> : null}
           {run.id > 0 ? <FromRunTag run={run} /> : null}
           <span className={clsx("font-mono text-sm font-semibold", pnlTone(t.net))}>P&amp;L {signed(t.net)}</span>
