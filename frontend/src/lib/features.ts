@@ -42,6 +42,8 @@ const TERM = "/terminal/";
 const S = (anchor: string) => `/settings/#${anchor}`;
 
 export const FEATURES: Feature[] = [
+  { id: "lab-trade-loss", area: "trend", added: "2026-11-29", pr: 585, href: "/scalp/#lab", where: "Scalp → Strategy lab → Stop → Loss limit per trade (₹)", title: "Strategy lab: test the loss limit per trade",
+    purpose: "Type a rupee amount under the stop choices and every number in the lab is worked out with it: a trade closes once its loss reaches that amount (points against it × the quantity), whatever the stock's price, while winners are left alone. Try ₹10,000, ₹20,000 or none on the same days and compare. \"Backtest this in the replay\" and \"Apply to bot\" put the same amount on the bot. Read the days again for runs made before." },
   { id: "set-trade-loss", area: "settings", added: "2026-11-28", pr: 583, href: S("sma-trade-loss"), where: "Settings → Strategy → 5. Stop-loss and target → Loss limit per trade (₹)", title: "Loss limit per trade in rupees",
     purpose: "One rupee amount for every stock, cheap or costly. A trade that is in profit is left to run; once a trade's loss reaches the amount (points against it × quantity, before charges), only that trade is closed. The other stocks and the bot carry on. With 1,000 shares and ₹20,000, a ₹1,000 stock and a ₹50,000 stock are both closed 20 points against you, so a costly stock can no longer lose a lakh in two candles. Use it with the profit safety net below it to keep the winners' profit. Works in practice, live and backtests, for the bot or one stock." },
   // --- Trend quality ------------------------------------------------------------------------------------------

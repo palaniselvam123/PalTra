@@ -42,14 +42,14 @@ const TIMES = [
   ...Array.from({ length: 15 }, (_, k) => 9 * 60 + 20 + k * 5),
   ...Array.from({ length: 20 }, (_, k) => 10 * 60 + 45 + k * 15),
 ].map((m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`);
-const EMPTY: StrategyLabChoice = { entries: [], exits: ["cross"], stop: "ATR", targets: [], entry_from: "09:20", entry_to: "15:30", qty: 0, symbols: [], margin_pct: 20, source: "CROSS", stack_gap: 0.05, stack_fresh: 0 };
+const EMPTY: StrategyLabChoice = { entries: [], exits: ["cross"], stop: "ATR", targets: [], entry_from: "09:20", entry_to: "15:30", qty: 0, symbols: [], margin_pct: 20, source: "CROSS", stack_gap: 0.05, stack_fresh: 0, trade_loss_rs: 0 };
 const STACK_GAPS = [0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5];
 /** Sent as the stock list when every stock is unticked: matches no stock, so nothing is traded. */
 const NO_STOCK = "-";
 
 const sameChoice = (a: StrategyLabChoice, b: StrategyLabChoice) =>
-  JSON.stringify([a.entries, a.exits, a.stop, a.targets, a.entry_from, a.entry_to, a.qty, a.symbols ?? [], a.margin_pct ?? 20, a.source ?? "CROSS", a.stack_gap ?? 0.05, a.stack_fresh ?? 0]) ===
-  JSON.stringify([b.entries, b.exits, b.stop, b.targets, b.entry_from, b.entry_to, b.qty, b.symbols ?? [], b.margin_pct ?? 20, b.source ?? "CROSS", b.stack_gap ?? 0.05, b.stack_fresh ?? 0]);
+  JSON.stringify([a.entries, a.exits, a.stop, a.targets, a.entry_from, a.entry_to, a.qty, a.symbols ?? [], a.margin_pct ?? 20, a.source ?? "CROSS", a.stack_gap ?? 0.05, a.stack_fresh ?? 0, a.trade_loss_rs ?? 0]) ===
+  JSON.stringify([b.entries, b.exits, b.stop, b.targets, b.entry_from, b.entry_to, b.qty, b.symbols ?? [], b.margin_pct ?? 20, b.source ?? "CROSS", b.stack_gap ?? 0.05, b.stack_fresh ?? 0, b.trade_loss_rs ?? 0]);
 
 const hhmm = (ts: number) => new Date(ts * 1000).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" });
 
@@ -520,6 +520,25 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
                     <RuleLabel id={`stop:${r.name}`} label={r.label} missing={missingRules} />
                   </label>
                 ))}
+                <label
+                  className="mt-2 block text-slate-300"
+                  title="The bot's loss limit per trade: a trade closes once its loss before charges (points against it × quantity) reaches this amount; a winner is never touched. Works next to the stop above; whichever comes first closes. 0 = off."
+                >
+                  <span className="flex items-center gap-1">
+                    Loss limit per trade (₹) <NewTag id="lab-trade-loss" />
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={500}
+                    value={choice.trade_loss_rs ?? 0}
+                    disabled={missingRules.has("loss_limit") && !(choice.trade_loss_rs ?? 0)}
+                    onChange={(e) => change({ ...choice, trade_loss_rs: Math.max(0, Number(e.target.value) || 0) })}
+                    className={clsx(select, "mt-0.5 w-28")}
+                  />
+                  <span className="ml-1 text-slate-500">0 = off</span>
+                  {missingRules.has("loss_limit") ? <span className="block text-amber-300/90">read the days again to test it</span> : null}
+                </label>
               </div>
               <div>
                 <div className="mb-1 font-semibold text-slate-200">Targets</div>
