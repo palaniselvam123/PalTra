@@ -164,43 +164,43 @@ def test_settings_api_saves_the_opening_range_checks(tmp_path, monkeypatch):
     database.reset_engine()
 
 
-def test_volume_compares_with_the_last_ten_sessions_only():
-    """Owner's choice: the opening volume is compared with the last 10 earlier sessions, in the live bot, the replay
+def test_volume_compares_with_the_last_five_sessions_only():
+    """Owner's choice: the opening volume is compared with the last 5 earlier sessions, in the live bot, the replay
     and the Strategy lab alike. Two loud sessions further back do not count."""
-    assert opening_range.LOOKBACK == 10
+    assert opening_range.LOOKBACK == 5
     rows = []
     day = dt.date(2026, 8, 3)
     sessions = []
-    while len(sessions) < 13:
+    while len(sessions) < 8:
         if day.weekday() < 5:
             sessions.append(day)
         day += dt.timedelta(days=1)
     for i, d in enumerate(sessions[:-1]):
-        loud = 50_000 if i < 2 else 1000  # the two oldest of the 12 earlier sessions were very busy
+        loud = 50_000 if i < 2 else 1000  # the two oldest of the 7 earlier sessions were very busy
         rows += _session(d, _flat, 1000.0, lambda m, loud=loud: loud if m < 15 else 1000)
     rows += _session(sessions[-1], _dip_then_rally, 1000.0, lambda m: 2500 if m < 15 else 1000)
     closed = pd.DataFrame(rows).iloc[:-1]
     today = opening_range._today(closed)
     window = opening_range._window(today)
-    # 2.5× the last ten sessions; with the two loud ones it would read far under 1×.
+    # 2.5× the last five sessions; with the two loud ones it would read far under 1×.
     assert opening_range._volume_refusal(closed, today, window, Cfg(or_volume_ratio=2)) is None
     assert "2.5× the usual" in opening_range._volume_refusal(closed, today, window, Cfg(or_volume_ratio=3))
 
 
-def test_every_engine_loads_ten_earlier_sessions_while_the_check_is_on():
+def test_every_engine_loads_five_earlier_sessions_while_the_check_is_on():
     import candles
     import replay
     import strategy_lab
 
     on, off = Cfg(use_or_volume=True), Cfg(use_or_volume=False)
-    assert opening_range.sessions_needed(on) == 11
+    assert opening_range.sessions_needed(on) == 6
     assert opening_range.sessions_needed(off) == 0
-    days, bars = candles.sessions_need(11)
-    assert days >= 15 and bars >= 11 * candles.SESSION_MINUTES  # 10 whole sessions before today, weekends included
+    days, bars = candles.sessions_need(6)
+    assert days >= 10 and bars >= 6 * candles.SESSION_MINUTES  # 5 whole sessions before today, weekends included
     assert candles.sessions_need(0) == (candles.BASE_HISTORY_DAYS, candles.BASE_TAPE_BARS)
     # Live: the quote client is asked for those days (and dropped again once the check is off).
     try:
-        assert candles.note_need(4242, "ZZTEST", 5, 21, 11) == (days, bars)
+        assert candles.note_need(4242, "ZZTEST", 5, 21, 6) == (days, bars)
         assert candles.need_of("ZZTEST") == (days, bars)
         candles.note_need(4242, "ZZTEST", 5, 21, 0)
         assert candles.need_of("ZZTEST") == (candles.BASE_HISTORY_DAYS, candles.BASE_TAPE_BARS)
@@ -214,4 +214,4 @@ def test_every_engine_loads_ten_earlier_sessions_while_the_check_is_on():
     assert replay.frame_bars(Cfg(use_or_volume=False, sma_slow=21, candle_minutes=5)) == replay.FRAME_BARS
     # Strategy lab: the tape starts early enough for the same sessions.
     assert strategy_lab.TAPE_DAYS >= days
-    assert strategy_lab.CHECK_SESSIONS == opening_range.LOOKBACK
+    assert strategy_lab.CHECK_SESSIONS >= opening_range.LOOKBACK

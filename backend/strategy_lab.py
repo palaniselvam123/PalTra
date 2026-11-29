@@ -90,7 +90,7 @@ log = logging.getLogger(__name__)
 IST = ZoneInfo("Asia/Kolkata")
 
 WARMUP_DAYS = 5
-#: Calendar days of candles loaded before the first day: the warm-up, or the 10 earlier sessions the opening volume
+#: Calendar days of candles loaded before the first day: the warm-up, or the 5 earlier sessions the opening volume
 #: check compares with (opening_range.LOOKBACK), whichever is longer, so the lab answers it as the bot and the replay do.
 TAPE_DAYS = max(WARMUP_DAYS, sessions_need(opening_range.LOOKBACK + 1)[0])
 MAX_STOCKS = 250

@@ -5,9 +5,9 @@ Read on the bot's own closed candles of today, once the 09:15–09:30 bars are c
 are off by default and judged per bot and per stock, in PAPER and LIVE.
 
 * **Volume** (`or_volume`): the 09:15–09:30 volume per minute is at least
-  `or_volume_ratio` times the average of the same window on the last `LOOKBACK` (10)
+  `or_volume_ratio` times the average of the same window on the last `LOOKBACK` (5)
   earlier sessions. The live bot, the replay and the Strategy lab each load enough
-  days for those 10 sessions (`sessions_needed`, `candles.sessions_need`), so all
+  days for those 5 sessions (`sessions_needed`, `candles.sessions_need`), so all
   three compare with the same days (owner's case: the replay held about one earlier
   session, the live bot four and the lab ten, so one setting gave three answers).
   Missing volume refuses the buy or sell.
@@ -38,8 +38,8 @@ WINDOW_START = dt.time(9, 15)
 WINDOW_END = dt.time(9, 30)
 DEFAULT_VOLUME_RATIO = 2.0
 DEFAULT_SPREAD_PCT = 0.10
-#: Earlier sessions the opening volume is compared with (owner's choice: 10, as the Strategy lab reads).
-LOOKBACK = 10
+#: Earlier sessions the opening volume is compared with (owner's choice: the last 5, in live, replays and the lab).
+LOOKBACK = 5
 
 CHECKS = ("or_volume", "or_vwap", "or_spread", "or_break")
 
