@@ -327,7 +327,11 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   trade once its open loss before charges (points against × qty, `open_loss`) reaches the limit (`TRADE_LOSS_LIMIT` via
   `_exit_now`, LIVE stop cancelled first; a LIVE position restored without its stop id is left to that stop). A trade in
   profit is never touched; the other stocks and the bot carry on. Not an exchange stop: judged on the price, so a gap can
-  fill past it. Not counted as an exit for `strategyChecks.noExitOn`. The Strategy lab does not know it.
+  fill past it. Not counted as an exit for `strategyChecks.noExitOn`. **Strategy lab too** (`Choice.trade_loss_rs`, the
+  box under the Stop choices): base trades carry `loss_steps` (each minute the worst move against the trade grew:
+  ts, points against at the open, worst), and `_loss_hit` closes at L ÷ qty points (filled at the open when the minute
+  opened past it) for any amount and quantity; `settings_for_choice` writes `trade_loss_rs`; a run read before lists
+  `loss_limit` in `missing`.
 - `backend/order_gate.py` – **Simple order-flow check** (owner's request: the waiting / executed settings were hard to set
   up together; a separate plain card, the old settings untouched; `og_entry_exec` / `og_entry_exec_pct` 60, `og_entry_wait` /
   `og_entry_wait_pct` 60, `og_exit_exec` / `og_exit_exec_pct` 45, `og_exit_wait` / `og_exit_wait_pct` 45, all off, % 1-99;

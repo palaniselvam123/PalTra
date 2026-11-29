@@ -69,7 +69,8 @@ def test_the_bots_own_switches_become_the_starting_choice():
     assert set(choice["exits"]) == {"cross", "bb_band", "bb_middle", "supertrend", "counter"}
     assert choice["stop"] == "TSL" and set(choice["targets"]) == {"tsl", "pivot_r1"}
     assert lab.choice_from_cfg(_cfg(cross_exit=False, use_stop=False)) == {
-        "entries": [], "exits": [], "stop": "NONE", "targets": [], "source": "CROSS", "stack_gap": 0.05, "stack_fresh": 0}
+        "entries": [], "exits": [], "stop": "NONE", "targets": [], "source": "CROSS", "stack_gap": 0.05, "stack_fresh": 0,
+        "trade_loss_rs": 0.0}
     fields = lab.settings_for_choice(choice, {"counter_count": 3, "slope_bend_pct": 60.0})
     assert fields["use_vwap"] and fields["use_rsi"] and fields["use_gap_long"] and fields["use_gap_short"] and not fields["use_macd"]
     assert fields["bb_exit"] == "BOTH" and fields["st_exit"] and fields["counter_exit_count"] == 3 and fields["use_stop"] and fields["stop_type"] == "TSL"
@@ -136,7 +137,7 @@ def test_the_combiner_applies_checks_exits_stops_and_the_in_position_rule():
     assert lab.clean_choice({"entries": ["nope", "rsi"], "exits": ["x"], "stop": "weird"}) == {
         "entries": ["rsi"], "exits": [], "stop": "NONE", "targets": [], "entry_from": "09:20", "entry_to": "15:30", "qty": 0,
         "symbols": [], "margin_pct": 20.0, "source": "CROSS", "stack_gap": 0.05,
-        "stack_fresh": 0,
+        "stack_fresh": 0, "trade_loss_rs": 0.0,
     }
     # the settings the replay needs for this choice ride along
     assert stop["settings"]["use_stop"] and stop["settings"]["stop_type"] == "ATR" and stop["settings"]["cross_exit"]
@@ -635,3 +636,42 @@ def test_the_lab_names_the_settings_it_does_not_play():
     assert not {"use_vwap", "flow_trigger_pct", "tsl_sl_points", "turn_alert", "counter_exit_count"} & set(names)
     assert next(r for r in rows if r["field"] == "always_in")["stocks"] == ["SBIN"]
     assert next(r for r in rows if r["field"] == "join_trend")["stocks"] == []
+
+
+def test_the_loss_limit_per_trade_closes_a_losing_trade_at_any_amount_and_quantity():
+    """trade_loss.py in the lab: the same ₹ amount closes a trade that far against it, a winner is left alone."""
+    t = lambda hh, mm: int(dt.datetime.combine(D1, dt.time(hh, mm), tzinfo=IST).timestamp())  # noqa: E731
+    a, b = _synthetic_trades()
+    # A (long 100): down 0.5 by 10:05, 2.0 at 10:20 where the 10:20 minute opened already 1.5 down
+    a = {**a, "loss_steps": [[t(10, 5), 0.1, 0.5], [t(10, 20), 1.5, 2.0]]}
+    b = {**b, "loss_steps": []}
+    off = lab.evaluate([a, b], {"entries": [], "exits": ["cross"], "stop": "NONE"})
+    assert off["trades"][0]["reason"] == "MA_CROSS"
+    # ₹5 at qty 10 = 0.5 points: closed at 10:05 at 99.5
+    hit = lab.evaluate([a, b], {"entries": [], "exits": ["cross"], "stop": "NONE", "trade_loss_rs": 5})
+    first = hit["trades"][0]
+    assert first["reason"] == "TRADE_LOSS_LIMIT" and first["exit_price"] == 99.5 and first["gross"] == -5.0
+    # ₹10 = 1 point: reached in the 10:20 minute, which opened 1.5 down, so it fills at that open (98.5)
+    gap = lab.evaluate([a, b], {"entries": [], "exits": ["cross"], "stop": "NONE", "trade_loss_rs": 10})
+    assert gap["trades"][0]["exit_price"] == 98.5
+    # a bigger quantity: ₹10 at qty 100 = 0.1 point, closed at 10:05
+    big = lab.evaluate([a, b], {"entries": [], "exits": ["cross"], "stop": "NONE", "trade_loss_rs": 10, "qty": 100})
+    assert big["trades"][0]["exit_price"] == 99.9
+    # never reached: the trade keeps its own exit; B, never against it, keeps its cross exit
+    far = lab.evaluate([a, b], {"entries": [], "exits": ["cross"], "stop": "NONE", "trade_loss_rs": 1000})
+    assert [k["reason"] for k in far["trades"]] == ["MA_CROSS", "MA_CROSS"]
+    # the bot gets the same setting from the lab
+    assert hit["settings"]["trade_loss_rs"] == 5.0
+    # a run read before the rule names it as missing
+    old = {k: v for k, v in a.items() if k != "loss_steps"}
+    assert "loss_limit" in lab.missing_rules([old]) and "loss_limit" not in lab.missing_rules([a])
+
+
+def test_base_trades_carry_the_loss_steps():
+    trades, _settings = lab.analyze_stock("TCS", _tape(), _cfg(), [D1, D2])
+    assert trades and all("loss_steps" in t for t in trades)
+    worst = [t for t in trades if t["loss_steps"]]
+    assert worst and all(s[2] > 0 for t in worst for s in t["loss_steps"])
+    for t in worst:  # each step is a new worst
+        seq = [s[2] for s in t["loss_steps"]]
+        assert seq == sorted(seq)

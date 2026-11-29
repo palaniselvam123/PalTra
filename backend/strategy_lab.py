@@ -76,6 +76,7 @@ import stack_entry
 import stop_plan
 import supertrend
 import target_net
+import trade_loss
 import trade_flow
 import triple_exit
 import tsl as tsl_mod
@@ -166,6 +167,7 @@ EXIT_CANDLE_DEFAULTS = (5, 15, 30, 60)
 DEFAULT_ATR_TARGET = 3.0
 EXIT_REASONS = {
     "cross": "MA_CROSS",
+    "loss_limit": trade_loss.EXIT_REASON,
     "triple": "FAST_MEDIUM_CROSS",
     "bb_band": "BB_TARGET",
     "bb_middle": "BB_MIDDLE",
@@ -476,7 +478,8 @@ def choice_from_cfg(cfg) -> dict:
         targets.append("pivot_r2")
     source = "STACK" if stack_entry.enabled(cfg) and stack_entry.only(cfg) else "CROSS"
     return {"entries": entries, "exits": exits, "stop": stop, "targets": targets, "source": source,
-            "stack_gap": snap_gap(stack_entry.min_gap(cfg)), "stack_fresh": stack_entry.fresh_need(cfg)}
+            "stack_gap": snap_gap(stack_entry.min_gap(cfg)), "stack_fresh": stack_entry.fresh_need(cfg),
+            "trade_loss_rs": trade_loss.limit(cfg)}
 
 
 def settings_for_choice(choice: dict, base: dict | None = None) -> dict:
@@ -543,6 +546,8 @@ def settings_for_choice(choice: dict, base: dict | None = None) -> dict:
             out["stack_fresh_candles"] = fresh
         if base and base.get("stack_widen"):
             out["stack_widen"] = int(base["stack_widen"])
+    # The loss limit per trade in ₹ (trade_loss.py); 0 = off.
+    out["trade_loss_rs"] = _loss_rs(choice.get("trade_loss_rs"))
     return out
 
 
@@ -1169,6 +1174,44 @@ def _decel_candidate(x: _Series, rich: pd.DataFrame, e: int, last: int, side: st
     return None
 
 
+def _loss_steps(tape_ts, tape_open, tape_high, tape_low, m0: int, m_end: int, side: str, entry: float) -> list[list]:
+    """The loss limit per trade (trade_loss.py) for any ₹ amount and quantity later: each minute from the entry on
+    which the trade's worst move against it (points, the minute's low for a buy / high for a sell) grew past every
+    minute before, as [minute ts, points against at that minute's open, worst points against in that minute]. The
+    limit of ₹L at qty q closes on the first step whose worst reaches L / q, filled at that level, or at the open when
+    the minute opened already past it (a gap)."""
+    long = side == "LONG"
+    out: list[list] = []
+    seen = 0.0
+    for m in range(m0, m_end):
+        worst = (entry - float(tape_low[m])) if long else (float(tape_high[m]) - entry)
+        if worst > seen + 1e-9:
+            seen = worst
+            at_open = (entry - float(tape_open[m])) if long else (float(tape_open[m]) - entry)
+            out.append([int(tape_ts[m]), round(at_open, 4), round(worst, 4)])
+    return out
+
+
+def _loss_hit(t: dict, rs: float, qty: int) -> tuple[int, float] | None:
+    """The loss limit's exit on a base trade: the first minute its open loss reached ₹`rs` at `qty`, and the fill."""
+    steps = t.get("loss_steps")
+    if rs <= 0 or qty <= 0 or not steps:
+        return None
+    pts = rs / qty
+    sign = 1.0 if t["side"] == "LONG" else -1.0
+    for ts, at_open, worst in steps:
+        if worst >= pts - 1e-9:
+            return int(ts), float(t["entry_price"]) - sign * max(pts, float(at_open))
+    return None
+
+
+def _loss_rs(value) -> float:
+    try:
+        return round(max(0.0, min(trade_loss.MAX_RS, float(value or 0))), 2)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _stop_walk(
     tape_ts: np.ndarray, tape_high: np.ndarray, tape_low: np.ndarray, m0: int, m_end: int, side: str, level_at
 ) -> tuple[int, float] | None:
@@ -1338,6 +1381,7 @@ def analyze_stock(symbol: str, tape: pd.DataFrame | None, cfg, days: list[dt.dat
                 "exits": exits,
                 "stops": stops,
                 "targets": targets,
+                "loss_steps": _loss_steps(t_ts, t_open, t_high, t_low, m0, m_sq, side, entry),
                 "square": [square_ts, square_price],
                 "best": float(sign * (float(held.max() if side == "LONG" else held.min()) - entry)) if len(held) else 0.0,
                 "worst": float(sign * (float(worst.min() if side == "LONG" else worst.max()) - entry)) if len(worst) else 0.0,
@@ -1642,6 +1686,8 @@ def clean_choice(raw: dict | None) -> dict:
         "stack_gap": snap_gap(raw.get("stack_gap", 0.05)),
         # Only a fresh line-up: the lines stacked no more than this many candles before the entry (0 = not checked).
         "stack_fresh": _fresh(raw.get("stack_fresh")),
+        # Loss limit per trade in ₹ (trade_loss.py): the trade closes once its open loss reaches it; 0 = off.
+        "trade_loss_rs": _loss_rs(raw.get("trade_loss_rs")),
     }
 
 
@@ -1698,7 +1744,7 @@ def capital(kept: list[dict], margin_pct: float = DEFAULT_MARGIN_PCT) -> dict:
     }
 
 
-def _trade_result(t: dict, choice: dict) -> dict | None:
+def _trade_result(t: dict, choice: dict, qty: int = 0) -> dict | None:
     """The kept trade's exit under `choice`, or None when a chosen entry check refused it."""
     checks = t.get("checks") or {}
     for name in choice["entries"]:
@@ -1711,6 +1757,9 @@ def _trade_result(t: dict, choice: dict) -> dict | None:
         hit = (t.get("stops") or {}).get(stop)
         if hit:
             candidates.append((int(hit[0]), float(hit[1]), f"stop:{stop}"))
+    hit = _loss_hit(t, float(choice.get("trade_loss_rs") or 0), qty or int(t.get("qty") or 1))
+    if hit:
+        candidates.append((hit[0], hit[1], "stop:loss_limit"))
     for name in choice["targets"]:
         hit = (t.get("targets") or {}).get(name)
         if hit:
@@ -1724,7 +1773,9 @@ def _trade_result(t: dict, choice: dict) -> dict | None:
     for c in candidates:
         if c[0] < best[0] or (c[0] == best[0] and order.get(c[2].split(":")[0], 2) < order.get(best[2].split(":")[0], 2)):
             best = c
-    return {"exit_ts": best[0], "exit_price": best[1], "reason": EXIT_REASONS.get(best[2], best[2]), "rule": best[2]}
+    rule = best[2]
+    reason = EXIT_REASONS.get("loss_limit") if rule == "stop:loss_limit" else EXIT_REASONS.get(rule, rule)
+    return {"exit_ts": best[0], "exit_price": best[1], "reason": reason, "rule": rule}
 
 
 def evaluate(trades: list[dict], choice: dict, settings: dict | None = None, with_trades: bool = True) -> dict:
@@ -1768,11 +1819,11 @@ def evaluate(trades: list[dict], choice: dict, settings: dict | None = None, wit
             if cap and per_day.get(t["day"], 0) >= cap:
                 capped += 1
                 continue
-            res = _trade_result(t, choice)
+            qty = choice["qty"] or int(t.get("qty") or 1)
+            res = _trade_result(t, choice, qty)
             if res is None:
                 refused += 1
                 continue
-            qty = choice["qty"] or int(t.get("qty") or 1)
             sign = 1.0 if t["side"] == "LONG" else -1.0
             gross = sign * (res["exit_price"] - t["entry_price"]) * qty
             buy, sell = legs_for(t["side"], t["entry_price"], res["exit_price"])
@@ -1947,6 +1998,8 @@ def missing_rules(trades: list[dict]) -> list[str]:
     out += [f"exit:{n}" for n in EXIT_RULES if n not in have["exit"]]
     out += [f"stop:{n}" for n in STOPS if n not in have["stop"]]
     out += [f"target:{n}" for n in TARGETS if n not in have["target"]]
+    if "loss_steps" not in t:
+        out.append("loss_limit")
     return out
 
 

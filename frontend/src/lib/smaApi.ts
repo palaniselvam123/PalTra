@@ -4189,6 +4189,8 @@ export type StrategyLabChoice = {
   stack_gap?: number;
   /** With STACK: only lines lined up at most this many candles before the entry (0 = not checked). */
   stack_fresh?: number;
+  /** Loss limit per trade in ₹ (backend trade_loss.py); 0 = off. */
+  trade_loss_rs?: number;
 };
 /** The money the kept trades needed (strategy_lab.capital). */
 export type StrategyLabCapital = {

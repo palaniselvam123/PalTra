@@ -6219,6 +6219,8 @@ class StrategyLabChoice(BaseModel):
     stack_gap: float = Field(default=0.05, ge=0, le=5)
     #: Only a fresh line-up: the lines stacked at most this many candles before the entry (0 = not checked).
     stack_fresh: int = Field(default=0, ge=0, le=stack_entry_mod.FRESH_MAX)
+    #: Loss limit per trade in ₹ (trade_loss.py): that trade closes once its open loss reaches it; 0 = off.
+    trade_loss_rs: float = Field(default=0, ge=0, le=trade_loss_mod.MAX_RS)
 
 
 def _lab_job_or_404(job_id: str) -> tuple[dict, list[dict]]:
