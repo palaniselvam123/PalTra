@@ -320,6 +320,14 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   (`_move_stop`, tighter only; a hit there shows as the stop). The old mode that held a trade past the pivot / day target
   was removed (owner's request): those targets close as usual again, and a saved `TARGET` start reads as `PCT`
   (`target_net.start`, frontend `netStartOf`). Counts as an exit for `strategyChecks.noExitOn`.
+- `backend/trade_loss.py` – **Loss limit per trade in ₹** (`trade_loss_rs`, 0 = off, up to 1 crore; per bot and per stock, PAPER
+  and LIVE, replays too; Settings → 5. Stop-loss and target, above the profit safety net, anchor `#sma-trade-loss`; owner's
+  request: one quantity on cheap and costly stocks risked very different money, and the daily loss limit closes everything).
+  `StrategyEngine._watch_trade_loss` (held-stock loop, right after `_watch_stop`, every price, RUNNING only) closes only that
+  trade once its open loss before charges (points against × qty, `open_loss`) reaches the limit (`TRADE_LOSS_LIMIT` via
+  `_exit_now`, LIVE stop cancelled first; a LIVE position restored without its stop id is left to that stop). A trade in
+  profit is never touched; the other stocks and the bot carry on. Not an exchange stop: judged on the price, so a gap can
+  fill past it. Not counted as an exit for `strategyChecks.noExitOn`. The Strategy lab does not know it.
 - `backend/order_gate.py` – **Simple order-flow check** (owner's request: the waiting / executed settings were hard to set
   up together; a separate plain card, the old settings untouched; `og_entry_exec` / `og_entry_exec_pct` 60, `og_entry_wait` /
   `og_entry_wait_pct` 60, `og_exit_exec` / `og_exit_exec_pct` 45, `og_exit_wait` / `og_exit_wait_pct` 45, all off, % 1-99;
@@ -1337,7 +1345,7 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   reversing (a winner turns as usual, `COLOUR_TURN`; a turn while held only holds), and `_watch_recovery` judges it on the
   colour candles of `pattern_tf` minutes (`_recovery_frame` / `_recovery_minutes`, the bot's own candle being 1 minute in
   that mode), so the target, emergency floors, candle count and hand-off to Bot 2 work there as on a cross. `_watch_recovery`, once per closed candle, runs `recovery.judge`:
-  loss within `recovery_tolerance_pct` (0.15) % of entry or the candle touched the slow SMA → `RECOVERY_TARGET_HIT`;
+  loss within `recovery_tolerance_pct` (0.15) % of entry or the candle touched the slow SMA (only with `recovery_sma_target`, on by default; off = only the loss shrinking counts, owner's DIVISLAB case: a long whose candle sat above SMA 21 "recovered" at a 0.25 % loss; Settings → 7. Advanced, `#sma-recovery-sma`) → `RECOVERY_TARGET_HIT`;
   loss ≥ `recovery_emergency_mult` (1.5) × the loss at the cross, ≥ `recovery_atr_mult` (2.5) × ATR, or
   `recovery_max_candles` (6) candles → `EMERGENCY_RECOVERY_ABORT` and the stock is blocked on that bot for the day
   (`_recovery_blocked`); still held at the entry cut-off → `SQUARE_OFF_CUTOFF`. A LIVE position restored without its
@@ -1486,6 +1494,35 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   news, hand-offs pass). Not in gap mode or the per-candle / executed-volume-only modes. The tape keeps enough candles
   for the third line (`stack_entry.longest` in `tick`'s history need and `replay.warmup_days`). Exits are the bot's own.
   The Strategy lab does not know it; the stock research baseline keeps it off.
+- `backend/setups.py` – **Technical setups as entries** (`setup_entry`, a CSV of `KEYS`, "" = off by default; per bot and
+  per stock, PAPER and LIVE, replays too; Settings → 1. When to enter, `StrategyConfigPanel.TechSetups`, anchor
+  `#sma-setups`). Five setups read on the bot's closed candles (`read_one`, `call`): `ORB` (first close beyond the high /
+  low of the day's first `setup_orb_minutes` 15, 5-60; each side once a day), `VWAP_PULL` (SMA fast vs slow trend, 4 of the
+  5 candles before closed beyond the VWAP, this candle reached within `TOUCH_ATR` 0.25 ATR of it and closed back its way),
+  `SQUEEZE` (Bollinger width, `bb_period` / `bb_std`, in the narrowest `SQUEEZE_SHARE` quarter of the last
+  `setup_squeeze_candles` 30, then the first close outside the bands), `BREAKOUT` (first close beyond the high / low of the
+  `setup_break_candles` 20 candles before) and `INSIDE` (a candle inside its mother candle of at least `MOTHER_ATR` 0.75
+  ATR, then a close beyond the mother's high / low). The four breakouts (not the pullback) are confirmed by volume
+  (`setup_vol_mult` 1.5, 0 = not checked: the candle's volume against the 20 before it, unknown refuses) and the day's trend
+  (`setup_trend`, on: buy above today's VWAP, sell below); `setup_side` BOTH / LONG / SHORT; setups that disagree on one
+  candle give no order. `StrategyEngine._setup_entry_pass` (armed loop, after `_stack_entry_pass`), once per closed candle
+  of a flat stock (`_setup_tried`), each event once a day (`_setup_done`), through `apply_signal(..., why="SETUP_<KEY>")`,
+  so every entry check, the stop, flip, cut-off, caps and one LIVE bot per stock apply. `setup_only`: `setups.blocks` in
+  `_apply_locked` refuses the bot's own signals (a cross still closes; Force, news, hand-offs pass). Not in gap mode or
+  the per-candle / executed-volume-only modes. The Strategy lab does not know it; the stock research baseline keeps it off.
+- `backend/loss_guard.py` – **two loss guards** (off by default, PAPER and LIVE, replays too; neither opens a trade).
+  **Time stop** (`time_stop_candles` 0 = off, 1-60; `time_stop_atr` 0.5, 0.1-5; per bot and per stock; Settings → 3. When
+  to exit, `StrategyConfigPanel.TimeStop`, anchor `#sma-time-stop`): `StrategyEngine._watch_time_stop` (held-stock loop,
+  after the three-line exit), once per closed exit candle (`pos.ts_bar`), closes a trade (`TIME_STOP` via `_exit_now`, LIVE
+  stop cancelled first; a LIVE position restored without its stop id is left to that stop) once that many candles have
+  closed since the entry unless its best price (`pos.high` / `low`) was at least that many × `atr_at_entry` in profit
+  (`time_verdict`); a trade that once ran that far is never closed by it, so it is not counted as an exit by
+  `strategyChecks.noExitOn`. **Pause after losses in a row** (`loss_streak_max` 0 = off, 1-10; `loss_streak_pause_min` 30,
+  0 = the rest of the day; the bot's own, not in `STOCK_FIELDS`; Settings → 6, anchor `#sma-loss-streak`):
+  `_finalize_trade` counts the bot's losing trades in a row before charges (`_loss_run`, `_loss_run_at`; a win starts
+  again, cleared with the day, restored by `restore_trades_today` via `run_from_rows`), and `_loss_pause_hit` refuses every
+  new entry next to `_stock_cap_hit` (a reverse closes flat, a waiting pullback is dropped) until the pause ends, when the
+  count starts again. Exits are never held. The Strategy lab does not know them; the stock research baseline keeps both off.
 - `backend/trend_log.py` – **Trend readings of a backtest** (display only; owner's request: the auto-arm backtest works the
   Trend quality reading out by itself and kept none of it, so 10:45's score 86 could not be set against the trade at 12:00):
   `StrategyEngine._record_trend` (after `_trend_entry_pass` in the armed loop and `_watch_trend_exit` in the held loop),
