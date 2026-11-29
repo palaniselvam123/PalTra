@@ -484,6 +484,12 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
     sideways_candles: Math.min(30, Math.max(3, Math.round(Number(form.sideways_candles ?? 6) || 6))),
     sideways_eff: Math.min(1, Math.max(0.1, Number(form.sideways_eff ?? 0.5) || 0.5)),
     sideways_atr: Math.min(5, Math.max(0, Number(form.sideways_atr ?? 1) || 0)),
+    use_room: Boolean(form.use_room),
+    room_min_atr: Math.min(10, Math.max(0, Number(form.room_min_atr ?? 1) || 0)),
+    room_min_rr: Math.min(10, Math.max(0, Number(form.room_min_rr ?? 1.5) || 0)),
+    room_levels: roomLevelsOf(form.room_levels).join(","),
+    room_swing_candles: Math.min(30, Math.max(2, Math.round(Number(form.room_swing_candles ?? 6) || 6))),
+    room_wait_min: Math.min(180, Math.max(0, Math.round(Number(form.room_wait_min ?? 30) || 0))),
     use_high52: Boolean(form.use_high52),
     high52_side: ["LONG", "SHORT", "BOTH"].includes(String(form.high52_side)) ? (String(form.high52_side) as SmaConfig["high52_side"]) : "LONG",
     high52_pct: Math.min(20, Math.max(0, Number(form.high52_pct ?? 0) || 0)),
@@ -2242,6 +2248,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
           </Only>
           <IndexCheckCard form={form} set={set} isOwn={isOwn} />
           <SidewaysCheckCard form={form} set={set} isOwn={isOwn} />
+          <RoomCheckCard form={form} set={set} isOwn={isOwn} />
           <Only s="ind colour">
           <PatternCheckCard form={form} set={set} isOwn={isOwn} />
           </Only>
@@ -4268,6 +4275,11 @@ export function activeRules(f: SmaConfig): Rule[] {
     "use_sideways",
     f.use_sideways,
     `Skip sideways candles: the last ${n(f.sideways_candles, 6)} candles must have moved (efficiency ${n(f.sideways_eff, 0.5)}${Number(f.sideways_atr ?? 1) > 0 ? `, at least ${n(f.sideways_atr, 1)} ATR` : ""})`
+  );
+  check(
+    "use_room",
+    f.use_room,
+    `Room and reward: at least ${n(f.room_min_atr, 1)} ATR to the nearest ${roomLevelsOf(f.room_levels).map((l) => ROOM_LEVEL_WORDS[l]).join(" / ")} level${Number(f.room_min_rr ?? 1.5) > 0 ? ` and ${n(f.room_min_rr, 1.5)}× the stop` : ""}${Number(f.room_wait_min ?? 30) > 0 ? `; else wait up to ${n(f.room_wait_min, 30)} min for a break or a retest` : ""}`
   );
   check("use_fresh", f.use_fresh, `Fresh trend only: a new cross, beyond VWAP, the gap widening${Number(f.fresh_rvol ?? 1.5) > 0 ? `, volume ${n(f.fresh_rvol, 1.5)}× usual` : ""}`);
   if (f.flow_trigger && !flowOnly)
@@ -7351,6 +7363,98 @@ function SidewaysCheckCard({
           </label>
           <span className="basis-full">
             0.5 and 1 ATR over 6 candles is the Trend quality page&apos;s rule. Lower them to skip only the flattest stretches.
+          </span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+const ROOM_LEVELS = ["TODAY", "SWING", "PREV", "PIVOT"] as const;
+type RoomLevel = (typeof ROOM_LEVELS)[number];
+const ROOM_LEVEL_WORDS: Record<RoomLevel, string> = {
+  TODAY: "today's low / high",
+  SWING: "recent candles' low / high",
+  PREV: "yesterday's low / high / close",
+  PIVOT: "pivot / CPR",
+};
+
+/** The ticked levels of the room check, in order; none ticked reads as all (backend room_check.clean_levels). */
+function roomLevelsOf(value: unknown): RoomLevel[] {
+  const got = new Set(String(value ?? "").split(",").map((p) => p.trim().toUpperCase()));
+  const picked = ROOM_LEVELS.filter((l) => got.has(l));
+  return picked.length ? picked : [...ROOM_LEVELS];
+}
+
+function RoomCheckCard({
+  form,
+  set,
+  isOwn,
+}: {
+  form: SmaConfig;
+  set: (key: keyof SmaConfig, value: string | boolean | number) => void;
+  isOwn: (key: keyof SmaConfig) => boolean;
+}) {
+  const box = "min-h-9 w-24 rounded-md border border-white/15 bg-black/30 px-2 text-sm text-slate-100";
+  const levels = roomLevelsOf(form.room_levels);
+  const toggle = (l: RoomLevel) => {
+    const next = levels.includes(l) ? levels.filter((x) => x !== l) : [...levels, l];
+    set("room_levels", (next.length ? ROOM_LEVELS.filter((x) => next.includes(x)) : [l]).join(","));
+  };
+  return (
+    <div id="sma-room-check" className="mt-4 scroll-mt-24 rounded-md p-2 text-sm text-slate-300 ring-1 ring-inset ring-white/10">
+      <div className="flex items-center gap-1">
+        Room and reward check <NewTag id="set-room-check" />
+        <InfoTip label="About the room and reward check">
+          A signal can come right above a support (for a sell) or right under a resistance (for a buy), so the price has
+          little room before it stalls while the stop is a full ATR stop away. This check looks for the nearest level in the
+          trade&apos;s way among the ones ticked (today&apos;s low / high so far, the last few candles&apos; low / high,
+          yesterday&apos;s low / high / close, the pivot levels and CPR). A level the price has already closed through no longer
+          counts. The entry is skipped when that level is closer than the room in ATRs, or when the room is less than the
+          reward : risk times the stop distance (your ATR or trailing stop). With a wait, the skipped signal is read again on
+          every closed candle: a candle that breaks the level has the next level as its target, and a bounce back toward VWAP
+          or SMA 9 leaves more room, so the bot enters on the break or the retest instead of into the level. Force, news and
+          hand-off orders do not read it.
+        </InfoTip>
+      </div>
+      <label className="mt-2 flex items-center gap-2">
+        <input type="checkbox" checked={Boolean(form.use_room)} onChange={(e) => set("use_room", e.target.checked)} className="accent-[#10B981]" />
+        {isOwn("use_room") && <OwnTag />}
+        Don&apos;t enter straight into a nearby support / resistance
+      </label>
+      {form.use_room ? (
+        <div className="mt-2 flex flex-wrap items-end gap-3 text-xs text-slate-400">
+          <label className="flex flex-col gap-1">
+            <span>{isOwn("room_min_atr") && <OwnTag />}Room at least (ATR)</span>
+            <input type="number" min={0} max={10} step={0.1} value={String(form.room_min_atr ?? 1)} onChange={(e) => set("room_min_atr", e.target.value)} className={box} />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span>{isOwn("room_min_rr") && <OwnTag />}Reward : risk at least (0 = any)</span>
+            <input type="number" min={0} max={10} step={0.1} value={String(form.room_min_rr ?? 1.5)} onChange={(e) => set("room_min_rr", e.target.value)} className={box} />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span>{isOwn("room_wait_min") && <OwnTag />}Wait for a break / retest (min, 0 = skip)</span>
+            <input type="number" min={0} max={180} step={5} value={String(form.room_wait_min ?? 30)} onChange={(e) => set("room_wait_min", e.target.value)} className={box} />
+          </label>
+          <fieldset className="flex basis-full flex-wrap items-center gap-3">
+            <legend className="mb-1">{isOwn("room_levels") && <OwnTag />}Levels to look at</legend>
+            {ROOM_LEVELS.map((l) => (
+              <label key={l} className="flex items-center gap-1">
+                <input type="checkbox" checked={levels.includes(l)} onChange={() => toggle(l)} className="accent-[#10B981]" />
+                {ROOM_LEVEL_WORDS[l]}
+              </label>
+            ))}
+            {levels.includes("SWING") ? (
+              <label className="flex items-center gap-1">
+                {isOwn("room_swing_candles") && <OwnTag />}recent =
+                <input type="number" min={2} max={30} step={1} value={String(form.room_swing_candles ?? 6)} onChange={(e) => set("room_swing_candles", e.target.value)} className="min-h-8 w-16 rounded-md border border-white/15 bg-black/30 px-2 text-sm text-slate-100" />
+                candles
+              </label>
+            ) : null}
+          </fieldset>
+          <span className="basis-full">
+            1 ATR of room and 1.5× the stop is a careful start. The chart&apos;s why line shows the level, the room and the
+            reward for each signal.
           </span>
         </div>
       ) : null}

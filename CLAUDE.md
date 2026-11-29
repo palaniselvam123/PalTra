@@ -1148,6 +1148,21 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   entering, `StrategyConfigPanel.SidewaysCheckCard`, anchor `#sma-sideways-check` (always shown); also a tick in the
   Sideways starting set-up. Direct orders never read it. The Strategy lab does not know it; the stock research baseline keeps
   it off.
+- `backend/room_check.py` – **Room and reward check** (`use_room`, off by default; `room_min_atr` 1.0, 0-10;
+  `room_min_rr` 1.5, 0 = not checked; `room_levels` CSV of `TODAY` / `SWING` / `PREV` / `PIVOT`, default all;
+  `room_swing_candles` 6, 2-30; `room_wait_min` 30, 0-180; per bot and per stock, PAPER and LIVE, replays too, entries
+  only; owner's PAGEIND case of 22 Oct: a sell signal 35 points above the morning's low with a 108-point ATR). Through
+  `_entry_block` (check name `room`, chart ✕ "Room"): on the bot's closed candles, from the signal candle's close, the
+  nearest ticked level in the trade's way (a sell looks down, a buy up; `read`): today's low / high before the signal
+  candle, the low / high of the `room_swing_candles` before it, yesterday's low / high / close and today's pivot P,
+  S1 / S2 (R1 / R2) and CPR lines (`pivots.levels`); a level the close is already through does not count. Refused when
+  that room is under `room_min_atr` × ATR 14 or under `room_min_rr` × the stop the bot would place (`risk`: the
+  trailing stop's first distance, else `atr_multiplier` × ATR; not read with the stop off); nothing in the way passes.
+  **Wait**: a cross refused by it stays armed like a late entry for `room_wait_min` (`StrategyEngine._late_window`,
+  the longer of it and `late_entry_min`), read again each closed candle, so a candle closing through the level (its
+  floor becomes the next one) or a retest from further away enters; dropped when the SMAs cross back or time is up.
+  Settings → 2. Checks before entering, `StrategyConfigPanel.RoomCheckCard`, anchor `#sma-room-check`. Direct orders
+  never read it; the Strategy lab does not know it; the stock research baseline keeps it off.
 - `backend/index_check.py` – **Nifty direction check** (`use_index`, off by default; `index_rule` `SMA` default | `DAY` |
   `BOTH`; per bot and per stock, PAPER and LIVE, replays too; entries only; owner's request: stop buying stocks into a
   falling market). The index is Nifty 50 (`INDEX` "NIFTY"), quotes only, never armed, held or ordered: while a watched

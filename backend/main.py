@@ -72,6 +72,7 @@ import strategy_presets
 import fast_move
 import fresh_entry
 import sideways_check
+import room_check
 import level_check
 import news_entry
 import arm_log
@@ -803,6 +804,11 @@ class ConfigUpdate(BaseModel):
     exit_need: int | None = Field(default=None, ge=0, le=len(exit_join_mod.KEYS))
     exit_within: int | None = Field(default=None, ge=1, le=exit_join_mod.MAX_WITHIN)
 
+    @field_validator("room_levels", mode="before")
+    @classmethod
+    def _room_levels(cls, value):
+        return None if value is None else room_check.clean_levels(value)
+
     @field_validator("breakout_trend_checks", mode="before")
     @classmethod
     def _trend_checks(cls, value):
@@ -864,6 +870,13 @@ class ConfigUpdate(BaseModel):
     sideways_candles: int | None = Field(default=None, ge=sideways_check.MIN_CANDLES, le=sideways_check.MAX_CANDLES)
     sideways_eff: float | None = Field(default=None, ge=sideways_check.MIN_EFF, le=sideways_check.MAX_EFF)
     sideways_atr: float | None = Field(default=None, ge=0, le=sideways_check.MAX_ATR)
+    # Room and reward check (room_check.py): room to the nearest floor / ceiling and reward : risk before entering.
+    use_room: bool | None = None
+    room_min_atr: float | None = Field(default=None, ge=0, le=room_check.MAX_MIN_ATR)
+    room_min_rr: float | None = Field(default=None, ge=0, le=room_check.MAX_MIN_RR)
+    room_levels: str | None = Field(default=None, max_length=40)
+    room_swing_candles: int | None = Field(default=None, ge=room_check.MIN_SWING, le=room_check.MAX_SWING)
+    room_wait_min: int | None = Field(default=None, ge=0, le=room_check.MAX_WAIT)
     level_line: str | None = Field(default=None, pattern="^(BB_MIDDLE|BB_UPPER|PIVOT_P|PIVOT_R1|CPR|PREV_DAY)$")
     # Nifty direction check (index_check.py): a buy only while Nifty is up, a sell only while it is down.
     use_index: bool | None = None
@@ -2103,6 +2116,12 @@ def _gap_dict(row) -> dict:
         "sideways_candles": sideways_check.candles(row),
         "sideways_eff": sideways_check.min_eff(row),
         "sideways_atr": sideways_check.min_atr(row),
+        "use_room": room_check.on(row),
+        "room_min_atr": room_check.min_atr(row),
+        "room_min_rr": room_check.min_rr(row),
+        "room_levels": room_check.clean_levels(getattr(row, "room_levels", None)),
+        "room_swing_candles": room_check.swing_candles(row),
+        "room_wait_min": int(getattr(row, "room_wait_min", room_check.DEFAULT_WAIT) or 0),
         "use_high52": high52.on(row),
         "high52_side": high52.side_of(row),
         "high52_pct": high52.pct_of(row),

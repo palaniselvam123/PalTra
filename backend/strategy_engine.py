@@ -113,6 +113,7 @@ import turn_entry
 import high52
 import fresh_entry
 import sideways_check
+import room_check
 import level_check
 import day_extreme
 import colour_pull
@@ -443,7 +444,7 @@ SNAPSHOT_FIELDS = (
     "use_cvd", "cvd_lookback", "cvd_div_exit", "cvd_div_lookback",
     "reverse_on_exit", "reverse_colour_exit", "reverse_settings",
     "exit_join", "exit_group", "exit_need", "exit_within",
-    "use_supertrend", "st_exit", "st_period", "st_mult", "use_level", "level_line", "use_fresh", "fresh_rvol", "use_sideways", "sideways_candles", "sideways_eff", "sideways_atr",
+    "use_supertrend", "st_exit", "st_period", "st_mult", "use_level", "level_line", "use_fresh", "fresh_rvol", "use_sideways", "sideways_candles", "sideways_eff", "sideways_atr", "use_room", "room_min_atr", "room_min_rr", "room_levels", "room_swing_candles", "room_wait_min",
     "use_high52", "high52_side", "high52_pct",
     "use_or_volume", "use_or_vwap", "use_or_spread", "use_or_break", "or_volume_ratio", "or_spread_pct",
     "tall_pullback", "tall_atr_mult", "tall_expiry_candles",
@@ -799,6 +800,10 @@ def _entry_block(
         sw = sideways_check.entry_reason(frame, direction, cfg)
         if sw:
             reason = f"{reason}; {sw}" if reason else sw
+    if on("room"):
+        rm = room_check.entry_reason(frame, direction, cfg)
+        if rm:
+            reason = f"{reason}; {rm}" if reason else rm
     if on("high52"):
         h52 = high52.entry_reason(frame, direction, cfg)
         if h52:
@@ -918,6 +923,8 @@ def _short_block_label(reason: str) -> str:
             parts.append("Fresh")
         elif low.startswith("sideways"):
             parts.append("Sideways")
+        elif low.startswith("room"):
+            parts.append("Room")
         elif low.startswith("adx"):
             parts.append(part.split(" is")[0])
         elif part:
@@ -938,7 +945,7 @@ def filter_blocks(frame: pd.DataFrame, cfg) -> list[dict]:
     use_adx = bool(getattr(cfg, "use_adx_filter", False))
     if not (use_adx or any(bool(getattr(cfg, k, False)) for k in (
         "use_vwap", "use_volume", "use_density", "use_rsi", "use_bollinger", "use_gap_long", "use_gap_short",
-        "use_candle_dir",
+        "use_candle_dir", "use_room",
     ))):
         return []
     fast = frame["sma_9"].to_numpy(dtype=float)
@@ -979,7 +986,7 @@ def filter_blocks(frame: pd.DataFrame, cfg) -> list[dict]:
 
 _CHECK_NAMES = (
     ("vwap", "VWAP"), ("volume", "Volume"), ("density", "Density"), ("rsi", "RSI"), ("bollinger", "Bollinger"),
-    ("gap", "SMA gap"), ("candle_dir", "Candle direction"), ("ema", "EMA"), ("macd", "MACD"), ("macd_grow", "MACD histogram"), ("cvd", "Cumulative delta"), ("supertrend", "Supertrend"), ("level", "Price level"), ("fresh", "Fresh trend"), ("sideways", "Sideways"),
+    ("gap", "SMA gap"), ("candle_dir", "Candle direction"), ("ema", "EMA"), ("macd", "MACD"), ("macd_grow", "MACD histogram"), ("cvd", "Cumulative delta"), ("supertrend", "Supertrend"), ("level", "Price level"), ("fresh", "Fresh trend"), ("sideways", "Sideways"), ("room", "Room"),
     ("high52", "52w high"),
     ("or_volume", "Opening volume"), ("or_vwap", "Opening VWAP"), ("or_spread", "Opening SMA spread"), ("or_break", "Opening break"),
 )
@@ -1042,6 +1049,8 @@ def _check_passed(name: str, frame: pd.DataFrame, direction: str, cfg) -> str:
             return fresh_entry.passed_text(frame, direction, cfg)
         if name == "sideways":
             return sideways_check.passed_text(frame, direction, cfg)
+        if name == "room":
+            return room_check.passed_text(frame, direction, cfg)
         if name == "high52":
             return high52.passed_text(frame, direction, cfg)
         if name in opening_range.CHECKS:
@@ -1216,7 +1225,7 @@ _FILTER_KEYS = (
     "use_macd", "macd_exit", "macd_fast", "macd_slow", "macd_signal", "use_macd_grow", "macd_grow_candles", "macd_shrink_exit", "macd_shrink_candles", "ha_colours", "ha_scope",
     "pc_entry", "pc_exit", "pc_minutes", "pc_set", "pc_within", "triple_exit", "use_index", "index_rule",
     "use_cvd", "cvd_lookback", "cvd_div_exit", "cvd_div_lookback",
-    "use_supertrend", "st_exit", "st_period", "st_mult", "use_level", "level_line", "use_fresh", "fresh_rvol", "use_sideways", "sideways_candles", "sideways_eff", "sideways_atr",
+    "use_supertrend", "st_exit", "st_period", "st_mult", "use_level", "level_line", "use_fresh", "fresh_rvol", "use_sideways", "sideways_candles", "sideways_eff", "sideways_atr", "use_room", "room_min_atr", "room_min_rr", "room_levels", "room_swing_candles", "room_wait_min",
     "use_or_volume", "use_or_vwap", "use_or_spread", "use_or_break", "or_volume_ratio", "or_spread_pct",
 )
 
@@ -1412,6 +1421,8 @@ class StrategyEngine:
         self._gap_pending: dict[str, Pending] = {}
         # Late entry (late_entry.py): a filter-refused cross waiting for its filters.
         self._late_pending: dict[str, Pending] = {}
+        # The wait each armed late entry was given (late_entry_min, or the room check's room_wait_min if longer).
+        self._late_window: dict[str, int] = {}
         # Tall-candle pullback (tall_pullback.py): an entry waiting for the price to come back.
         self._pullback: dict[str, PullbackOrder] = {}
         # Hand-off orders waiting for the forming candle's colour (handoff_candle.py).
@@ -2405,6 +2416,10 @@ class StrategyEngine:
         self._reentry.pop(symbol, None)  # a fresh cross takes over from a waiting re-entry
         result = await self.apply_signal(signal, signal_frame, cfg, now)
         window = late_entry.window_min(cfg)
+        if room_check.wait_min(cfg) > 0 and "Room to " in result:
+            # Room and reward check: wait for the level to break or a retest from higher up (room_check.py).
+            window = max(window, room_check.wait_min(cfg))
+        self._late_window[symbol] = window
         if window > 0 and symbol not in self.positions and late_entry.refused_by_filter(signal, result):
             cross_ts = _closed_bar_ts(signal_frame) or _closed_bar_ts(frame) or 0
             want = "LONG" if signal == "BULLISH" else "SHORT"
@@ -2970,7 +2985,7 @@ class StrategyEngine:
     async def _late_minute(self, symbol: str, frame: pd.DataFrame, cfg: BotConfig, now: dt.datetime) -> str:
         """Late entry, once per closed candle: try a filter-refused cross again (late_entry.py)."""
         pending = self._late_pending[symbol]
-        window = late_entry.window_min(cfg)
+        window = max(late_entry.window_min(cfg), self._late_window.get(symbol, 0))
         bar = frame.iloc[-2]
         gap = sma_gap_signed(bar.get("sma_9"), bar.get("sma_21"))
         action, note = late_entry.judge(pending.direction, pending.cross_ts, int(bar["ts"]), gap, window)
@@ -9201,6 +9216,8 @@ def _filter_note(cfg: BotConfig) -> str:
         checked.append("fresh trend")
     if sideways_check.on(cfg):
         checked.append("sideways candles")
+    if room_check.on(cfg):
+        checked.append("room and reward")
     if high52.on(cfg):
         checked.append("52-week high")
     if opening_range.any_on(cfg):

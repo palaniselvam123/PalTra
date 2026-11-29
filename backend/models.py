@@ -486,6 +486,14 @@ class BotConfig(Base):
     sideways_candles: Mapped[int | None] = mapped_column(Integer, nullable=True, default=6)
     sideways_eff: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.5)
     sideways_atr: Mapped[float | None] = mapped_column(Float, nullable=True, default=1.0)
+    # Room and reward check (room_check.py): enough room (ATRs) to the nearest floor / ceiling of room_levels and a
+    # reward : risk of room_min_rr against the stop; a refused cross waits room_wait_min for a break or a retest.
+    use_room: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    room_min_atr: Mapped[float | None] = mapped_column(Float, nullable=True, default=1.0)
+    room_min_rr: Mapped[float | None] = mapped_column(Float, nullable=True, default=1.5)
+    room_levels: Mapped[str | None] = mapped_column(String, nullable=True, default="TODAY,SWING,PREV,PIVOT")
+    room_swing_candles: Mapped[int | None] = mapped_column(Integer, nullable=True, default=6)
+    room_wait_min: Mapped[int | None] = mapped_column(Integer, nullable=True, default=30)
     # 52-week high entry check (high52.py): side LONG / SHORT / BOTH, and how far from the level still counts (%).
     use_high52: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     high52_side: Mapped[str | None] = mapped_column(String, nullable=True, default="LONG")
