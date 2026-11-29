@@ -7,9 +7,10 @@
  */
 
 import clsx from "clsx";
-import { BarChart3, Download, Loader2, RefreshCw, X } from "lucide-react";
+import { BarChart3, Download, Loader2, RefreshCw, Star, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Explain } from "@/components/ui/Explain";
+import { NewTag } from "@/components/ui/NewTag";
 import { SortTh, useSort } from "@/components/Terminal/sortable";
 import { saveFile } from "@/lib/chartTable";
 import { smaApi, type PnlDashboard as Dash, type PnlDashOptions, type PnlDashQuery } from "@/lib/smaApi";
@@ -17,6 +18,7 @@ import { Bars, C, DayRanges, DivergingBars, Legend, TimeChart, money } from "./c
 import { backtestBasis, onBacktestBasis, setBacktestBasis } from "@/lib/pnlBasis";
 
 const STORE = "pnlDash.filters";
+const FAV_STORE = "pnlDash.favOnly";
 const DESK_LABEL: Record<string, string> = { "1": "Bot 1", "2": "Bot 2", "3": "Bot 3", "4": "Bot 4", "5": "Bot 5", research: "Research" };
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri"];
 const STEPS = [1, 5, 10, 15, 30];
@@ -312,7 +314,31 @@ function Filters({
   const customQty = (q: number) => (q && !QTY_PICKS.includes(q) ? String(q) : "");
   const [qtyText, setQtyText] = useState(customQty(f.qty));
   useEffect(() => setQtyText(customQty(f.qty)), [f.qty]);
-  const runs = opts?.runs ?? [];
+  // Starred runs: the server's flag, changed here at once when a star is clicked. Favourites only is kept per browser.
+  const [stars, setStars] = useState<Record<number, boolean>>({});
+  const [favOnly, setFavOnly] = useState(() => {
+    try {
+      return window.localStorage.getItem(FAV_STORE) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const isFav = (r: { run_id: number; favorite?: boolean }) => stars[r.run_id] ?? Boolean(r.favorite);
+  const allRuns = opts?.runs ?? [];
+  const favIds = allRuns.filter(isFav).map((r) => r.run_id);
+  const runs = favOnly ? allRuns.filter(isFav) : allRuns;
+  const setFav = (v: boolean) => {
+    setFavOnly(v);
+    try {
+      window.localStorage.setItem(FAV_STORE, v ? "1" : "0");
+    } catch {
+      /* private window: not kept */
+    }
+  };
+  const star = (id: number, on: boolean) => {
+    setStars((cur) => ({ ...cur, [id]: on }));
+    smaApi.replayRunFavorite(id, on).catch(() => setStars((cur) => ({ ...cur, [id]: !on })));
+  };
   const allIds = runs.map((r) => r.run_id);
   const allPicked = allIds.length > 0 && allIds.every((id) => f.runs.includes(id));
   const finishedIds = runs.filter((r) => (r.status ?? "").toUpperCase() !== "RUNNING").map((r) => r.run_id);
@@ -321,8 +347,8 @@ function Filters({
     set("qty", Number.isFinite(n) && n > 0 ? Math.min(n, 1_000_000) : 0);
   };
   const runLabel = (id: number) => {
-    const r = runs.find((x) => x.run_id === id);
-    return r ? `#${r.run_id} · Bot ${r.bot} · ${r.first === r.last ? r.first : `${r.first} → ${r.last}`} · ${r.days}d` : `#${id}`;
+    const r = allRuns.find((x) => x.run_id === id);
+    return r ? `${isFav(r) ? "★ " : ""}#${r.run_id} · Bot ${r.bot} · ${r.first === r.last ? r.first : `${r.first} → ${r.last}`} · ${r.days}d` : `#${id}`;
   };
   const addStock = (v: string) => {
     const s = v.trim().toUpperCase();
@@ -356,6 +382,18 @@ function Filters({
               </button>
               {showRuns ? (
                 <div className="absolute z-20 mt-1 max-h-80 w-[min(360px,calc(100vw-48px))] overflow-auto rounded-md border border-border bg-surface p-1 shadow-card">
+                  <div className="flex flex-wrap items-center gap-3 border-b border-border px-2 pb-1">
+                    <label className="flex min-h-9 cursor-pointer items-center gap-2 text-sm text-slate-200">
+                      <input type="checkbox" checked={favOnly} onChange={(e) => setFav(e.target.checked)} className="accent-amber-400" />
+                      ★ Favourites only ({favIds.length})
+                    </label>
+                    <NewTag id="dash-run-favorites" />
+                    {favIds.length ? (
+                      <button type="button" className="min-h-8 text-xs text-accentSky" onClick={() => set("runs", favIds)}>
+                        Pick the favourites
+                      </button>
+                    ) : null}
+                  </div>
                   {runs.length ? (
                     <div className="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-border bg-surface px-2 pb-1">
                       <label className="flex min-h-9 cursor-pointer items-center gap-2 text-sm font-semibold text-slate-100">
@@ -378,12 +416,26 @@ function Filters({
                     runs.map((r) => (
                       <label key={r.run_id} className="flex min-h-9 cursor-pointer items-center gap-2 rounded px-2 text-sm text-slate-200 hover:bg-white/5">
                         <input type="checkbox" checked={f.runs.includes(r.run_id)} onChange={() => set("runs", toggle(f.runs, r.run_id))} className="accent-[#10B981]" />
-                        <span className="truncate">{runLabel(r.run_id)}</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            star(r.run_id, !isFav(r));
+                          }}
+                          aria-pressed={isFav(r)}
+                          aria-label={isFav(r) ? `Remove run ${r.run_id} from favourites` : `Add run ${r.run_id} to favourites`}
+                          className={clsx("shrink-0", isFav(r) ? "text-amber-400" : "text-slate-500 hover:text-amber-300")}
+                        >
+                          <Star className="h-4 w-4" fill={isFav(r) ? "currentColor" : "none"} />
+                        </button>
+                        <span className="truncate">{runLabel(r.run_id).replace(/^★ /, "")}</span>
                         {r.status ? <span className="ml-auto text-xs text-slate-500">{r.status.toLowerCase()}</span> : null}
                       </label>
                     ))
                   ) : (
-                    <p className="px-2 py-2 text-sm text-slate-500">No backtest has a P&amp;L log yet.</p>
+                    <p className="px-2 py-2 text-sm text-slate-500">
+                      {favOnly && allRuns.length ? "No favourite run has a P&L log yet. Star runs here or in the Backtests list." : "No backtest has a P&L log yet."}
+                    </p>
                   )}
                   <div className="flex justify-between border-t border-border px-2 pt-1">
                     <button type="button" className="min-h-8 text-xs text-accentSky" onClick={() => set("runs", [])}>

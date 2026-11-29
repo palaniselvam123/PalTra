@@ -1429,6 +1429,8 @@ export type PnlDashRun = {
   start?: string;
   end?: string;
   created_at?: string | null;
+  /** Starred in the Backtests list (display only). */
+  favorite?: boolean;
 };
 export type PnlDashOptions = { runs: PnlDashRun[]; market_days: string[]; desks: string[]; steps: number[]; keep_days: number };
 export type PnlDashDay = {
@@ -2671,6 +2673,8 @@ export type ReplayRun = {
   from_run?: number | null;
   /** The person's own notes on the run (PUT /api/replay/runs/{id}/note); display only. */
   note?: string;
+  /** Starred by the person (PUT /api/replay/runs/{id}/favorite); display only. */
+  favorite?: boolean;
   created_at: string | null;
   start_date: string;
   end_date: string;
@@ -4063,6 +4067,9 @@ export const smaApi = {
   /** Save (blank clears) the person's notes on a backtest run. Display only. */
   replayRunNote: (id: number, note: string) =>
     request<{ id: number; note: string }>(`/api/replay/runs/${id}/note`, { method: "PUT", body: JSON.stringify({ note }) }),
+  /** Star or un-star a backtest run (display only). */
+  replayRunFavorite: (id: number, favorite: boolean) =>
+    request<{ id: number; favorite: boolean }>(`/api/replay/runs/${id}/favorite`, { method: "PUT", body: JSON.stringify({ favorite }) }),
   deleteReplayRun: (id: number) => request<{ deleted: number }>(`/api/replay/runs/${id}`, { method: "DELETE" }),
   /** Compare 2-8 runs on the days and stocks they all played: ranking, verdict, by stock / day / exit reason, settings. */
   replayCompare: (runIds: number[], base?: number | null, basis: "gross" | "net" = "gross") =>

@@ -1140,6 +1140,8 @@ def _run_dict(run: ReplayRun, trades: list[TradeLog], with_days: bool) -> dict:
         # The completed run this one was started from (Run again / Queue again) and the person's own notes; display only.
         "from_run": _from_run(run),
         "note": _run_note(run),
+        # Starred by the person (Backtests list and P&L dashboard filters; display only).
+        "favorite": is_favorite(run),
         "status": run.status,
         "days_total": run.days_total,
         "days_done": run.days_done,
@@ -1201,6 +1203,41 @@ def set_run_note(run_id: int, note: str) -> dict | None:
         db.commit()
     _RUN_CACHE.pop(run_id, None)
     return {"id": run_id, "note": text}
+
+
+def is_favorite(run: ReplayRun) -> bool:
+    return bool(_run_settings(run).get("favorite"))
+
+
+def set_run_favorite(run_id: int, on: bool) -> dict | None:
+    """Star (or un-star) a run. Display only: nothing replays differently. Blocking."""
+    with session_factory()() as db:
+        run = db.get(ReplayRun, run_id)
+        if run is None:
+            return None
+        data = _run_settings(run)
+        if on:
+            data["favorite"] = True
+        else:
+            data.pop("favorite", None)
+        run.settings = json.dumps(data, default=str)
+        db.commit()
+    _RUN_CACHE.pop(run_id, None)
+    return {"id": run_id, "favorite": bool(on)}
+
+
+def favorite_ids() -> set[int]:
+    """Every starred run's id (the P&L dashboard's run picker). Blocking."""
+    with session_factory()() as db:
+        rows = db.query(ReplayRun.id, ReplayRun.settings).filter(ReplayRun.settings.like('%"favorite"%')).all()
+    out: set[int] = set()
+    for rid, raw in rows:
+        try:
+            if json.loads(raw or "{}").get("favorite"):
+                out.add(rid)
+        except (TypeError, ValueError):
+            continue
+    return out
 
 
 def list_runs(limit: int = 50) -> list[dict]:
@@ -1846,6 +1883,10 @@ class ReplaySession:
                 self._settings["run_note"] = saved["run_note"]
             else:
                 self._settings.pop("run_note", None)
+            if saved.get("favorite"):
+                self._settings["favorite"] = True
+            else:
+                self._settings.pop("favorite", None)
             run.settings = json.dumps(self._settings, default=str)
             run.symbols = ",".join(picked)
             db.commit()
