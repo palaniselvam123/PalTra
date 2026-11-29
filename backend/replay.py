@@ -101,7 +101,12 @@ def warmup_days(settings: dict | None) -> int:
         import setups
         import stack_entry
 
+        import opening_range
+        from candles import sessions_need
+
         need, _ = history_need(candle_minutes(merged), max(int(getattr(merged, "sma_slow", None) or 21), stack_entry.longest(merged), setups.longest(merged)))
+        # The opening volume check compares with 10 earlier sessions: load them before the first day too.
+        need = max(need, sessions_need(opening_range.sessions_needed(merged))[0])
         if need > 5:  # the usual five days are what WARMUP_DAYS already covers
             days = max(days, need)
     return days
@@ -115,7 +120,14 @@ def frame_bars(cfg) -> int:
         slow = max(1, int(getattr(cfg, "sma_slow", None) or 21))
     except (TypeError, ValueError):
         slow = 21
-    return max(FRAME_BARS, candle_minutes(cfg) * (slow + FRAME_EXTRA_CANDLES))
+    import opening_range
+    from candles import sessions_need
+
+    # The opening volume check compares with 10 earlier sessions, so the frame keeps them (only while it is on:
+    # a longer frame makes every tick slower).
+    sessions = opening_range.sessions_needed(cfg)
+    extra = sessions_need(sessions)[1] if sessions else 0
+    return max(FRAME_BARS, candle_minutes(cfg) * (slow + FRAME_EXTRA_CANDLES), extra)
 # Share of each real second the replays together may spend ticking, so the
 # live engine and the API stay responsive (one Python process, one event loop).
 # Several bots replaying at once split it. Past this a replay plays slower.

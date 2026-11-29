@@ -80,7 +80,7 @@ import trade_loss
 import trade_flow
 import triple_exit
 import tsl as tsl_mod
-from candles import CANDLE_MINUTES, candle_minutes, resample
+from candles import CANDLE_MINUTES, candle_minutes, resample, sessions_need
 from charges import calculate_charges, legs_for
 from decel_guard import early_warning
 from indicators import _direction_reason, _rsi_reason, bollinger, minute_volume_stats, rsi_wilder, session_vwap_series
@@ -90,6 +90,9 @@ log = logging.getLogger(__name__)
 IST = ZoneInfo("Asia/Kolkata")
 
 WARMUP_DAYS = 5
+#: Calendar days of candles loaded before the first day: the warm-up, or the 10 earlier sessions the opening volume
+#: check compares with (opening_range.LOOKBACK), whichever is longer, so the lab answers it as the bot and the replay do.
+TAPE_DAYS = max(WARMUP_DAYS, sessions_need(opening_range.LOOKBACK + 1)[0])
 MAX_STOCKS = 250
 MAX_RANGE_DAYS = 45
 KEEP_JOBS = 20
@@ -638,6 +641,10 @@ def settings_for_choice(choice: dict, base: dict | None = None) -> dict:
     out["stop_plan"] = stop == "PLAN"
     if stop != "NONE":
         out["stop_type"] = "ATR" if stop == "PLAN" else stop
+    if stop == "SMART":
+        # The lab sizes the smart stop's room once, at the entry (no live re-size): the bot then does the same, so a
+        # backtest of the result trades what the lab tested.
+        out["smart_live"] = False
     targets = set(choice.get("targets") or [])
     out["pivot_target"] = "R1" if "pivot_r1" in targets else "R2" if "pivot_r2" in targets else "OFF"
     out["atr_target_mult"] = float((base or {}).get("atr_target_mult") or DEFAULT_ATR_TARGET) if "atr" in targets else 0.0
@@ -2430,7 +2437,7 @@ class StrategyLab:
         reading). Returns (tapes, {day ISO: [{symbol, at, side, why}]})."""
         import auto_arm
 
-        first = days[0] - dt.timedelta(days=WARMUP_DAYS)
+        first = days[0] - dt.timedelta(days=TAPE_DAYS)
         tapes: dict[str, pd.DataFrame] = {}
         job["phase"], job["done"], job["total"] = "load", 0, len(names)
         for name in names:
@@ -2459,7 +2466,7 @@ class StrategyLab:
         return tapes, picks
 
     async def _run(self, job: dict, names: list[str], days: list[dt.date], cfg_for, fetch, wait, rule=None) -> None:
-        first = days[0] - dt.timedelta(days=WARMUP_DAYS)
+        first = days[0] - dt.timedelta(days=TAPE_DAYS)
         last = days[-1]
         rows: list[dict] = []
         settings: dict | None = None
