@@ -133,3 +133,28 @@ def test_the_profit_safety_net_keeps_part_of_the_days_best(db, monkeypatch):
     # The target goes first when both are reached.
     assert run_analysis.square_off(rid, target=800, net_start=400)["days"][0]["hit"] == "TARGET"
     assert run_analysis.square_off(rid)["net"] is None
+
+
+def test_auto_calculate_finds_rules_from_the_runs_own_highs_and_lows(db, monkeypatch):
+    import run_analysis
+
+    rid = _run(db, monkeypatch)
+    out = run_analysis.best_rules(rid)
+    assert out["days"] == 2 and out["logged_days"] == 2 and out["tried"] > 50
+    assert out["baseline"]["total"] == -100
+    assert out["levels"]["targets"] and out["levels"]["losses"]  # drawn from the day highs (900, -200) and lows
+    top = out["best"][0]
+    # Whatever it picks must be what the calculator gives for the same numbers.
+    calc = run_analysis.square_off(rid, target=top["target"], loss=top["loss"], at=top["at"],
+                                   net_start=top["net_start"], net_keep=top["net_keep"] or 70)
+    assert calc["total"] == top["total"] and calc["trades"] == top["trades"]
+    assert top["total"] >= out["baseline"]["total"]
+    assert any("As run" in line for line in out["answer"])
+    assert run_analysis.best_rules(999_999) is None
+
+
+def test_nice_levels_are_round_amounts():
+    import run_analysis
+
+    assert run_analysis._nice(68_955) == 69_000 and run_analysis._nice(12_340) == 12_500 and run_analysis._nice(730) == 700
+    assert run_analysis._nice(0.2) == 0.0

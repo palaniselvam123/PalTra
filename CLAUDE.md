@@ -594,7 +594,13 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   whose P&L is ≥ the day target, ≤ −the loss limit or at the time; that minute's P&L is kept and only trades entered by
   then count; a day without a log keeps its trades as run; an estimate, not a replay; plus the **profit safety net**
   `net_start` / `net_keep` (70) / `net_start2` / `net_keep2` (75): once the day's best reached the start, a fall to that %
-  of the best closes the day (`all_bots_guard.trail_floor`, the all-bots net's own rule; hit `NET`, each day's `best`)), each day's high / low / close
+  of the best closes the day (`all_bots_guard.trail_floor`, the all-bots net's own rule; hit `NET`, each day's `best`));
+  **Auto calculate** (`GET /api/replay/runs/{id}/square-off/best?basis=`, `best_rules`; `RunAnalysis.BestPicks`): every
+  combination of day target and loss limit (round amounts, `_nice`, at the `BEST_PCTS` percentiles of the run's own day
+  highs / lows), the safety net (starts at `NET_PCTS` of the highs × keeps `NET_KEEPS`) and a time (`BEST_TIMES`), each
+  rule's first minute worked out once per value with numpy, ranked: better than as run in both halves of the days first
+  (`holds`, less likely luck), then P&L, then fewer rules; also the smallest worst day and each rule alone, plain-words
+  `answer`; "Use it" fills the calculator, each day's high / low / close
   from the log with when they came and which came first (`GET /api/replay/runs/{id}/analysis`, `analyze`; half-hour
   bars, CSV), and the stocks that lost (or made money) on every day they were traded (`always`, "Traded on at least N
   days"). `REPLAY_STOPPED` rows are left out. Follows the before / after charges switch. Nothing is replayed or ordered.

@@ -8,6 +8,7 @@ the trades entered by then. An estimate on the one-minute log, not a replay. Not
 """
 from __future__ import annotations
 
+import bisect
 import datetime as dt
 import time
 from collections import defaultdict
@@ -238,3 +239,202 @@ def square_off(run_id: int, basis: str = "gross", target: float = 0, loss: float
         "hits": {h: count(h) for h in ("TARGET", "LOSS", "NET", "TIME", "END", "NO_LOG")},
         "days": rows,
     }
+
+
+# ---- Auto calculate: the best square-off rules for this run (read-only) ------------------------------------------
+
+BEST_PCTS = (25, 40, 50, 60, 75, 90)          # day highs / lows percentiles tried as targets / loss limits
+NET_PCTS = (25, 50, 75)                       # day highs percentiles tried as the net's start
+NET_KEEPS = (50, 60, 70, 80)                  # % of the day's best the net keeps
+BEST_TIMES = ("10:00", "10:30", "11:00", "12:00", "13:00", "14:00", "15:00")
+TOP = 10
+
+
+def _nice(x: float) -> float:
+    """A round rupee amount near x (500 / 1,000 / 5,000 steps by size), never 0 for a non-zero x."""
+    a = abs(x)
+    if a < 1:
+        return 0.0
+    step = 100 if a < 2_000 else 500 if a < 20_000 else 1_000 if a < 100_000 else 5_000
+    return float(max(step, round(a / step) * step))
+
+
+def _levels(values: list[float], pcts=BEST_PCTS) -> list[float]:
+    import numpy as np
+
+    vals = [v for v in values if v > 0]
+    if not vals:
+        return []
+    return sorted({_nice(float(np.percentile(vals, p))) for p in pcts} - {0.0})
+
+
+def best_rules(run_id: int, basis: str = "gross") -> dict | None:
+    """Try every combination of day target, loss limit, profit safety net and time drawn from this run's own day highs
+    and lows, on the minute P&L log, and rank them. Each combination is also judged on the first and second half of the
+    run's days, so a rule that only helped on a few lucky days shows as such. Blocking."""
+    import numpy as np
+
+    data = load(run_id)
+    if data is None:
+        return None
+    k = _key(basis)
+    idx = 1 if k == "gross" else 2
+    by_day: dict[str, list[dict]] = defaultdict(list)
+    for t in data["trades"]:
+        by_day[t["day"]].append(t)
+    days = sorted(set(by_day) | set(data["curves"]))
+    if not days:
+        return {"basis": k, "days": 0, "logged_days": 0, "baseline": None, "best": [], "safest": [], "singles": {},
+                "levels": {}, "answer": ["This run has no trades."]}
+    half = len(days) // 2
+    rows = []   # one per day: values, minutes, sorted entry minutes, actual, trades
+    for i, day in enumerate(days):
+        ts = by_day.get(day, [])
+        actual = round(sum(t[k] for t in ts), 2)
+        curve = data["curves"].get(day) or []
+        vals = np.array([p[idx] for p in curve], dtype=float)
+        mins = [p[0] for p in curve]
+        entries = sorted((t["entry_at"] or "") for t in ts)
+        rows.append({"day": day, "v": vals, "m": mins, "entries": entries, "actual": actual, "n": len(ts),
+                     "second": i >= half, "logged": bool(curve)})
+    logged = [r for r in rows if r["logged"]]
+    highs = [float(r["v"].max()) for r in logged]
+    lows = [-float(r["v"].min()) for r in logged]
+    targets = [0.0] + _levels(highs)
+    losses = [0.0] + _levels(lows)
+    starts = _levels(highs, NET_PCTS)
+    nets = [None] + [(s, keep) for s in starts for keep in NET_KEEPS]
+    times = [None, *BEST_TIMES]
+    big = 10 ** 9
+
+    # First minute (index) each rule fires, per day, worked out once per rule value.
+    def first(mask: np.ndarray) -> int:
+        hit = np.flatnonzero(mask)
+        return int(hit[0]) if hit.size else big
+
+    for r in rows:
+        v = r["v"]
+        if not r["logged"]:
+            continue
+        peak = np.maximum.accumulate(v)
+        trough = np.minimum.accumulate(v)
+        r["t"] = {T: first(peak >= T) if T else big for T in targets}
+        r["l"] = {L: first(trough <= -L) if L else big for L in losses}
+        r["net"] = {}
+        for n in nets:
+            if n is None:
+                r["net"][n] = big
+                continue
+            s, keep = n
+            floor = np.where(peak >= s, peak * keep / 100.0, -np.inf)
+            r["net"][n] = first(v <= floor)
+        r["time"] = {tm: (next((j for j, m in enumerate(r["m"]) if m >= tm), big) if tm else big) for tm in times}
+
+    def play(T, L, n, tm) -> dict:
+        total = first_half = second_half = 0.0
+        trades = green = red = 0
+        worst = None
+        for r in rows:
+            if r["logged"]:
+                j = min(r["t"][T], r["l"][L], r["net"][n], r["time"][tm])
+                if j < big:
+                    pnl = float(r["v"][j])
+                    stop = r["m"][j]
+                    count = bisect.bisect_right(r["entries"], stop)
+                else:
+                    pnl, count = r["actual"], r["n"]
+            else:
+                pnl, count = r["actual"], r["n"]
+            total += pnl
+            trades += count
+            green += pnl > 0
+            red += pnl < 0
+            worst = pnl if worst is None else min(worst, pnl)
+            if r["second"]:
+                second_half += pnl
+            else:
+                first_half += pnl
+        return {"target": T, "loss": L, "net_start": n[0] if n else 0.0, "net_keep": n[1] if n else 0.0,
+                "at": tm, "total": round(total, 2), "trades": trades, "green": green,
+                "red": red, "worst": round(worst or 0.0, 2), "first_half": round(first_half, 2), "second_half": round(second_half, 2),
+                "rules": sum(1 for x in (T, L, n, tm) if x)}
+
+    base = play(0.0, 0.0, None, None)
+    results = []
+    for T in targets:
+        for L in losses:
+            for n in nets:
+                for tm in times:
+                    out = play(T, L, n, tm)
+                    out["gain"] = round(out["total"] - base["total"], 2)
+                    # Holds up: better than as run in both halves of the days (not one lucky stretch).
+                    out["holds"] = (out["first_half"] > base["first_half"] and out["second_half"] > base["second_half"])
+                    results.append(out)
+    # Best: holding up first, then P&L, then fewer rules.
+    ranked = sorted(results, key=lambda x: (not x["holds"], -x["total"], x["rules"]))
+    best = [x for x in ranked if x["rules"]][:TOP]
+    safest = sorted((x for x in results if x["rules"] and x["total"] >= base["total"]),
+                    key=lambda x: (-x["worst"], -x["total"], x["rules"]))[:5]
+
+    def single(kind: str) -> dict | None:
+        pick = [x for x in results if x["rules"] == 1 and {
+            "target": x["target"], "loss": x["loss"], "net": x["net_start"], "time": x["at"]}[kind]]
+        return max(pick, key=lambda x: x["total"]) if pick else None
+
+    singles = {kind: single(kind) for kind in ("target", "loss", "net", "time")}
+    high_first = sum(1 for r in logged if int(np.argmax(r["v"])) <= int(np.argmin(r["v"])))
+    answer = _best_answer(base, best, singles, len(rows), len(logged), high_first, highs, lows)
+    return {
+        "basis": k, "days": len(rows), "logged_days": len(logged), "tried": len(results),
+        "levels": {"targets": targets[1:], "losses": losses[1:], "net_starts": starts, "net_keeps": list(NET_KEEPS),
+                   "times": list(BEST_TIMES)},
+        "baseline": base, "best": best, "safest": safest, "singles": singles, "answer": answer,
+    }
+
+
+def _rs(v: float) -> str:
+    sign = "−" if v < 0 else ""
+    return f"{sign}₹{abs(v):,.0f}"
+
+
+def _rule_words(x: dict) -> str:
+    parts = []
+    if x["target"]:
+        parts.append(f"day target {_rs(x['target'])}")
+    if x["loss"]:
+        parts.append(f"loss limit {_rs(x['loss'])}")
+    if x["net_start"]:
+        parts.append(f"safety net from {_rs(x['net_start'])} keeping {x['net_keep']:.0f}%")
+    if x["at"]:
+        parts.append(f"square off at {x['at']}")
+    return ", ".join(parts) or "no rule"
+
+
+def _best_answer(base, best, singles, days, logged, high_first, highs, lows) -> list[str]:
+    import numpy as np
+
+    out = []
+    if not logged:
+        return ["This run has no minute-by-minute P&L log, so the rules cannot be tried on it."]
+    out.append(f"As run: {_rs(base['total'])} over {days} days ({base['green']} green, {base['red']} red).")
+    if highs and lows:
+        out.append(
+            f"A typical day reached {_rs(float(np.median(highs)))} at its best and {_rs(-float(np.median(lows)))} at its worst; "
+            f"the best came before the worst on {high_first} of {logged} days."
+        )
+    if best:
+        b = best[0]
+        tag = "and it helped in both halves of the run" if b["holds"] else "but only in one half of the run, so treat it with care"
+        out.append(f"Best found: {_rule_words(b)} → {_rs(b['total'])} ({_rs(b['gain'])} against as run), {tag}.")
+    names = {"target": "a day target", "loss": "a loss limit", "net": "the profit safety net", "time": "a square-off time"}
+    alone = sorted(((k, v) for k, v in singles.items() if v), key=lambda kv: -kv[1]["gain"])
+    if alone:
+        top_k, top_v = alone[0]
+        if top_v["gain"] > 0:
+            out.append(f"On its own, {names[top_k]} helps most: {_rule_words(top_v)} adds {_rs(top_v['gain'])}.")
+        hurts = [names[k] for k, v in alone if v["gain"] <= 0]
+        if hurts:
+            out.append(f"No setting of {', '.join(hurts)} on its own beat the run as played.")
+    if days < 15:
+        out.append(f"Only {days} days: run more days before trusting these numbers.")
+    return out
