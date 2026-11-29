@@ -6462,13 +6462,35 @@ async def strategy_lab_stop():
     return strategy_lab.lab().stop()
 
 
+def _lab_not_played_now(job: dict) -> list[dict] | None:
+    """What the run's bot has on NOW that the lab does not play (owner's case: the list saved when the days were read
+    still showed settings the bot no longer had after a reset). None when the bot cannot be read."""
+    try:
+        cfg = _desk_engine(str(int(job.get("bot") or 1))).load_config()
+    except Exception:  # noqa: BLE001 - fall back to the list saved with the run
+        return None
+    return _lab_not_played(cfg, list(job.get("symbols") or []))
+
+
 @app.get("/api/strategy-lab/{job_id}")
 async def strategy_lab_job(job_id: str):
-    """One run: its settings, the bot's own switches as the starting choice, and that choice evaluated."""
+    """One run: its settings, the bot's own switches as the starting choice, and that choice evaluated. `not_played`
+    is worked out from the bot's settings now, not when the days were read."""
     job, rows = _lab_job_or_404(job_id)
     choice = job.get("choice") or {}
     result = await asyncio.to_thread(strategy_lab.evaluate, rows, choice, job.get("settings"))
+    now = await asyncio.to_thread(_lab_not_played_now, job)
+    if now is not None:
+        job = {**job, "not_played": now}
     return {"job": job, "result": result, "rules": _lab_rules()}
+
+
+@app.get("/api/strategy-lab/{job_id}/not-played")
+async def strategy_lab_not_played(job_id: str):
+    """The bot's settings in use now that the lab does not play (after "Backtest this" or a reset). Read-only."""
+    job, _rows = _lab_job_or_404(job_id)
+    now = await asyncio.to_thread(_lab_not_played_now, job)
+    return {"not_played": now if now is not None else list(job.get("not_played") or [])}
 
 
 @app.post("/api/strategy-lab/{job_id}/evaluate")

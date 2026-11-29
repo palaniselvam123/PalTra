@@ -48,6 +48,12 @@ def candle_minutes(cfg, own: dict | None = None) -> int:
     return value if value in CANDLE_MINUTES else DEFAULT_MINUTES
 
 
+def need_for(minutes: int, sma_slow: int, sessions: int = 0) -> tuple[int, int]:
+    """The larger of `history_need` and `sessions_need`."""
+    a, b = history_need(minutes, sma_slow), sessions_need(sessions)
+    return max(a[0], b[0]), max(a[1], b[1])
+
+
 def history_need(minutes: int, sma_slow: int) -> tuple[int, int]:
     """(calendar days of 1-minute candles, bars to keep) a stock on `minutes` candles needs for its slow SMA.
 
@@ -67,6 +73,20 @@ def history_need(minutes: int, sma_slow: int) -> tuple[int, int]:
     return max(BASE_HISTORY_DAYS, min(MAX_HISTORY_DAYS, days)), max(BASE_TAPE_BARS, min(MAX_TAPE_BARS, bars))
 
 
+def sessions_need(sessions: int) -> tuple[int, int]:
+    """(calendar days, bars to keep) for `sessions` whole sessions of 1-minute candles (a check comparing with earlier
+    sessions, e.g. the opening volume over 10 of them); never under the usual five days and 2,500 bars."""
+    try:
+        sessions = int(sessions)
+    except (TypeError, ValueError):
+        sessions = 0
+    if sessions <= 0:
+        return BASE_HISTORY_DAYS, BASE_TAPE_BARS
+    days = -(-sessions * 7 // 5) + 3  # weekends, and a holiday or two to spare
+    bars = (sessions + 1) * SESSION_MINUTES
+    return max(BASE_HISTORY_DAYS, min(MAX_HISTORY_DAYS, days)), max(BASE_TAPE_BARS, min(MAX_TAPE_BARS, bars))
+
+
 def formed_candles(minutes: int) -> int:
     """About how many closed candles of this size the longest download holds (the longest slow SMA it can form)."""
     sessions = (MAX_HISTORY_DAYS - 3) * 5 // 7
@@ -79,9 +99,11 @@ def formed_candles(minutes: int) -> int:
 _NEEDS: dict[str, dict[int, tuple[int, int]]] = {}
 
 
-def note_need(owner: int, symbol: str, minutes: int, sma_slow: int) -> tuple[int, int]:
-    """An engine trades `symbol` on these candles: keep (or drop) its longer-history ask. Returns the ask."""
-    need = history_need(minutes, sma_slow)
+def note_need(owner: int, symbol: str, minutes: int, sma_slow: int, sessions: int = 0) -> tuple[int, int]:
+    """An engine trades `symbol` on these candles: keep (or drop) its longer-history ask. Returns the ask.
+
+    `sessions` (> 0) also asks for that many whole sessions (`sessions_need`)."""
+    need = need_for(minutes, sma_slow, sessions)
     name = (symbol or "").upper()
     if need == (BASE_HISTORY_DAYS, BASE_TAPE_BARS):
         asks = _NEEDS.get(name)

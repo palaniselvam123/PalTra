@@ -1320,8 +1320,12 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
 - `backend/opening_range.py` – opening-range checks (off by default, per bot and per stock, PAPER and LIVE,
   **entries only**): four tick boxes, all ticked must agree, read on the bot's closed candles of the session of
   the last closed candle (the window is always 09:15–09:30 IST). `or_volume` (`or_volume_ratio`, default 2): the
-  window's per-minute volume at least that × the usual per-minute volume for the same window on earlier sessions
-  in the frame (missing volume refuses); `or_vwap`: every window candle closed on the trade's side of
+  window's per-minute volume at least that × the usual per-minute volume for the same window on the last
+  `LOOKBACK` (10) earlier sessions (missing volume refuses; owner's choice: the live bot, replays and the Strategy lab
+  compare with the same 10 sessions, so `opening_range.sessions_needed` asks the quote client for them
+  (`candles.sessions_need` → `note_need(..., sessions)`, about 19 days / 4,500 bars), replays load them before the first
+  day and keep them in the frame (`replay.warmup_days`, `frame_bars`, only while the check is on) and the lab's tape
+  starts `strategy_lab.TAPE_DAYS` back; before, a replay held about one earlier session and the live bot four); `or_vwap`: every window candle closed on the trade's side of
   `session_vwap_series`; `or_spread` (`or_spread_pct`, default 0.10): the SMA gap in % on the trade's side is at
   least that and wider than on the candle before; `or_break`: the first candle closed at or after 09:30 closes
   beyond the window high (buy) or low (sell). Nothing is checked before the window is complete (a candle at or
@@ -2238,8 +2242,10 @@ spinning top), body and range) / Matched / Call columns
   took 50 trades where the lab kept 21): at Start `main._lab_not_played` lists every strategy field of the bot (and of the
   picked stocks' own settings, `stocks`) that differs from its default, is in use (`backtest_compare.in_use`, `_SWITCH_OF`)
   and is not one the lab knows (`played_fields`: `settings_for_choice` + `numbers_for_bot` + `_READ_PREFIXES`), plus an
-  entry mode other than SMA; the page's "Will a backtest match this?" box (`StrategyLab.NotPlayed`). A new strategy setting
-  shows there by itself until the lab plays it. **Auto-arm picks** (`StrategyLabStart.auto_arm`, `LabAutoArm`; owner's request: test on the stocks the Trend quality
+  entry mode other than SMA; the page's "Will a backtest match this?" box (`StrategyLab.NotPlayed`), worked out again from the bot's settings
+  now each time the run opens and after "Backtest this" / "Apply to bot" (`GET /api/strategy-lab/{id}/not-played`; the
+  list saved at Start went stale after a reset). With the smart stop, `settings_for_choice` turns `smart_live` off (the
+  lab sizes the room at the entry only). A new strategy setting shows there by itself until the lab plays it. **Auto-arm picks** (`StrategyLabStart.auto_arm`, `LabAutoArm`; owner's request: test on the stocks the Trend quality
   auto-arm picks, not the armed ones): the stock lists are what the rule reads; `StrategyLab._pick` loads every tape, then
   each day's picks with `auto_arm.picks_for_day` (TREND source, the rule built by `main._auto_arm_rule` like the auto-arm
   replay, unset values = the live auto-arm's Scalp alerts settings), only the picked stocks are read on their own days and

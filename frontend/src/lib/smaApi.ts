@@ -3673,6 +3673,8 @@ export const smaApi = {
   strategyLabStart: (body: { symbols: string[]; date: string; end_date?: string; bot: number; label?: string; minutes?: number; auto_arm?: LabAutoArmBody; numbers?: Record<string, StrategyLabNumberValue> }) =>
     request<StrategyLabView & { job: StrategyLabJob }>("/api/strategy-lab/start", { method: "POST", body: JSON.stringify(body) }, 20000, false),
   strategyLabStop: () => request<StrategyLabView>("/api/strategy-lab/stop", { method: "POST" }, 20000, false),
+  strategyLabNotPlayed: (id: string) =>
+    request<{ not_played: NonNullable<StrategyLabJob["not_played"]> }>(`/api/strategy-lab/${encodeURIComponent(id)}/not-played`, undefined, 15000, false),
   strategyLabJob: (id: string) =>
     request<{ job: StrategyLabJob; result: StrategyLabResult; rules: StrategyLabRules }>(`/api/strategy-lab/${encodeURIComponent(id)}`, undefined, 30000, false),
   strategyLabEvaluate: (id: string, choice: StrategyLabChoice) =>

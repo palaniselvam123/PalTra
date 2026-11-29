@@ -1976,7 +1976,9 @@ class StrategyEngine:
             own = stock_overrides(cfg, symbol)
             # The three-SMA entry's third line is longer than the slow SMA: enough candles for it too.
             ask = (candle_minutes(cfg, own), max(int(own.get("sma_slow", cfg.sma_slow) or 21), stack_entry.longest(_cfg_for(cfg, symbol)), setups.longest(_cfg_for(cfg, symbol))))
-            _, keep_bars = candles_mod.note_need(id(self), symbol, *ask) if self.asks_history else candles_mod.history_need(*ask)
+            # The opening volume check compares with 10 earlier sessions (opening_range.sessions_needed).
+            sessions = opening_range.sessions_needed(_cfg_for(cfg, symbol))
+            _, keep_bars = candles_mod.note_need(id(self), symbol, *ask, sessions) if self.asks_history else candles_mod.need_for(*ask, sessions)
             try:
                 ltp, frame, source = await self.broker.refresh(symbol)
             except Exception as exc:  # noqa: BLE001

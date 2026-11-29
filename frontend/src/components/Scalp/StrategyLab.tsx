@@ -294,6 +294,7 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
       for (let i = 0; i < 3; i++) {
         try {
           await send(extra);
+          refreshNotPlayed(job.id);
           setNote({
             ok: true,
             text: `${resetFirst ? "Reset and saved" : "Saved"} on Bot ${target}. No replay started. Arm the stocks (the Stocks tab's Arm ticked) and Start the bot in the terminal; it trades them on its next signals.`,
@@ -317,6 +318,14 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
     }
   };
 
+  /** "Will a backtest match this?" again from the bot's settings now (after they were changed here). */
+  const refreshNotPlayed = (id: string) => {
+    smaApi
+      .strategyLabNotPlayed(id)
+      .then((v) => setJob((cur) => (cur && cur.id === id ? { ...cur, not_played: v.not_played } : cur)))
+      .catch(() => undefined);
+  };
+
   /** Save this choice's switches on the bot and start the real replay on the same stocks and days. */
   const backtest = async () => {
     if (!job || !result) return;
@@ -337,6 +346,7 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
       const playing = Boolean(current && replayActive(current) && current.status !== "FINISHED");
       if (playing && !window.confirm(`Bot ${target}'s replay is already running. Stop it and start this one instead?`)) return;
       await smaApi.strategyLabApply(job.id, { ...choice, reset: resetFirst, stop_replay: playing });
+      refreshNotPlayed(job.id);
       if (job.pick) {
         // Auto-arm picks: the real auto-arm backtest with the same rule, so the bot arms each stock at its minute.
         const r = job.pick as Record<string, unknown>;
@@ -1030,8 +1040,8 @@ function NotPlayed({ job }: { job: StrategyLabJob }) {
       {rows.length ? (
         <>
           <p className="mt-1">
-            Bot {job.bot} has {rows.length} setting{rows.length === 1 ? "" : "s"} on that the lab cannot play. A backtest of
-            this bot uses them, so its trades and profit will differ from the numbers here:
+            Bot {job.bot} has {rows.length} setting{rows.length === 1 ? "" : "s"} on right now that the lab cannot play. A
+            backtest of this bot uses them, so its trades and profit will differ from the numbers here:
           </p>
           <ul className="mt-1 list-disc space-y-0.5 pl-5">
             {rows.map((r) => (
@@ -1048,8 +1058,8 @@ function NotPlayed({ job }: { job: StrategyLabJob }) {
         </>
       ) : (
         <p className="mt-1">
-          Every setting Bot {job.bot} has on is one the lab plays, so a backtest of the same stocks and days should take the
-          same trades.
+          Every setting Bot {job.bot} has on right now is one the lab plays, so a backtest of the same stocks and days should
+          take the same trades.
         </p>
       )}
       <p className="mt-1 opacity-80">

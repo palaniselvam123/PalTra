@@ -317,6 +317,16 @@ def test_api_starts_evaluates_recommends_and_deletes(tmp_path, monkeypatch):
             assert row.always_in is False and row.flip_orders is False and row.entry_mode == "SMA"  # back to defaults
             assert row.sma_fast == 9 and row.sma_slow == 21 and row.qty == 250  # the lab's numbers put back
             assert row.max_daily_loss == 5_000_000 and row.max_trades_per_day == 40  # the bot's own daily limits stay
+        # "Will a backtest match this?" is the bot's settings now, not the list saved when the days were read.
+        assert all(r["field"] != "always_in" for r in client.get(f"/api/strategy-lab/{job_id}/not-played").json()["not_played"])
+        with database.session_factory()() as db:
+            db.get(Cfg, 1).always_in = True
+            db.commit()
+        assert any(r["field"] == "always_in" for r in client.get(f"/api/strategy-lab/{job_id}/not-played").json()["not_played"])
+        assert any(r["field"] == "always_in" for r in client.get(f"/api/strategy-lab/{job_id}").json()["job"]["not_played"])
+        with database.session_factory()() as db:
+            db.get(Cfg, 1).always_in = False
+            db.commit()
         # "Apply to bot": another bot, no replay
         import bots
 
@@ -737,3 +747,10 @@ def test_api_reads_the_days_with_lab_numbers_and_carries_them(tmp_path, monkeypa
             row = db.get(Cfg, 1)
             assert row.target_net_keep == 60.0 and row.counter_exit_count == 2  # carried without reset
     database.reset_engine()
+
+
+def test_smart_stop_from_the_lab_sizes_its_room_once():
+    """The lab sizes the smart stop's room at the entry only, so "Backtest this" turns live re-sizing off."""
+    out = lab.settings_for_choice({"stop": "SMART", "entries": [], "exits": [], "targets": []}, {})
+    assert out["stop_type"] == "SMART" and out["smart_live"] is False
+    assert "smart_live" not in lab.settings_for_choice({"stop": "ATR", "entries": [], "exits": [], "targets": []}, {})
