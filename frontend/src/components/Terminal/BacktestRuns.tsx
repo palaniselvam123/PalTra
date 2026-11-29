@@ -2,8 +2,8 @@
 
 import { ByTrend, HandoffSection } from "./HandoffTrail";
 import { TrendReadings } from "./TrendReadings";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, FileDown, LineChart, ListPlus, Loader2, Play, RotateCcw, Trash2 } from "lucide-react";
+import { Fragment, type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, ChevronRight, FileDown, LineChart, ListPlus, Loader2, Play, RotateCcw, Star, Trash2 } from "lucide-react";
 import { BacktestQueuePanel } from "@/components/Scalp/BacktestQueue";
 import clsx from "clsx";
 import { readReverse } from "@/components/Terminal/ReverseOwnSettings";
@@ -128,6 +128,37 @@ function FromRunTag({ run, onOpen }: { run: ReplayRun; onOpen?: (id: number) => 
 }
 
 /** The person's own notes on a run: typed, saved with Save (blank clears). Display only; nothing replays differently. */
+/** The run's ★: click to add it to (or take it off) the favourites. Display only. */
+export function FavoriteStar({ run, onChange }: { run: ReplayRun; onChange?: () => void }) {
+  const [on, setOn] = useState(Boolean(run.favorite));
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setOn(Boolean(run.favorite)), [run.favorite]);
+  const flip = (e: MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    const next = !on;
+    setOn(next);
+    setBusy(true);
+    smaApi
+      .replayRunFavorite(run.id, next)
+      .then(() => onChange?.())
+      .catch(() => setOn(!next))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <button
+      type="button"
+      onClick={flip}
+      disabled={busy}
+      aria-pressed={on}
+      aria-label={on ? `Remove run ${run.id} from favourites` : `Add run ${run.id} to favourites`}
+      title={on ? "Favourite: click to remove" : "Add to favourites"}
+      className={clsx("rounded p-0.5", on ? "text-amber-400" : "text-slate-500 hover:text-amber-300")}
+    >
+      <Star className="h-4 w-4" fill={on ? "currentColor" : "none"} />
+    </button>
+  );
+}
+
 function RunNotes({ run }: { run: ReplayRun }) {
   const [saved, setSaved] = useState(run.note ?? "");
   const [text, setText] = useState(run.note ?? "");
@@ -622,11 +653,43 @@ type RunFilters = {
   order: string;
   /** Where the run came from (its source tag's label), "ALL" = any. */
   source: string;
+  /** FAV = only starred runs, "ALL" = any. */
+  fav: string;
+  /** Keep only the best N runs (of those the other filters pass), "" = all. */
+  best: string;
+  /** What "best" means: NET = P&L, PER_TRADE = P&L per trade, ROC = return on the capital used, WIN = win %. */
+  bestBy: string;
 };
 const NO_FILTERS: RunFilters = {
   text: "", bot: "ALL", result: "ALL", status: "ALL", from: "", to: "", pnlMin: "", pnlMax: "", minTrades: "", order: "NEW",
-  source: "ALL",
+  source: "ALL", fav: "ALL", best: "", bestBy: "NET",
 };
+
+/** The number the "Best runs" filter ranks by (higher is better), null for a run without trades. */
+function bestScore(run: ReplayRun, by: string, capital: (r: ReplayRun) => number): number | null {
+  const t = run.totals;
+  if (!t.trades) return null;
+  if (by === "PER_TRADE") return t.net / t.trades;
+  if (by === "WIN") return t.win_rate;
+  if (by === "ROC") {
+    const cap = capital(run);
+    return cap > 0 ? t.net / cap : null;
+  }
+  return t.net;
+}
+
+/** The best N runs by that score (the list's order is kept; ties go to the newer run). */
+function keepBest(runs: ReplayRun[], f: RunFilters, capital: (r: ReplayRun) => number): ReplayRun[] {
+  const n = Number(f.best);
+  if (!n) return runs;
+  const top = runs
+    .map((r) => ({ r, v: bestScore(r, f.bestBy, capital) }))
+    .filter((x): x is { r: ReplayRun; v: number } => x.v != null)
+    .sort((a, b) => b.v - a.v || b.r.id - a.r.id)
+    .slice(0, n);
+  const keep = new Set(top.map((x) => x.r.id));
+  return runs.filter((r) => keep.has(r.id));
+}
 
 /** A typed ₹ / count box as a number, or null when blank or not a number. */
 function boxNumber(raw: string): number | null {
@@ -662,6 +725,7 @@ function runMatches(run: ReplayRun, f: RunFilters): boolean {
   }
   if (f.bot !== "ALL" && String(Number(run.settings.bot ?? 1) || 1) !== f.bot) return false;
   if (f.source && f.source !== "ALL" && runSourceOf(run).label !== f.source) return false;
+  if (f.fav === "FAV" && !run.favorite) return false;
   const t = run.totals;
   if (f.result === "PROFIT" && !(t.trades > 0 && t.net > 0)) return false;
   if (f.result === "LOSS" && !(t.trades > 0 && t.net < 0)) return false;
@@ -1132,8 +1196,10 @@ export function BacktestRuns() {
 
   type RunKey = "id" | "days" | "strategy" | "trades" | "win" | "profit" | "loss" | "net" | "dd";
   const shownRuns = useMemo(
-    () => orderRuns((runs ?? []).filter((run) => runMatches(run, filters)), filters.order),
-    [runs, filters]
+    () => orderRuns(keepBest((runs ?? []).filter((run) => runMatches(run, filters)), filters, capitalOf), filters.order),
+    // capitalOf follows the wallet's margin %.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [runs, filters, marginPct]
   );
   const filtering = JSON.stringify(filters) !== JSON.stringify(NO_FILTERS);
   const runCols = useColumnOrder<RunColKey>("backtests.cols.runs", RUN_COLS);
@@ -1339,6 +1405,7 @@ run: <td className="px-2 py-2 align-top">
                             onChange={() => togglePick(run.id)}
                             className="h-4 w-4 accent-sky-500"
                           />
+                          <FavoriteStar run={run} onChange={load} />
                           #{run.id}
                           {best?.id === run.id && runs.length > 1 ? <Badge color="green">Best net</Badge> : null}
                           {run.status === "RUNNING" ? <Badge color="violet">Playing</Badge> : null}
@@ -1592,6 +1659,45 @@ function RunFilterBar({
             </option>
           ))}
         </select>
+      </label>
+      <label className="flex flex-col gap-1 text-[11px] uppercase tracking-wider text-slate-400">
+        <span className="flex items-center gap-1">
+          Favourites <NewTag id="bt-run-favorites" />
+        </span>
+        <select value={filters.fav ?? "ALL"} onChange={(e) => set("fav", e.target.value)} className={box}>
+          <option value="ALL">All runs</option>
+          <option value="FAV">★ Favourites only</option>
+        </select>
+      </label>
+      <label
+        className="flex flex-col gap-1 text-[11px] uppercase tracking-wider text-slate-400"
+        title="Keep only the best runs of those the other filters show. Runs without trades never count."
+      >
+        <span className="flex items-center gap-1">
+          Best runs <NewTag id="bt-best-runs" />
+        </span>
+        <span className="flex gap-1">
+          <select value={filters.best ?? ""} onChange={(e) => set("best", e.target.value)} className={box}>
+            <option value="">All</option>
+            {[1, 3, 5, 10, 20].map((n) => (
+              <option key={n} value={String(n)}>
+                Best {n}
+              </option>
+            ))}
+          </select>
+          <select
+            value={filters.bestBy ?? "NET"}
+            onChange={(e) => set("bestBy", e.target.value)}
+            className={box}
+            aria-label="Best by"
+            disabled={!filters.best}
+          >
+            <option value="NET">by P&amp;L</option>
+            <option value="PER_TRADE">by P&amp;L per trade</option>
+            <option value="ROC">by return on capital</option>
+            <option value="WIN">by win %</option>
+          </select>
+        </span>
       </label>
       <label className="flex flex-col gap-1 text-[11px] uppercase tracking-wider text-slate-400">
         Result

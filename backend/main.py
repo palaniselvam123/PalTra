@@ -139,6 +139,8 @@ from replay import (
     resumable_runs,
     delete_run,
     set_run_note as replay_set_run_note,
+    set_run_favorite as replay_set_run_favorite,
+    favorite_ids as replay_favorite_ids,
     get_run,
     run_market_reads,
     run_trades,
@@ -4140,6 +4142,19 @@ async def replay_run_note(run_id: int, body: RunNote):
     return out
 
 
+class RunFavorite(BaseModel):
+    favorite: bool = True
+
+
+@app.put("/api/replay/runs/{run_id}/favorite")
+async def replay_run_favorite(run_id: int, body: RunFavorite):
+    """Star or un-star a backtest run (Backtests list and P&L dashboard filters). Display only."""
+    out = await asyncio.to_thread(replay_set_run_favorite, run_id, body.favorite)
+    if out is None:
+        raise HTTPException(404, "No such replay run")
+    return out
+
+
 @app.delete("/api/replay/runs/{run_id}")
 async def replay_run_delete(run_id: int):
     if any(s.run_id == run_id and s.active for s in replays.values()):
@@ -5511,9 +5526,10 @@ async def pnl_dashboard_options():
             }
 
     info = await asyncio.to_thread(names)
+    stars = await asyncio.to_thread(replay_favorite_ids)
     market = await asyncio.to_thread(open_pnl_log.days, None, 400)
     return {
-        "runs": [{**r, **info.get(r["run_id"], {})} for r in runs],
+        "runs": [{**r, **info.get(r["run_id"], {}), "favorite": r["run_id"] in stars} for r in runs],
         "market_days": [d["day"] for d in market],
         "desks": list(OPEN_PNL_DESKS),
         "steps": list(pnl_dashboard.STEPS),

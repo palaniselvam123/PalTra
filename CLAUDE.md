@@ -578,6 +578,13 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   note under the run number; the run detail has a Notes box (`BacktestRuns.RunNotes`, `PUT /api/replay/runs/{id}/note`,
   `replay.set_run_note`, blank clears, at most 2,000 characters; a pick run's settings rewrite keeps it); the PDF has
   "From run" / "Notes" rows.
+  **Favourites and best runs** (display only; owner's request): the ★ next to a run number (`BacktestRuns.FavoriteStar`,
+  `PUT /api/replay/runs/{id}/favorite`, `replay.set_run_favorite`, saved as `favorite` on the run's settings and kept by a
+  pick run's settings rewrite; `_run_dict` gives `favorite`). The Backtests filters "Favourites" (★ only) and "Best runs"
+  (best 1 / 3 / 5 / 10 / 20 of the runs the other filters pass, by P&L, P&L per trade, return on capital or win %;
+  `keepBest`, runs without trades never count). The P&L dashboard's run picker shows each run's ★ (click to star there too;
+  `/api/pnl-dashboard/options` runs carry `favorite` from `replay.favorite_ids`), "★ Favourites only" (per browser,
+  `pnlDash.favOnly`) and "Pick the favourites".
   A replay plays one bot's settings and armed stocks (`ReplayStart.bot`, 1-4,
   default 1; `ReplayEngine(bot=)` reads that bot's settings row, never writes it,
   and tags its trades with that bot). Each terminal desk starts and follows only
