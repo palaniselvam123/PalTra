@@ -585,6 +585,17 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   `keepBest`, runs without trades never count). The P&L dashboard's run picker shows each run's ★ (click to star there too;
   `/api/pnl-dashboard/options` runs carry `favorite` from `replay.favorite_ids`), "★ Favourites only" (per browser,
   `pnlDash.favOnly`) and "Pick the favourites".
+  **Run analysis page** (`backend/run_analysis.py`, read-only; owner's request): each run's Analysis button (and "Open
+  analysis" in its day-wise P&L) opens `/terminal/run/?id=N` (`components/Terminal/RunAnalysis.tsx`) in a new tab:
+  day-wise P&L (running total line + signed bars), stock-wise P&L (each stock's running total line, best 3 + worst 3 by
+  default, click a stock's bar to add / remove it, up to 8; bars per stock), the **auto square-off calculator**
+  (`GET /api/replay/runs/{id}/square-off?basis=&target=&loss=&at=`, `square_off`: each day stops at the first logged
+  minute of the run's minute P&L log (`open_pnl_log.replay_points`, closed + open, its "…T09:20" minute read as 09:20)
+  whose P&L is ≥ the day target, ≤ −the loss limit or at the time; that minute's P&L is kept and only trades entered by
+  then count; a day without a log keeps its trades as run; an estimate, not a replay), each day's high / low / close
+  from the log with when they came and which came first (`GET /api/replay/runs/{id}/analysis`, `analyze`; half-hour
+  bars, CSV), and the stocks that lost (or made money) on every day they were traded (`always`, "Traded on at least N
+  days"). `REPLAY_STOPPED` rows are left out. Follows the before / after charges switch. Nothing is replayed or ordered.
   A replay plays one bot's settings and armed stocks (`ReplayStart.bot`, 1-4,
   default 1; `ReplayEngine(bot=)` reads that bot's settings row, never writes it,
   and tags its trades with that bot). Each terminal desk starts and follows only
