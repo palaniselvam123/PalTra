@@ -540,6 +540,17 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   (`BacktestCompare.LiveBacktest`) starts that bot's replay of those days "As armed live" with hand-offs played at full
   speed (`smaApi.replayStart`, `replayInfoFor` polled) and adds the finished run; a LIVE bot cannot replay (refused as
   always), and the page says what to do. Nothing is ordered.
+- `backend/stock_leaders.py` – **Best stocks across backtests** (read-only; owner's request: compare every backtest and
+  pick the stocks that do well on all the days, by dates and strategy): every saved `ReplayRun` and its closed trades,
+  filtered by trade dates, bots, strategy (`fingerprint`: the snapshot fields in use, `backtest_compare.in_use`, minus
+  qty and name; label `strategy_label` "SMA 9/21 cross · 5-min · ATR stop"), where it came from (`run_source`), starred
+  or picked runs. Only finished days, no `REPLAY_STOPPED` trades; one result per strategy, stock and day (the newest
+  run's). Per stock (`analyze`): trades, win %, green days, P&L, per day, average % per trade, profit factor, best /
+  worst day, red streak, runs and strategies it made money in, day-by-day P&L, `stock_rank._verdict` and `steady`
+  (money in every run and strategy, 2+ runs). `GET /api/replay/stock-leaders/options`, `GET /api/replay/stock-leaders?
+  start=&end=&bots=&strategies=&sources=&runs=&starred=&basis=&min_days=`. Page `/terminal/best-stocks/`
+  (`components/Terminal/BestStocks.tsx`, linked from the Backtests tab's Compare bar, `?runs=` = the ticked runs): filters,
+  plain-words summary, sortable table with a day strip, CSV, tick boxes, Arm / Arm ticked (`useArming`). No order path.
 - `backend/replay.py` – "Replay a past day": a separate `ReplayEngine`
   (subclass of `StrategyEngine`) plays a past session's Groww 1-minute
   candles on its own clock (`_now`), through `ReplayBroker`, which fills

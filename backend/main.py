@@ -67,6 +67,7 @@ import backtest_queue
 import active_picks
 import trend_compare
 import stock_rank
+import stock_leaders
 import exit_join as exit_join_mod
 import strategy_presets
 import fast_move
@@ -4014,6 +4015,37 @@ async def replay_compare(runs: str, base: int | None = None, basis: Literal["gro
         return await asyncio.to_thread(backtest_compare.compare, ids, base, basis)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/replay/stock-leaders/options")
+async def replay_stock_leaders_options():
+    """Best stocks across backtests (stock_leaders.py): the filter choices (strategies, bots, sources, dates) and every
+    run, light. Read-only."""
+    runs = await asyncio.to_thread(stock_leaders.all_runs)
+    return {**stock_leaders.options(runs), "runs": runs}
+
+
+@app.get("/api/replay/stock-leaders")
+async def replay_stock_leaders(
+    start: str | None = None, end: str | None = None, bots: str = "", strategies: str = "", sources: str = "",
+    runs: str = "", starred: bool = False, basis: Literal["gross", "net"] = "gross", min_days: int = Query(0, ge=0, le=60),
+):
+    """Best stocks across backtests: every saved backtest the filters keep, one row per stock (days, green days, P&L,
+    in how many runs / strategies it made money, its day-by-day P&L, a verdict), best first. Read-only, no order."""
+    try:
+        first, last = stock_leaders.check_date(start), stock_leaders.check_date(end)
+    except ValueError as exc:
+        raise HTTPException(400, "Dates must be YYYY-MM-DD.") from exc
+    if first and last and last < first:
+        raise HTTPException(400, "The end date is before the start date.")
+    every = await asyncio.to_thread(stock_leaders.all_runs)
+    picked = stock_leaders.pick_runs(
+        every, start=first, end=last, bots=stock_leaders.parse_list(bots, int), strategies=stock_leaders.parse_list(strategies),
+        sources=stock_leaders.parse_list(sources), run_ids=stock_leaders.parse_list(runs, int), starred=starred,
+    )
+    trades = await asyncio.to_thread(stock_leaders.load_trades, [r["id"] for r in picked])
+    result = await asyncio.to_thread(stock_leaders.analyze, picked, trades, start=first, end=last, basis=basis, min_days=min_days)
+    return {**result, "runs": [r["id"] for r in picked]}
 
 
 def _run_ids(runs: str) -> list[int]:
