@@ -1399,6 +1399,15 @@ export function BacktestRuns() {
               This bar stays in view while you scroll. <NewTag id="term-compare-detail" />
             </span>
           )}
+          <a
+            href={`/terminal/best-stocks/${picked.length ? `?runs=${picked.join(",")}` : ""}`}
+            target="_blank"
+            rel="noopener"
+            className="ml-auto inline-flex min-h-9 items-center gap-1 rounded-md border border-emerald-400/40 px-2 font-semibold text-emerald-300 hover:bg-emerald-500/10"
+            title="Opens a new page: across every backtest (or only the ticked runs), which stocks made money on most days and in every run"
+          >
+            Best stocks across backtests <NewTag id="bt-best-stocks" link={false} />
+          </a>
           <button
             type="button"
             onClick={() => {

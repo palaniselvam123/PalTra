@@ -4131,6 +4131,22 @@ export const smaApi = {
     request<{ id: number; favorite: boolean }>(`/api/replay/runs/${id}/favorite`, { method: "PUT", body: JSON.stringify({ favorite }) }),
   deleteReplayRun: (id: number) => request<{ deleted: number }>(`/api/replay/runs/${id}`, { method: "DELETE" }),
   /** Compare 2-8 runs on the days and stocks they all played: ranking, verdict, by stock / day / exit reason, settings. */
+  /** Best stocks across backtests (backend stock_leaders.py): the filter choices and every run, light. Read-only. */
+  stockLeadersOptions: () => request<StockLeadersOptions>("/api/replay/stock-leaders/options", undefined, 30000, false),
+  /** Best stocks across backtests: one row per stock over the runs the filters keep. Read-only. */
+  stockLeaders: (f: StockLeadersFilter) => {
+    const q = new URLSearchParams();
+    if (f.start) q.set("start", f.start);
+    if (f.end) q.set("end", f.end);
+    if (f.bots?.length) q.set("bots", f.bots.join(","));
+    if (f.strategies?.length) q.set("strategies", f.strategies.join(","));
+    if (f.sources?.length) q.set("sources", f.sources.join(","));
+    if (f.runs?.length) q.set("runs", f.runs.join(","));
+    if (f.starred) q.set("starred", "true");
+    if (f.min_days) q.set("min_days", String(f.min_days));
+    q.set("basis", f.basis ?? "gross");
+    return request<StockLeadersResult>(`/api/replay/stock-leaders?${q.toString()}`, undefined, 60000, false);
+  },
   replayCompare: (runIds: number[], base?: number | null, basis: "gross" | "net" = "gross") =>
     request<BacktestCompare>(
       `/api/replay/compare?runs=${runIds.join(",")}${base ? `&base=${base}` : ""}&basis=${basis}`,
@@ -4643,4 +4659,72 @@ export type ScanTradeResult = {
   }[];
   best: "normal" | "ha" | "hold" | null;
   answer: string[];
+};
+
+/** Best stocks across backtests (backend stock_leaders.py). */
+export type StockLeadersRun = {
+  id: number;
+  status: string;
+  start_date: string;
+  end_date: string;
+  created_at: string | null;
+  days: string[];
+  days_done: number;
+  bot: number;
+  source: { code?: string; label?: string; via?: string } | null;
+  favorite: boolean;
+  note: string;
+  strategy: string;
+  strategy_label: string;
+};
+export type StockLeadersOptions = {
+  strategies: { id: string; label: string; runs: number; days: number }[];
+  bots: number[];
+  sources: { code: string; label: string }[];
+  first: string | null;
+  last: string | null;
+  runs: StockLeadersRun[];
+};
+export type StockLeadersFilter = {
+  start?: string;
+  end?: string;
+  bots?: number[];
+  strategies?: string[];
+  sources?: string[];
+  runs?: number[];
+  starred?: boolean;
+  min_days?: number;
+  basis?: "gross" | "net";
+};
+export type StockLeaderRow = {
+  rank: number;
+  symbol: string;
+  trades: number;
+  wins: number;
+  win_rate: number;
+  days: number;
+  green_days: number;
+  green_pct: number;
+  pnl: number;
+  per_trade: number;
+  per_day: number;
+  avg_return_pct: number | null;
+  profit_factor: number | null;
+  best_day: number;
+  worst_day: number;
+  red_streak: number;
+  runs: number;
+  runs_green: number;
+  strategies: number;
+  strategies_green: number;
+  by_strategy: Record<string, number>;
+  daily: [string, number][];
+  verdict: StockRankVerdict;
+  steady: boolean;
+};
+export type StockLeadersResult = {
+  rows: StockLeaderRow[];
+  summary: { counts: Record<StockRankVerdict, number>; steady: number; answer: string[] };
+  basis: "gross" | "net";
+  runs: number[];
 };
