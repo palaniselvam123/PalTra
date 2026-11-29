@@ -116,6 +116,7 @@ import slope_exit as slope_mod
 import stop_handoff as stop_handoff_mod
 import stop_plan as stop_plan_mod
 import decel_guard as decel_mod
+import open_lock
 import recovery as recovery_mod
 import fade_unarm
 import trend_trade
@@ -1012,6 +1013,11 @@ class ConfigUpdate(BaseModel):
     recovery_max_candles: int | None = Field(default=None, ge=1, le=recovery_mod.MAX_CANDLES)
     recovery_handoff: bool | None = None
     recovery_sma_target: bool | None = None
+    open_lock: bool | None = None
+    open_lock_start: float | None = Field(default=None, ge=0, le=1e9)
+    open_lock_keep: float | None = Field(default=None, ge=1, le=99)
+    open_lock_start2: float | None = Field(default=None, ge=0, le=1e9)
+    open_lock_keep2: float | None = Field(default=None, ge=1, le=99)
     breakout_handoff: bool | None = None
     breakout_atr_mult: float | None = Field(default=None, ge=0.5, le=10)
     breakout_gap_pct: float | None = Field(default=None, ge=0, le=5)
@@ -2240,6 +2246,7 @@ def _gap_dict(row) -> dict:
         "recovery_max_candles": recovery_mod.max_candles(row),
         "recovery_handoff": recovery_mod.handoff_on(row),
         "recovery_sma_target": recovery_mod.sma_target_on(row),
+        **open_lock.settings(row),
         "breakout_handoff": breakout_mod.on(row),
         "breakout_atr_mult": breakout_mod.atr_mult(row),
         "breakout_gap_pct": breakout_mod.gap_pct(row),

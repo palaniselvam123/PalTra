@@ -117,6 +117,7 @@ import room_check
 import level_check
 import day_extreme
 import colour_pull
+import open_lock
 import recovery
 import fade_unarm
 import pivots
@@ -474,6 +475,7 @@ SNAPSHOT_FIELDS = (
     "day_extreme_guard", "day_extreme_pct", "day_extreme_pull_pct", "day_extreme_candles",
     "slow_sma_exit", "recovery_hold", "recovery_tolerance_pct", "recovery_emergency_mult",
     "recovery_atr_mult", "recovery_max_candles", "recovery_handoff", "recovery_sma_target",
+    "open_lock", "open_lock_start", "open_lock_keep", "open_lock_start2", "open_lock_keep2",
     "breakout_handoff", "breakout_atr_mult", "breakout_gap_pct", "breakout_volume_mult", "breakout_rule", "breakout_cut",
     "breakout_trend_checks", "breakout_trend_need", "breakout_when", "breakout_min_profit_pct",
     "breakout_min_profit_rs", "chop_losses", "fade_unarm", "fade_unarm_rule", "fade_unarm_min",
@@ -500,6 +502,7 @@ SNAPSHOT_FIELDS = (
 STOCK_FIELDS = tuple(
     name for name in SNAPSHOT_FIELDS
     if name not in ("max_daily_loss", "entry_cutoff_time", "square_off_time", "loss_streak_max", "loss_streak_pause_min")
+    and not name.startswith("open_lock")  # the open-profit lock is for the whole bot
 )
 
 
@@ -2037,6 +2040,7 @@ class StrategyEngine:
         if self.status != "RUNNING":
             if self.positions:
                 await self._guard_held(cfg, now)
+                await self._watch_open_lock(cfg)
             return
 
         if self._loss_breached(cfg):
@@ -2057,6 +2061,7 @@ class StrategyEngine:
                 # without their stop watch, trailing and exits for this pass.
                 self._held_error(symbol, exc)
 
+        await self._watch_open_lock(cfg)
         await self._watch_pullbacks(cfg, now)
         await self._watch_handoff_waits(cfg, now)
 
@@ -2264,6 +2269,42 @@ class StrategyEngine:
         logger.exception("held-stock watch failed for %s", symbol)
         self.last_error = text
         self._signals[symbol] = f"{symbol} watch error — {exc}"
+
+    async def _watch_open_lock(self, cfg: BotConfig) -> None:
+        """Open-profit lock (open_lock.py): the bot's open trades added up; once their best open profit reached the
+        start, close every open trade when the open profit falls to the kept %. The bot keeps trading."""
+        tracker = self.__dict__.setdefault("_open_lock", open_lock.Tracker())
+        rule = open_lock.rule(cfg)
+        if not rule or not self.positions:
+            tracker.reset()
+            tracker.note = ""
+            return
+        values: dict[tuple, float] = {}
+        for name, pos in list(self.positions.items()):
+            if pos is None or not float(self._ltps.get(name) or 0.0):
+                return  # a stock without a price yet: not judged this pass
+            value = self._open_pnl(name)
+            if value is None:
+                return
+            values[(name, getattr(pos, "trade_id", None))] = float(value["gross"])
+        total, peak = tracker.update(values)
+        lock = open_lock.floor(peak, rule)
+        if lock is None:
+            tracker.note = f"open profit ₹{total:,.0f} (best ₹{peak:,.0f}); the lock starts at ₹{rule[0]:,.0f}"
+            return
+        tracker.note = f"open profit ₹{total:,.0f}, best ₹{peak:,.0f}, locked ₹{lock:,.0f}"
+        if total > lock:
+            return
+        names = list(self.positions)
+        text = (f"open-profit lock: open P&L ₹{total:,.2f} fell to the locked ₹{lock:,.2f} (best ₹{peak:,.2f}) — "
+                f"closing {len(names)} open trade(s): {', '.join(names)}; the bot keeps trading")
+        self.last_signal = text
+        for name in names:
+            self._signals[name] = text
+        await self._square_off(open_lock.REASON, symbols=names)
+        if not self.positions:
+            tracker.reset()
+        self._alert(f"Bot {getattr(self, 'bot_id', 1)} {text}")
 
     async def _guard_held(self, cfg: BotConfig, now: dt.datetime) -> None:
         """A bot that is not RUNNING (paused, halted by a trade cap or a refused panic exit, day completed) still
@@ -7978,6 +8019,8 @@ class StrategyEngine:
             # Every held stock, not only the one on the chart.
             "open_net_total": open_total,
             "open_gross_total": open_gross_total,
+            # Open-profit lock (open_lock.py): where the bot's open profit stands against its lock; "" = off / flat.
+            "open_lock_note": getattr(self.__dict__.get("_open_lock"), "note", ""),
             "sl_room": unreal["room"] if unreal else None,
             "sl_room_pct": unreal["room_pct"] if unreal else None,
             "charge_estimate": unreal["breakdown"] if unreal else None,

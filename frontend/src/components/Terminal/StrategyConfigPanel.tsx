@@ -856,6 +856,12 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
         // Pause after losses in a row (loss_guard.py): the bot's own, never a stock's.
         loss_streak_max: Math.min(10, Math.max(0, Math.round(Number(form.loss_streak_max ?? 0)) || 0)),
         loss_streak_pause_min: Math.min(240, Math.max(0, Math.round(Number(form.loss_streak_pause_min ?? 30)) || 0)),
+        // Open-profit lock (open_lock.py): the bot's own, never a stock's.
+        open_lock: Boolean(form.open_lock),
+        open_lock_start: Math.max(0, Number(form.open_lock_start ?? 5000) || 0),
+        open_lock_keep: Math.min(99, Math.max(1, Number(form.open_lock_keep ?? 70) || 70)),
+        open_lock_start2: Math.max(0, Number(form.open_lock_start2 ?? 0) || 0),
+        open_lock_keep2: Math.min(99, Math.max(1, Number(form.open_lock_keep2 ?? 75) || 75)),
         ...(currentDesk() === "research" ? {} : { auto_start: Boolean(form.auto_start) }),
       });
       markDirty(false);
@@ -3631,6 +3637,48 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                   onChange={(v) => set("entry_cutoff_time", v)}
                 />
                 <Field label="Square-off" value={form.square_off_time} onChange={(v) => set("square_off_time", v)} />
+              </div>
+              <div id="sma-open-lock" className="mt-4 rounded-lg border border-white/10 p-3">
+                <label className="flex items-center gap-2 text-sm text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(form.open_lock)}
+                    onChange={(e) => set("open_lock", e.target.checked)}
+                    className="accent-[#10B981]"
+                  />
+                  Lock the open profit (this bot)
+                  <InfoTip label="About the open-profit lock">
+                    Adds up the profit (before charges) of every trade this bot holds right now. Once that open profit reaches
+                    the start amount, the trades keep running, but the lock keeps the % below of the best open profit reached;
+                    from the second step it keeps the second %. If the open profit falls back to the lock, every trade this bot
+                    still holds is closed at once, and the bot keeps trading: new signals open new trades and the lock starts
+                    again from zero on them. A trade that closes by itself (its stop, target or exit) takes its part out of the
+                    best, so one trade booking its profit never closes the others. Works in practice, LIVE and backtests. Not
+                    the all-bots profit safety net, which counts closed plus open P&amp;L of every bot and stops them for the day.
+                  </InfoTip>
+                  <NewTag id="set-open-lock" />
+                </label>
+                <div className="mt-2 grid grid-cols-2 items-end gap-2">
+                  <Field label="Start when open profit reaches" suffix="₹" value={String(form.open_lock_start ?? 5000)} onChange={(v) => set("open_lock_start", v)} />
+                  <Field label="Then keep (% of the best)" suffix="%" value={String(form.open_lock_keep ?? 70)} onChange={(v) => set("open_lock_keep", v)} />
+                  <Field label="Second step at (0 = none)" suffix="₹" value={String(form.open_lock_start2 ?? 0)} onChange={(v) => set("open_lock_start2", v)} />
+                  <Field label="From there keep" suffix="%" value={String(form.open_lock_keep2 ?? 75)} onChange={(v) => set("open_lock_keep2", v)} />
+                </div>
+                {form.open_lock ? (
+                  <p className="mt-2 text-xs text-slate-400">
+                    Example: open profit reaches ₹{Number(form.open_lock_start ?? 5000).toLocaleString("en-IN")} → locked ₹
+                    {Math.round((Number(form.open_lock_start ?? 5000) * Number(form.open_lock_keep ?? 70)) / 100).toLocaleString("en-IN")}. If it climbs to ₹
+                    {(2 * Number(form.open_lock_start ?? 5000)).toLocaleString("en-IN")}, the lock moves up to ₹
+                    {Math.round(
+                      (2 * Number(form.open_lock_start ?? 5000) *
+                        (Number(form.open_lock_start2 ?? 0) > 0 && 2 * Number(form.open_lock_start ?? 5000) >= Number(form.open_lock_start2)
+                          ? Number(form.open_lock_keep2 ?? 75)
+                          : Number(form.open_lock_keep ?? 70))) /
+                        100
+                    ).toLocaleString("en-IN")}
+                    ; falling back to it closes the open trades.
+                  </p>
+                ) : null}
               </div>
               {currentDesk() !== "research" && (
                 <label className="mt-3 flex items-center gap-2 text-sm text-slate-300">
