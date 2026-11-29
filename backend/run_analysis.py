@@ -14,6 +14,7 @@ from collections import defaultdict
 
 from database import session_factory
 from models import ReplayRun, TradeLog
+import all_bots_guard
 import open_pnl_log
 
 STOPPED_REASON = "REPLAY_STOPPED"   # rows closed by a Stop, not by the strategy (left out, like the comparison)
@@ -182,9 +183,12 @@ def _parse_at(at: str | None) -> str | None:
         return None
 
 
-def square_off(run_id: int, basis: str = "gross", target: float = 0, loss: float = 0, at: str | None = None) -> dict | None:
-    """Every day stopped at the first logged minute whose P&L reaches the target (≥), the loss limit (≤ −loss) or the
-    time: that minute's P&L and the trades entered by then. A day without a minute log keeps its trades as they were.
+def square_off(run_id: int, basis: str = "gross", target: float = 0, loss: float = 0, at: str | None = None,
+               net_start: float = 0, net_keep: float = 70, net_start2: float = 0, net_keep2: float = 75) -> dict | None:
+    """Every day stopped at the first logged minute whose P&L reaches the time, the target (≥), the loss limit
+    (≤ −loss) or the profit safety net (once the day's best reached `net_start`, a fall to `net_keep` % of that best;
+    `net_keep2` % once the best reached `net_start2`; the all-bots guard's own rule, `all_bots_guard.trail_floor`):
+    that minute's P&L and the trades entered by then. A day without a minute log keeps its trades as they were.
     0 / blank = that rule off."""
     data = load(run_id)
     if data is None:
@@ -194,6 +198,11 @@ def square_off(run_id: int, basis: str = "gross", target: float = 0, loss: float
     at = _parse_at(at)
     target = max(0.0, float(target or 0))
     loss = max(0.0, float(loss or 0))
+    net_start = max(0.0, float(net_start or 0))
+    net_keep = min(100.0, max(1.0, float(net_keep or 70)))
+    net_start2 = max(0.0, float(net_start2 or 0))
+    net_keep2 = min(100.0, max(1.0, float(net_keep2 or 75)))
+    rule = (net_start, net_keep, net_start2 if net_start2 > net_start else 0.0, net_keep2) if net_start else None
     by_day: dict[str, list[dict]] = defaultdict(list)
     for t in data["trades"]:
         by_day[t["day"]].append(t)
@@ -202,26 +211,30 @@ def square_off(run_id: int, basis: str = "gross", target: float = 0, loss: float
         ts = by_day.get(day, [])
         actual = round(sum(t[k] for t in ts), 2)
         curve = data["curves"].get(day) or []
-        hit, stop_at, pnl = "END", None, actual
+        hit, stop_at, pnl, peak = "END", None, actual, None
         if curve:
             for minute, *vals in curve:
                 v = vals[idx - 1]
-                why = ("TARGET" if target and v >= target else "LOSS" if loss and v <= -loss
-                       else "TIME" if at and minute >= at else None)
+                peak = v if peak is None else max(peak, v)
+                floor = all_bots_guard.trail_floor(peak, rule)
+                why = ("TIME" if at and minute >= at else "TARGET" if target and v >= target
+                       else "LOSS" if loss and v <= -loss else "NET" if floor is not None and v <= floor else None)
                 if why:
                     hit, stop_at, pnl = why, minute, round(v, 2)
                     break
         kept = [t for t in ts if stop_at is None or (t["entry_at"] or "") <= stop_at]
         rows.append({"day": day, "hit": hit if curve else "NO_LOG", "at": stop_at, "pnl": pnl, "actual": actual,
+                     "best": round(peak, 2) if peak is not None else None,
                      "trades": len(kept), "actual_trades": len(ts)})
     total = round(sum(r["pnl"] for r in rows), 2)
     actual = round(sum(r["actual"] for r in rows), 2)
     count = lambda h: sum(1 for r in rows if r["hit"] == h)  # noqa: E731
     return {
         "basis": k, "target": target, "loss": loss, "at": at,
+        "net": {"start": net_start, "keep": net_keep, "start2": rule[2] if rule else 0.0, "keep2": net_keep2} if rule else None,
         "total": total, "actual": actual, "change": round(total - actual, 2),
         "trades": sum(r["trades"] for r in rows), "actual_trades": sum(r["actual_trades"] for r in rows),
         "green": sum(1 for r in rows if r["pnl"] > 0), "red": sum(1 for r in rows if r["pnl"] < 0),
-        "hits": {h: count(h) for h in ("TARGET", "LOSS", "TIME", "END", "NO_LOG")},
+        "hits": {h: count(h) for h in ("TARGET", "LOSS", "NET", "TIME", "END", "NO_LOG")},
         "days": rows,
     }

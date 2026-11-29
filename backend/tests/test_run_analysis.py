@@ -116,3 +116,20 @@ def test_api_answers_both(db, monkeypatch):
         assert calc.status_code == 200 and calc.json()["total"] == 100
         assert client.get(f"/api/replay/runs/{rid}/square-off", params={"at": "late"}).status_code == 422
         assert client.get("/api/replay/runs/999999/analysis").status_code == 404
+
+
+def test_the_profit_safety_net_keeps_part_of_the_days_best(db, monkeypatch):
+    import run_analysis
+
+    rid = _run(db, monkeypatch)
+    # Day 1 reaches 500 at 10:00 (start 400): net 70 % of the best; best 900 at 10:30 -> floor 630; 11:00 (-100) hits it.
+    out = run_analysis.square_off(rid, net_start=400, net_keep=70)
+    d1, d2 = out["days"]
+    assert (d1["hit"], d1["at"], d1["pnl"], d1["best"]) == ("NET", "11:00", -100, 900)
+    assert d2["hit"] == "END" and out["hits"]["NET"] == 1  # day 2 never reached the start
+    # A second level (best >= 800 keeps 90 %): floor 810, same minute.
+    two = run_analysis.square_off(rid, net_start=400, net_keep=50, net_start2=800, net_keep2=90)
+    assert two["days"][0]["hit"] == "NET" and two["net"]["start2"] == 800
+    # The target goes first when both are reached.
+    assert run_analysis.square_off(rid, target=800, net_start=400)["days"][0]["hit"] == "TARGET"
+    assert run_analysis.square_off(rid)["net"] is None
