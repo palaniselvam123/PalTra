@@ -60,6 +60,7 @@ from indicators import (
 from candle_patterns import colour_count as _colour_count, colour_min_body as _colour_min_body
 from candle_patterns import closes_bucket, colour_call, pattern_call, per_candle, setting as pattern_setting, uses_colour, uses_nth, uses_patterns
 import nth_candle
+import candles as candles_mod
 from candles import bucket_start, candle_minutes, last_prices, resample
 from gap_mode import Pending, fade_confirmed, judge_exit, judge_pending, uses_gap_mode
 from gap_trail import gap_levels, tighten, uses_gap_stop
@@ -70,6 +71,12 @@ import always_in
 import ema_filter
 import heikin_ashi
 import macd
+import index_check
+import pattern_check
+import loss_guard
+import setups
+import stack_entry
+import triple_exit
 import cum_delta
 import reverse_exit
 import exit_join
@@ -99,11 +106,13 @@ import handoff_log
 import stop_handoff
 import stock_regime
 import target_net
+import trade_loss
 import day_target
 import live_sma
 import turn_entry
 import high52
 import fresh_entry
+import sideways_check
 import level_check
 import day_extreme
 import colour_pull
@@ -220,6 +229,8 @@ ENTRY_REASONS = (
     "MANUAL_REVERSE",
     "AUTO_REVIEW_REVERSE",
     "TREND_QUALITY",
+    "STACK_WIDEN",
+    *setups.ENTRY_REASONS,
 )
 
 
@@ -306,6 +317,12 @@ class OpenPosition:
     macd_shrink_bar: int | None = None
     # Cumulative delta divergence exit (cum_delta.py): the last closed candle read.
     cvd_bar: int | None = None
+    # Candle-pattern exit (pattern_check.py): the last closed pattern candle read.
+    pc_bar: int | None = None
+    # Three-line fast / medium cross exit (triple_exit.py): the last closed candle read.
+    tx_bar: int | None = None
+    # Time stop (loss_guard.py): the last closed candle read.
+    ts_bar: int | None = None
     # Last exit candle read by the mixed-candle exit (exit_candle.py), memory only.
     xc_bar: int | None = None
     # Watch smaller candles (small_candles.py): the last closed candle read per size, and what each size says.
@@ -422,10 +439,11 @@ SNAPSHOT_FIELDS = (
     "counter_reenter", "counter_reenter_max",
     "use_ema", "ema_exit", "ema_fast", "ema_slow",
     "use_macd", "macd_exit", "macd_fast", "macd_slow", "macd_signal", "use_macd_grow", "macd_grow_candles", "macd_shrink_exit", "macd_shrink_candles", "ha_colours", "ha_scope",
+    "pc_entry", "pc_exit", "pc_minutes", "pc_set", "pc_within", "triple_exit", "use_index", "index_rule",
     "use_cvd", "cvd_lookback", "cvd_div_exit", "cvd_div_lookback",
     "reverse_on_exit", "reverse_colour_exit", "reverse_settings",
     "exit_join", "exit_group", "exit_need", "exit_within",
-    "use_supertrend", "st_exit", "st_period", "st_mult", "use_level", "level_line", "use_fresh", "fresh_rvol",
+    "use_supertrend", "st_exit", "st_period", "st_mult", "use_level", "level_line", "use_fresh", "fresh_rvol", "use_sideways", "sideways_candles", "sideways_eff", "sideways_atr",
     "use_high52", "high52_side", "high52_pct",
     "use_or_volume", "use_or_vwap", "use_or_spread", "use_or_break", "or_volume_ratio", "or_spread_pct",
     "tall_pullback", "tall_atr_mult", "tall_expiry_candles",
@@ -450,14 +468,17 @@ SNAPSHOT_FIELDS = (
     "day_target", "day_target_min_pct", "day_target_early_pct", "day_target_skip_min",
     "target_net", "target_net_keep", "target_net_keep2", "target_net_at2",
     "target_net_start", "target_net_start_pct", "target_net_start_rs", "target_net_start_atr",
+    "trade_loss_rs",
     "live_sma_check", "live_sma_min_gap",
     "day_extreme_guard", "day_extreme_pct", "day_extreme_pull_pct", "day_extreme_candles",
     "slow_sma_exit", "recovery_hold", "recovery_tolerance_pct", "recovery_emergency_mult",
-    "recovery_atr_mult", "recovery_max_candles", "recovery_handoff",
+    "recovery_atr_mult", "recovery_max_candles", "recovery_handoff", "recovery_sma_target",
     "breakout_handoff", "breakout_atr_mult", "breakout_gap_pct", "breakout_volume_mult", "breakout_rule", "breakout_cut",
     "breakout_trend_checks", "breakout_trend_need", "breakout_when", "breakout_min_profit_pct",
     "breakout_min_profit_rs", "chop_losses", "fade_unarm", "fade_unarm_rule", "fade_unarm_min",
-    "tq_entry", "tq_entry_score", "tq_entry_phase", "tq_only", "tq_exit", "tq_exit_score", "tq_exit_phase", "tq_all", "tq_skip_doji", "tq_doji_pct",
+    "tq_entry", "tq_entry_score", "tq_entry_phase", "tq_only", "tq_exit", "tq_exit_score", "tq_exit_phase", "tq_all", "tq_skip_doji", "tq_doji_pct", "stack_entry", "stack_widen", "stack_third", "stack_min_gap", "stack_only", "stack_fresh", "stack_fresh_candles",
+    "setup_entry", "setup_only", "setup_side", "setup_trend", "setup_vol_mult", "setup_orb_minutes", "setup_break_candles", "setup_squeeze_candles",
+    "time_stop_candles", "time_stop_atr", "loss_streak_max", "loss_streak_pause_min",
     "entry_mode", "pattern_tf", "pattern_trend", "pattern_set", "pattern_min_edge", "colour_count", "colour_min_body", "colour_body_unit", "colour_body_by_tf", "colour_body_atr", "colour_body_seq", "colour_inside_minutes", "colour_inside_body", "colour_exit_on", "colour_exit_count", "colour_exit_body", "colour_exit_inside", "colour_force", "colour_pull", "colour_pull_candles", "colour_pull_market", "candle_minutes",
     "nth_candle_no", "nth_candle_minutes", "nth_min_body_pct", "nth_min_rvol", "nth_side_rule", "nth_majority_by", "nth_skip_checks", "nth_dir_rule",
     "exit_candle_minutes",
@@ -476,7 +497,8 @@ SNAPSHOT_FIELDS = (
 # (daily loss, entry cut-off, square-off) and the mode, trade cap and Trade
 # list are for the whole account and always come from the shared row.
 STOCK_FIELDS = tuple(
-    name for name in SNAPSHOT_FIELDS if name not in ("max_daily_loss", "entry_cutoff_time", "square_off_time")
+    name for name in SNAPSHOT_FIELDS
+    if name not in ("max_daily_loss", "entry_cutoff_time", "square_off_time", "loss_streak_max", "loss_streak_pause_min")
 )
 
 
@@ -773,6 +795,10 @@ def _entry_block(
         fr = fresh_entry.entry_reason(frame, direction, cfg)
         if fr:
             reason = f"{reason}; {fr}" if reason else fr
+    if on("sideways"):
+        sw = sideways_check.entry_reason(frame, direction, cfg)
+        if sw:
+            reason = f"{reason}; {sw}" if reason else sw
     if on("high52"):
         h52 = high52.entry_reason(frame, direction, cfg)
         if h52:
@@ -890,6 +916,8 @@ def _short_block_label(reason: str) -> str:
             parts.append("Level")
         elif low.startswith("fresh trend"):
             parts.append("Fresh")
+        elif low.startswith("sideways"):
+            parts.append("Sideways")
         elif low.startswith("adx"):
             parts.append(part.split(" is")[0])
         elif part:
@@ -951,7 +979,7 @@ def filter_blocks(frame: pd.DataFrame, cfg) -> list[dict]:
 
 _CHECK_NAMES = (
     ("vwap", "VWAP"), ("volume", "Volume"), ("density", "Density"), ("rsi", "RSI"), ("bollinger", "Bollinger"),
-    ("gap", "SMA gap"), ("candle_dir", "Candle direction"), ("ema", "EMA"), ("macd", "MACD"), ("macd_grow", "MACD histogram"), ("cvd", "Cumulative delta"), ("supertrend", "Supertrend"), ("level", "Price level"), ("fresh", "Fresh trend"),
+    ("gap", "SMA gap"), ("candle_dir", "Candle direction"), ("ema", "EMA"), ("macd", "MACD"), ("macd_grow", "MACD histogram"), ("cvd", "Cumulative delta"), ("supertrend", "Supertrend"), ("level", "Price level"), ("fresh", "Fresh trend"), ("sideways", "Sideways"),
     ("high52", "52w high"),
     ("or_volume", "Opening volume"), ("or_vwap", "Opening VWAP"), ("or_spread", "Opening SMA spread"), ("or_break", "Opening break"),
 )
@@ -1012,6 +1040,8 @@ def _check_passed(name: str, frame: pd.DataFrame, direction: str, cfg) -> str:
             return level_check.passed_text(frame, direction, cfg)
         if name == "fresh":
             return fresh_entry.passed_text(frame, direction, cfg)
+        if name == "sideways":
+            return sideways_check.passed_text(frame, direction, cfg)
         if name == "high52":
             return high52.passed_text(frame, direction, cfg)
         if name in opening_range.CHECKS:
@@ -1117,6 +1147,10 @@ def chart_filters(cfg) -> dict:
         # Which SMA 9 slope rules are on, and the fast SMA length, so the chart can shade where the next
         # candle's close would fire an exit (or a turn entry) and say so on hover (display only).
         "sma_fast": int(getattr(cfg, "sma_fast", 9) or 9),
+        # The third line's length (three-line mode) and the slow one's, so the chart can name its lines.
+        "sma_medium": triple_exit.medium(cfg),
+        "sma_slow": int(getattr(cfg, "sma_slow", 21) or 21),
+        "triple_exit": triple_exit.on(cfg),
         "slope_rules": slope_exit.on(cfg),
         "slope_turn": slope_exit.on(cfg) and slope_exit.turn_on(cfg),
         "decel_exit": decel_guard.on(cfg),
@@ -1180,8 +1214,9 @@ _FILTER_KEYS = (
     "use_candle_dir", "candle_dir_count", "candle_dir_rule",
     "use_ema", "ema_exit", "ema_fast", "ema_slow",
     "use_macd", "macd_exit", "macd_fast", "macd_slow", "macd_signal", "use_macd_grow", "macd_grow_candles", "macd_shrink_exit", "macd_shrink_candles", "ha_colours", "ha_scope",
+    "pc_entry", "pc_exit", "pc_minutes", "pc_set", "pc_within", "triple_exit", "use_index", "index_rule",
     "use_cvd", "cvd_lookback", "cvd_div_exit", "cvd_div_lookback",
-    "use_supertrend", "st_exit", "st_period", "st_mult", "use_level", "level_line", "use_fresh", "fresh_rvol",
+    "use_supertrend", "st_exit", "st_period", "st_mult", "use_level", "level_line", "use_fresh", "fresh_rvol", "use_sideways", "sideways_candles", "sideways_eff", "sideways_atr",
     "use_or_volume", "use_or_vwap", "use_or_spread", "use_or_break", "or_volume_ratio", "or_spread_pct",
 )
 
@@ -1202,6 +1237,7 @@ def _forming_row(bar) -> dict:
         "close": float(bar["close"]),
         "sma9": None,
         "sma21": None,
+        "smaMid": None,
         "atr14": None,
         "adx14": None,
         "vwap": None,
@@ -1244,6 +1280,8 @@ def candle_rows(
                 "close": float(row["close"]),
                 "sma9": _finite(row.get("sma_9")),
                 "sma21": _finite(row.get("sma_21")),
+                # The third (medium) SMA in three-line mode, drawn as its own line.
+                "smaMid": _finite(row.get("sma_medium")),
                 "atr14": _finite(row.get("atr_14")),
                 # The ADX the bot's ADX check reads (indicators.adx_wilder), for the chart's ADX strip.
                 "adx14": _finite(row.get("adx_14")),
@@ -1333,6 +1371,9 @@ class StrategyEngine:
     #: Whether this engine's live prices go to the second-by-second record
     #: (tick_store). A replay's prices are made up from minute candles: never.
     records_ticks = True
+    #: Whether this engine asks the shared quote client for the longer history a 30-minute / 1-hour candle needs
+    #: (candles.note_need). A replay has its own candles: never.
+    asks_history = True
     #: Whether PAPER (and REPLAY) entries take margin from the practice wallet
     #: (paper_wallet). Bots 1-4 and their replays do; the research engines don't.
     uses_wallet = True
@@ -1462,6 +1503,18 @@ class StrategyEngine:
         # closed candle each held stock was last reviewed on, the uncertain
         # stretch per stock ({trade_id, open, last_at}), and recent reviews.
         self._tapes: dict[str, pd.DataFrame] = {}
+        # Three-SMA stack entry (stack_entry.py): the last closed candle asked per stock, and the widening run
+        # (side, the closed candle at the entry) already traded. Memory only.
+        self._stack_tried: dict[str, int] = {}
+        self._stack_done: dict[str, tuple[str, int]] = {}
+        # Technical setups (setups.py): the last closed candle asked per stock, and the events already traded today.
+        self._setup_tried: dict[str, int] = {}
+        self._setup_done: dict[str, set[str]] = {}
+        # Pause after losses in a row (loss_guard.py): today's losing run on this bot and when its last loss closed.
+        self._loss_run: int = 0
+        self._loss_run_at: dt.datetime | None = None
+        # Nifty's 1-minute tape while a stock's entry check reads the market (index_check.py); None until read.
+        self._index_tape: pd.DataFrame | None = None
         # Daily pivot levels per (stock, trading day) (pivots.py); the earlier session never changes.
         self._pivot_cache: dict[tuple[str, dt.date], dict] = {}
         # Day high / low target per open trade (day_target.py): (symbol, trade id) -> (name, level, trigger) or None.
@@ -1814,6 +1867,11 @@ class StrategyEngine:
             self._always_held.clear()
             self._always_reverse.clear()
             self._always_tried.clear()
+            self._stack_tried.clear()
+            self._stack_done.clear()
+            self._setup_tried.clear()
+            self._setup_done.clear()
+            self._loss_run, self._loss_run_at = 0, None
             if self.status in ("DAY_COMPLETED", "HALTED"):
                 self.status = "STOPPED"
                 self.halt_reason = ""
@@ -1889,9 +1947,22 @@ class StrategyEngine:
             self.ltp = self._ltps.get(view, 0.0)
         # The chart stock's candles when `_view_frame` works them out afresh on this pass: (tape, averages, frame).
         self._view_fresh = None
+        # Nifty's 1-minute candles for the stocks whose entry check reads the market (index_check.py). Quotes only:
+        # the index is never armed, held or ordered. A failed read keeps the last one.
+        if any(index_check.on(_cfg_for(cfg, s)) for s in watch):
+            try:
+                self._index_tape = (await self.broker.refresh(index_check.INDEX))[1]
+            except Exception:  # noqa: BLE001
+                pass
         for symbol in watch:
             if not symbol:
                 continue
+            # A stock traded on 30-minute or 1-hour candles needs more days of 1-minute candles for its slow SMA:
+            # say so to the quote client, which every bot shares (candles.note_need; read-only, no order).
+            own = stock_overrides(cfg, symbol)
+            # The three-SMA entry's third line is longer than the slow SMA: enough candles for it too.
+            ask = (candle_minutes(cfg, own), max(int(own.get("sma_slow", cfg.sma_slow) or 21), stack_entry.longest(_cfg_for(cfg, symbol)), setups.longest(_cfg_for(cfg, symbol))))
+            _, keep_bars = candles_mod.note_need(id(self), symbol, *ask) if self.asks_history else candles_mod.history_need(*ask)
             try:
                 ltp, frame, source = await self.broker.refresh(symbol)
             except Exception as exc:  # noqa: BLE001
@@ -1899,8 +1970,8 @@ class StrategyEngine:
                     self.last_error = str(exc)
                     self.data_source = "ERROR"
                 continue
-            if frame is not None and not frame.empty and len(frame) > 2500:
-                frame = frame.iloc[-2500:].reset_index(drop=True)
+            if frame is not None and not frame.empty and len(frame) > keep_bars:
+                frame = frame.iloc[-keep_bars:].reset_index(drop=True)
             # The 1-minute tape is kept only for the human review's read-out.
             self._tapes[symbol] = frame
             # Candles of the chosen interval (candles.py); the bot never sees the 1-minute tape then.
@@ -2015,6 +2086,12 @@ class StrategyEngine:
                 await self._flow_trigger_pass(symbol, frame, cfg, now)
                 if self.status != "RUNNING":
                     break
+                await self._stack_entry_pass(symbol, frame, cfg, now)
+                if self.status != "RUNNING":
+                    break
+                await self._setup_entry_pass(symbol, frame, cfg, now)
+                if self.status != "RUNNING":
+                    break
                 # Always in a trade: between candles, a stock that just went flat is entered again at once.
                 await self._always_in_pass(symbol, frame, cfg, now)
                 if self.status != "RUNNING":
@@ -2070,6 +2147,12 @@ class StrategyEngine:
             if self.status != "RUNNING":
                 break
             await self._flow_trigger_pass(symbol, frame, cfg, now)
+            if self.status != "RUNNING":
+                break
+            await self._stack_entry_pass(symbol, frame, cfg, now)
+            if self.status != "RUNNING":
+                break
+            await self._setup_entry_pass(symbol, frame, cfg, now)
             if self.status != "RUNNING":
                 break
             await self._always_in_pass(symbol, frame, cfg, now)
@@ -2138,11 +2221,15 @@ class StrategyEngine:
         await self._trail_smart(symbol_cfg)
         await self._trail_stop_plan(symbol_cfg)
         await self._watch_stop(symbol_cfg)
+        await self._watch_trade_loss(symbol_cfg)
         await self._watch_bollinger(symbol_cfg)
         await self._watch_counter_candles(symbol_cfg)
         await self._watch_ema_exit(symbol_cfg)
         await self._watch_macd_exit(symbol_cfg)
         await self._watch_macd_shrink(symbol_cfg)
+        await self._watch_pattern_exit(symbol_cfg)
+        await self._watch_triple_exit(symbol_cfg)
+        await self._watch_time_stop(symbol_cfg)
         await self._watch_cvd_exit(symbol_cfg)
         await self._watch_exit_candle(symbol_cfg)
         await self._watch_small_candles(symbol_cfg)
@@ -2524,6 +2611,90 @@ class StrategyEngine:
             text = f"{result} — always in ({want}: {why})"
         else:
             text = f"{symbol} always in: no {want} order yet — {result.split(' — ', 1)[-1]}"
+        self._signals[symbol] = text
+        self.last_signal = text
+
+    async def _stack_entry_pass(self, symbol: str, frame: pd.DataFrame, cfg: BotConfig, now: dt.datetime) -> None:
+        """Three SMAs stacked with widening gaps (stack_entry.py): a flat armed stock is entered on the stack's side.
+
+        Asked once per closed candle; each widening run enters at most once, and one the checks refuse is asked again
+        on its next candle. Everything else goes through apply_signal (checks, stop, flip, caps, cut-off)."""
+        symbol_cfg = _cfg_for(cfg, symbol)
+        if not stack_entry.enabled(symbol_cfg) or self.status != "RUNNING" or flow_exit.only_mode(symbol_cfg):
+            return
+        if symbol in self.positions or uses_gap_mode(symbol_cfg) or per_candle(symbol_cfg) or symbol in self._pullback:
+            return
+        closed_ts = _closed_bar_ts(frame)
+        if closed_ts is None or self._stack_tried.get(symbol) == closed_ts:
+            return
+        if not market_is_open(now) or now.time() < dt.time(9, 20) or self._past_square_off(now, symbol_cfg):
+            return
+        if not self._still_armed(symbol):
+            return
+        self._stack_tried[symbol] = int(closed_ts)
+        want, run, note = stack_entry.call(frame, symbol_cfg)
+        if want is None:
+            if stack_entry.only(symbol_cfg):
+                self._signals[symbol] = f"{symbol} waits — {note}"
+            return
+        done = self._stack_done.get(symbol)
+        if done is not None and done[0] == want and run is not None and run <= done[1]:
+            return  # this widening run was already traded (it began at or before the candle of that entry)
+        enriched = enrich(frame, symbol_cfg.sma_fast, symbol_cfg.sma_slow, symbol_cfg.atr_period, getattr(symbol_cfg, "sma_medium", None))
+        self._focus = symbol
+        self.ltp = self._ltps.get(symbol, self.ltp)
+        sig = "BULLISH" if want == "LONG" else "BEARISH"
+        result = await self.apply_signal(sig, enriched, symbol_cfg, now, alert=False, why=stack_entry.ENTRY_REASON)
+        if result.startswith("blocked — order PENDING"):
+            self._stack_tried.pop(symbol, None)
+            return
+        if symbol in self.positions or symbol in self._pullback:
+            self._stack_done[symbol] = (want, int(closed_ts))
+            text = f"{result} — {note}"
+        else:
+            text = f"{symbol} three-SMA entry: no {want} order yet — {result.split(' — ', 1)[-1]} ({note})"
+        self._signals[symbol] = text
+        self.last_signal = text
+
+    async def _setup_entry_pass(self, symbol: str, frame: pd.DataFrame, cfg: BotConfig, now: dt.datetime) -> None:
+        """Technical setups (setups.py): a flat armed stock is entered when a ticked setup fires on the closed candle.
+
+        Asked once per closed candle; each setup event is traded at most once. Everything else goes through
+        apply_signal (checks, stop, flip, caps, cut-off)."""
+        symbol_cfg = _cfg_for(cfg, symbol)
+        if not setups.enabled(symbol_cfg) or self.status != "RUNNING" or flow_exit.only_mode(symbol_cfg):
+            return
+        if symbol in self.positions or uses_gap_mode(symbol_cfg) or per_candle(symbol_cfg) or symbol in self._pullback:
+            return
+        closed_ts = _closed_bar_ts(frame)
+        if closed_ts is None or self._setup_tried.get(symbol) == closed_ts:
+            return
+        if not market_is_open(now) or now.time() < dt.time(9, 20) or self._past_square_off(now, symbol_cfg):
+            return
+        if not self._still_armed(symbol):
+            return
+        self._setup_tried[symbol] = int(closed_ts)
+        enriched = enrich(frame, symbol_cfg.sma_fast, symbol_cfg.sma_slow, symbol_cfg.atr_period, getattr(symbol_cfg, "sma_medium", None))
+        want, key, event, note = setups.call(enriched, symbol_cfg)
+        if want is None:
+            if setups.only(symbol_cfg):
+                self._signals[symbol] = f"{symbol} waits — {note}"
+            return
+        done = self._setup_done.setdefault(symbol, set())
+        if event in done:
+            return  # this event was already traded today (the opening range gives each side once a day)
+        self._focus = symbol
+        self.ltp = self._ltps.get(symbol, self.ltp)
+        sig = "BULLISH" if want == "LONG" else "BEARISH"
+        result = await self.apply_signal(sig, enriched, symbol_cfg, now, alert=False, why=setups.REASON_PREFIX + key)
+        if result.startswith("blocked — order PENDING"):
+            self._setup_tried.pop(symbol, None)
+            return
+        if symbol in self.positions or symbol in self._pullback:
+            done.add(event)
+            text = f"{result} — {note}"
+        else:
+            text = f"{symbol} setup: no {want} order — {result.split(' — ', 1)[-1]} ({note})"
         self._signals[symbol] = text
         self.last_signal = text
 
@@ -3399,6 +3570,22 @@ class StrategyEngine:
             )
             if small:
                 entry_block = f"{entry_block}; {small}" if entry_block else small
+        if pattern_check.entry_on(cfg):
+            # Candle patterns as an entry check (pattern_check.py): a pattern of the signal's side on one of the last
+            # closed pattern candles.
+            pattern = pattern_check.entry_reason(
+                self._tapes.get(self._focus), "LONG" if signal == "BULLISH" else "SHORT", cfg,
+                self._exit_minutes(self._focus, cfg),
+            )
+            if pattern:
+                entry_block = f"{entry_block}; {pattern}" if entry_block else pattern
+        if index_check.on(cfg):
+            # Nifty direction (index_check.py): the market must go the signal's way.
+            market = index_check.entry_reason(
+                self._index_tape, "LONG" if signal == "BULLISH" else "SHORT", cfg, self._exit_minutes(self._focus, cfg),
+            )
+            if market:
+                entry_block = f"{entry_block}; {market}" if entry_block else market
         only_flow = flow_exit.only_mode(cfg)
         if flow_exit.entry_on(cfg) and not only_flow:
             # Executed volume (flow_exit.py): the real order's own side must have done the set % of the shares traded.
@@ -3590,7 +3777,9 @@ class StrategyEngine:
                 return "closed on cross — trade cap locks the day"
             if (stock_cap := self._stock_cap_hit(cfg)) is not None:
                 return f"closed on {signal} — {stock_cap}"
-            if (trend_only := self._trend_only_hit(cfg, why)) is not None:
+            if (losing := self._loss_pause_hit(cfg)) is not None:
+                return f"closed on {signal} — {losing}"
+            if (trend_only := self._trend_only_hit(cfg, why) or stack_entry.blocks(cfg, why) or setups.blocks(cfg, why)) is not None:
                 return f"closed on {signal} — {trend_only}"
             if (resting := self._reentry_wait_hit(cfg)) is not None:
                 return f"closed on {signal} — {resting}"
@@ -3613,7 +3802,9 @@ class StrategyEngine:
             return "entry blocked — trade cap"
         if (stock_cap := self._stock_cap_hit(cfg)) is not None:
             return f"{signal} ignored — {stock_cap}"
-        if (trend_only := self._trend_only_hit(cfg, why)) is not None:
+        if (losing := self._loss_pause_hit(cfg)) is not None:
+            return f"{signal} ignored — {losing}"
+        if (trend_only := self._trend_only_hit(cfg, why) or stack_entry.blocks(cfg, why) or setups.blocks(cfg, why)) is not None:
             return f"{signal} ignored — {trend_only}"
         if (resting := self._reentry_wait_hit(cfg)) is not None:
             return f"{signal} ignored — {resting}"
@@ -4199,6 +4390,8 @@ class StrategyEngine:
                 why = "trade cap reached"
             elif (stock_cap := self._stock_cap_hit(symbol_cfg)) is not None:
                 why = stock_cap
+            elif (losing := self._loss_pause_hit(symbol_cfg)) is not None:
+                why = losing
             elif (resting := self._reentry_wait_hit(symbol_cfg)) is not None:
                 why = resting
             if why:
@@ -5905,6 +6098,88 @@ class StrategyEngine:
         self._signals[symbol] = f"{symbol} MACD histogram exit — {note}"
         await self._exit_now(cfg, self.ltp, macd.SHRINK_REASON)
 
+    async def _watch_triple_exit(self, cfg: BotConfig) -> None:
+        """Once per closed candle: in three-line mode, exit when the fast SMA crosses the medium SMA against the trade
+        (triple_exit.py)."""
+        pos = self.position
+        if pos is None or self.status != "RUNNING" or not triple_exit.on(cfg) or self.ltp <= 0:
+            return
+        symbol = (cfg.symbol or self._focus or "").upper()
+        frame = self._exit_frame(symbol, cfg)
+        closed_ts = _closed_bar_ts(frame)
+        if closed_ts is None or pos.tx_bar == closed_ts:
+            return
+        if (pos.mode or "PAPER").upper() == "LIVE" and pos.stop_active and not pos.sl_order_id:
+            # Restored after a restart without its stop id: left to that stop (as the Bollinger exit).
+            return
+        opened = pos.entry_time if pos.entry_time.tzinfo else pos.entry_time.replace(tzinfo=IST)
+        minutes = self._exit_minutes(symbol, cfg)
+        if closed_ts + minutes * 60 <= opened.timestamp():
+            # That candle had closed before the entry: a cross on it is not "after the entry".
+            return
+        pos.tx_bar = closed_ts
+        hit, note = triple_exit.crossed_against(frame.iloc[:-1], pos.signal_direction, cfg)
+        if not hit:
+            return
+        self._signals[symbol] = f"{symbol} fast / medium SMA exit — {note}"
+        await self._exit_now(cfg, self.ltp, triple_exit.REASON)
+
+    async def _watch_time_stop(self, cfg: BotConfig) -> None:
+        """Once per closed candle: close a trade that has gone nowhere since its entry (loss_guard.py, time stop)."""
+        pos = self.position
+        if pos is None or self.status != "RUNNING" or not loss_guard.time_on(cfg) or self.ltp <= 0:
+            return
+        symbol = (cfg.symbol or self._focus or "").upper()
+        frame = self._exit_frame(symbol, cfg)
+        closed_ts = _closed_bar_ts(frame)
+        if closed_ts is None or pos.ts_bar == closed_ts:
+            return
+        if (pos.mode or "PAPER").upper() == "LIVE" and pos.stop_active and not pos.sl_order_id:
+            # Restored after a restart without its stop id: left to that stop (as the Bollinger exit).
+            return
+        pos.ts_bar = closed_ts
+        opened = pos.entry_time if pos.entry_time.tzinfo else pos.entry_time.replace(tzinfo=IST)
+        span = self._exit_minutes(symbol, cfg) * 60
+        closed = frame.iloc[:-1]
+        # Candles that closed after the entry (the one the trade opened in counts once it has closed).
+        since = int((pd.to_numeric(closed["ts"], errors="coerce") + span > opened.timestamp()).sum())
+        best = loss_guard.best_move(pos.direction, float(pos.entry_price), pos.high, pos.low)
+        hit, note = loss_guard.time_verdict(cfg, since, best, _finite(pos.atr_at_entry))
+        if not hit:
+            return
+        self._signals[symbol] = f"{symbol} time stop — {note}"
+        await self._exit_now(cfg, self.ltp, loss_guard.TIME_REASON)
+
+    async def _watch_pattern_exit(self, cfg: BotConfig) -> None:
+        """Once per closed pattern candle that closed after the entry: exit on a candle pattern against the trade
+        (pattern_check.py)."""
+        pos = self.position
+        if pos is None or self.status != "RUNNING" or not pattern_check.exit_on(cfg) or self.ltp <= 0:
+            return
+        symbol = (cfg.symbol or self._focus or "").upper()
+        if (pos.mode or "PAPER").upper() == "LIVE" and pos.stop_active and not pos.sl_order_id:
+            # Restored after a restart without its stop id: left to that stop (as the Bollinger exit).
+            return
+        size = pattern_check.minutes(cfg, self._exit_minutes(symbol, cfg))
+        tape = self._tapes.get(symbol)
+        if tape is None or getattr(tape, "empty", True) or len(tape) < 2:
+            return
+        # A new pattern candle can only have closed when the newest closed minute ends one; skip the grouping else.
+        last_closed = int(tape["ts"].iloc[-2])
+        if size > 1 and not closes_bucket(last_closed, size) and pos.pc_bar is not None:
+            return
+        opened = pos.entry_time if pos.entry_time.tzinfo else pos.entry_time.replace(tzinfo=IST)
+        start, note = pattern_check.exit_read(
+            tape, pos.signal_direction, cfg, self._exit_minutes(symbol, cfg), opened.timestamp()
+        )
+        if start is None or pos.pc_bar == start:
+            return
+        pos.pc_bar = start
+        if not note:
+            return
+        self._signals[symbol] = f"{symbol} candle-pattern exit — {note}"
+        await self._exit_now(cfg, self.ltp, pattern_check.REASON)
+
     async def _watch_cvd_exit(self, cfg: BotConfig) -> None:
         """Once per closed candle: exit on a price / cumulative delta divergence against the trade (cum_delta.py)."""
         pos = self.position
@@ -6225,6 +6500,27 @@ class StrategyEngine:
         self._signals[symbol] = f"{symbol} day target — {goal[0]} {goal[1]:.2f} reached"
         await self._exit_now(cfg, self.ltp, day_target.EXIT_REASON)
 
+    async def _watch_trade_loss(self, cfg: BotConfig) -> None:
+        """Every price: the loss limit per trade in ₹ (trade_loss.py). Closes only this trade once its open loss before
+        charges reaches the limit; a trade in profit is never touched."""
+        pos = self.position
+        if pos is None or not trade_loss.on(cfg) or self.status != "RUNNING" or self.ltp <= 0:
+            return
+        if (pos.mode or "PAPER").upper() == "LIVE" and pos.stop_active and not pos.sl_order_id:
+            # Restored after a restart without its stop id: left to that stop (as the other exits).
+            return
+        qty = int(pos.qty or 0)
+        entry = float(pos.entry_price)
+        if not trade_loss.hit(pos.direction, entry, self.ltp, qty, cfg):
+            return
+        symbol = (cfg.symbol or self._focus or "").upper()
+        lost = trade_loss.open_loss(pos.direction, entry, self.ltp, qty)
+        self._signals[symbol] = (
+            f"{symbol} loss limit per trade — down ₹{lost:,.0f} at {self.ltp:.2f} "
+            f"(limit ₹{trade_loss.limit(cfg):,.0f}), closed"
+        )
+        await self._exit_now(cfg, self.ltp, trade_loss.EXIT_REASON)
+
     async def _watch_profit_net(self, cfg: BotConfig) -> None:
         """Every price: the profit safety net on any trade, started at a profit (target_net_start PCT / RS / ATR)."""
         pos = self.position
@@ -6524,11 +6820,14 @@ class StrategyEngine:
                     "PIVOT_TARGET": "pivot target reached — flat",
                     day_target.EXIT_REASON: "day high / low target reached — flat",
                     target_net.EXIT_REASON: "profit safety net — flat",
+                    trade_loss.EXIT_REASON: "loss limit per trade — flat",
                     pressure_exit.EXIT_REASON: "buyers / sellers faded — flat",
                     "COUNTER_CANDLES": "candles turned against the trade — flat",
                     "EMA_CROSS": "EMAs crossed against the trade — flat",
                     "MACD_CROSS": "MACD crossed its signal line against the trade — flat",
                     "MACD_SHRINK": "MACD histogram moved against the trade — flat",
+                    pattern_check.REASON: "candle pattern against the trade — flat",
+                    triple_exit.REASON: "fast SMA crossed the medium SMA against the trade — flat",
                     "CVD_DIVERGENCE": "price made a new extreme without the cumulative delta — flat",
                     "SUPERTREND": "Supertrend turned against the trade — flat",
                     "SMA9_BEND": "SMA 9 bent — flat",
@@ -6845,6 +7144,14 @@ class StrategyEngine:
         name = (symbol or "").upper()
         if name:
             self._last_exit[name] = now  # every exit starts the re-entry wait (reentry_wait.py)
+        if loss_guard.counts(reason):
+            # Pause after losses in a row (loss_guard.py): a loss before charges adds one, a win starts again.
+            run = loss_guard.next_run(self._loss_run, costs.get("gross_pnl"))
+            if run > self._loss_run:
+                self._loss_run_at = now
+            elif run == 0:
+                self._loss_run_at = None
+            self._loss_run = run
 
             self._signals[name] = f"{name} flat — {_ALERT_REASON.get(reason, reason or 'closed')}"
         self._alert(
@@ -7275,6 +7582,16 @@ class StrategyEngine:
             return f"{name} has had its {cap} trade(s) today (per-stock cap)"
         return None
 
+    def _loss_pause_hit(self, cfg) -> str | None:
+        """Pause after losses in a row (loss_guard.py, 0 = off): why the bot takes no new entry now."""
+        if loss_guard.streak_max(cfg) <= 0:
+            return None
+        now = self._now()
+        if loss_guard.pause_over(cfg, self._loss_run, self._loss_run_at, now):
+            self._loss_run, self._loss_run_at = 0, None  # the pause has ended: the count starts again
+            return None
+        return loss_guard.refusal(cfg, self._loss_run, self._loss_run_at, now)
+
     def _reentry_wait_hit(self, cfg) -> str | None:
         """Wait N candles after an exit (reentry_wait.py, 0 = off): why this stock takes no entry yet."""
         n = reentry_wait.candles(cfg)
@@ -7337,7 +7654,7 @@ class StrategyEngine:
                 .all()
             )
             exits = (
-                db.query(TradeLog.symbol, TradeLog.exit_time, TradeLog.mode)
+                db.query(TradeLog.symbol, TradeLog.exit_time, TradeLog.mode, TradeLog.gross_pnl, TradeLog.exit_reason, TradeLog.id)
                 .filter(TradeLog.date == day, TradeLog.exit_time.isnot(None), self._bot_rows())
                 .all()
             )
@@ -7350,7 +7667,14 @@ class StrategyEngine:
             self._stock_trades[key] = self._stock_trades.get(key, 0) + 1
         # The re-entry wait (reentry_wait.py) carries on after a restart from each stock's last exit today.
         self._last_exit = {}
-        for sym, when, row_mode in exits:
+        # The losing run (loss_guard.py) carries on too, from today's closed trades since the count was reset.
+        closed_rows = [
+            (when.replace(tzinfo=IST) if when.tzinfo is None else when, gross)
+            for _sym, when, row_mode, gross, why, row_id in exits
+            if when is not None and (row_mode or "PAPER").upper() == mode and loss_guard.counts(why) and row_id > floor
+        ]
+        self._loss_run, self._loss_run_at = loss_guard.run_from_rows(cfg, closed_rows) if cfg is not None else (0, None)
+        for sym, when, row_mode, *_rest in exits:
             key = (sym or "").upper()
             if key and when is not None and (row_mode or "PAPER").upper() == mode:
                 at = when.replace(tzinfo=IST) if when.tzinfo is None else when
@@ -8092,6 +8416,10 @@ class StrategyEngine:
                         "kind": "ENTRY",
                         "net_pnl": net,
                         "gross_pnl": row.gross_pnl,
+                        "qty": row.qty,
+                        "charges": getattr(row, "brokerage_and_taxes", None),
+                        "entry_reason": getattr(row, "entry_reason", None),
+                        "flipped": bool(getattr(row, "flipped", False)),
                         "trade_ref": ref,
                         "open": row.exit_time is None,
                     }
@@ -8105,6 +8433,10 @@ class StrategyEngine:
                         "kind": "EXIT",
                         "net_pnl": net,
                         "gross_pnl": row.gross_pnl,
+                        "qty": row.qty,
+                        "charges": getattr(row, "brokerage_and_taxes", None),
+                        "entry_reason": getattr(row, "entry_reason", None),
+                        "flipped": bool(getattr(row, "flipped", False)),
                         "reason": row.exit_reason,
                         "trade_ref": ref,
                         "open": False,
@@ -8312,6 +8644,7 @@ _WARN_MINUTES = 3
 _WARN_CLEAR_MINUTES = 5
 
 _ALERT_REASON = {
+    "TIME_STOP": "time stop (the trade went nowhere)",
     "MA_CROSS": "MA cross",
     "MA_APPROACH": "sold before the MA cross",
     "ATR_SL_HIT": "ATR stop",
@@ -8329,6 +8662,8 @@ _ALERT_REASON = {
     "EMA_CROSS": "EMA cross against the trade",
     "MACD_CROSS": "MACD cross against the trade",
     "MACD_SHRINK": "MACD histogram against the trade",
+    pattern_check.REASON: "candle pattern against the trade",
+    triple_exit.REASON: "fast SMA crossed the medium SMA against the trade",
     "MANUAL_REVERSE": "reversed by hand",
     "CVD_DIVERGENCE": "price / cumulative delta divergence",
     "SUPERTREND": "Supertrend turned against the trade",
@@ -8343,6 +8678,7 @@ _ALERT_REASON = {
     "PIVOT_TARGET": "pivot target (R1 / S1)",
     day_target.EXIT_REASON: "day high / low target",
     target_net.EXIT_REASON: "profit safety net",
+    trade_loss.EXIT_REASON: "loss limit per trade",
     "REPLAY_STOPPED": "replay stopped",
     "EOD_SQUARE_OFF": "square-off",
     "KILL_SWITCH": "panic square-off",
@@ -8825,7 +9161,7 @@ def _stop_reason(pos: "OpenPosition") -> str:
 
 
 _TAKEN_EXITS = (
-    "TARGET_HIT", "BB_TARGET", "BB_MIDDLE", "GAP_FADE", "CANDLE_END", "COLOUR_TURN", "COUNTER_CANDLES", "EMA_CROSS", "MACD_CROSS", "MACD_SHRINK", cum_delta.EXIT_REASON, "SUPERTREND",
+    "TARGET_HIT", "BB_TARGET", "BB_MIDDLE", "GAP_FADE", "CANDLE_END", "COLOUR_TURN", "COUNTER_CANDLES", "EMA_CROSS", "MACD_CROSS", "MACD_SHRINK", pattern_check.REASON, triple_exit.REASON, cum_delta.EXIT_REASON, "SUPERTREND",
     "SMA9_BEND", "SMA9_TURN", "SMA9_VTURN", "SMA9_TURN_AGAINST", "SMA9_DECEL",
     "SLOW_SMA_BREACH", "RECOVERY_TARGET_HIT", "EMERGENCY_RECOVERY_ABORT", "SQUARE_OFF_CUTOFF",
     "BREAKOUT_STOP", "PIVOT_TARGET", day_target.EXIT_REASON, target_net.EXIT_REASON, stop_plan.EXIT_REASON, small_candles.REASON,
@@ -8863,6 +9199,8 @@ def _filter_note(cfg: BotConfig) -> str:
         checked.append("price level")
     if fresh_entry.on(cfg):
         checked.append("fresh trend")
+    if sideways_check.on(cfg):
+        checked.append("sideways candles")
     if high52.on(cfg):
         checked.append("52-week high")
     if opening_range.any_on(cfg):

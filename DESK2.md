@@ -80,11 +80,12 @@ the Groww API key and log in.
 
 ## Size and cost
 
-`fly.desk2.toml` uses a shared-CPU machine (2 shared CPUs, 2 GB, always on): the new account is on
-Fly's Free plan, which refuses performance machines. A few dollars a month plus about US$0.45 a month
-for the 3 GB volume; a busy replay can slow its pages. After upgrading that account to Pay As You Go,
-change `[[vm]]` in `fly.desk2.toml` to `cpu_kind = 'performance'`, `memory_mb = 4096` (like `fly.toml`,
-about US$60-65 a month).
+`fly.desk2.toml` uses two dedicated performance CPUs and 4 GB, always on (like `fly.toml`, about
+US$60-65 a month plus the volume). The account must be on **Pay As You Go**: the Free plan refuses
+performance machines and the deploy fails. Shared CPUs were tried first and are not enough: Fly lets a
+shared CPU burst only briefly, then throttles it to a small share, and backtests then froze the desk for
+5-20 seconds at a time ("The server is not answering"). Every deploy applies `[[vm]]`, so a size changed
+with `fly scale` is undone by the next deploy unless this file says the same.
 
 ## Not set up for it
 
@@ -92,3 +93,44 @@ about US$60-65 a month).
   links (`SCANNER_LINK_TOKEN`, `BACKTEST_URL`) point at the main desk only.
 - Settings, presets and trade history are not copied. Use Settings → Export / import settings on the
   main desk and import the file here.
+
+## Closing the old account (paltra, paltra-backtest, paltra-scanner)
+
+pritra then becomes the only desk. In this order:
+
+1. **After 15:45 IST, every bot flat** on paltra (no open position, no LIVE bot) and nothing open or
+   pending on Groww itself.
+2. **Copy the data again** (the earlier copy stops at that moment): `/data/sma_terminal.db` and
+   `/data/open_pnl.db` from paltra to pritra the same way as before (backup on paltra, `fly ssh sftp get`,
+   `put` to pritra as `new_*.db`, set every bot to PAPER, `mv` into place, `fly apps restart pritra`).
+   Optional: `scan_history.db`, `trend_reads.db` and the settings files (`fast_bot.json`,
+   `scalp_alerts.json`, `scan_arm.json`, `strategy_presets.json`, `handoff_return.json`, `chop_auto.json`,
+   `trend_picks_auto.json`, `backtest_queue.json`, `active_auto.json`). Backtests made on the backtest
+   server live on its own volume and are lost unless downloaded.
+3. **Enter again on pritra's Settings** (stored encrypted with paltra's key, so not copied): the Groww
+   login (paltra's key can be used once paltra is gone), Telegram / Twilio alert channels, the OpenAI key,
+   news watch lists, and `MCP_TOKEN` (`fly secrets set -a pritra`; point n8n / Gemini / Claude at pritra).
+4. **GitHub**, Settings → Secrets and variables → Actions → Variables: `DEPLOY_BACKTEST` = `false`,
+   `DEPLOY_SCANNER` = `false`. A merge then deploys nothing; deploy with Run workflow → target `desk2`
+   (the default). The health watcher already reads pritra (`HEALTH_URL` overrides it). The old secrets
+   `FLY_API_TOKEN`, `FLY_BACKTEST_API_TOKEN`, `FLY_SCANNER_API_TOKEN` can be deleted.
+5. **pritra's size**: `fly.desk2.toml` asks for a performance machine (2 dedicated CPUs, 4 GB), so the new
+   account must be on Pay As You Go before the next desk2 deploy.
+6. Close the old account last.
+
+## Copy the backtest server's runs too
+
+The main desk's copy brings only the backtests run on paltra. Runs made on **paltra-backtest** live on that server's
+own volume. `backend/merge_backtests.py` adds them to pritra's database **next to** what is there (new ids, nothing
+overwritten, a run already copied is skipped, each target file backed up as `*.before-merge` first). Copied runs say
+"copied from the backtest server" and never count in pritra's practice wallet.
+
+1. Old account (`fly auth login`): open the backtest server's page once so its machine starts, then
+   `fly ssh console -a paltra-backtest` and inside:
+   `python -c "import sqlite3; [sqlite3.connect('/data/'+f).backup(sqlite3.connect('/tmp/'+f)) for f in ('sma_terminal.db','open_pnl.db','trend_reads.db')]"`,
+   `exit`. Then `fly ssh sftp get /tmp/sma_terminal.db bt_sma.db -a paltra-backtest` (and `open_pnl.db` →
+   `bt_pnl.db`, `trend_reads.db` → `bt_trend.db`).
+2. New account: `fly ssh sftp shell -a pritra`, `put bt_sma.db /data/bt_sma.db` (and the other two), Ctrl+D.
+3. `fly ssh console -a pritra`, inside: `cd /app && python merge_backtests.py --sma /data/bt_sma.db --pnl
+   /data/bt_pnl.db --trend /data/bt_trend.db` (counts only), then the same with `--write`. No restart needed.
+

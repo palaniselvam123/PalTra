@@ -320,6 +320,18 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   (`_move_stop`, tighter only; a hit there shows as the stop). The old mode that held a trade past the pivot / day target
   was removed (owner's request): those targets close as usual again, and a saved `TARGET` start reads as `PCT`
   (`target_net.start`, frontend `netStartOf`). Counts as an exit for `strategyChecks.noExitOn`.
+- `backend/trade_loss.py` – **Loss limit per trade in ₹** (`trade_loss_rs`, 0 = off, up to 1 crore; per bot and per stock, PAPER
+  and LIVE, replays too; Settings → 5. Stop-loss and target, above the profit safety net, anchor `#sma-trade-loss`; owner's
+  request: one quantity on cheap and costly stocks risked very different money, and the daily loss limit closes everything).
+  `StrategyEngine._watch_trade_loss` (held-stock loop, right after `_watch_stop`, every price, RUNNING only) closes only that
+  trade once its open loss before charges (points against × qty, `open_loss`) reaches the limit (`TRADE_LOSS_LIMIT` via
+  `_exit_now`, LIVE stop cancelled first; a LIVE position restored without its stop id is left to that stop). A trade in
+  profit is never touched; the other stocks and the bot carry on. Not an exchange stop: judged on the price, so a gap can
+  fill past it. Not counted as an exit for `strategyChecks.noExitOn`. **Strategy lab too** (`Choice.trade_loss_rs`, the
+  box under the Stop choices): base trades carry `loss_steps` (each minute the worst move against the trade grew:
+  ts, points against at the open, worst), and `_loss_hit` closes at L ÷ qty points (filled at the open when the minute
+  opened past it) for any amount and quantity; `settings_for_choice` writes `trade_loss_rs`; a run read before lists
+  `loss_limit` in `missing`.
 - `backend/order_gate.py` – **Simple order-flow check** (owner's request: the waiting / executed settings were hard to set
   up together; a separate plain card, the old settings untouched; `og_entry_exec` / `og_entry_exec_pct` 60, `og_entry_wait` /
   `og_entry_wait_pct` 60, `og_exit_exec` / `og_exit_exec_pct` 45, `og_exit_wait` / `og_exit_wait_pct` 45, all off, % 1-99;
@@ -560,6 +572,12 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   "Trend quality picks", "Most active saved scan"…; a pick run's starter as `via`) into `_run_dict`'s `source`. The
   Backtests list tags each run (`BacktestRuns.RunSourceTag`), filters by it ("Started from"), and the run detail / PDF
   ("Started from" row) show it; Run again keeps the origin. Runs saved before read from their rule, else "Replay".
+  **Source run and notes** (display only; owner's request): Run again and Queue send `from_run` (the run they repeat;
+  `ReplayStart.from_run`, also on `QueueReplay`) and Run again asks for an optional `run_note`, both saved on the new
+  run's settings; `_run_dict` gives `from_run` / `note`. The list shows a "from run #N" tag (opens that run) and the
+  note under the run number; the run detail has a Notes box (`BacktestRuns.RunNotes`, `PUT /api/replay/runs/{id}/note`,
+  `replay.set_run_note`, blank clears, at most 2,000 characters; a pick run's settings rewrite keeps it); the PDF has
+  "From run" / "Notes" rows.
   A replay plays one bot's settings and armed stocks (`ReplayStart.bot`, 1-4,
   default 1; `ReplayEngine(bot=)` reads that bot's settings row, never writes it,
   and tags its trades with that bot). Each terminal desk starts and follows only
@@ -615,6 +633,13 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   (`&date=&run=` for a replay, `&desk=research`) in a new tab, a read-only
   chart that follows the replay while it plays and shows the replayed day
   afterwards. "Hold view" on the chart keeps its zoom, scroll and stock.
+  **Hide what came after** (`frontend/src/lib/chartCut.ts`, display only; the chart toolbar's button, owner's request: on a
+  finished backtest the later candles and lines give the answer away): press it and click a candle (`cutPick` → `cutAt`, the
+  start of the last candle shown); `StrategyChart` then reads cut copies of the live payload, the past range and the trades
+  (`cutChart`: candles, markers, refused crosses, buyers / executed reads, the bot's notes and trend readings before the cut;
+  an entry whose exit is hidden shows as open; `cutTrades`: later trades dropped, a later exit blanked). The bar under the
+  chart steps one candle either way, jumps to the last candle closed before the next / previous order (`orderAfter` /
+  `orderBefore`) and names the next hidden order; Show all, or another stock, candle size or range, ends it.
   **Drill-down candles** (`components/Terminal/ChartDrill.tsx`, display only; the chart's "Drill down" switch, on by default,
   kept per browser as `sma.chart.drill`): clicking a candle asks for a smaller size that divides it (`drillSizes`: 1 / 2 / 3
   / 5 / 10 / 15 / 30 / 60 under the candle on screen) and whether to split the candle before it too (on by default); the chart
@@ -694,7 +719,7 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   same once per closed 1-minute candle inside a longer bot candle, from Groww's 1-minute history (`_tapes`),
   so it also works after hours and in replays (`StrategyEngine._gap_fade_minute`; both share `_gap_fade_probe`).
 - `backend/candles.py` – candle interval (`candle_minutes`: 1 default, 2, 3, 5,
-  10, 15; per bot and per stock, PAPER and LIVE). `StrategyEngine.tick` groups
+  10, 15, 30, 60; per bot and per stock, PAPER and LIVE). `StrategyEngine.tick` groups
   each stock's 1-minute Groww tape into candles of that length from 09:15 IST
   (`resample`; open / high / low / close, Groww's running volume total of the
   last minute) before it is stored in `_frames`, so the SMAs, ATR stop, filters,
@@ -703,6 +728,18 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   Candle patterns keep the 1-minute tape (`pattern_tf`). The chart is told the
   size (`candle_minutes` in the chart payload) and only merges up from it. The
   stock research baseline keeps 1.
+  **30 minutes and 1 hour** (owner's request): a day has only 13 or 7 such candles, so the slow SMA needs more than the
+  five days of 1-minute candles every stock gets. `candles.history_need(minutes, sma_slow)` gives (calendar days, bars to
+  keep): 5 days / 2,500 bars up to 15 minutes (unchanged), more from `LONG_MINUTES` 30 (8 days for 30 min and 10 for
+  1 hour at SMA 21; at most `MAX_HISTORY_DAYS` 29 and `MAX_TAPE_BARS` 8,000, so a slow SMA over about 224 / 116 candles
+  never forms, `formed_candles`; Settings warns). **Live**: `StrategyEngine.tick` tells the shared quote client what each
+  stock is traded on (`candles.note_need`, per engine, memory; `asks_history`, off for replays) and keeps that many bars
+  of the tape; `GrowwClient._load_quote` reads `candles.need_of(symbol)` and, for a stock that asks for more than five
+  days, adds `_older_candles`: the days before the usual five-day download, read once per stock and day in 7-day requests
+  and kept in memory (`_older`), so the 55-second refresh still downloads only five days; a failed older read keeps the
+  usual candles and is asked again. **Replays**: `replay.warmup_days(settings)` loads that many days before the run's
+  first day (the bot's candle or any stock's own; `WARMUP_DAYS` 4 otherwise). Settings → Candle interval and the
+  terminal's Strategy card offer both. Candles only: no order path is touched.
 - `backend/candle_patterns.py` – candle-pattern entries (`entry_mode =
   "PATTERN"`, default `"SMA"`, per bot and per stock, PAPER and LIVE). Each
   time a candle of `pattern_tf` minutes (1/3/5/10/15, built from the 1-minute tape
@@ -938,6 +975,34 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   entry (`shrunk_against`): for a buy each bar lower (green shrinking or red growing), for a sell each higher. Groupable in
   "How exits combine" (key `MACD`), confirmable by the executed volume (`flow_exit.CONFIRM_REASONS`), counts as an exit for
   `strategyChecks.noExitOn`. Settings anchors `#sma-macd-hist` / `#sma-macd-shrink`. The Strategy lab does not know them.
+- `backend/pattern_check.py` – **Candle patterns as an entry check and an exit** (owner's request: the "Candle pattern"
+  entry mode's patterns as support for whatever opens the trade; `pc_entry` / `pc_exit` off by default; `pc_minutes` 0 =
+  the candle the bot's exits read (`_exit_minutes`) or 1/3/5/10/15/30/60; `pc_set` `STRONG` default | `ALL` (adds the
+  soft ones: hammer, inverted hammer, harami, tweezers, dragonfly / gravestone doji); `pc_within` 1-5; per bot and per
+  stock, PAPER and LIVE, replays too). The pattern candles are grouped from 09:15 from the 1-minute tape (`_tapes`,
+  `candle_patterns.tf_candles`, closed only) and named by `candle_patterns.candle_pattern`. **Entry check**: in
+  `apply_signal` next to the smaller-candle check, a pattern of the signal's side must be on one of the last `pc_within`
+  closed pattern candles (`entry_reason`), else refused like the other checks (joins `entry_block`, so late entry can
+  wait for it); direct orders never read it. **Exit**: `StrategyEngine._watch_pattern_exit` (held-stock loop, after the
+  MACD histogram exit), once per closed pattern candle (`pos.pc_bar`) that closed after the entry, closes on a pattern
+  against the signal side (`PATTERN_EXIT` via `_exit_now`, LIVE stop cancelled first; a LIVE position restored without
+  its stop id is left to that stop). Groupable in "How exits combine" (key `PATTERN`), confirmable by the executed volume
+  (`flow_exit.CONFIRM_REASONS`), counts as an exit for `strategyChecks.noExitOn`. Settings → 2. Checks before entering
+  (`StrategyConfigPanel.PatternCheckCard`, anchor `#sma-pattern-check`) and 3. When to exit (`#sma-pattern-exit`), shown
+  with the "Indicator checks" or "Candle colour & patterns" style. The Strategy lab does not know them.
+- `backend/triple_exit.py` – **Three lines: exit on the fast / medium cross** (owner's request: with SMA 9 / 21 / 50 a
+  trade opened on the stack, `closed_candle_cross_triple`, and closed only on the opposite stack, giving back profit;
+  `triple_exit`, off by default, read only while `sma_medium` is set; per bot and per stock, PAPER and LIVE, replays too):
+  `StrategyEngine._watch_triple_exit` (held-stock loop, after the candle-pattern exit), once per candle closed after the
+  entry (`pos.tx_bar`), closes the trade when SMA fast crossed SMA medium against its signal side on the bot's exit
+  candles (`crossed_against`, its own rolling means of the closes): `FAST_MEDIUM_CROSS` via `_exit_now` (LIVE stop
+  cancelled first; a LIVE position restored without its stop id is left to that stop). No reverse: a new trade still
+  needs the whole stack. Groupable in "How exits combine" (key `TRIPLE`), confirmable by the executed volume
+  (`flow_exit.CONFIRM_REASONS`), counts as an exit for `strategyChecks.noExitOn`. Settings → 1. When to enter, under
+  Medium MA (shown once one is typed), anchor `#sma-triple-exit`. **The third line on the chart** (display only):
+  `candle_rows` carries `smaMid` (the enriched `sma_medium`), `chart_filters` carries `sma_medium` / `sma_slow` /
+  `triple_exit`; `StrategyChart` draws it amber (`MID_LINE_COLOR`, hidden with the slow line's Indicators switch) and
+  names every line by its length on the reading line ("SMA 9 · SMA 21 · SMA 50").
 - `backend/cum_delta.py` – cumulative delta (CVD) check and divergence exit (off by default, per bot and per stock, PAPER
   and LIVE, replays too). Groww gives no buy / sell split, so each candle's delta is estimated (owner's choice): volume ×
   (close − open) ÷ (high − low) (0 for no range or no volume), summed from each IST session's first candle (`series`).
@@ -1073,6 +1138,39 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   form-fill only, nothing saved until Save): 5-minute candles with the SMA cross entry, the check at 1.5x, late entry
   15 minutes, and the trailing stop in ATR multiples 1.5 / 0.5 with no target. Other checks and exits already on stay on.
   The Strategy lab does not know this check. The stock research baseline keeps it off.
+- `backend/sideways_check.py` – **Skip sideways candles** (`use_sideways`, off by default; `sideways_candles` 6, 3-30;
+  `sideways_eff` 0.5, 0.1-1; `sideways_atr` 1.0, 0-5, 0 = not checked; per bot and per stock, PAPER and LIVE, replays too;
+  entries only; owner's case: SMAs still stacked bullish while the candles had gone flat, bought at the top of the cluster).
+  Wired through `_entry_block` (check name `sideways`, chart ✕ "Sideways"): on the bot's own closed candles over the last N,
+  Kaufman efficiency |net close move| / sum |close moves| at least `sideways_eff` and |net move| at least `sideways_atr` × the
+  last closed `atr_14` (the `trend_phases` rule); either short refuses ("Sideways candles: …", late entry can retry). Direction
+  is not read (the signal and other checks pick the side); not enough candles / no ATR refuses. Settings → 2. Checks before
+  entering, `StrategyConfigPanel.SidewaysCheckCard`, anchor `#sma-sideways-check` (always shown); also a tick in the
+  Sideways starting set-up. Direct orders never read it. The Strategy lab does not know it; the stock research baseline keeps
+  it off.
+- `backend/index_check.py` – **Nifty direction check** (`use_index`, off by default; `index_rule` `SMA` default | `DAY` |
+  `BOTH`; per bot and per stock, PAPER and LIVE, replays too; entries only; owner's request: stop buying stocks into a
+  falling market). The index is Nifty 50 (`INDEX` "NIFTY"), quotes only, never armed, held or ordered: while a watched
+  stock has the check on, `StrategyEngine.tick` reads its 1-minute candles through the bot's quote client into
+  `_index_tape` (a failed read keeps the last one); a replay loads them from the day cache (`index_check.wanted(settings)`
+  → `ReplaySession.index_frame`, quoted by the `ReplayFeed` next to the stocks, not part of `frames` / the picks). Read
+  in `apply_signal` next to the candle-pattern check (joins `entry_block`, so late entry can retry): `DAY` = Nifty above
+  today's first open for a buy / below for a sell (`day_move`), `SMA` = Nifty's SMA fast vs slow (the bot's periods) on
+  the last closed candle of `_exit_minutes` (`sma_side`), `BOTH` = both. An index has no volume, so no VWAP rule. Nifty
+  not loaded refuses ("Nifty is not loaded yet"). Direct orders never read it. Settings → 2. Checks before entering,
+  `StrategyConfigPanel.IndexCheckCard`, anchor `#sma-index-check` (always shown, whatever styles are ticked). The Strategy
+  lab does not know it; the stock research baseline keeps it off.
+  **vs Nifty and CPR on Trend quality** (display only): each pass reads Nifty once (`ChopScanner._run` →
+  `chop_scan.with_index`; a failed read leaves it empty): rows carry `index_move_pct` and `rs_pct` (the stock's day move
+  minus Nifty's), and from `chop_scan.day_levels` (`pivots.levels` on the download) `cpr_width_pct`, `cpr_high` /
+  `cpr_low`, `cpr_side`, `prev_high` / `prev_low`, `prev_side` (ABOVE / INSIDE / BELOW). The card's "vs Nifty" and "CPR"
+  columns (narrow ≤ `CPR_NARROW` 0.2 %, wide ≥ `CPR_WIDE` 0.5 %) and the "Market & levels" filters (stronger / weaker
+  than Nifty by at least, CPR width at most, price above / below the CPR or yesterday's high / low;
+  `chopFilter.chopPasses`).
+- **CPR and previous-day levels** (`pivots.levels` also gives `cpr_high` / `cpr_low` (BC = (H + L) / 2, TC = 2P − BC),
+  `cpr_width_pct` (% of P), `pdh` / `pdl` / `pdc`): the price level check's `level_line` takes `CPR` (buy above the CPR
+  top, sell below its bottom) and `PREV_DAY` (buy above yesterday's high, sell below its low), anchor `#sma-level`; the
+  chart's Pivot points also draw "CPR top / bottom" and "Yest. high / low".
 - `backend/level_check.py` – price level entry check (`use_level`, off by default, per bot and per stock, PAPER and LIVE,
   entries only): through `_entry_block` (check name `level`, chart ✕ "Level") the closed signal candle must close beyond
   `level_line` on the trade's side: `BB_MIDDLE` (default; buy above / sell below the Bollinger middle band, `bb_period` /
@@ -1236,7 +1334,7 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   reversing (a winner turns as usual, `COLOUR_TURN`; a turn while held only holds), and `_watch_recovery` judges it on the
   colour candles of `pattern_tf` minutes (`_recovery_frame` / `_recovery_minutes`, the bot's own candle being 1 minute in
   that mode), so the target, emergency floors, candle count and hand-off to Bot 2 work there as on a cross. `_watch_recovery`, once per closed candle, runs `recovery.judge`:
-  loss within `recovery_tolerance_pct` (0.15) % of entry or the candle touched the slow SMA → `RECOVERY_TARGET_HIT`;
+  loss within `recovery_tolerance_pct` (0.15) % of entry or the candle touched the slow SMA (only with `recovery_sma_target`, on by default; off = only the loss shrinking counts, owner's DIVISLAB case: a long whose candle sat above SMA 21 "recovered" at a 0.25 % loss; Settings → 7. Advanced, `#sma-recovery-sma`) → `RECOVERY_TARGET_HIT`;
   loss ≥ `recovery_emergency_mult` (1.5) × the loss at the cross, ≥ `recovery_atr_mult` (2.5) × ATR, or
   `recovery_max_candles` (6) candles → `EMERGENCY_RECOVERY_ABORT` and the stock is blocked on that bot for the day
   (`_recovery_blocked`); still held at the entry cut-off → `SQUARE_OFF_CUTOFF`. A LIVE position restored without its
@@ -1368,6 +1466,52 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   (SMAs the other way = 0) (`exit_call`). **Which stocks** (`tq_all`, off): the source chip "Auto-arm: Trend quality" (the
   auto-arm backtest's Trend quality picks carry it via `replay.pick_sources`), or every armed stock. Counts as an exit for
   `strategyChecks.noExitOn`. Normal candles (not Heikin Ashi). **Skip a doji** (`tq_skip_doji`, off; `tq_doji_pct` 10, 1-90; per bot and per stock, PAPER and LIVE, replays too; owner's GLENMARK case: bought at 10:25 on a doji 1.6 rupees above SMA 9): `entry_call` waits while the newest closed candle the score read (`stock_regime.read`'s `last_bar`, real candles) has a body under that % of its high-low range (`doji_note`); asked again next candle. Entries only. The stock research baseline keeps it off.
+- `backend/stack_entry.py` – **Enter on three SMAs with widening gaps** (owner's request: the Trend quality card's
+  "3 SMAs" read as a bot strategy; `stack_entry` off by default, `stack_widen` 1-10 (2), `stack_third` 50 (longer than
+  the slow SMA, at most 200), `stack_min_gap` 0.05 % (0-5, 0 = any), `stack_only` off; per bot and per stock, PAPER and
+  LIVE, replays too; Settings → 1. When to enter, `StrategyConfigPanel.StackEntry`, anchor `#sma-stack-entry`). The
+  three lines are SMA fast / slow / `stack_third`, or the bot's own fast / medium / slow when `sma_medium` is set
+  (`periods`). `StrategyEngine._stack_entry_pass` (armed loop, after `_flow_trigger_pass`, before the always-in pass),
+  once per closed candle of the bot's candles (`_stack_tried`), for a flat stock: `stack_entry.call` (on
+  `chop_scan.three_read` of the closed candles) gives LONG when fast > slow > third, SHORT for the mirror, once both
+  gaps have widened `stack_widen` candles in a row and each is at least `stack_min_gap` %; the order goes through
+  `apply_signal(..., why="STACK_WIDEN")`, so every entry check, the stop, flip, cut-off, caps, wait after an exit and
+  one LIVE bot per stock apply. Each widening run enters once (`_stack_done`: side and the closed candle at the entry; a
+  run that began at or before it is the same run), a refused run is asked again on its next candle, and one that has
+  widened `RUN_CAP` (30) candles or more is too old to join. **Only a fresh line-up** (`stack_fresh`, off; `stack_fresh_candles` 6, 1-30; owner's request): the lines must have been stacked that way no more than N closed candles (`three_read`'s `stack3_candles`, `fresh_need`), so a stack standing since yesterday is not entered when its gaps widen again; the Strategy lab reads it too (`Choice.stack_fresh`, trades carry `stack_age`). `stack_only`: `stack_entry.blocks` in `_apply_locked` (next
+  to `_trend_only_hit`) refuses the bot's own signals on the stock (a cross still closes, it does not reverse; Force,
+  news, hand-offs pass). Not in gap mode or the per-candle / executed-volume-only modes. The tape keeps enough candles
+  for the third line (`stack_entry.longest` in `tick`'s history need and `replay.warmup_days`). Exits are the bot's own.
+  The Strategy lab does not know it; the stock research baseline keeps it off.
+- `backend/setups.py` – **Technical setups as entries** (`setup_entry`, a CSV of `KEYS`, "" = off by default; per bot and
+  per stock, PAPER and LIVE, replays too; Settings → 1. When to enter, `StrategyConfigPanel.TechSetups`, anchor
+  `#sma-setups`). Five setups read on the bot's closed candles (`read_one`, `call`): `ORB` (first close beyond the high /
+  low of the day's first `setup_orb_minutes` 15, 5-60; each side once a day), `VWAP_PULL` (SMA fast vs slow trend, 4 of the
+  5 candles before closed beyond the VWAP, this candle reached within `TOUCH_ATR` 0.25 ATR of it and closed back its way),
+  `SQUEEZE` (Bollinger width, `bb_period` / `bb_std`, in the narrowest `SQUEEZE_SHARE` quarter of the last
+  `setup_squeeze_candles` 30, then the first close outside the bands), `BREAKOUT` (first close beyond the high / low of the
+  `setup_break_candles` 20 candles before) and `INSIDE` (a candle inside its mother candle of at least `MOTHER_ATR` 0.75
+  ATR, then a close beyond the mother's high / low). The four breakouts (not the pullback) are confirmed by volume
+  (`setup_vol_mult` 1.5, 0 = not checked: the candle's volume against the 20 before it, unknown refuses) and the day's trend
+  (`setup_trend`, on: buy above today's VWAP, sell below); `setup_side` BOTH / LONG / SHORT; setups that disagree on one
+  candle give no order. `StrategyEngine._setup_entry_pass` (armed loop, after `_stack_entry_pass`), once per closed candle
+  of a flat stock (`_setup_tried`), each event once a day (`_setup_done`), through `apply_signal(..., why="SETUP_<KEY>")`,
+  so every entry check, the stop, flip, cut-off, caps and one LIVE bot per stock apply. `setup_only`: `setups.blocks` in
+  `_apply_locked` refuses the bot's own signals (a cross still closes; Force, news, hand-offs pass). Not in gap mode or
+  the per-candle / executed-volume-only modes. The Strategy lab does not know it; the stock research baseline keeps it off.
+- `backend/loss_guard.py` – **two loss guards** (off by default, PAPER and LIVE, replays too; neither opens a trade).
+  **Time stop** (`time_stop_candles` 0 = off, 1-60; `time_stop_atr` 0.5, 0.1-5; per bot and per stock; Settings → 3. When
+  to exit, `StrategyConfigPanel.TimeStop`, anchor `#sma-time-stop`): `StrategyEngine._watch_time_stop` (held-stock loop,
+  after the three-line exit), once per closed exit candle (`pos.ts_bar`), closes a trade (`TIME_STOP` via `_exit_now`, LIVE
+  stop cancelled first; a LIVE position restored without its stop id is left to that stop) once that many candles have
+  closed since the entry unless its best price (`pos.high` / `low`) was at least that many × `atr_at_entry` in profit
+  (`time_verdict`); a trade that once ran that far is never closed by it, so it is not counted as an exit by
+  `strategyChecks.noExitOn`. **Pause after losses in a row** (`loss_streak_max` 0 = off, 1-10; `loss_streak_pause_min` 30,
+  0 = the rest of the day; the bot's own, not in `STOCK_FIELDS`; Settings → 6, anchor `#sma-loss-streak`):
+  `_finalize_trade` counts the bot's losing trades in a row before charges (`_loss_run`, `_loss_run_at`; a win starts
+  again, cleared with the day, restored by `restore_trades_today` via `run_from_rows`), and `_loss_pause_hit` refuses every
+  new entry next to `_stock_cap_hit` (a reverse closes flat, a waiting pullback is dropped) until the pause ends, when the
+  count starts again. Exits are never held. The Strategy lab does not know them; the stock research baseline keeps both off.
 - `backend/trend_log.py` – **Trend readings of a backtest** (display only; owner's request: the auto-arm backtest works the
   Trend quality reading out by itself and kept none of it, so 10:45's score 86 could not be set against the trade at 12:00):
   `StrategyEngine._record_trend` (after `_trend_entry_pass` in the armed loop and `_watch_trend_exit` in the held loop),
@@ -1464,6 +1608,31 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   and `GET /api/chop-scan` carries `auto` (next_at, last error). On by default only on the scanner
   server; never runs on a desk with `SCANS=off` or while scans are paused. A manual Scan now counts as
   a run.
+  **30-minute and 1-hour candles, and the scan's own SMAs** (owner's request; Trend quality and Cross scan; nothing in the
+  strategy reads them, the bots' own sizes still stop at 15): `cross_scan.SCAN_MINUTES` (1/2/3/5/10/15/30/60) is the scan
+  candle and the sizes of every `*_by_minutes` read (so "Crosses today on" / "Trend on", the trend-rank alert and Scan & arm
+  take 30 and 60). `sma_fast` / `sma_slow` on `POST /api/chop-scan/start`, `POST /api/cross-scan/start`, `ChopAutoUpdate`
+  and `chop_auto.AutoSettings` (0 / 0 = the main desk's; `cross_scan.pick_smas`: both, `SMA_MIN` 2 to `SMA_MAX` 200, fast
+  shorter, else 400 in plain words). **Days downloaded**: `window_days(minutes, slow)` = the calendar days a size needs for
+  its slow SMA (never under `WARMUP_DAYS` 4, so SMA 21 on sizes up to 15 minutes reads the same days as before; at most
+  `MAX_WINDOW_DAYS` 29); a Trend quality pass downloads `download_days` (its own window, widened to at most
+  `OTHER_SIZES_DAYS` 15 for the row's 30-minute / 1-hour reads: 8 days at SMA 21, so the day's first scan asks Groww twice
+  per stock; later scans download only today). `chop_scan.scan_frames` cuts the download back to the scan's own window for
+  its own read and hands the whole of it to `analyze(..., wide=)`, which reads each bigger size on its own window. The day's
+  last candle of a size that does not divide the session (the 15:15 candle of 30 minutes or 1 hour) closes at 15:30
+  (`cross_scan.closed_bars`). The cards' Candle menu and the "Moving averages (SMA)" menu (`components/Scalp/SmaPick.tsx`,
+  `lib/scanSizes.ts`: Bot 1's own, 9 / 21, 20 / 50, 50 / 200, Custom numbers…; hidden for the colour reads, which use no
+  SMA); Trend quality keeps the choice in its auto re-scan settings, the Cross scan per browser (`scalp.cross.sma`). First
+  seen compares only saved scans with the same SMA periods.
+  **Three SMAs with widening gaps** (owner's request; display only, nothing in the strategy, an alert or auto-arm reads
+  it): `sma_third` (0 = off, any length 2-200 other than the scan's fast / slow ones; the three are put in order shortest to longest, so a bot on 9 / 50 picks 21 for 9 / 21 / 50; `chop_scan.pick_third`, 400 in plain words) on
+  `POST /api/chop-scan/start`, `ChopAutoUpdate` and `chop_auto.AutoSettings` (an automatic pass drops a saved third that
+  no longer fits the desk's periods). `analyze(..., third=)` adds `chop_scan.three_read` on the scan's own candles (from
+  `wide` when the third SMA needs more days, `scan_download_days`): `stack3` BULLISH (fast > slow > third) / BEARISH /
+  None, `gap_fast_slow_pct`, `gap_slow_third_pct`, `stack3_candles` and `widen_candles` (closed candles in a row on which
+  both gaps were wider than the candle before, up to `WIDEN_MAX` 30). Not on the colour reads. The card's "Third SMA
+  (longer)" menu (Off / 50 / 100 / 200 / custom), the "3 SMAs" column and the "Three SMAs" filter group (stacked up / down,
+  widening for at least N candles; `chopFilter.chopPasses` `stack3` / `minWiden`). The 7 strong-trend checks are unchanged.
   **Skip today's first candles** (`skip_candles` 0-12, `MAX_SKIP_CANDLES`, on `POST /api/chop-scan/start`, `ChopAutoUpdate`
   and `chop_auto.AutoSettings`; the card's "Skip today's first candles" menu; owner's case: big opening candles made a stock
   that went sideways after them read as a strong trend at 10:00): `analyze(..., skip=)` (minutes, `skip_minutes`) counts
@@ -1584,7 +1753,7 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   unless **Also arm a LIVE bot** (`arm_live`, off by default; `PUT /api/scalp-alerts` turning it on needs `confirm_live`,
   409 without; the card asks for LIVE typed, `ScalpAlertsCard.LiveArmRow`) is on: then at most `arm_live_max_day` (3, 1-10)
   stocks a day per source go on the LIVE bot, counted apart from the PAPER arms of the same day (`_DONE_LIVE`; owner's case: arms made while the bot was still PAPER used up the day's limit and the LIVE bot got none) (`_auto_arm_arm(..., live=True)` → `confirm_live`; one LIVE bot per stock
-  still applies; the Telegram says LIVE). The bot trades them at its own quantity. Arms go through `main._scan_arm_arm` (`_auto_arm_remote`: the desk's bots over the link from the
+  still applies; the Telegram says LIVE). **Three SMAs stacked** (`arm_strong_stack`, `arm_strong_widen` 0-30 candles, `arm_strong_third` 50; Trend quality source only, off by default; owner's request): a strong up pick is armed only while SMA fast > slow > third on the scan's candles (down: the mirror), and with widen N > 0 both gaps widening N closed candles too (`scalp_alerts.stack_refusal` on the row's `chop_scan.three_read` fields, `auto_arm.candidates`); while it is on each Trend quality pass reads the third SMA by itself (`main._start_chop`). The alert is unchanged. The auto-arm replay reads the same (`AutoArmRule.stack` / `widen` / `third`, `strong_read(..., third=)` → `_three_at`, the form's "Three SMAs stacked"). The Alerts tab's `ScalpAlertsCard.StackCondition`. The bot trades them at its own quantity. Arms go through `main._scan_arm_arm` (`_auto_arm_remote`: the desk's bots over the link from the
   scanner; the desk arms its own bots; the backtest server its own unless **Arm on: the main desk's bots** (`arm_on` `here`
   default | `desk`, needs `SCANNER_LINK_TOKEN`; the card's choice is shown when the view's `desk_link` is true; owner's case:
   auto-arm ran on the backtest server and the main desk got nothing)). One Telegram per run that armed something (quiet
@@ -2002,14 +2171,25 @@ spinning top), body and range) / Matched / Call columns
   back by `settings_for_choice`; a run read before has no answer for them (`missing_rules`, result `missing`): greyed on
   the page ("read the days again") and skipped by `recommend`. `recommend` (`POST …/recommend`, `judge` `NET` | `ROC`): every rule toggled one at a time against the choice ("what
   each rule adds", `delta_net`, and the capital it needs `capital_changed` = peak margin with the return on it `roc_changed` = net ÷ that, %) and a greedy climb (`SEARCH_STEPS`, `SEARCH_MIN_TRADES`) to the best found, judged by net or by return on capital (`_score`); the page shows it above the rule ticks (`StrategyLab.BestFound`: Judge by, default return on capital, Use it).
-  `choice_from_cfg` is the bot's own switches, the run's starting choice. `GET /api/strategy-lab` (runs, `rules` with
+  `choice_from_cfg` is the bot's own switches, the run's starting choice. **What it cannot play** (`not_played` / `not_played_all`, job `not_played`; owner's case: a backtest of the same bot
+  took 50 trades where the lab kept 21): at Start `main._lab_not_played` lists every strategy field of the bot (and of the
+  picked stocks' own settings, `stocks`) that differs from its default, is in use (`backtest_compare.in_use`, `_SWITCH_OF`)
+  and is not one the lab knows (`played_fields`: `settings_for_choice` + `numbers_for_bot` + `_READ_PREFIXES`), plus an
+  entry mode other than SMA; the page's "Will a backtest match this?" box (`StrategyLab.NotPlayed`). A new strategy setting
+  shows there by itself until the lab plays it. **Auto-arm picks** (`StrategyLabStart.auto_arm`, `LabAutoArm`; owner's request: test on the stocks the Trend quality
+  auto-arm picks, not the armed ones): the stock lists are what the rule reads; `StrategyLab._pick` loads every tape, then
+  each day's picks with `auto_arm.picks_for_day` (TREND source, the rule built by `main._auto_arm_rule` like the auto-arm
+  replay, unset values = the live auto-arm's Scalp alerts settings), only the picked stocks are read on their own days and
+  `armed_trades` keeps the trades entered after each stock's arm minute (`armed_at`). The job carries `pick` (the rule) and
+  `picks` (per day: symbol, at, side, why); the page's "Which stocks" switch (`components/Scalp/LabAutoArmPick.tsx`,
+  "Stocks auto-armed each day"), and "Backtest this in the replay" then starts the auto-arm replay with the same rule. `GET /api/strategy-lab` (runs, `rules` with
   labels), `GET /api/strategy-lab/{id}` (the run's choice evaluated), `POST /api/strategy-lab/stop`, `DELETE
   /api/strategy-lab/{id}`. UI: lists / days / bot / name, Read the days, the runs, three rule boxes (Select all / Clear),
   stop and targets, entry hours, qty, the totals, "What does each rule add?" (table + "Use the best found"), the equity
   line, By stock / By day / By exit reason / Trades, CSV, and **Backtest this in the replay** (`saveConfigOn(bot,
   result.settings)` then `replayStart` on the run's stocks and days: the real bot proves it). What it is not: the bot.
   Candle-close resolution, fills at candle opens, no pullback / candle-extreme / entry-candle waits, gap mode, hand-offs,
-  reviews, fast movers, news, slope candle or Heikin Ashi; only the SMA cross opens trades. `tests/test_strategy_lab.py`
+  reviews, fast movers, news, slope candle or Heikin Ashi; only the SMA cross or the three-SMA stack opens trades. **Three-SMA entries** (`Choice.source` `CROSS` default | `STACK`, `stack_gap` one of `STACK_GAPS` 0-0.5 %; owner's request): `analyze_stock` also keeps `_stack_signals` (the bot's `stack_entry` read vectorised: lines in order, both gaps widening `stack_widen` candles, each run once per gap level at the first candle its smaller gap reached it; trades carry `source` and `gap_steps`; `tests/test_strategy_lab.py` checks the same candles as `stack_entry.call`), `evaluate` keeps only the chosen source's trades, `settings_for_choice` writes `stack_entry` / `stack_only` / `stack_min_gap`; a run read before has `stack_missing`. The page's "Opens trades on" box (`StrategyLab.EntrySource`). **Three-line exit** (`EXIT_RULES` `triple`, `_triple_candidate`: the bot's `triple_exit.crossed_against` on each candle from the entry, the fast / medium pair, else the two shortest of the stack lines, `_triple_pair`; `settings_for_choice` writes `triple_exit`, or `cross_exit` with two lines). "Enter between" goes in 5-minute steps to 10:30. `tests/test_strategy_lab.py`
   compares it with the ReplayEngine on one day: the same trades, minutes and reasons, P&L within the fill minute's walk.
 - `backend/stock_rank.py` – **Stock ranking: which stocks does my strategy win on?** (practice money, no order path,
   nothing armed until the owner presses Arm; the Scalp page's Backtest tab, `components/Scalp/StockRanking.tsx`): the chosen
@@ -2775,7 +2955,7 @@ spinning top), body and range) / Matched / Call columns
   still-valid medium / high NSE filings from `api.newsFeed`). "Good to trade" = busy and strong trend / TRENDING (top 8, with
   the reasons and Arm); `CHOPPY` ones are named under "Sideways, skip for now"; other stocks with news are listed.
 - **Sideways starting set-up** (`StylePicker.SidewaysGuard`, under the style picker on Settings → Strategy; form-fill only):
-  four existing settings with the form's value now and a tick each: ADX check at least 20, `max_trades_per_stock` 3,
+  five existing settings with the form's value now and a tick each: ADX check at least 20, skip sideways candles (`use_sideways`), `max_trades_per_stock` 3,
   `counter_exit_count` 3 with `counter_need_fast`, and (optional, unticked) `chop_losses` 2. "Put the ticked ones in the
   form" sets them through the form's `turnOff` setter; nothing is saved until Save. No new setting or engine change.
 - **What's new page** (desk `/whats-new`, nav "What's new", `components/WhatsNew/WhatsNewPage.tsx`; display only): every
@@ -2876,7 +3056,7 @@ spinning top), body and range) / Matched / Call columns
   thread's stack to stderr), then `STALL over: …` with how long it lasted. Started
   first in `boot_engine`; `GET /api/stall` reports it. Search the Fly log for `STALL`.
 - `scripts/health_watch.sh`, `.github/workflows/health-watch.yml` – outside watcher
-  for the owner's phone. GitHub Actions asks `https://paltra.fly.dev/api/health/deep`
+  for the owner's phone. GitHub Actions asks `https://pritra.fly.dev/api/health/deep` (repo variable `HEALTH_URL`)
   every 5 minutes between 03:00 and 10:55 UTC (08:30-16:25 IST) on weekdays and, when
   the answer is not 200 for two runs in a row and the time is between 09:10 and 15:40
   IST, rings the owner through CallMeBot Telegram and, when the repo secrets
@@ -3097,7 +3277,21 @@ No credentials are needed. The desk starts on the simulated feed.
   - **second desk** (another Fly account, `fly.desk2.toml`, setup in `DESK2.md`): "Run workflow" with
     `target: desk2` (same `commit` / `market_hours_ok` rules) deploys only it (`deploy-desk2`), to the app
     named by the repo variable `DESK2_APP` (`scripts/fly_deploy.sh` passes `FLY_APP` as `-a`) with the
-    secret `FLY_DESK2_API_TOKEN`; its own volume, database, keys and secrets, boots PAPER
+    secret `FLY_DESK2_API_TOKEN`; its own volume, database, keys and secrets, boots PAPER; two dedicated performance CPUs and
+    4 GB like `fly.toml` (the shared CPUs tried first were throttled and froze it under backtests), so its Fly
+    account must be on Pay As You Go
+  - **moving off the old Fly account** (owner's plan: close the account running `paltra`, `paltra-backtest`
+    and `paltra-scanner`; `pritra` becomes the desk): Run workflow's default target is `desk2`; with the repo
+    variables `DEPLOY_BACKTEST` / `DEPLOY_SCANNER` false a merge deploys nothing (the release gate's note says
+    so); the health watcher reads `https://pritra.fly.dev/api/health/deep` (`scripts/health_watch.sh`; the repo
+    variable `HEALTH_URL` overrides it). Steps in `DESK2.md`, "Closing the old account"
+  - **the backtest server's runs** (`backend/merge_backtests.py`, run on pritra: `python merge_backtests.py --sma …
+    [--pnl …] [--trend …] [--write]`): copies another server's finished / stopped / interrupted `replay_run` rows with
+    their `trade_log`, `review_log`, `handoff_log`, `replay_pnl` and `trend_reads` rows under new ids (dry run without
+    `--write`; a run already here, same start / days / settings, is skipped; targets backed up as `*.before-merge`).
+    Copied runs carry `copied_from` in their settings: `run_source.describe` says "copied from the backtest server"
+    and `paper_wallet._counted` leaves them out; a later pass still adds the P&L log / trend readings of runs copied before (`known`, INSERT
+    OR IGNORE), and a damaged source file (`_healthy`, PRAGMA quick_check; a copy cut short) stops it before any write
   - it needs the repo secret `FLY_API_TOKEN`
     (`fly tokens create deploy -a paltra`); the deploy job runs in the
     `production` environment, which GitHub creates on first use (add required

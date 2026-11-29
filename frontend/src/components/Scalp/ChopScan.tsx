@@ -7,6 +7,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import { lastScanText } from "@/lib/lastScan";
 import { Activity, Loader2, RefreshCw } from "lucide-react";
+import { SmaPick } from "@/components/Scalp/SmaPick";
+import { DESK_SMA, SCAN_SIZES, cleanSma, sizeLabel, sizeShort, sizeWords, type ScanSma } from "@/lib/scanSizes";
 import { smaApi, type ChopAuto, type ChopAutoUpdate, type ChopCandles, type ChopScan as ChopScanData, type ChopPhaseSide, type ChopScanRow, type ChopScore, type ChopTrendCheck, type CrossScanMinutes, type TrendAlerts } from "@/lib/smaApi";
 import { FilterField, FilterGroup, FilterRow, NumberFilter, SelectFilter, TextFilter, Toggle, matchesText } from "@/components/ui/tableTools";
 import { SortTh, useSort } from "@/components/Terminal/sortable";
@@ -17,12 +19,12 @@ import type { OnScanStatus } from "@/components/Scalp/scanStatus";
 import { GrowwLink } from "@/components/ui/growwLink";
 import { TickBar, TickCell, TickHead, useTicks } from "@/components/Scalp/TickArm";
 import { ageText, rankTrends, trendRead, type RankedTrend, type TrendRead } from "@/lib/trendRank";
-import { CANDLE_KIND_OPTIONS, SCORE_OPTIONS, TREND_DIRS, TREND_KINDS, asCandleKind, candleWords, chopPasses, colourRead, crossRulesFor, modeWords, trendKindsFor, inPriceRange, isCrossRule, isStrong, type CrossRule, type ScoreFilter } from "@/lib/chopFilter";
+import { CANDLE_KIND_OPTIONS, SCORE_OPTIONS, TREND_DIRS, TREND_KINDS, asCandleKind, candleWords, CPR_NARROW, CPR_WIDE, DAY_LEVEL_OPTIONS, STACK3_OPTIONS, VS_INDEX_OPTIONS, chopPasses, colourRead, crossRulesFor, modeWords, trendKindsFor, inPriceRange, isCrossRule, isStrong, type CrossRule, type DayLevelFilter, type ScoreFilter, type Stack3Filter, type VsIndexFilter } from "@/lib/chopFilter";
 import { GuideBar } from "./GuideBar";
 import { NewTag } from "@/components/ui/NewTag";
 import { api, type ActiveStock } from "@/lib/api";
 
-const CANDLE_CHOICES: CrossScanMinutes[] = [1, 2, 3, 5, 10, 15];
+const CANDLE_CHOICES: CrossScanMinutes[] = [...SCAN_SIZES];
 
 type TrendDir = (typeof TREND_DIRS)[number][0];
 type TrendKind = (typeof TREND_KINDS)[number][0];
@@ -53,9 +55,11 @@ type Props = {
   savedTitle?: string;
 };
 
-type SortKey = "symbol" | "ltp" | "score" | "first" | "rank" | "age" | "gap" | "trend" | "phase" | "dayMove" | "buyers" | "crosses" | "since" | "avgGap" | "avgMove" | "speed" | "volume";
+const fmtGap = (v: number | null | undefined) => (v == null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`);
+
+type SortKey = "symbol" | "ltp" | "score" | "first" | "rank" | "age" | "gap" | "three" | "vsIndex" | "cpr" | "trend" | "phase" | "dayMove" | "buyers" | "crosses" | "since" | "avgGap" | "avgMove" | "speed" | "volume";
 type Col = SortKey | "sizes" | "arm";
-const COLUMNS: readonly Col[] = ["symbol", "ltp", "score", "first", "rank", "age", "gap", "trend", "phase", "dayMove", "buyers", "sizes", "crosses", "since", "avgGap", "avgMove", "speed", "volume", "arm"];
+const COLUMNS: readonly Col[] = ["symbol", "ltp", "score", "first", "rank", "age", "gap", "three", "trend", "phase", "dayMove", "vsIndex", "cpr", "buyers", "sizes", "crosses", "since", "avgGap", "avgMove", "speed", "volume", "arm"];
 
 const SCORE_LABEL: Record<ChopScore, string> = { TRENDING: "Trending", MIXED: "Mixed", CHOPPY: "Choppy" };
 const SCORE_CLASS: Record<ChopScore, string> = {
@@ -140,9 +144,28 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
   const [minutes, setMinutes] = useState<CrossScanMinutes>(5);
   // Which candles the scan reads: the real ones, or Heikin Ashi (smoother colours; prices shown stay real).
   const [candles, setCandles] = useState<ChopCandles>("NORMAL");
+  // Which moving averages the scan reads (owner's request: 20 / 50 or his own numbers); 0 / 0 = Bot 1's own.
+  // The colour reads use no SMA, so they always scan with Bot 1's.
+  const [sma, setSma] = useState<ScanSma>(DESK_SMA);
+  const scanSma = colourRead(candles) ? DESK_SMA : sma;
   // Today's first N candles left out of the trend read (owner's request: big opening candles made a sideways stock
   // read as a trend). 0 = none.
   const [skipFirst, setSkipFirst] = useState(0);
+  // A third, longer SMA (owner's request: 9 / 21 / 50 with the gaps widening). 0 = off. Not for the colour reads.
+  const [third, setThird] = useState(0);
+  const [thirdTyped, setThirdTyped] = useState(false);
+  const slowInUse = scanSma.slow || 21;
+  const fastInUse = scanSma.fast || 9;
+  // Any length 2-200 other than the two SMAs in use: the three are put in order shortest to longest (backend
+  // chop_scan.three_read), so 21 with a 9 / 50 pair reads 9 / 21 / 50.
+  const scanThird = colourRead(candles) || third < 2 || third > 200 || third === slowInUse || third === fastInUse ? 0 : third;
+  const [stack3, setStack3] = useState<Stack3Filter>("ANY");
+  const [minWiden, setMinWiden] = useState(0);
+  // Against the market and the day's levels (the vs Nifty and CPR columns).
+  const [vsIndex, setVsIndex] = useState<VsIndexFilter>("ANY");
+  const [minVsIndex, setMinVsIndex] = useState(0);
+  const [maxCpr, setMaxCpr] = useState(0);
+  const [dayLevel, setDayLevel] = useState<DayLevelFilter>("ANY");
   const [score, setScore] = useState<ScoreFilter>("ALL");
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
@@ -266,6 +289,9 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
             price_max: priceMax,
             candles,
             skip_candles: skipFirst,
+            sma_fast: scanSma.fast,
+            sma_slow: scanSma.slow,
+            sma_third: scanThird,
           })
         );
       } catch (e: unknown) {
@@ -274,7 +300,7 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
         setBusy(false);
       }
     },
-    [minutes, candles, skipFirst, armed, lists, quietMin, alertOnQuiet, priceMin, priceMax]
+    [minutes, candles, skipFirst, scanSma.fast, scanSma.slow, scanThird, armed, lists, quietMin, alertOnQuiet, priceMin, priceMax]
   );
 
   // The server re-scans by itself (no browser needed). Tell it the card's choices, so its scans match.
@@ -286,6 +312,9 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
           minutes,
           candles,
           skip_candles: skipFirst,
+          sma_fast: sma.fast,
+          sma_slow: sma.slow,
+          sma_third: scanThird,
           armed_only: armedOnly,
           lists,
           quiet_min: quietMin,
@@ -299,7 +328,7 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
         });
     }, 800);
     return () => clearTimeout(id);
-  }, [synced, saved, minutes, candles, skipFirst, armedOnly, lists, quietMin, alertOnQuiet, priceMin, priceMax]);
+  }, [synced, saved, minutes, candles, skipFirst, sma.fast, sma.slow, scanThird, armedOnly, lists, quietMin, alertOnQuiet, priceMin, priceMax]);
 
   const changeAuto = (change: ChopAutoUpdate) => {
     setError(null);
@@ -368,6 +397,8 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
           setMinutes(d.auto.minutes);
           setCandles(asCandleKind(d.auto.candles));
           setSkipFirst(Number(d.auto.skip_candles ?? 0) || 0);
+          setSma(cleanSma(d.auto.sma_fast, d.auto.sma_slow));
+          setThird(Number(d.auto.sma_third ?? 0) || 0);
         }
       })
       .catch(() => {
@@ -391,7 +422,12 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
     return () => clearInterval(id);
   }, [data?.running]);
 
-  const scannedThisCandle = data?.minutes === minutes && (data?.candles ?? "NORMAL") === candles;
+  const scannedThisCandle =
+    data?.minutes === minutes &&
+    (data?.candles ?? "NORMAL") === candles &&
+    (!scanSma.fast || (data?.sma_fast === scanSma.fast && data?.sma_slow === scanSma.slow));
+  // The rows on screen carry the three-SMA read (the scan had a third SMA).
+  const thirdRead = Number(data?.sma_third ?? data?.rows?.find((r) => r.sma_third)?.sma_third ?? 0) || 0;
   // The rows on screen were read by colour (Heikin Ashi, or the real candles' colours): the trend comes from the
   // candles (ha_trend), not the SMAs. The filters follow the Candles menu, the columns the rows on screen.
   const haRead = colourRead(asCandleKind(data?.candles));
@@ -400,8 +436,8 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
   // Every filter but the stock search: what decides whether a stock is "in the list".
   const passes = useCallback(
     (r: ChopScanRow) =>
-      chopPasses(r, { score, minSpeed, priceMin, priceMax, crossCount, noCrossOn, trendOn, trendDir, trendKind, maxAge, minGap, hideFading }),
-    [score, minSpeed, noCrossOn, crossCount, priceMin, priceMax, trendOn, trendDir, trendKind, maxAge, minGap, hideFading]
+      chopPasses(r, { score, minSpeed, priceMin, priceMax, crossCount, noCrossOn, trendOn, trendDir, trendKind, maxAge, minGap, hideFading, stack3: thirdRead ? stack3 : "ANY", minWiden: thirdRead ? minWiden : 0, vsIndex, minVsIndex, maxCpr, dayLevel }),
+    [score, minSpeed, noCrossOn, crossCount, priceMin, priceMax, trendOn, trendDir, trendKind, maxAge, minGap, hideFading, stack3, minWiden, thirdRead, vsIndex, minVsIndex, maxCpr, dayLevel]
   );
   const shownRows = useMemo(() => (scannedThisCandle ? (data?.rows ?? []) : []), [data?.rows, scannedThisCandle]);
   const ticks = useTicks();
@@ -439,7 +475,7 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
     };
   }, [saved, data?.as_of]);
   // When each stock first showed up in this list (these filters) in today's saved scans.
-  const firstSeen = useFirstSeen(scannedThisCandle ? data?.as_of : null, data?.minutes, shownRows, passes, "chop", data?.candles ?? "NORMAL");
+  const firstSeen = useFirstSeen(scannedThisCandle ? data?.as_of : null, data?.minutes, shownRows, passes, "chop", data?.candles ?? "NORMAL", data ? { fast: data.sma_fast, slow: data.sma_slow } : undefined);
   const { sorted: rows, sort, onSort } = useSort<ChopScanRow, SortKey>(filtered, (r, k) => {
     switch (k) {
       case "symbol":
@@ -463,6 +499,13 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
         return r.phase == null || r.phase_early ? null : (r.phase === "CHOP" ? 0 : 1000) + (r.phase_candles ?? 0);
       case "dayMove":
         return r.day_move_pct ?? null;
+      case "vsIndex":
+        return r.rs_pct ?? null;
+      case "cpr":
+        return r.cpr_width_pct ?? null;
+      case "three":
+        // Widening longest first, then stacked longest; not stacked last.
+        return r.stack3 ? (r.widen_candles ?? 0) * 1000 + (r.stack3_candles ?? 0) : null;
       case "buyers":
         return buyers.by.get(r.symbol)?.buy_share ?? null;
       case "crosses":
@@ -493,8 +536,8 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
         <h2 className="flex items-center gap-2 text-sm font-semibold">
           <Activity size={15} className="text-accentSky" />{" "}
           {saved
-            ? `Trend quality — saved scan${savedTitle ? ` · ${savedTitle}` : ""} · ${minutes}-minute ${candleWords(candles)}candle`
-            : `Trend quality — how choppy each stock has looked today on the ${minutes}-minute ${candleWords(candles)}candle`}
+            ? `Trend quality — saved scan${savedTitle ? ` · ${savedTitle}` : ""} · ${sizeWords(minutes)} ${candleWords(candles)}candle`
+            : `Trend quality — how choppy each stock has looked today on the ${sizeWords(minutes)} ${candleWords(candles)}candle`}
         </h2>
         {!saved && (
         <>
@@ -544,10 +587,65 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
               label="Candle"
               value={minutes}
               onChange={(v) => setMinutes(v as CrossScanMinutes)}
-              options={CANDLE_CHOICES.map((m) => ({ value: m, label: `${m} min` }))}
+              options={CANDLE_CHOICES.map((m) => ({ value: m, label: sizeLabel(m) }))}
               className="w-28"
             />
           )}
+          {!saved && !colourRead(candles) ? <SmaPick value={sma} onChange={setSma} /> : null}
+          {!saved && !colourRead(candles) ? (
+            <div>
+              <SelectFilter
+                label="Third SMA"
+                value={thirdTyped ? "custom" : String(third)}
+                onChange={(v) => {
+                  if (v === "custom") {
+                    setThirdTyped(true);
+                    if (!third) setThird(50);
+                    return;
+                  }
+                  setThirdTyped(false);
+                  setThird(Number(v) || 0);
+                }}
+                options={[
+                  { value: "0", label: "Off (two SMAs)" },
+                  ...[21, 50, 100, 200]
+                    .filter((n) => n !== slowInUse && n !== fastInUse)
+                    .map((n) => ({ value: String(n), label: `SMA ${n}` })),
+                  { value: "custom", label: "Custom number…" },
+                ]}
+                title="Add a third moving average to the scan (for example 9 / 21 / 50). It can be longer than the slow one or sit between the two: the three are put in order, shortest to longest. Each stock then shows whether the three lines are stacked one way (shortest above middle above longest, or the mirror) and for how many candles both gaps have been widening. The other columns do not change."
+                className="w-40"
+              />
+              {thirdTyped ? (
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  aria-label="Third SMA period"
+                  min={2}
+                  max={200}
+                  step={1}
+                  value={third || ""}
+                  onChange={(e) => setThird(Math.max(0, Math.round(Number(e.target.value) || 0)))}
+                  className="mt-1 min-h-9 w-20 rounded-md border border-slate-700 bg-surface2 px-2 text-sm tabular-nums text-slate-100"
+                />
+              ) : null}
+              {third > 0 && !scanThird ? (
+                <p role="alert" className="mt-1 text-xs text-amber-400">
+                  Must be 2 to 200 and not SMA {fastInUse} or SMA {slowInUse} (the two already in use).
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          {!saved && !colourRead(candles) ? (
+            <span className="self-end pb-2" title="New: a third SMA (9 / 21 / 50): see which stocks have the three lines stacked with both gaps widening">
+              <NewTag id="tq-three-sma" />
+            </span>
+          ) : null}
+          {!saved ? (
+            <span className="self-end pb-2" title="New: 30-minute and 1-hour candles, and the scan's own moving averages (9 / 21, 20 / 50, 50 / 200 or your own two numbers)">
+              <NewTag id="scan-sizes-sma" />
+            </span>
+          ) : null}
           {!saved && (
             <SelectFilter
               label="Candles"
@@ -624,7 +722,7 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
                     on ? "bg-accentSky/15 text-accentSky ring-accentSky/50" : "text-slate-400 ring-slate-700 hover:bg-white/5"
                   )}
                 >
-                  {m}m
+                  {sizeShort(m)}
                 </button>
               );
             })}
@@ -674,7 +772,7 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
                     on ? "bg-profit/15 text-profit ring-profit/50" : "text-slate-400 ring-slate-700 hover:bg-white/5"
                   )}
                 >
-                  {m}m
+                  {sizeShort(m)}
                 </button>
               );
             })}
@@ -717,6 +815,82 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
             </>
           )}
         </FilterGroup>
+        <FilterGroup title="Market & levels">
+          <SelectFilter
+            label="Against Nifty today"
+            value={vsIndex}
+            onChange={(v) => setVsIndex(v as VsIndexFilter)}
+            options={VS_INDEX_OPTIONS}
+            title="The stock's move today minus Nifty's. Stronger than Nifty suits buys, weaker suits sells. Needs a scan that could read Nifty"
+            className="w-48"
+          />
+          {vsIndex !== "ANY" ? (
+            <NumberFilter
+              label="By at least"
+              value={minVsIndex}
+              onChange={(v) => setMinVsIndex(Math.min(10, Math.max(0, Math.round(v * 10) / 10)))}
+              min={0}
+              max={3}
+              step={0.1}
+              suffix="%"
+              className="w-32"
+            />
+          ) : null}
+          <NumberFilter
+            label="CPR width at most (0 = any)"
+            value={maxCpr}
+            onChange={(v) => setMaxCpr(Math.min(5, Math.max(0, Math.round(v * 100) / 100)))}
+            min={0}
+            max={1}
+            step={0.05}
+            suffix="%"
+            className="w-44"
+          />
+          <SelectFilter
+            label="Price is"
+            value={dayLevel}
+            onChange={(v) => setDayLevel(v as DayLevelFilter)}
+            options={DAY_LEVEL_OPTIONS}
+            title="Where the last price sits against the Central Pivot Range or yesterday's high / low"
+            className="w-52"
+          />
+          <span className="self-end pb-2">
+            <NewTag id="tq-vs-nifty-cpr" />
+          </span>
+        </FilterGroup>
+        {thirdRead ? (
+          <FilterGroup title="Three SMAs">
+            <SelectFilter
+              label={`SMA ${threeLines(data?.sma_fast, data?.sma_slow, thirdRead)}`}
+              value={stack3}
+              onChange={(v) => setStack3(v as Stack3Filter)}
+              options={STACK3_OPTIONS}
+              title="Keep only stocks whose three moving averages are lined up one way on the last closed candle"
+              className="w-64"
+            />
+            <NumberFilter
+              label="Both gaps widening for at least (0 = any)"
+              value={minWiden}
+              onChange={(v) => setMinWiden(Math.min(30, Math.max(0, Math.round(v))))}
+              min={0}
+              max={10}
+              step={1}
+              suffix=" candles"
+              className="w-56"
+            />
+          </FilterGroup>
+        ) : (
+          <FilterGroup title="Three SMAs">
+            <p className="max-w-md self-center text-xs text-slate-400">
+              {colourRead(candles)
+                ? "Stacked and widening read the SMAs, so they are not read on colour candles: pick Normal (SMA cross) or Heikin Ashi."
+                : "Pick a Third SMA (above, for example SMA 50) and scan: then filter for stocks with the three lines stacked up or down and both gaps widening for N candles."}
+            </p>
+            <span className="self-end pb-2">
+              <NewTag id="tq-three-sma" />
+            </span>
+          </FilterGroup>
+        )}
         {!saved && trendAlert && (
           <FilterGroup title="Trend rank alert">
             <FilterField label="Alert">
@@ -855,7 +1029,7 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
               ? "The scan could not read any stock, so there is nothing to show yet."
               : data?.as_of && scannedThisCandle
                 ? "No stock matches these filters. Change Show or clear the stock filter, or press Scan now after the next candle closes."
-                : `${auto?.on ? `The server scans by itself every ${auto.every_min} min while the market is open, or press Scan now.` : "Nothing is scanned until you press Scan now."} A scan reads about 200 stocks one at a time and takes a few minutes${scannedThisCandle || !data?.as_of ? "" : `; the last scan was for the ${data.minutes}-minute candle`}.`}
+                : `${auto?.on ? `The server scans by itself every ${auto.every_min} min while the market is open, or press Scan now.` : "Nothing is scanned until you press Scan now."} A scan reads about 200 stocks one at a time and takes a few minutes${scannedThisCandle || !data?.as_of ? "" : `; the last scan was for the ${sizeWords(data.minutes)} candle (SMA ${data.sma_fast}/${data.sma_slow})`}.`}
         </p>
       ) : (
         <div className="overflow-x-auto" ref={paged.anchor}>
@@ -912,6 +1086,39 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
                       num
                       title={haRead ? "The colour run's move %, on the Trend on sizes (averaged) or on this scan's candle. ⚠ fading = on a size the run has given back more than half its widest move" : "|SMA fast − slow| / slow %, on the Trend on sizes (averaged) or on this scan's candle. ⚠ fading = on a size the gap is under half its widest in this trend"}
                       drag={cols.dragProps("gap")}
+                    />
+                  ),
+                  vsIndex: (
+                    <SortTh
+                      label="vs Nifty"
+                      k="vsIndex"
+                      sort={sort}
+                      onSort={onSort}
+                      num
+                      title="The stock's move today minus Nifty's move today, in % points. Above 0 = stronger than the market, below 0 = weaker"
+                      drag={cols.dragProps("vsIndex")}
+                    />
+                  ),
+                  cpr: (
+                    <SortTh
+                      label="CPR"
+                      k="cpr"
+                      sort={sort}
+                      onSort={onSort}
+                      text
+                      title={`Central Pivot Range from yesterday's high, low and close: its width in % of the pivot (${CPR_NARROW}% or less = narrow, a trending day is more likely; ${CPR_WIDE}% or more = wide, sideways), where the price is against it, and whether it is beyond yesterday's high or low`}
+                      drag={cols.dragProps("cpr")}
+                    />
+                  ),
+                  three: (
+                    <SortTh
+                      label="3 SMAs"
+                      k="three"
+                      sort={sort}
+                      onSort={onSort}
+                      text
+                      title={thirdRead ? `SMA ${threeLines(data?.sma_fast, data?.sma_slow, thirdRead)}: stacked up or down, the two gaps in %, and for how many candles in a row both gaps have widened` : "Pick a Third SMA and scan to fill this column"}
+                      drag={cols.dragProps("three")}
                     />
                   ),
                   trend: (
@@ -1120,6 +1327,72 @@ function Row({
               </span>
             ) : (
               <span className="text-slate-600">—</span>
+            )}
+          </td>
+        ),
+        vsIndex: (
+          <td className="py-1.5 text-right tabular-nums text-xs">
+            {r.rs_pct == null ? (
+              <span className="text-slate-600" title="Nifty could not be read in this scan">—</span>
+            ) : (
+              <span className={r.rs_pct >= 0 ? "text-profit" : "text-loss"} title={`Stock ${fmtGap(r.day_move_pct)} · Nifty ${fmtGap(r.index_move_pct)}`}>
+                {fmtGap(r.rs_pct)}
+              </span>
+            )}
+          </td>
+        ),
+        cpr: (
+          <td className="py-1.5 text-xs">
+            {r.cpr_width_pct == null ? (
+              <span className="text-slate-600" title="Needs the previous session's candles">—</span>
+            ) : (
+              <span
+                className="inline-flex flex-wrap items-center gap-1.5"
+                title={`CPR ${r.cpr_low} to ${r.cpr_high} · yesterday's low ${r.prev_low}, high ${r.prev_high}`}
+              >
+                <span className="tabular-nums text-slate-200">{r.cpr_width_pct.toFixed(2)}%</span>
+                {r.cpr_width_pct <= CPR_NARROW ? (
+                  <span className="rounded bg-profit/15 px-1.5 py-0.5 font-semibold text-profit">narrow</span>
+                ) : r.cpr_width_pct >= CPR_WIDE ? (
+                  <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-semibold text-amber-300">wide</span>
+                ) : null}
+                <span className="text-slate-400">
+                  {r.cpr_side === "ABOVE" ? "price above" : r.cpr_side === "BELOW" ? "price below" : "price inside"}
+                  {r.prev_side === "ABOVE" ? " · over yest. high" : r.prev_side === "BELOW" ? " · under yest. low" : ""}
+                </span>
+              </span>
+            )}
+          </td>
+        ),
+        three: (
+          <td className="py-1.5 text-xs">
+            {!r.sma_third ? (
+              <span className="text-slate-600" title="This scan had no third SMA">—</span>
+            ) : r.gap_slow_third_pct == null ? (
+              <span className="text-slate-500" title={`SMA ${r.sma_third} needs more candles than this stock has`}>not formed</span>
+            ) : (
+              <span
+                className="inline-flex flex-wrap items-center gap-1.5"
+                title={`Shortest vs middle ${fmtGap(r.gap_fast_slow_pct)} · middle vs longest ${fmtGap(r.gap_slow_third_pct)}${r.stack3 ? ` · stacked for ${r.stack3_candles ?? 0} candle(s)` : " · lines not lined up one way"}`}
+              >
+                {r.stack3 ? (
+                  <span className={clsx("rounded px-1.5 py-0.5 font-semibold", r.stack3 === "BULLISH" ? "bg-profit/15 text-profit" : "bg-loss/15 text-loss")}>
+                    {r.stack3 === "BULLISH" ? "Stacked ↑" : "Stacked ↓"}
+                  </span>
+                ) : (
+                  <span className="text-slate-500">Mixed</span>
+                )}
+                <span className="tabular-nums text-slate-400">
+                  {fmtGap(r.gap_fast_slow_pct)} · {fmtGap(r.gap_slow_third_pct)}
+                </span>
+                {r.stack3 ? (
+                  (r.widen_candles ?? 0) > 0 ? (
+                    <span className="text-slate-200">widening {r.widen_candles}</span>
+                  ) : (
+                    <span className="text-amber-300">not widening</span>
+                  )
+                ) : null}
+              </span>
             )}
           </td>
         ),
@@ -1371,7 +1644,7 @@ function CrossSizes({ row: r }: { row: ChopScanRow }) {
   const all = CANDLE_CHOICES.map((m) => {
     const k = String(m);
     const last = lastTs[k] != null ? ` last ${istTime(lastTs[k])} ${arrow(lastSide[k])}` : "";
-    return `${m}m: ${by[k] ?? "—"}${last}`;
+    return `${sizeShort(m)}: ${by[k] ?? "—"}${last}`;
   });
   return (
     <span className="inline-flex gap-1 text-xs tabular-nums" title={`Today's SMA crosses — ${all.join(" · ")}`}>
@@ -1432,4 +1705,9 @@ function AutoLine({ auto, paused }: { auto: ChopAuto; paused: boolean }) {
       {auto.error ? <span className="text-loss"> · last try: {auto.error}</span> : null}
     </p>
   );
+}
+
+/** The scan's three SMA lengths in the order they are read, shortest first ("9 / 21 / 50"). */
+function threeLines(fast: number | null | undefined, slow: number | null | undefined, third: number): string {
+  return [...new Set([Number(fast) || 0, Number(slow) || 0, third].filter((n) => n > 0))].sort((a, b) => a - b).join(" / ");
 }

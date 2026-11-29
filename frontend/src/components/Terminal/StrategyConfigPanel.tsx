@@ -101,6 +101,9 @@ function toCheckMinutes(value: unknown): number[] {
   return kept.length ? kept : [1];
 }
 
+/** The longest slow SMA a 30-minute / 1-hour bot candle can form from Groww's 30-day download (candles.formed_candles). */
+const LONG_CANDLE_MAX_SMA: Record<30 | 60, number> = { 30: 224, 60: 116 };
+
 export const LABELS = SETTING_LABELS;
 
 export function ownSummary(own: Record<string, unknown> | undefined): string {
@@ -452,6 +455,14 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
     macd_grow_candles: Math.min(5, Math.max(1, Math.round(Number(form.macd_grow_candles ?? 2)) || 2)),
     macd_shrink_exit: Boolean(form.macd_shrink_exit),
     macd_shrink_candles: Math.min(5, Math.max(1, Math.round(Number(form.macd_shrink_candles ?? 2)) || 2)),
+    use_index: Boolean(form.use_index),
+    index_rule: ["SMA", "DAY", "BOTH"].includes(String(form.index_rule)) ? (String(form.index_rule) as SmaConfig["index_rule"]) : "SMA",
+    pc_entry: Boolean(form.pc_entry),
+    pc_exit: Boolean(form.pc_exit),
+    pc_minutes: PATTERN_CHECK_SIZES.includes(Number(form.pc_minutes ?? 0)) ? Number(form.pc_minutes ?? 0) : 0,
+    pc_set: String(form.pc_set ?? "STRONG").toUpperCase() === "ALL" ? "ALL" : "STRONG",
+    pc_within: Math.min(5, Math.max(1, Math.round(Number(form.pc_within ?? 1)) || 1)),
+    triple_exit: Boolean(form.triple_exit),
     use_cvd: Boolean(form.use_cvd),
     cvd_lookback: Math.min(50, Math.max(1, Math.round(Number(form.cvd_lookback ?? 5)) || 5)),
     cvd_div_exit: Boolean(form.cvd_div_exit),
@@ -469,10 +480,14 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
     use_level: Boolean(form.use_level),
     use_fresh: Boolean(form.use_fresh),
     fresh_rvol: Math.min(20, Math.max(0, Number(form.fresh_rvol ?? 1.5) || 0)),
+    use_sideways: Boolean(form.use_sideways),
+    sideways_candles: Math.min(30, Math.max(3, Math.round(Number(form.sideways_candles ?? 6) || 6))),
+    sideways_eff: Math.min(1, Math.max(0.1, Number(form.sideways_eff ?? 0.5) || 0.5)),
+    sideways_atr: Math.min(5, Math.max(0, Number(form.sideways_atr ?? 1) || 0)),
     use_high52: Boolean(form.use_high52),
     high52_side: ["LONG", "SHORT", "BOTH"].includes(String(form.high52_side)) ? (String(form.high52_side) as SmaConfig["high52_side"]) : "LONG",
     high52_pct: Math.min(20, Math.max(0, Number(form.high52_pct ?? 0) || 0)),
-    level_line: ["BB_MIDDLE", "BB_UPPER", "PIVOT_P", "PIVOT_R1"].includes(String(form.level_line)) ? (String(form.level_line) as SmaConfig["level_line"]) : "BB_MIDDLE",
+    level_line: ["BB_MIDDLE", "BB_UPPER", "PIVOT_P", "PIVOT_R1", "CPR", "PREV_DAY"].includes(String(form.level_line)) ? (String(form.level_line) as SmaConfig["level_line"]) : "BB_MIDDLE",
     st_exit: Boolean(form.st_exit),
     slope_exit: Boolean(form.slope_exit),
     slope_minutes: SLOPE_MINUTES.includes(Number(form.slope_minutes ?? 0)) ? Number(form.slope_minutes ?? 0) : 0,
@@ -558,6 +573,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
     day_target_min_pct: Math.min(10, Math.max(0, Number(form.day_target_min_pct ?? 0.2) || 0)),
     day_target_early_pct: Math.min(2, Math.max(0, Number(form.day_target_early_pct ?? 0) || 0)),
     day_target_skip_min: Math.min(180, Math.max(0, Math.round(Number(form.day_target_skip_min ?? 0)) || 0)),
+    trade_loss_rs: Math.min(10_000_000, Math.max(0, Number(form.trade_loss_rs ?? 0) || 0)),
     target_net: Boolean(form.target_net),
     target_net_keep: Math.min(99, Math.max(1, Number(form.target_net_keep ?? 70) || 70)),
     target_net_keep2: Math.min(99, Math.max(1, Number(form.target_net_keep2 ?? 75) || 75)),
@@ -580,6 +596,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
     recovery_atr_mult: Math.min(20, Math.max(0.5, Number(form.recovery_atr_mult ?? 2.5) || 2.5)),
     recovery_max_candles: Math.min(75, Math.max(1, Math.round(Number(form.recovery_max_candles ?? 6) || 6))),
     recovery_handoff: form.recovery_handoff !== false,
+    recovery_sma_target: form.recovery_sma_target !== false,
     breakout_handoff: Boolean(form.breakout_handoff),
     breakout_atr_mult: Math.min(10, Math.max(0.5, Number(form.breakout_atr_mult ?? 1.8) || 1.8)),
     breakout_gap_pct: Math.min(5, Math.max(0, Number(form.breakout_gap_pct ?? 0.2) || 0)),
@@ -600,6 +617,23 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
     tq_entry_phase: form.tq_entry_phase !== false,
     tq_skip_doji: Boolean(form.tq_skip_doji),
     tq_doji_pct: Math.min(90, Math.max(1, Math.round(Number(form.tq_doji_pct ?? 10)) || 10)),
+    stack_entry: Boolean(form.stack_entry),
+    stack_widen: Math.min(10, Math.max(1, Math.round(Number(form.stack_widen ?? 2)) || 2)),
+    stack_third: Math.min(200, Math.max(3, Math.round(Number(form.stack_third ?? 50)) || 50)),
+    stack_min_gap: Math.min(5, Math.max(0, Number(form.stack_min_gap ?? 0.05) || 0)),
+    stack_only: Boolean(form.stack_only),
+    stack_fresh: Boolean(form.stack_fresh),
+    stack_fresh_candles: Math.min(30, Math.max(1, Math.round(Number(form.stack_fresh_candles ?? 6)) || 6)),
+    setup_entry: setupKeys(form.setup_entry).join(","),
+    setup_only: Boolean(form.setup_only),
+    setup_side: ["BOTH", "LONG", "SHORT"].includes(String(form.setup_side ?? "BOTH").toUpperCase()) ? String(form.setup_side ?? "BOTH").toUpperCase() : "BOTH",
+    setup_trend: form.setup_trend !== false,
+    setup_vol_mult: Math.min(10, Math.max(0, Number(form.setup_vol_mult ?? 1.5) || 0)),
+    setup_orb_minutes: Math.min(60, Math.max(5, Math.round(Number(form.setup_orb_minutes ?? 15)) || 15)),
+    setup_break_candles: Math.min(100, Math.max(5, Math.round(Number(form.setup_break_candles ?? 20)) || 20)),
+    setup_squeeze_candles: Math.min(100, Math.max(10, Math.round(Number(form.setup_squeeze_candles ?? 30)) || 30)),
+    time_stop_candles: Math.min(60, Math.max(0, Math.round(Number(form.time_stop_candles ?? 0)) || 0)),
+    time_stop_atr: Math.min(5, Math.max(0.1, Number(form.time_stop_atr ?? 0.5) || 0.5)),
     tq_only: form.tq_only !== false,
     tq_exit: Boolean(form.tq_exit),
     tq_exit_score: Math.min(100, Math.max(0, Math.round(Number(form.tq_exit_score ?? 40)))) || 0,
@@ -813,6 +847,9 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
         max_trades_per_day: Number(form.max_trades_per_day),
         square_off_time: form.square_off_time,
         entry_cutoff_time: form.entry_cutoff_time || "15:00",
+        // Pause after losses in a row (loss_guard.py): the bot's own, never a stock's.
+        loss_streak_max: Math.min(10, Math.max(0, Math.round(Number(form.loss_streak_max ?? 0)) || 0)),
+        loss_streak_pause_min: Math.min(240, Math.max(0, Math.round(Number(form.loss_streak_pause_min ?? 30)) || 0)),
         ...(currentDesk() === "research" ? {} : { auto_start: Boolean(form.auto_start) }),
       });
       markDirty(false);
@@ -1021,6 +1058,26 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               </button>
             ) : null}
           </div>
+          {form.sma_medium != null && String(form.sma_medium).trim() !== "" ? (
+            <label id="sma-triple-exit" className="mt-2 flex scroll-mt-24 items-center gap-2 text-sm text-slate-300">
+              <input
+                type="checkbox"
+                checked={Boolean(form.triple_exit)}
+                onChange={(e) => set("triple_exit", e.target.checked)}
+                className="accent-[#10B981]"
+              />
+              {isOwn("triple_exit") && <OwnTag />}
+              Close when SMA {String(form.sma_fast)} crosses SMA {String(form.sma_medium)} against the trade
+              <NewTag id="triple-exit" />
+              <InfoTip label="About the fast / medium exit">
+                With three lines a trade opens when they stack up ({String(form.sma_fast)} &gt; {String(form.sma_medium)} &gt;{" "}
+                {String(form.sma_slow)}) and, with only the SMA cross exit, closes when they stack the other way, which can give
+                back much of the profit. Ticked, a buy also closes as soon as SMA {String(form.sma_fast)} crosses under SMA{" "}
+                {String(form.sma_medium)} on a closed candle (a sell when it crosses over). No reverse: a new trade still needs
+                the full stack. SMA {String(form.sma_slow)} stays the trend filter. Reason &quot;FAST/MED&quot; in the blotter.
+              </InfoTip>
+            </label>
+          ) : null}
           <div className="mt-2 flex items-center gap-1 text-xs text-slate-300">
             <label htmlFor="sma-candle-interval">Candle interval{isOwn("candle_minutes") ? " (own)" : ""}</label>
             <InfoTip label="About the candle interval">
@@ -1037,11 +1094,28 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
             >
               {CANDLE_MINUTES.map((m) => (
                 <option key={m} value={String(m)}>
-                  {m} minute{m === 1 ? "" : "s"}
+                  {m === 60 ? "1 hour" : `${m} minute${m === 1 ? "" : "s"}`}
                 </option>
               ))}
             </select>
           </label>
+          <p className="mt-1 text-xs text-slate-400">
+            <NewTag id="bot-candle-30-60" /> 30 minutes and 1 hour are new.
+            {Number(form.candle_minutes ?? 1) >= 30 ? (
+              <>
+                {" "}
+                A day has only {Number(form.candle_minutes) === 60 ? "7 one-hour" : "13 thirty-minute"} candles, so the bot loads more
+                days of history for these stocks and gives far fewer signals.{" "}
+                {Number(form.sma_slow) > LONG_CANDLE_MAX_SMA[Number(form.candle_minutes) === 60 ? 60 : 30] ? (
+                  <span className="text-amber-300">
+                    Slow MA {String(form.sma_slow)} is too long for this candle: Groww gives about{" "}
+                    {LONG_CANDLE_MAX_SMA[Number(form.candle_minutes) === 60 ? 60 : 30]} of them, so the average would never form and
+                    the bot would not trade. Use a shorter Slow MA or a smaller candle.
+                  </span>
+                ) : null}
+              </>
+            ) : null}
+          </p>
           <CandleSizePicture form={form} set={set} />
           <SectionTitle>How a trade opens</SectionTitle>
           <div className="mt-2 rounded-md p-2 ring-1 ring-inset ring-white/10">
@@ -1323,6 +1397,8 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
           <OrderFlowCheck form={form} set={set} isOwn={isOwn} />
           <BuyersSellersMap form={form} set={set} />
           <TrendTrade form={form} set={set} isOwn={isOwn} />
+          <StackEntry form={form} set={set} isOwn={isOwn} />
+          <TechSetups form={form} set={set} isOwn={isOwn} />
           <PressureEntry form={form} set={set} isOwn={isOwn} />
           <FlowTrigger form={form} set={set} isOwn={isOwn} />
           <Only s="sma trend turn colour">
@@ -2164,6 +2240,11 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
             Buy only while the cumulative delta is rising, sell only while it is falling
           </label>
           </Only>
+          <IndexCheckCard form={form} set={set} isOwn={isOwn} />
+          <SidewaysCheckCard form={form} set={set} isOwn={isOwn} />
+          <Only s="ind colour">
+          <PatternCheckCard form={form} set={set} isOwn={isOwn} />
+          </Only>
           <Only s="colour">
           <label className="mt-4 flex items-center gap-2 text-sm text-slate-300">
             <input
@@ -2258,7 +2339,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               className="accent-[#10B981]"
             />
             {isOwn("use_level") && <OwnTag />}
-            Enter only beyond a price level
+            <span id="sma-level">Enter only beyond a price level</span>
             <InfoTip label="About the price level check">
               The signal candle must close beyond the line picked below, on the trade&apos;s side: a buy above it, a sell below
               it. Bollinger middle: the 20-candle average (Bollinger numbers in this step). Upper band: a buy above the upper
@@ -2281,7 +2362,13 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                 <option value="BB_UPPER">Upper band for a buy, lower band for a sell</option>
                 <option value="PIVOT_P">Pivot P</option>
                 <option value="PIVOT_R1">R1 for a buy, S1 for a sell</option>
+                <option value="CPR">CPR: above its top for a buy, below its bottom for a sell</option>
+                <option value="PREV_DAY">Yesterday&apos;s high for a buy, yesterday&apos;s low for a sell</option>
               </select>
+              <span>
+                <NewTag id="set-cpr-prev-day" /> CPR (Central Pivot Range) = the two lines around the pivot P, from
+                yesterday&apos;s high, low and close. Turn on Indicators → Pivot points on the chart to see them.
+              </span>
             </label>
           ) : null}
           <label id="sma-fresh" className="mt-4 flex scroll-mt-24 items-center gap-2 text-sm text-slate-300">
@@ -2435,6 +2522,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
           <FlattenExit form={form} set={set} isOwn={isOwn} />
           <PressureExit form={form} set={set} isOwn={isOwn} />
           <FlowExit form={form} set={set} isOwn={isOwn} />
+          <TimeStop form={form} set={set} isOwn={isOwn} />
           <Only s="sma">
           <div className={clsx("mt-2 rounded-md p-2 ring-1 ring-inset ring-white/10", !crossExitOn(form) && "opacity-50")}>
             <label htmlFor="sma-exit-candle" className="flex items-center gap-1 text-sm text-slate-300">
@@ -2688,6 +2776,19 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               <Field label="Look-back (candles)" value={String(form.cvd_div_lookback ?? 10)} onChange={(v) => set("cvd_div_lookback", v)} own={isOwn("cvd_div_lookback")} />
             </div>
           )}
+          </Only>
+          <Only s="ind colour">
+          <label id="sma-pattern-exit" className="mt-2 flex scroll-mt-24 items-center gap-2 text-sm text-slate-300">
+            <input
+              type="checkbox"
+              checked={Boolean(form.pc_exit)}
+              onChange={(e) => set("pc_exit", e.target.checked)}
+              className="accent-[#10B981]"
+            />
+            {isOwn("pc_exit") && <OwnTag />}
+            Close on a candle pattern against the trade ({patternSizeWords(form)}, {patternSetWords(form)} patterns; set in step 2)
+            <NewTag id="pattern-check" />
+          </label>
           </Only>
           <ExitJoinCard form={form} set={set} isOwn={isOwn} />
           <Only s="turn">
@@ -3232,6 +3333,29 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               </div>
             ) : null}
           </div>
+          <div id="sma-trade-loss" className="mt-3 scroll-mt-24 rounded-md p-2 ring-1 ring-inset ring-white/10">
+            <div className="flex flex-wrap items-center gap-2 text-sm text-slate-300">
+              Loss limit per trade (₹) <NewTag id="set-trade-loss" />
+              <InfoTip label="About the loss limit per trade">
+                One rupee amount for every stock, cheap or costly. A trade in profit is never touched, so winners run. Once a
+                trade&apos;s loss before charges (points against it × quantity) reaches this amount, only that trade is closed;
+                the other stocks and the bot carry on (the max daily loss still halts the whole bot). Judged on every price, so
+                a fast move or a gap can fill a little past it. In LIVE the Groww stop is cancelled first, then the exit is
+                sent. 0 = off. Pair it with the profit safety net below to keep part of a winner&apos;s profit.
+              </InfoTip>
+            </div>
+            <div className="mt-2 grid grid-cols-1 items-end gap-2 sm:grid-cols-4">
+              <Field label="Close a trade once it is down (0 = off)" value={String(form.trade_loss_rs ?? 0)} onChange={(v) => set("trade_loss_rs", v)} own={isOwn("trade_loss_rs")} suffix="₹" />
+              {Number(form.trade_loss_rs ?? 0) > 0 && Number(form.qty ?? 0) > 0 ? (
+                <p className="text-xs text-slate-400 sm:col-span-3">
+                  At quantity {Number(form.qty).toLocaleString("en-IN")} that is{" "}
+                  {(Number(form.trade_loss_rs) / Number(form.qty)).toFixed(2)} points against the trade, on any stock: about{" "}
+                  {((Number(form.trade_loss_rs) / Number(form.qty) / 1000) * 100).toFixed(2)}% of a ₹1,000 stock and{" "}
+                  {((Number(form.trade_loss_rs) / Number(form.qty) / 50000) * 100).toFixed(3)}% of a ₹50,000 stock.
+                </p>
+              ) : null}
+            </div>
+          </div>
           <div id="sma-target-net" className="mt-3 scroll-mt-24 rounded-md p-2 ring-1 ring-inset ring-white/10">
             <label className="flex items-center gap-2 text-sm text-slate-300">
               <input
@@ -3476,6 +3600,24 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                   onChange={(v) => set("reentry_wait_candles", v)}
                   own={isOwn("reentry_wait_candles")}
                 />
+                {!stockScope ? (
+                  <>
+                    <span id="sma-loss-streak" className="contents">
+                      <Field
+                        label="Pause after N losing trades in a row (0 = off)"
+                        fresh="set-loss-streak"
+                        value={String(form.loss_streak_max ?? 0)}
+                        onChange={(v) => set("loss_streak_max", v)}
+                      />
+                    </span>
+                    <Field
+                      label="Pause for (0 = rest of the day)"
+                      suffix="min"
+                      value={String(form.loss_streak_pause_min ?? 30)}
+                      onChange={(v) => set("loss_streak_pause_min", v)}
+                    />
+                  </>
+                ) : null}
                 <Field
                   label="No new entries after"
                   value={form.entry_cutoff_time || "15:00"}
@@ -3567,6 +3709,23 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               own={isOwn("recovery_atr_mult")}
             />
           </div>
+          <label id="sma-recovery-sma" className="mt-2 flex items-center gap-2 text-sm text-slate-300">
+            <input
+              type="checkbox"
+              checked={form.recovery_sma_target !== false}
+              onChange={(e) => set("recovery_sma_target", e.target.checked)}
+              className="accent-[#10B981]"
+            />
+            {isOwn("recovery_sma_target") && <OwnTag />}
+            A candle touching the slow SMA also counts as recovered
+            <InfoTip label="About the slow-SMA recovery">
+              On (as before): a candle whose high reaches the slow SMA (a buy) or whose low reaches it (a sell) closes the held
+              trade as recovered, even while it is still losing more than the target %. A trade sitting on the right side of the
+              slow SMA can then close on the first candle. Off: only the loss shrinking to the recovery target % counts; the
+              candles and the two floors still close it if it does not come back.
+            </InfoTip>
+            <NewTag id="set-recovery-sma" />
+          </label>
           <label className="mt-2 flex items-center gap-2 text-sm text-slate-300">
             <input
               type="checkbox"
@@ -4082,6 +4241,14 @@ export function activeRules(f: SmaConfig): Rule[] {
   check("use_candle_dir", f.use_candle_dir, `Last ${n(f.candle_dir_count, 2)} candles must move the trade's way`);
   check("use_ema", f.use_ema, `EMA ${n(f.ema_fast, 9)} must be on the trade's side of EMA ${n(f.ema_slow, 200)}`);
   check("use_macd", f.use_macd, `MACD ${n(f.macd_fast, 12)}/${n(f.macd_slow, 26)}/${n(f.macd_signal, 9)} must be on the trade's side of its signal line`);
+  check(
+    "use_index",
+    f.use_index,
+    { SMA: "Nifty's averages must point the trade's way", DAY: "Nifty must be up on the day for a buy, down for a sell", BOTH: "Nifty must be up on the day and its averages up for a buy (the mirror for a sell)" }[
+      String(f.index_rule ?? "SMA")
+    ] ?? "Nifty must go the trade's way"
+  );
+  check("pc_entry", f.pc_entry, `A ${patternSetWords(f)} candle pattern of the trade's side on the last ${n(f.pc_within, 1) > 1 ? `${n(f.pc_within, 1)} ` : ""}closed ${patternSizeWords(f)}`);
   check("use_macd_grow", f.use_macd_grow, `MACD histogram must have grown the trade's way ${n(f.macd_grow_candles, 2)} candle(s) in a row`);
   check("use_cvd", f.use_cvd, `Cumulative delta must have moved the trade's way over the last ${n(f.cvd_lookback, 5)} candles`);
   check("use_supertrend", f.use_supertrend, "Supertrend must point the trade's way");
@@ -4093,7 +4260,14 @@ export function activeRules(f: SmaConfig): Rule[] {
       BB_UPPER: "Price beyond the outer Bollinger band (buy above the upper, sell below the lower)",
       PIVOT_P: "Price beyond the pivot P (buy above, sell below)",
       PIVOT_R1: "Price beyond R1 / S1 (buy above R1, sell below S1)",
+      CPR: "Price beyond the CPR (buy above its top, sell below its bottom)",
+      PREV_DAY: "Price beyond yesterday's range (buy above its high, sell below its low)",
     }[String(f.level_line ?? "BB_MIDDLE")] ?? "Price beyond the chosen level"
+  );
+  check(
+    "use_sideways",
+    f.use_sideways,
+    `Skip sideways candles: the last ${n(f.sideways_candles, 6)} candles must have moved (efficiency ${n(f.sideways_eff, 0.5)}${Number(f.sideways_atr ?? 1) > 0 ? `, at least ${n(f.sideways_atr, 1)} ATR` : ""})`
   );
   check("use_fresh", f.use_fresh, `Fresh trend only: a new cross, beyond VWAP, the gap widening${Number(f.fresh_rvol ?? 1.5) > 0 ? `, volume ${n(f.fresh_rvol, 1.5)}× usual` : ""}`);
   if (f.flow_trigger && !flowOnly)
@@ -4149,6 +4323,9 @@ export function activeRules(f: SmaConfig): Rule[] {
   if (n(f.counter_exit_count, 0) > 0 && f.counter_reenter) add({ group: "enter", key: "counter_reenter", text: `Re-enter after a counter-candle exit when a candle breaks the exit candle (up to ${n(f.counter_reenter_max, 3)} per SMA run)`, off: { counter_reenter: false } });
   if (f.ema_exit) add({ group: "exit", key: "ema_exit", text: `Close when EMA ${n(f.ema_fast, 9)} / ${n(f.ema_slow, 200)} cross against the trade`, off: { ema_exit: false } });
   if (f.macd_exit) add({ group: "exit", key: "macd_exit", text: `Close when MACD ${n(f.macd_fast, 12)}/${n(f.macd_slow, 26)}/${n(f.macd_signal, 9)} crosses its signal line against the trade`, off: { macd_exit: false } });
+  if (f.triple_exit && f.sma_medium != null && String(f.sma_medium).trim() !== "")
+    add({ group: "exit", key: "triple_exit", text: `Close when SMA ${n(f.sma_fast, 9)} crosses SMA ${f.sma_medium} against the trade`, off: { triple_exit: false } });
+  if (f.pc_exit) add({ group: "exit", key: "pc_exit", text: `Close on a ${patternSetWords(f)} candle pattern against the trade (${patternSizeWords(f)})`, off: { pc_exit: false } });
   if (f.macd_shrink_exit) add({ group: "exit", key: "macd_shrink_exit", text: `Close when the MACD histogram moves against the trade ${n(f.macd_shrink_candles, 2)} candle(s) in a row`, off: { macd_shrink_exit: false } });
   if (f.cvd_div_exit) add({ group: "exit", key: "cvd_div_exit", text: `Close when price makes a new high / low over ${n(f.cvd_div_lookback, 10)} candles without the cumulative delta`, off: { cvd_div_exit: false } });
   if (f.reverse_on_exit)
@@ -4251,6 +4428,8 @@ export function activeRules(f: SmaConfig): Rule[] {
     add({ group: "exit", key: "pressure_over_counter", text: "Most active stocks: the counter-candle exit waits while the buyers / sellers still hold", off: { pressure_over_counter: false } });
   if (f.pivot_target === "R1" || f.pivot_target === "R2")
     add({ group: "stop", key: "pivot_target", text: f.pivot_target === "R1" ? "Target at the R1 / S1 pivot (else R2 / S2)" : "Target at the R2 / S2 pivot", off: { pivot_target: "OFF" } });
+  if (Number(f.trade_loss_rs ?? 0) > 0)
+    add({ group: "stop", key: "trade_loss_rs", text: `Loss limit per trade: a trade closes once it is down ₹${Number(f.trade_loss_rs).toLocaleString("en-IN")}`, off: { trade_loss_rs: "0" } });
   const netStart = netStartOf(f.target_net_start);
   if (f.target_net)
     add({ group: "stop", key: "target_net", text: `Profit safety net on every trade from ${netStart === "PCT" ? `${f.target_net_start_pct ?? 0.25}%` : netStart === "RS" ? `₹${f.target_net_start_rs ?? 500}` : `${f.target_net_start_atr ?? 1}× ATR`} profit, keeping ${f.target_net_keep ?? 70}% of the best profit${Number(f.target_net_at2 ?? 2) > 0 ? ` (${f.target_net_keep2 ?? 75}% from ${f.target_net_at2 ?? 2}× that distance)` : ""}`, off: { target_net: false } });
@@ -4274,6 +4453,34 @@ export function activeRules(f: SmaConfig): Rule[] {
       key: "chop_losses",
       text: `After ${Number(f.chop_losses)} losing trades on a stock today, it moves to Bot 2`,
       off: { chop_losses: "0" },
+    });
+  if (setupKeys(f.setup_entry).length)
+    add({
+      group: "enter",
+      key: "setup_entry",
+      text: `Technical setups: ${setupKeys(f.setup_entry).map((k) => SETUP_CHOICES.find((c) => c.key === k)?.name ?? k).join(", ")} enter a flat stock${Number(f.setup_vol_mult ?? 1.5) > 0 ? `, breakout volume at least ${f.setup_vol_mult ?? 1.5}× the usual` : ""}${f.setup_trend !== false ? ", breakouts only with the day's trend (VWAP)" : ""}${String(f.setup_side ?? "BOTH") === "LONG" ? ", buys only" : String(f.setup_side ?? "BOTH") === "SHORT" ? ", sells only" : ""}${f.setup_only ? " (only these open trades)" : ""}`,
+      off: { setup_entry: "" },
+    });
+  if (Number(f.time_stop_candles ?? 0) > 0)
+    add({
+      group: "exit",
+      key: "time_stop_candles",
+      text: `Time stop: a trade that was never ${f.time_stop_atr ?? 0.5}× ATR in profit is closed ${f.time_stop_candles} candle(s) after its entry`,
+      off: { time_stop_candles: "0" },
+    });
+  if (Number(f.loss_streak_max ?? 0) > 0)
+    add({
+      group: "enter",
+      key: "loss_streak_max",
+      text: `After ${f.loss_streak_max} losing trades in a row the bot takes no new entry ${Number(f.loss_streak_pause_min ?? 30) > 0 ? `for ${f.loss_streak_pause_min ?? 30} min` : "for the rest of the day"}`,
+      off: { loss_streak_max: "0" },
+    });
+  if (f.stack_entry)
+    add({
+      group: "enter",
+      key: "stack_entry",
+      text: `Three SMAs (${stackLines(f)}): a flat stock is entered once they are stacked and both gaps have widened ${f.stack_widen ?? 2} candle(s) in a row${Number(f.stack_min_gap ?? 0.05) > 0 ? `, each gap at least ${f.stack_min_gap ?? 0.05}%` : ""}${f.stack_fresh ? `, lined up within the last ${f.stack_fresh_candles ?? 6} candle(s)` : ""}${f.stack_only ? " (only this opens trades)" : ""}`,
+      off: { stack_entry: false },
     });
   if (f.tq_entry)
     add({
@@ -6677,6 +6884,255 @@ function FlattenExit({
   );
 }
 
+/** The three lines the stack entry reads: the bot's own fast / medium / slow, else fast / slow / the third SMA. */
+function stackLines(f: Partial<SmaConfig>): string {
+  const fast = Number(f.sma_fast ?? 9);
+  const slow = Number(f.sma_slow ?? 21);
+  const medium = Number(f.sma_medium ?? 0);
+  if (medium > fast && medium < slow) return `${fast} / ${medium} / ${slow}`;
+  return `${fast} / ${slow} / ${Number(f.stack_third ?? 50) || 50}`;
+}
+
+/** Technical setups as entries (backend setups.py): five classic intraday setups, each on the bot's closed candles. */
+const SETUP_CHOICES: { key: string; name: string; what: string }[] = [
+  { key: "ORB", name: "Opening-range breakout", what: "the first close beyond the high or low of the day's first minutes" },
+  { key: "VWAP_PULL", name: "VWAP pullback", what: "in a trend, a dip back to the day's average price that closes back its way" },
+  { key: "SQUEEZE", name: "Bollinger squeeze breakout", what: "the bands went narrow (a quiet stretch), then a close outside them" },
+  { key: "BREAKOUT", name: "High / low breakout", what: "the first close above the highest high (below the lowest low) of the last candles" },
+  { key: "INSIDE", name: "Inside-bar breakout", what: "a candle wholly inside the one before it, then a close beyond that bigger candle" },
+];
+
+function setupKeys(value: unknown): string[] {
+  const picked = new Set(String(value ?? "").toUpperCase().split(",").map((p) => p.trim()).filter(Boolean));
+  return SETUP_CHOICES.map((c) => c.key).filter((k) => picked.has(k));
+}
+
+function TechSetups({
+  form,
+  set,
+  isOwn,
+}: {
+  form: Partial<SmaConfig>;
+  set: (key: keyof SmaConfig, value: string | boolean) => void;
+  isOwn: (key: keyof SmaConfig) => boolean;
+}) {
+  const own = (["setup_entry", "setup_only", "setup_side", "setup_trend", "setup_vol_mult", "setup_orb_minutes", "setup_break_candles", "setup_squeeze_candles"] as const).some((k) => isOwn(k));
+  const box = "min-h-11 w-20 rounded-md border border-white/15 bg-black/30 px-2 text-sm text-slate-100 disabled:opacity-50 sm:min-h-9";
+  const keys = setupKeys(form.setup_entry);
+  const on = keys.length > 0;
+  const has = (k: string) => keys.includes(k);
+  const toggle = (k: string, ticked: boolean) =>
+    set("setup_entry", SETUP_CHOICES.map((c) => c.key).filter((x) => (x === k ? ticked : has(x))).join(","));
+  const breakouts = keys.some((k) => k !== "VWAP_PULL");
+  return (
+    <div id="sma-setups" className="mb-3 scroll-mt-24 rounded-md p-2 ring-1 ring-inset ring-white/10">
+      <p className="text-sm text-slate-300">
+        {own && <OwnTag />}
+        <b className="text-slate-100">Enter on a technical setup</b> <NewTag id="set-tech-setups" />{" "}
+        <InfoTip label="About the technical setups">
+          Five well-known intraday setups as bot entries. Tick one or more; a stock the bot is not holding is bought or sold
+          when a ticked setup shows on a candle that has closed (never on the candle still forming). No SMA cross is needed.
+          The four breakouts can be confirmed two ways: by volume (the breakout candle traded more than usual, so the move
+          has people behind it) and by the day&apos;s trend (buy only above today&apos;s average price, the VWAP; sell only
+          below it). The VWAP pullback reads the VWAP itself and needs no volume. Two setups pointing opposite ways on the
+          same candle give no order. Every ticked entry check, the stop, flip, cut-off, caps, &quot;wait after an exit&quot;
+          and one LIVE bot per stock still apply, and your exits and stop close the trade as usual. Not used in gap mode or
+          the candle colour / pattern / second candle / executed volume modes. PAPER and LIVE, backtests too. No setup
+          wins every time: backtest it on your stocks before you trust it.
+        </InfoTip>
+      </p>
+      <div className="mt-2 space-y-1">
+        {SETUP_CHOICES.map((c) => (
+          <label key={c.key} className="flex flex-wrap items-baseline gap-2 text-sm text-slate-300">
+            <input type="checkbox" checked={has(c.key)} onChange={(e) => toggle(c.key, e.target.checked)} className="accent-[#10B981]" />
+            <span className="text-slate-100">{c.name}</span>
+            <span className="text-xs text-slate-400">{c.what}</span>
+          </label>
+        ))}
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 pl-6 text-sm text-slate-300">
+        {has("ORB") ? (
+          <label className="flex items-center gap-2">
+            Opening range: first
+            <input type="number" min={5} max={60} step={5} value={Number(form.setup_orb_minutes ?? 15)}
+              onChange={(e) => set("setup_orb_minutes", e.target.value)} className={box} aria-label="Opening range length in minutes" />
+            min
+          </label>
+        ) : null}
+        {has("BREAKOUT") ? (
+          <label className="flex items-center gap-2">
+            High / low of the last
+            <input type="number" min={5} max={100} step={1} value={Number(form.setup_break_candles ?? 20)}
+              onChange={(e) => set("setup_break_candles", e.target.value)} className={box} aria-label="Candles the breakout looks back over" />
+            candles
+          </label>
+        ) : null}
+        {has("SQUEEZE") ? (
+          <label className="flex items-center gap-2">
+            Squeeze judged over the last
+            <input type="number" min={10} max={100} step={1} value={Number(form.setup_squeeze_candles ?? 30)}
+              onChange={(e) => set("setup_squeeze_candles", e.target.value)} className={box} aria-label="Candles the squeeze is judged over" />
+            candles
+          </label>
+        ) : null}
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 pl-6 text-sm text-slate-300">
+        <label className="flex items-center gap-2">
+          Breakout volume at least
+          <input type="number" min={0} max={10} step={0.1} disabled={!breakouts} value={Number(form.setup_vol_mult ?? 1.5)}
+            onChange={(e) => set("setup_vol_mult", e.target.value)} className={box} aria-label="Breakout candle volume against the usual, times" />
+          × the usual (0 = not checked)
+        </label>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" disabled={!breakouts} checked={form.setup_trend !== false} onChange={(e) => set("setup_trend", e.target.checked)} />
+          Breakouts only with the day&apos;s trend (buy above the VWAP, sell below)
+        </label>
+        <label className="flex items-center gap-2">
+          Take
+          <select disabled={!on} value={String(form.setup_side ?? "BOTH")} onChange={(e) => set("setup_side", e.target.value)}
+            className="min-h-11 rounded-md border border-white/15 bg-black/30 px-2 text-sm text-slate-100 disabled:opacity-50 sm:min-h-9" aria-label="Which side the setups may trade">
+            <option value="BOTH">buys and sells</option>
+            <option value="LONG">buys only</option>
+            <option value="SHORT">sells only</option>
+          </select>
+        </label>
+      </div>
+      <label className="mt-2 flex items-center gap-2 pl-6 text-sm text-slate-300">
+        <input type="checkbox" disabled={!on} checked={Boolean(form.setup_only)} onChange={(e) => set("setup_only", e.target.checked)} />
+        Only these setups open trades (the SMA cross and the other signals open nothing; a cross still closes a trade)
+      </label>
+    </div>
+  );
+}
+
+/** Time stop (backend loss_guard.py): close a trade that has gone nowhere since its entry. */
+function TimeStop({
+  form,
+  set,
+  isOwn,
+}: {
+  form: Partial<SmaConfig>;
+  set: (key: keyof SmaConfig, value: string | boolean) => void;
+  isOwn: (key: keyof SmaConfig) => boolean;
+}) {
+  const box = "min-h-11 w-20 rounded-md border border-white/15 bg-black/30 px-2 text-sm text-slate-100 disabled:opacity-50 sm:min-h-9";
+  const candles = Number(form.time_stop_candles ?? 0);
+  return (
+    <div id="sma-time-stop" className="mt-3 scroll-mt-24 rounded-md p-2 ring-1 ring-inset ring-white/10">
+      <p className="text-sm text-slate-300">
+        {(isOwn("time_stop_candles") || isOwn("time_stop_atr")) && <OwnTag />}
+        <b className="text-slate-100">Time stop: close a trade that goes nowhere</b> <NewTag id="set-time-stop" />{" "}
+        <InfoTip label="About the time stop">
+          A good entry usually moves your way soon. One that just sits there ties up money and often ends at the stop-loss.
+          With this on, once the set number of candles has closed since the entry, the trade is closed unless its best price
+          so far was at least the set number of ATRs in profit (ATR = the stock&apos;s usual candle size at the entry). A trade
+          that once ran that far is never closed by this rule; your stop, target and other exits look after it. It closes a
+          small loss or a flat trade early instead of waiting for the full stop. Exit reason &quot;TIME STOP&quot;. In LIVE the
+          exchange stop is cancelled first, like every exit. PAPER and LIVE, backtests too.
+        </InfoTip>
+      </p>
+      <label className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-300">
+        After
+        <input type="number" min={0} max={60} step={1} value={Number.isFinite(candles) ? candles : 0}
+          onChange={(e) => set("time_stop_candles", e.target.value)} className={box} aria-label="Candles since the entry before the time stop looks (0 = off)" />
+        candle(s) (0 = off), close the trade unless it was at least
+        <input type="number" min={0.1} max={5} step={0.1} disabled={!(candles > 0)} value={Number(form.time_stop_atr ?? 0.5)}
+          onChange={(e) => set("time_stop_atr", e.target.value)} className={box} aria-label="Smallest best move in ATRs" />
+        × ATR in profit at its best
+      </label>
+    </div>
+  );
+}
+
+/** Three SMAs stacked with widening gaps as an entry (backend stack_entry.py). Owner's request: the Trend quality
+ *  card's "3 SMAs" read as a bot strategy. */
+function StackEntry({
+  form,
+  set,
+  isOwn,
+}: {
+  form: Partial<SmaConfig>;
+  set: (key: keyof SmaConfig, value: string | boolean) => void;
+  isOwn: (key: keyof SmaConfig) => boolean;
+}) {
+  const own = (["stack_entry", "stack_widen", "stack_third", "stack_min_gap", "stack_only", "stack_fresh", "stack_fresh_candles"] as const).some((k) => isOwn(k));
+  const box = "min-h-11 w-20 rounded-md border border-white/15 bg-black/30 px-2 text-sm text-slate-100 disabled:opacity-50 sm:min-h-9";
+  const on = Boolean(form.stack_entry);
+  const fast = Number(form.sma_fast ?? 9);
+  const slow = Number(form.sma_slow ?? 21);
+  const medium = Number(form.sma_medium ?? 0);
+  const ownThree = medium > fast && medium < slow;
+  const third = Number(form.stack_third ?? 50);
+  const badThird = on && !ownThree && !(third > slow && third <= 200);
+  return (
+    <div id="sma-stack-entry" className="mb-3 scroll-mt-24 rounded-md p-2 ring-1 ring-inset ring-white/10">
+      <p className="text-sm text-slate-300">
+        {own && <OwnTag />}
+        <b className="text-slate-100">Enter on three SMAs with widening gaps</b> <NewTag id="set-stack-entry" />{" "}
+        <InfoTip label="About the three-SMA entry">
+          The &quot;3 SMAs&quot; column of the Trend quality card as a bot entry. A stock the bot is not holding is bought when
+          its three moving averages are in order (fast above slow above the third) and BOTH gaps between them have grown on
+          each of the last candles you set: the trend is still opening up. The mirror (fast below slow below the third) sells.
+          No SMA cross is needed. Each widening run is traded once; when the lines flatten and later open up again, that is a
+          new run. A run that has already widened for 30 candles or more is too old to join. Every ticked entry check, the
+          stop, flip, cut-off, caps, &quot;wait after an exit&quot; and one LIVE bot per stock still apply; a check that says no is
+          asked again on the next candle. Your exits and stop close the trade as usual. With &quot;only this opens trades&quot; the
+          bot&apos;s own signals (the SMA cross, a turn, join…) open nothing on the stock; a cross still closes a trade. Not used
+          in gap mode or the candle colour / pattern / second candle / executed volume modes. PAPER and LIVE, backtests too.
+          Entry reason &quot;3 SMAs widening&quot;.
+        </InfoTip>
+      </p>
+      <label className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-300">
+        <input type="checkbox" checked={on} onChange={(e) => set("stack_entry", e.target.checked)} className="accent-[#10B981]" />
+        Enter when SMA {stackLines(form)} are stacked and both gaps have widened for
+        <input type="number" min={1} max={10} step={1} disabled={!on} value={Number(form.stack_widen ?? 2)}
+          onChange={(e) => set("stack_widen", e.target.value)} className={box} aria-label="Candles in a row both gaps must have widened" />
+        candle(s) in a row
+      </label>
+      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 pl-6 text-sm text-slate-300">
+        {ownThree ? (
+          <span className="text-xs text-slate-400">Uses this bot&apos;s own three lines (Fast / Medium / Slow MA above).</span>
+        ) : (
+          <label className="flex items-center gap-2">
+            Third SMA (longer than {slow})
+            <input type="number" min={slow + 1} max={200} step={1} disabled={!on} value={Number.isFinite(third) ? third : 50}
+              onChange={(e) => set("stack_third", e.target.value)} className={box} aria-label="Third SMA period" />
+          </label>
+        )}
+        <label className="flex items-center gap-2">
+          Each gap at least
+          <input type="number" min={0} max={5} step={0.01} disabled={!on} value={Number(form.stack_min_gap ?? 0.05)}
+            onChange={(e) => set("stack_min_gap", e.target.value)} className={box} aria-label="Smallest gap in percent" />
+          % (0 = any)
+        </label>
+      </div>
+      {badThird ? (
+        <p role="alert" className="mt-1 pl-6 text-xs text-amber-400">
+          The third SMA must be longer than the slow SMA ({slow}) and at most 200, or nothing is entered.
+        </p>
+      ) : null}
+      <label className="mt-2 flex flex-wrap items-center gap-2 pl-6 text-sm text-slate-300">
+        <input type="checkbox" disabled={!on} checked={Boolean(form.stack_fresh)} onChange={(e) => set("stack_fresh", e.target.checked)} />
+        Only a fresh line-up: the three lines lined up within the last
+        <input type="number" min={1} max={30} step={1} disabled={!on || !form.stack_fresh} value={Number(form.stack_fresh_candles ?? 6)}
+          onChange={(e) => set("stack_fresh_candles", e.target.value)} className={box} aria-label="Candles since the three lines lined up, at most" />
+        candle(s)
+        <NewTag id="set-stack-fresh" />
+        <InfoTip label="About a fresh line-up">
+          Without this, a stock whose three lines have been in order since yesterday can still be entered when its gaps start
+          widening again. With it, the entry is taken only when the lines lined up (the three crossed into order) no more than
+          this many closed candles ago, so you join a trend that has just started. Counted on the bot&apos;s own candles; once
+          the line-up is older than this, that trend is not entered.
+        </InfoTip>
+      </label>
+      <label className="mt-2 flex items-center gap-2 pl-6 text-sm text-slate-300">
+        <input type="checkbox" disabled={!on} checked={Boolean(form.stack_only)} onChange={(e) => set("stack_only", e.target.checked)} />
+        Only this opens trades (the SMA cross and the other signals open nothing; a cross still closes a trade)
+      </label>
+    </div>
+  );
+}
+
 /** Trade on the trend reading (backend trend_trade.py): enter on the trend score / phase, close when it fades. Owner's
  *  request: Trend quality auto-armed stocks entered and closed on the trend, not on an SMA cross. */
 function TrendTrade({
@@ -6776,4 +7232,205 @@ function TrendTrade({
 function gapNum(v: unknown, fallback: number): number {
   const n = Number(v ?? fallback);
   return Number.isFinite(n) ? Math.min(10, Math.max(-10, n)) : fallback;
+}
+
+
+/** Pattern candle sizes for the candle-pattern check and exit (pattern_check.SIZES; 0 = the bot's exit candle). */
+const PATTERN_CHECK_SIZES = [0, 1, 3, 5, 10, 15, 30, 60];
+
+function patternSizeWords(f: SmaConfig): string {
+  const m = Number(f.pc_minutes ?? 0);
+  if (!m) return "the bot's own candles";
+  return m === 60 ? "1-hour candles" : `${m}-minute candles`;
+}
+
+function patternSetWords(f: SmaConfig): string {
+  return String(f.pc_set ?? "STRONG").toUpperCase() === "ALL" ? "any" : "strong";
+}
+
+/** Candle patterns as an extra entry check (and the numbers the pattern exit in step 3 shares), pattern_check.py. */
+function IndexCheckCard({
+  form,
+  set,
+  isOwn,
+}: {
+  form: SmaConfig;
+  set: (key: keyof SmaConfig, value: string | boolean | number) => void;
+  isOwn: (key: keyof SmaConfig) => boolean;
+}) {
+  return (
+    <div id="sma-index-check" className="mt-4 scroll-mt-24 rounded-md p-2 text-sm text-slate-300 ring-1 ring-inset ring-white/10">
+      <div className="flex items-center gap-1">
+        Market direction (Nifty) <NewTag id="set-index-check" />
+        <InfoTip label="About the Nifty direction check">
+          Most intraday losses come from buying a stock while the whole market is falling. With this on, a buy goes only
+          while Nifty 50 is going up and a sell only while it is going down; otherwise the signal is skipped like the other
+          checks, and late entry can take it once the market turns. &quot;Averages&quot; reads Nifty&apos;s own two moving
+          averages (this bot&apos;s SMA periods) on the same candle size the bot trades. &quot;Up / down on the day&quot;
+          compares Nifty with its first price today. An index has no traded volume, so there is no VWAP rule. If Nifty
+          cannot be read (no Groww login), entries are refused and the reason says so. Force, news and hand-off orders do
+          not read it.
+        </InfoTip>
+      </div>
+      <label className="mt-2 flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={Boolean(form.use_index)}
+          onChange={(e) => set("use_index", e.target.checked)}
+          className="accent-[#10B981]"
+        />
+        {isOwn("use_index") && <OwnTag />}
+        Buy only while Nifty is going up, sell only while it is going down
+      </label>
+      {form.use_index ? (
+        <label className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+          {isOwn("index_rule") && <OwnTag />}
+          Nifty is &quot;going up&quot; when
+          <select
+            value={String(form.index_rule ?? "SMA")}
+            onChange={(e) => set("index_rule", e.target.value)}
+            className="min-h-9 rounded-md border border-white/15 bg-black/30 px-2 text-sm text-slate-100"
+          >
+            <option value="SMA">its fast average is above its slow average</option>
+            <option value="DAY">it is above its first price today</option>
+            <option value="BOTH">both</option>
+          </select>
+        </label>
+      ) : null}
+    </div>
+  );
+}
+
+function SidewaysCheckCard({
+  form,
+  set,
+  isOwn,
+}: {
+  form: SmaConfig;
+  set: (key: keyof SmaConfig, value: string | boolean | number) => void;
+  isOwn: (key: keyof SmaConfig) => boolean;
+}) {
+  const box = "min-h-9 w-24 rounded-md border border-white/15 bg-black/30 px-2 text-sm text-slate-100";
+  return (
+    <div id="sma-sideways-check" className="mt-4 scroll-mt-24 rounded-md p-2 text-sm text-slate-300 ring-1 ring-inset ring-white/10">
+      <div className="flex items-center gap-1">
+        Skip sideways candles <NewTag id="set-sideways-check" />
+        <InfoTip label="About the sideways check">
+          The moving averages keep pointing one way for several candles after the price has gone flat, so a signal can come
+          from the top of a small cluster of mixed candles. This check reads the candles themselves, the same rule as the
+          Trend quality page&apos;s phases: over the last N closed candles, how far the price got compared with how far it
+          travelled up and down (efficiency: 1 = a straight line, near 0 = back and forth), and how far it got in ATRs (the
+          stock&apos;s usual candle size). If either is too small the candles went sideways and the entry is skipped like the
+          other checks; late entry can take it once the candles move again. It does not care which way they moved, so the
+          signal and your other checks still decide the side. Force, news and hand-off orders do not read it.
+        </InfoTip>
+      </div>
+      <label className="mt-2 flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={Boolean(form.use_sideways)}
+          onChange={(e) => set("use_sideways", e.target.checked)}
+          className="accent-[#10B981]"
+        />
+        {isOwn("use_sideways") && <OwnTag />}
+        Don&apos;t enter while the last candles went nowhere
+      </label>
+      {form.use_sideways ? (
+        <div className="mt-2 flex flex-wrap items-end gap-3 text-xs text-slate-400">
+          <label className="flex flex-col gap-1">
+            <span>{isOwn("sideways_candles") && <OwnTag />}Read the last (candles)</span>
+            <input type="number" min={3} max={30} step={1} value={String(form.sideways_candles ?? 6)} onChange={(e) => set("sideways_candles", e.target.value)} className={box} />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span>{isOwn("sideways_eff") && <OwnTag />}Efficiency at least (0.1-1)</span>
+            <input type="number" min={0.1} max={1} step={0.05} value={String(form.sideways_eff ?? 0.5)} onChange={(e) => set("sideways_eff", e.target.value)} className={box} />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span>{isOwn("sideways_atr") && <OwnTag />}Moved at least (ATR, 0 = any)</span>
+            <input type="number" min={0} max={5} step={0.1} value={String(form.sideways_atr ?? 1)} onChange={(e) => set("sideways_atr", e.target.value)} className={box} />
+          </label>
+          <span className="basis-full">
+            0.5 and 1 ATR over 6 candles is the Trend quality page&apos;s rule. Lower them to skip only the flattest stretches.
+          </span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function PatternCheckCard({
+  form,
+  set,
+  isOwn,
+}: {
+  form: SmaConfig;
+  set: (key: keyof SmaConfig, value: string | boolean | number) => void;
+  isOwn: (key: keyof SmaConfig) => boolean;
+}) {
+  const box = "min-h-9 rounded-md border border-white/15 bg-black/30 px-2 text-sm text-slate-100";
+  return (
+    <div id="sma-pattern-check" className="mt-4 scroll-mt-24 rounded-md p-2 text-sm text-slate-300 ring-1 ring-inset ring-white/10">
+      <div className="flex items-center gap-1">
+        Candle patterns (check here; the exit is in step 3) <NewTag id="pattern-check" />
+        <InfoTip label="About the candle-pattern check">
+          The patterns of the &quot;Candle pattern&quot; entry, used as support for whatever opens the trade. With the check on,
+          a buy goes only when one of the last closed pattern candles is a bullish pattern (bullish engulfing, piercing line,
+          morning star, three white soldiers, bullish marubozu; with &quot;any&quot; also hammer, inverted hammer, bullish
+          harami, tweezer bottom, dragonfly doji), a sell only on a bearish one. Otherwise the signal is skipped like the other
+          checks, and late entry can take it when a pattern shows a candle later. The exit in step 3 closes a trade on a
+          pattern against it, on a candle closed after the entry. Your stop, targets and other exits keep working.
+        </InfoTip>
+      </div>
+      <label className="mt-2 flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={Boolean(form.pc_entry)}
+          onChange={(e) => set("pc_entry", e.target.checked)}
+          className="accent-[#10B981]"
+        />
+        {isOwn("pc_entry") && <OwnTag />}
+        Enter only after a candle pattern of the trade&apos;s side
+      </label>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-1">
+          Pattern candles
+          <select
+            value={String(PATTERN_CHECK_SIZES.includes(Number(form.pc_minutes ?? 0)) ? Number(form.pc_minutes ?? 0) : 0)}
+            onChange={(e) => set("pc_minutes", Number(e.target.value))}
+            className={box}
+          >
+            {PATTERN_CHECK_SIZES.map((m) => (
+              <option key={m} value={m}>
+                {m === 0 ? "The bot's own candle" : m === 60 ? "1 hour" : `${m} min`}
+              </option>
+            ))}
+          </select>
+          {isOwn("pc_minutes") && <OwnTag />}
+        </label>
+        <label className="flex items-center gap-1">
+          Patterns
+          <select
+            value={String(form.pc_set ?? "STRONG").toUpperCase() === "ALL" ? "ALL" : "STRONG"}
+            onChange={(e) => set("pc_set", e.target.value)}
+            className={box}
+          >
+            <option value="STRONG">Strong only</option>
+            <option value="ALL">Strong and weaker ones</option>
+          </select>
+          {isOwn("pc_set") && <OwnTag />}
+        </label>
+        <label className="flex items-center gap-1">
+          Pattern on the last
+          <select value={String(form.pc_within ?? 1)} onChange={(e) => set("pc_within", Number(e.target.value))} className={box}>
+            {[1, 2, 3, 4, 5].map((n) => (
+              <option key={n} value={n}>
+                {n === 1 ? "closed candle" : `${n} closed candles`}
+              </option>
+            ))}
+          </select>
+          {isOwn("pc_within") && <OwnTag />}
+        </label>
+      </div>
+    </div>
+  );
 }

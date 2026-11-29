@@ -30,6 +30,7 @@ import pandas as pd
 from sqlalchemy import case, func
 
 import high52
+import index_check
 from candle_history import HistoryError, fetch_frame
 from database import session_factory
 from groww_client import IST, OrderAck, market_is_open
@@ -80,6 +81,30 @@ FRAME_BARS = 500
 # Longer candles need more 1-minute bars: the slow SMA plus about a session of
 # candles that already have it, so the chart is not blank at its left edge.
 FRAME_EXTRA_CANDLES = 40
+
+
+def warmup_days(settings: dict | None) -> int:
+    """Calendar days of candles loaded before a run's first day: WARMUP_DAYS, or more when the bot (or one of its
+    stocks) trades 30-minute / 1-hour candles, whose slow SMA needs more sessions (candles.history_need)."""
+    from candles import candle_minutes, history_need
+
+    snap = settings or {}
+    stocks = snap.get("stock_settings")
+    if isinstance(stocks, str):
+        try:
+            stocks = json.loads(stocks or "{}")
+        except ValueError:
+            stocks = {}
+    days = WARMUP_DAYS
+    for own in [{}, *(v for v in (stocks or {}).values() if isinstance(v, dict))]:
+        merged = SimpleNamespace(**{**snap, **own})
+        import setups
+        import stack_entry
+
+        need, _ = history_need(candle_minutes(merged), max(int(getattr(merged, "sma_slow", None) or 21), stack_entry.longest(merged), setups.longest(merged)))
+        if need > 5:  # the usual five days are what WARMUP_DAYS already covers
+            days = max(days, need)
+    return days
 
 
 def frame_bars(cfg) -> int:
@@ -289,6 +314,7 @@ class ReplayEngine(StrategyEngine):
     """The SMA bot on a replayed day: its own clock, books and broker."""
 
     records_ticks = False  # its prices are walked from minute candles
+    asks_history = False  # its candles are loaded for the run (warmup_days)
     # The all-bots day target / stop loss / square-off time (all_bots_guard.py), judged on this
     # replayed day's own P&L and clock, so a backtest shows what the rule would have done.
     day_guard = True
@@ -1111,6 +1137,9 @@ def _run_dict(run: ReplayRun, trades: list[TradeLog], with_days: bool) -> dict:
         "settings": _settings_for_page(run.settings),
         # Where the run came from (run_source.py: Auto-arm · Most active, Strategy lab, ...; display only).
         "source": run_source.describe(_run_settings(run)),
+        # The completed run this one was started from (Run again / Queue again) and the person's own notes; display only.
+        "from_run": _from_run(run),
+        "note": _run_note(run),
         "status": run.status,
         "days_total": run.days_total,
         "days_done": run.days_done,
@@ -1136,6 +1165,42 @@ def _run_dict(run: ReplayRun, trades: list[TradeLog], with_days: bool) -> dict:
 # blocked the shared event loop for seconds once there were many runs.
 _RUN_CACHE: dict[int, tuple[tuple, dict]] = {}
 _RUN_CACHE_MAX = 600
+
+
+#: Longest note kept on a run (characters).
+RUN_NOTE_MAX = 2000
+
+
+def _from_run(run: ReplayRun) -> int | None:
+    value = _run_settings(run).get("from_run")
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
+def _run_note(run: ReplayRun) -> str:
+    value = _run_settings(run).get("run_note")
+    return value if isinstance(value, str) else ""
+
+
+def set_run_note(run_id: int, note: str) -> dict | None:
+    """Save (or, blank, clear) the person's notes on a run. Display only: nothing replays differently. Blocking."""
+    text = (note or "").strip()[:RUN_NOTE_MAX]
+    with session_factory()() as db:
+        run = db.get(ReplayRun, run_id)
+        if run is None:
+            return None
+        data = _run_settings(run)
+        if text:
+            data["run_note"] = text
+        else:
+            data.pop("run_note", None)
+        run.settings = json.dumps(data, default=str)
+        db.commit()
+    _RUN_CACHE.pop(run_id, None)
+    return {"id": run_id, "note": text}
 
 
 def list_runs(limit: int = 50) -> list[dict]:
@@ -1310,6 +1375,8 @@ class ReplaySession:
     speed: int = 60
     symbols: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
+    # Nifty's candles when the run's settings read the market check (index_check.py); quoted, never traded.
+    index_frame: pd.DataFrame | None = None
     days: list[dt.date] = field(default_factory=list)
     day_index: int = 0
     run_id: int | None = None
@@ -1483,8 +1550,9 @@ class ReplaySession:
         first_day, last_day = self.day, self.end_day
         # Today, replayed during the session, ends at the last minute closed now (session_cut).
         self._loaded_at = dt.datetime.now(IST)
+        self.index_frame = None
         frames: dict[str, pd.DataFrame] = {}
-        first = dt.datetime.combine(first_day - dt.timedelta(days=WARMUP_DAYS), dt.time(9, 0))
+        first = dt.datetime.combine(first_day - dt.timedelta(days=warmup_days(settings)), dt.time(9, 0))
         last = dt.datetime.combine(last_day, SESSION_END)
         range_start = int(dt.datetime.combine(first_day, dt.time(0, 0), tzinfo=IST).timestamp())
         range_end = int(dt.datetime.combine(last_day, dt.time(0, 0), tzinfo=IST).timestamp()) + 86_400
@@ -1527,6 +1595,17 @@ class ReplaySession:
             return
         self.symbols = list(frames)
         self.universe = list(frames)
+        # Nifty's candles for the market check (index_check.py): quoted next to the stocks, never traded. A failed
+        # download leaves the check refusing ("Nifty is not loaded yet"), as live.
+        if index_check.wanted(settings) and not self._stop:
+            try:
+                index_frame = await strategy_lab.load_tape(
+                    index_check.INDEX, first.date(), last_day, lambda s, a, b: fetch_frame(broker, s, a, b)
+                )
+                if not index_frame.empty:
+                    self.index_frame = index_frame[index_frame["ts"] < range_end].reset_index(drop=True)
+            except HistoryError:
+                pass
         # The 52-week levels for the stocks whose entry check reads them: one daily download per stock.
         for symbol in list(frames):
             if self._stop:
@@ -1613,7 +1692,8 @@ class ReplaySession:
             for name in frames:
                 moved = SimpleNamespace(**{**vars(settings_for(snap, name)), **fast_bot.bot5_overrides(fast_snap, name)})
                 bars[name] = max(bars[name], frame_bars(moved))
-        feed = ReplayFeed(frames, dt.datetime.combine(days[done], self.start if done == 0 else SESSION_OPEN, tzinfo=IST), bars)
+        quoted = frames if self.index_frame is None else {**frames, index_check.INDEX: self.index_frame}
+        feed = ReplayFeed(quoted, dt.datetime.combine(days[done], self.start if done == 0 else SESSION_OPEN, tzinfo=IST), bars)
         bot_paused = False
         saved = settings if resume is not None else None
         for index, day in enumerate(days):
@@ -1760,6 +1840,12 @@ class ReplaySession:
             run = db.get(ReplayRun, self.run_id)
             if run is None:
                 return
+            # Keep a note typed on the run while it played (set_run_note writes the row, not self._settings).
+            saved = _run_settings(run)
+            if "run_note" in saved:
+                self._settings["run_note"] = saved["run_note"]
+            else:
+                self._settings.pop("run_note", None)
             run.settings = json.dumps(self._settings, default=str)
             run.symbols = ",".join(picked)
             db.commit()

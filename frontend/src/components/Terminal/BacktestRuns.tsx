@@ -103,6 +103,92 @@ export function RunSourceTag({ run }: { run: ReplayRun }) {
   );
 }
 
+/** "from run #N": the completed run this one was started from (Run again / Queue again). Clicking opens that run. */
+function FromRunTag({ run, onOpen }: { run: ReplayRun; onOpen?: (id: number) => void }) {
+  if (!run.from_run) return null;
+  const id = run.from_run;
+  const text = `from run #${id}`;
+  return onOpen ? (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onOpen(id);
+      }}
+      className="ml-1 rounded border border-slate-600 px-1 text-[11px] text-slate-300 hover:border-sky-400 hover:text-sky-300"
+      title={`Started from backtest run #${id}: open it`}
+    >
+      {text}
+    </button>
+  ) : (
+    <span className="ml-1 rounded border border-slate-600 px-1 text-[11px] text-slate-300" title={`Started from backtest run #${id}`}>
+      {text}
+    </span>
+  );
+}
+
+/** The person's own notes on a run: typed, saved with Save (blank clears). Display only; nothing replays differently. */
+function RunNotes({ run }: { run: ReplayRun }) {
+  const [saved, setSaved] = useState(run.note ?? "");
+  const [text, setText] = useState(run.note ?? "");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  useEffect(() => {
+    setSaved(run.note ?? "");
+    setText(run.note ?? "");
+    setMsg(null);
+  }, [run.id, run.note]);
+  const changed = text.trim() !== saved.trim();
+  const save = () => {
+    setBusy(true);
+    smaApi
+      .replayRunNote(run.id, text)
+      .then((r) => {
+        setSaved(r.note);
+        setText(r.note);
+        setMsg("Saved");
+      })
+      .catch((err: unknown) => setMsg(err instanceof Error ? err.message : "Could not save"))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="mb-3 rounded-lg border border-slate-700 bg-slate-900/40 px-3 py-2 text-xs">
+      <label htmlFor={`run-note-${run.id}`} className="mb-1 flex items-center gap-2 font-semibold text-slate-200">
+        Notes <NewTag id="bt-run-notes" />
+        {run.from_run ? <span className="font-normal text-slate-400">· started from run #{run.from_run}</span> : null}
+      </label>
+      <textarea
+        id={`run-note-${run.id}`}
+        value={text}
+        maxLength={2000}
+        rows={2}
+        onChange={(e) => {
+          setText(e.target.value);
+          setMsg(null);
+        }}
+        placeholder="What you changed or noticed in this run, e.g. tighter stop, 5-minute candles, VWAP check on"
+        className="w-full resize-y rounded border border-slate-700 bg-base px-2 py-1 text-slate-200"
+      />
+      <div className="mt-1 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={save}
+          disabled={busy || !changed}
+          className="rounded bg-sky-600 px-2 py-0.5 text-white disabled:opacity-40"
+        >
+          {busy ? "Saving…" : "Save notes"}
+        </button>
+        {changed ? (
+          <button type="button" onClick={() => setText(saved)} className="text-slate-400 hover:text-slate-200">
+            Undo
+          </button>
+        ) : null}
+        {msg ? <span className="text-slate-400">{msg}</span> : null}
+      </div>
+    </div>
+  );
+}
+
 /** Which backtest made the picks, in words. */
 const SAVED_COLUMN_LABEL: Record<string, string> = {
   rvol: "Vol vs usual", value: "Money traded", buyers: "Buyers % (waiting)", sellers: "Sellers % (waiting)",
@@ -411,10 +497,15 @@ export function strategyLabel(s: Settings): string {
     if (s.macd_exit) parts.push(`MACD ${s.macd_fast ?? 12}/${s.macd_slow ?? 26}/${s.macd_signal ?? 9} exit`);
     if (s.use_macd_grow) parts.push(`MACD histogram growing ${s.macd_grow_candles ?? 2} entry`);
     if (s.macd_shrink_exit) parts.push(`MACD histogram ${s.macd_shrink_candles ?? 2} exit`);
+    if (s.pc_entry) parts.push("candle-pattern check");
+    if (s.use_index) parts.push("Nifty check");
+    if (s.pc_exit) parts.push("candle-pattern exit");
+    if (s.triple_exit && s.sma_medium) parts.push(`SMA ${s.sma_fast ?? 9}/${s.sma_medium} exit`);
     if (s.use_cvd) parts.push(`Cum. delta ${s.cvd_lookback ?? 5} entry`);
     if (s.cvd_div_exit) parts.push(`Cum. delta divergence ${s.cvd_div_lookback ?? 10} exit`);
     if (s.reverse_on_exit) parts.push(`Reverse on ${String(s.reverse_on_exit).toLowerCase().replace(/,/g, " / ")} exit`);
     if (s.ha_colours) parts.push(s.ha_scope === "ENTRY" ? "Heikin Ashi entries" : s.ha_scope === "EXIT" ? "Heikin Ashi exits" : "Heikin Ashi colours");
+    if (s.use_sideways) parts.push(`skip sideways ${s.sideways_candles ?? 6} candles`);
     if (s.use_fresh) parts.push(`fresh trend${Number(s.fresh_rvol ?? 1.5) > 0 ? ` vol ${s.fresh_rvol ?? 1.5}×` : ""}`);
     if (s.use_level) parts.push(`level ${s.level_line ?? "BB_MIDDLE"}`);
     if (s.use_high52) parts.push(`52w high ${s.high52_side ?? "LONG"}${Number(s.high52_pct ?? 0) > 0 ? ` ±${s.high52_pct}%` : ""}`);
@@ -712,6 +803,14 @@ export const SETTING_ROWS: [string, (s: Settings) => string][] = [
   ["MACD cross exit", (s) => (s.macd_exit ? `On (${s.macd_fast ?? 12}/${s.macd_slow ?? 26}/${s.macd_signal ?? 9})` : "Off")],
   ["MACD histogram growing entry", (s) => (s.use_macd_grow ? `On (${s.macd_grow_candles ?? 2} candles)` : "Off")],
   ["MACD histogram exit", (s) => (s.macd_shrink_exit ? `On (${s.macd_shrink_candles ?? 2} candles against)` : "Off")],
+  ["Technical setups", (s) => (String(s.setup_entry ?? "") ? `${String(s.setup_entry).split(",").join(", ")}${Number(s.setup_vol_mult ?? 1.5) > 0 ? `, volume at least ${s.setup_vol_mult ?? 1.5}×` : ""}${s.setup_trend !== false ? ", with the day's trend" : ""}${s.setup_only ? ", only these open trades" : ""}` : "Off")],
+  ["Time stop", (s) => (Number(s.time_stop_candles ?? 0) > 0 ? `After ${s.time_stop_candles} candle(s) unless ${s.time_stop_atr ?? 0.5}× ATR in profit` : "Off")],
+  ["Pause after losses in a row", (s) => (Number(s.loss_streak_max ?? 0) > 0 ? `After ${s.loss_streak_max} (${Number(s.loss_streak_pause_min ?? 30) > 0 ? `${s.loss_streak_pause_min ?? 30} min` : "rest of the day"})` : "Off")],
+  ["Three-SMA entry (gaps widening)", (s) => (s.stack_entry ? `On (third SMA ${s.stack_third ?? 50}, widening ${s.stack_widen ?? 2} candle(s), each gap at least ${s.stack_min_gap ?? 0.05}%${s.stack_fresh ? `, lined up within ${s.stack_fresh_candles ?? 6} candle(s)` : ""}${s.stack_only ? ", only this opens trades" : ""})` : "Off")],
+  ["Nifty direction check", (s) => (s.use_index ? `On (${{ SMA: "Nifty's averages", DAY: "Nifty up / down on the day", BOTH: "averages and the day" }[String(s.index_rule ?? "SMA")] ?? s.index_rule})` : "Off")],
+  ["Candle-pattern check", (s) => (s.pc_entry ? `On (${String(s.pc_set ?? "STRONG").toUpperCase() === "ALL" ? "any" : "strong"} patterns, last ${s.pc_within ?? 1} candle(s), ${Number(s.pc_minutes ?? 0) || "bot's own"} min)` : "Off")],
+  ["Candle-pattern exit", (s) => (s.pc_exit ? "On" : "Off")],
+  ["Fast / medium SMA exit", (s) => (s.triple_exit && s.sma_medium ? `On (${s.sma_fast ?? 9} / ${s.sma_medium})` : "Off")],
   ["Cumulative delta entry", (s) => (s.use_cvd ? `On (${s.cvd_lookback ?? 5} candles)` : "Off")],
   ["Cumulative delta divergence exit", (s) => (s.cvd_div_exit ? `On (${s.cvd_div_lookback ?? 10} candles)` : "Off")],
   ["Reverse instead of only closing", (s) => (s.reverse_on_exit ? String(s.reverse_on_exit) : "Off")],
@@ -732,8 +831,9 @@ export const SETTING_ROWS: [string, (s: Settings) => string][] = [
     },
   ],
   ["Heikin Ashi colours", (s) => (s.ha_colours ? (s.ha_scope === "ENTRY" ? "Entries only" : s.ha_scope === "EXIT" ? "Exits only" : "On") : "Off")],
+  ["Skip sideways candles", (s) => (s.use_sideways ? `On (last ${s.sideways_candles ?? 6} candles, efficiency ${s.sideways_eff ?? 0.5}, ${Number(s.sideways_atr ?? 1) > 0 ? `${s.sideways_atr ?? 1} ATR` : "any move"})` : "Off")],
   ["Fresh trend entry", (s) => (s.use_fresh ? `On (volume ${s.fresh_rvol ?? 1.5}× usual)` : "Off")],
-  ["Price level entry", (s) => (s.use_level ? `On (${{ BB_MIDDLE: "Bollinger middle", BB_UPPER: "outer Bollinger band", PIVOT_P: "pivot P", PIVOT_R1: "R1 / S1" }[String(s.level_line ?? "BB_MIDDLE")] ?? s.level_line})` : "Off")],
+  ["Price level entry", (s) => (s.use_level ? `On (${{ BB_MIDDLE: "Bollinger middle", BB_UPPER: "outer Bollinger band", PIVOT_P: "pivot P", PIVOT_R1: "R1 / S1", CPR: "CPR top / bottom", PREV_DAY: "yesterday's high / low" }[String(s.level_line ?? "BB_MIDDLE")] ?? s.level_line})` : "Off")],
   ["52-week high entry", (s) => (s.use_high52 ? `On (${{ LONG: "buys at the 52-week high only", SHORT: "sells at the 52-week low only", BOTH: "buys at the high, sells at the low" }[String(s.high52_side ?? "LONG")] ?? s.high52_side}${Number(s.high52_pct ?? 0) > 0 ? `, within ${s.high52_pct}%` : ", a close at the level"})` : "Off")],
   ["Supertrend entry", (s) => (s.use_supertrend ? `On (${s.st_period ?? 10}, ${s.st_mult ?? 3})` : "Off")],
   ["Supertrend exit", (s) => (s.st_exit ? `On (${s.st_period ?? 10}, ${s.st_mult ?? 3})` : "Off")],
@@ -750,12 +850,13 @@ export const SETTING_ROWS: [string, (s: Settings) => string][] = [
   ["SMA 9 deceleration guard", (s) => (s.decel_exit ? `On (${s.decel_drop_pct ?? 50}% off peak, arms ${s.decel_arm_atr ?? 0.1} ATR, ${s.decel_confirm === "OFF" ? "no close check" : "close through SMA 9"}${s.decel_peak_from === "RUN" ? ", peak from run start" : ""})` : "Off")],
   ["Staged stop plan", (s) => (s.stop_plan ? `Breakeven at +${s.plan_be_r ?? 1.5}R, Supertrend trail from +${s.plan_trail_r ?? 2}R` : "Off")],
   ["SMA 9 slope candle", (s) => (Number(s.slope_minutes ?? 0) > 0 ? `${s.slope_minutes}-min candles` : "Bot's own candle")],
-  ["Recovery hold", (s) => (s.recovery_hold ? `On (target ${s.recovery_tolerance_pct ?? 0.15}%, floor ${s.recovery_emergency_mult ?? 1.5}× / ${s.recovery_atr_mult ?? 2.5}× ATR, ${s.recovery_max_candles ?? 6} candles${s.recovery_handoff === false ? "" : ", hand-off to Bot 2"})` : "Off")],
+  ["Recovery hold", (s) => (s.recovery_hold ? `On (target ${s.recovery_tolerance_pct ?? 0.15}%, floor ${s.recovery_emergency_mult ?? 1.5}× / ${s.recovery_atr_mult ?? 2.5}× ATR, ${s.recovery_max_candles ?? 6} candles${s.recovery_sma_target === false ? ", slow SMA touch ignored" : ""}${s.recovery_handoff === false ? "" : ", hand-off to Bot 2"})` : "Off")],
   ["Breakout hand-off", (s) => (s.breakout_handoff ? `On (candle ${s.breakout_atr_mult ?? 1.8}× ATR + gap ${s.breakout_gap_pct ?? 0.2}% or volume ${s.breakout_volume_mult ?? 1.5}×, to Bot 3)` : "Off")],
   ["Tall-candle pullback", (s) => (s.tall_pullback ? `On (${s.tall_atr_mult ?? 1.5}× ATR, wait ${s.tall_expiry_candles ?? 2} candles)` : "Off")],
   ["Day high/low guard", (s) => (s.day_extreme_guard ? `On (within ${s.day_extreme_pct ?? 0.15}%, wait ${s.day_extreme_pull_pct ?? 0.15}% back or the fast SMA, ${s.day_extreme_candles ?? 3} candles)` : "Off")],
   ["Entry candle must go the trade's way", (s) => (s.entry_candle_confirm ? `On (${s.entry_candle_pct ?? 0.05}% past its open, wait ${s.entry_candle_max ?? 2} candles)` : "Off")],
   ["Day high / low target", (s) => (s.day_target ? `On (today's or yesterday's, whichever first; at least ${s.day_target_min_pct ?? 0.2}% from the entry${Number(s.day_target_skip_min ?? 0) > 0 ? `, today's from 09:15 + ${s.day_target_skip_min} min` : ""}${Number(s.day_target_early_pct ?? 0) > 0 ? `, ${s.day_target_early_pct}% early` : ""})` : "Off")],
+  ["Loss limit per trade", (s) => (Number(s.trade_loss_rs ?? 0) > 0 ? `₹${Number(s.trade_loss_rs).toLocaleString("en-IN")} (that trade closes)` : "Off")],
   ["Safety net starts", (s) => (!s.target_net ? "Off" : s.target_net_start === "RS" ? `Any trade at ₹${s.target_net_start_rs ?? 500} profit` : s.target_net_start === "ATR" ? `Any trade at ${s.target_net_start_atr ?? 1}× ATR profit` : s.target_net_start === "PCT" || !s.target_net_start ? `Any trade at ${s.target_net_start_pct ?? 0.25}% profit` : "At the pivot / day target (old runs)")],
   ["Profit safety net", (s) => (s.target_net ? `On (keep ${s.target_net_keep ?? 70}% of the best profit${Number(s.target_net_at2 ?? 2) > 0 ? `, ${s.target_net_keep2 ?? 75}% from ${s.target_net_at2 ?? 2}× the start distance` : ""})` : "Off")],
   ["Live SMA re-check at the order", (s) => (s.live_sma_check ? `On${Number(s.live_sma_min_gap ?? 0) > 0 ? ` (SMA 9 at least ${s.live_sma_min_gap}% beyond SMA 21)` : ""}` : "Off")],
@@ -865,8 +966,10 @@ export function BacktestRuns() {
     const ask =
       `Run ${days} again on Bot ${bot} with ${run.symbols.join(", ")}?\n\n` +
       `It uses Bot ${bot}'s settings as they are now (not run #${run.id}'s), so you can compare the two runs. ` +
-      `A replay already playing on Bot ${bot} stops. Practice money only.`;
-    if (!window.confirm(ask)) return;
+      `A replay already playing on Bot ${bot} stops. Practice money only.\n\n` +
+      `The new run is tagged "from run #${run.id}". Notes for it (optional, e.g. what you changed):`;
+    const note = window.prompt(ask, "");
+    if (note === null) return;
     setStarting(run.id);
     smaApi
       .replayStart(
@@ -879,7 +982,8 @@ export function BacktestRuns() {
         Boolean(run.settings.as_armed),
         Boolean(run.settings.play_handoffs),
         // Run again keeps where the run came from (its source tag).
-        (typeof run.settings.origin === "string" ? run.settings.origin : "replay") as ReplayOrigin
+        (typeof run.settings.origin === "string" ? run.settings.origin : "replay") as ReplayOrigin,
+        { from_run: run.id, run_note: note }
       )
       .then(() => {
         setError(null);
@@ -916,6 +1020,7 @@ export function BacktestRuns() {
           as_armed: Boolean(run.settings.as_armed),
           play_handoffs: run.settings.play_handoffs == null ? true : Boolean(run.settings.play_handoffs),
           note: `again from run #${run.id}`,
+          from_run: run.id,
         });
         done += 1;
       }
@@ -954,6 +1059,8 @@ export function BacktestRuns() {
         strategy: strategyLabel(full.settings),
         settings: [
           ["Started from", runSourceText(full)] as [string, string],
+          ...(full.from_run ? [["From run", `#${full.from_run}`] as [string, string]] : []),
+          ...(full.note ? [["Notes", full.note] as [string, string]] : []),
           ...SETTING_ROWS.map(([label, value]) => [label, value(full.settings)] as [string, string]),
           ...bot5Rows(full.settings),
         ],
@@ -1238,7 +1345,13 @@ run: <td className="px-2 py-2 align-top">
                         </div>
                         <div className="mt-0.5">
                           <RunSourceTag run={run} />
+                          <FromRunTag run={run} onOpen={setOpenId} />
                         </div>
+                        {run.note ? (
+                          <div className="mt-0.5 max-w-[14rem] truncate text-slate-300" title={run.note}>
+                            📝 {run.note}
+                          </div>
+                        ) : null}
                         <div className="text-slate-400">
                           {shortDate(run.start_date)}
                           {run.end_date !== run.start_date ? ` → ${shortDate(run.end_date)}` : ""}
@@ -1666,9 +1779,11 @@ function RunDetailBody({
         </h3>
         <span className="flex items-center gap-2">
           {run.id > 0 ? <RunSourceTag run={run} /> : null}
+          {run.id > 0 ? <FromRunTag run={run} /> : null}
           <span className={clsx("font-mono text-sm font-semibold", pnlTone(t.net))}>P&amp;L {signed(t.net)}</span>
         </span>
       </div>
+      {run.id > 0 ? <RunNotes run={run} /> : null}
       {scalpPickOf(run.settings) ? <PickList pick={scalpPickOf(run.settings)!} stocks={stocks} swings={run.day_swings} /> : null}
       {run.fast_move ? (
         <p className="mb-2 rounded-lg border border-violet-400/30 bg-violet-500/10 px-3 py-2 text-xs text-violet-100">

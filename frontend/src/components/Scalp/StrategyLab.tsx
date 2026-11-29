@@ -9,6 +9,7 @@ import { money, num, pct } from "@/lib/format";
 import {
   replayActive,
   smaApi,
+  type LabAutoArmBody,
   type StrategyLabCapital,
   type StrategyLabChoice,
   type StrategyLabJob,
@@ -22,8 +23,10 @@ import {
 } from "@/lib/smaApi";
 import { lastClosedWeekdays } from "@/lib/tradingDays";
 import { NewTag } from "@/components/ui/NewTag";
+import { settingLabel } from "@/lib/settingLabels";
 import { GuideBar } from "./GuideBar";
 import { LabNumbers } from "./LabNumbers";
+import { DEFAULT_LAB_ARM, LabArmedList, LabAutoArmPick } from "./LabAutoArmPick";
 
 /**
  * Strategy lab (backend strategy_lab.py): tick the entry checks, exits and stop and watch the P&L change at once.
@@ -36,14 +39,19 @@ const POLL_MS = 2500;
 const DAYS = [1, 2, 3, 5, 10, 15, 20, 30];
 const BOTS = [1, 2, 3, 4];
 const LAB_CANDLES = [1, 2, 3, 5, 10, 15];
-const TIMES = ["09:20", "09:30", "09:45", "10:00", "10:30", "11:00", "11:30", "12:00", "12:30", "13:00", "13:30", "14:00", "14:30", "15:00", "15:30"];
-const EMPTY: StrategyLabChoice = { entries: [], exits: ["cross"], stop: "ATR", targets: [], entry_from: "09:20", entry_to: "15:30", qty: 0, symbols: [], margin_pct: 20 };
+// Every 5 minutes up to 10:30 (owner's request: skip the opening candles, e.g. enter only from 09:45), then every 15.
+const TIMES = [
+  ...Array.from({ length: 15 }, (_, k) => 9 * 60 + 20 + k * 5),
+  ...Array.from({ length: 20 }, (_, k) => 10 * 60 + 45 + k * 15),
+].map((m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`);
+const EMPTY: StrategyLabChoice = { entries: [], exits: ["cross"], stop: "ATR", targets: [], entry_from: "09:20", entry_to: "15:30", qty: 0, symbols: [], margin_pct: 20, source: "CROSS", stack_gap: 0.05, stack_fresh: 0, trade_loss_rs: 0 };
+const STACK_GAPS = [0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5];
 /** Sent as the stock list when every stock is unticked: matches no stock, so nothing is traded. */
 const NO_STOCK = "-";
 
 const sameChoice = (a: StrategyLabChoice, b: StrategyLabChoice) =>
-  JSON.stringify([a.entries, a.exits, a.stop, a.targets, a.entry_from, a.entry_to, a.qty, a.symbols ?? [], a.margin_pct ?? 20]) ===
-  JSON.stringify([b.entries, b.exits, b.stop, b.targets, b.entry_from, b.entry_to, b.qty, b.symbols ?? [], b.margin_pct ?? 20]);
+  JSON.stringify([a.entries, a.exits, a.stop, a.targets, a.entry_from, a.entry_to, a.qty, a.symbols ?? [], a.margin_pct ?? 20, a.source ?? "CROSS", a.stack_gap ?? 0.05, a.stack_fresh ?? 0, a.trade_loss_rs ?? 0]) ===
+  JSON.stringify([b.entries, b.exits, b.stop, b.targets, b.entry_from, b.entry_to, b.qty, b.symbols ?? [], b.margin_pct ?? 20, b.source ?? "CROSS", b.stack_gap ?? 0.05, b.stack_fresh ?? 0, b.trade_loss_rs ?? 0]);
 
 const hhmm = (ts: number) => new Date(ts * 1000).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" });
 
@@ -53,6 +61,9 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
   const [bot, setBot] = useState(1);
   const [label, setLabel] = useState("");
   const [minutes, setMinutes] = useState(0);
+  // Which stocks: the picked lists all day, or each day only the Trend quality auto-arm's picks (the lists = what it reads).
+  const [pickBy, setPickBy] = useState<"LISTS" | "AUTOARM">("LISTS");
+  const [armRule, setArmRule] = useState<LabAutoArmBody>(DEFAULT_LAB_ARM);
   const [view, setView] = useState<StrategyLabView | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [job, setJob] = useState<StrategyLabJob | null>(null);
@@ -182,13 +193,17 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
     try {
       const symbols = (await resolveScanSymbols(lists as ScanList[], armed.keys())).slice(0, 250);
       if (!symbols.length) throw new Error("No stocks in the picked lists.");
-      const v = await smaApi.strategyLabStart({ symbols, date: range[0], end_date: range[range.length - 1], bot, label, minutes: minutes || undefined });
+      const auto = pickBy === "AUTOARM";
+      const v = await smaApi.strategyLabStart({
+        symbols, date: range[0], end_date: range[range.length - 1], bot, label, minutes: minutes || undefined,
+        auto_arm: auto ? armRule : undefined,
+      });
       setView(v);
       setOpenId(null);
       lastDone.current = null;
       setNote({
         ok: true,
-        text: `Reading ${symbols.length} stock(s), ${range[0]} → ${range[range.length - 1]}, with Bot ${bot}'s numbers${minutes ? ` on ${minutes}-minute candles` : ""}. The first read of a day downloads its candles (a second or two a stock); days read before come from the cache.`,
+        text: `${auto ? `Finding each day's auto-arm picks among ${symbols.length} stock(s), then reading their trades from the arm minute; ` : "Reading "}${auto ? "" : `${symbols.length} stock(s), `}${range[0]} → ${range[range.length - 1]}, with Bot ${bot}'s numbers${minutes ? ` on ${minutes}-minute candles` : ""}. The first read of a day downloads its candles (a second or two a stock); days read before come from the cache.`,
       });
     } catch (e: unknown) {
       setNote({ ok: false, text: e instanceof Error ? e.message : "Could not start" });
@@ -199,6 +214,10 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
   // The Numbers panel: the same stocks, days, bot and candle read again with the lab's numbers ({} = the bot's own).
   const rereadWith = async (numbers: Record<string, StrategyLabNumberValue>) => {
     if (!job) return;
+    if (job.pick && !job.arm_body) {
+      setNote({ ok: false, text: "This auto-arm run was read before the lab kept its pick settings: start it again from the form above." });
+      return;
+    }
     setBusy(true);
     setNote(null);
     try {
@@ -210,6 +229,7 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
         bot: job.bot,
         label: job.label || (n ? `lab numbers (${n})` : ""),
         minutes: job.minutes || undefined,
+        auto_arm: job.arm_body ?? undefined,
         numbers,
       });
       keepChoice.current = choice;
@@ -306,7 +326,10 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
     const what = resetFirst
       ? `Reset Bot ${target}'s other strategy settings to their defaults, then put on these switches and the numbers the lab read (SMAs, stop, filter ranges, quantity, candle). The Trade list, PAPER/LIVE, name and per-stock settings stay.`
       : `Save these switches on Bot ${target} (its numbers and every other setting stay as they are).`;
-    const text = `${what}\n\nThen replay ${stocks.length} stock(s)${picked.length ? " (the ticked ones)" : ""}, ${job.first} → ${job.last}, through the real bot? Practice money; no order is sent. The old settings stay in Settings → Strategy → Saved strategies & history.`;
+    const which = job.pick
+      ? `the auto-arm backtest (the same Trend quality rule arms each stock at its minute among the run's ${job.symbols.length} stock(s))`
+      : `${stocks.length} stock(s)${picked.length ? " (the ticked ones)" : ""}`;
+    const text = `${what}\n\nThen replay ${which}, ${job.first} → ${job.last}, through the real bot? Practice money; no order is sent. The old settings stay in Settings → Strategy → Saved strategies & history.`;
     if (!window.confirm(text)) return;
     setBusy(true);
     try {
@@ -314,7 +337,19 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
       const playing = Boolean(current && replayActive(current) && current.status !== "FINISHED");
       if (playing && !window.confirm(`Bot ${target}'s replay is already running. Stop it and start this one instead?`)) return;
       await smaApi.strategyLabApply(job.id, { ...choice, reset: resetFirst, stop_replay: playing });
-      await smaApi.replayStart(job.first, "09:15", 300, job.last, stocks, target, false, true, "strategy_lab");
+      if (job.pick) {
+        // Auto-arm picks: the real auto-arm backtest with the same rule, so the bot arms each stock at its minute.
+        const r = job.pick as Record<string, unknown>;
+        await smaApi.replayAutoArm({
+          date: job.first, end_date: job.last, universe: job.symbols, source: "TREND",
+          first: String(r.first), last: String(r.last), every_min: Number(r.every_min), minutes: Number(r.minutes),
+          candles: r.candles === "HA" ? "HA" : "NORMAL", skip_candles: Number(r.skip_candles ?? 0),
+          min_checks: Number(r.min_checks), side: r.side as "BOTH" | "UP" | "DOWN", stack: Boolean(r.stack),
+          widen: Number(r.widen ?? 0), third: Number(r.third ?? 50), max_day: Number(r.max_day),
+          price_min: Number(r.price_min ?? 0), price_max: Number(r.price_max ?? 0), force_strong: false, force_pressure: false,
+          bot: target, speed: 300, play_handoffs: true, origin: "strategy_lab",
+        });
+      } else await smaApi.replayStart(job.first, "09:15", 300, job.last, stocks, target, false, true, "strategy_lab");
       setNote({
         ok: true,
         text: `${resetFirst ? "Reset and saved" : "Saved"} on Bot ${target} and started the replay. Its trades build up in the terminal's Backtests tab; compare them with the lab's ${result.totals.trades} trade(s) and ${money(result.totals.gross, true)}.`,
@@ -362,8 +397,32 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
 
       {/* Run */}
       <div className="flex flex-wrap items-end gap-3 text-xs text-slate-400">
+        <div className="flex flex-col gap-1">
+          <span>
+            Which stocks <NewTag id="lab-auto-arm" />
+          </span>
+          <span role="group" aria-label="Which stocks" className="inline-flex overflow-hidden rounded-md border border-slate-700">
+            {(
+              [
+                ["LISTS", "The lists, all day"],
+                ["AUTOARM", "Auto-arm: Trend quality picks"],
+              ] as const
+            ).map(([key, text]) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={pickBy === key}
+                disabled={running}
+                onClick={() => setPickBy(key)}
+                className={clsx("min-h-8 px-2", pickBy === key ? "bg-accentSky text-on-accent font-semibold" : "text-slate-300 hover:bg-white/5")}
+              >
+                {text}
+              </button>
+            ))}
+          </span>
+        </div>
         <label className="flex flex-col gap-1">
-          Stocks
+          {pickBy === "AUTOARM" ? "Stocks the rule reads" : "Stocks"}
           <ScanListPicker value={lists as ScanList[]} onChange={setLists} disabled={running} />
         </label>
         <label className="flex flex-col gap-1">
@@ -412,10 +471,16 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
         )}
         {running && current && (
           <span className="inline-flex items-center gap-1.5 text-slate-300">
-            <Loader2 size={13} className="animate-spin" /> {current.done} of {current.total} stocks, {current.trades.toLocaleString("en-IN")} trades so far
+            <Loader2 size={13} className="animate-spin" />{" "}
+            {current.phase === "load"
+              ? `Reading candles: ${current.done} of ${current.total} stocks`
+              : current.phase === "pick"
+                ? `Finding the auto-arm picks: day ${current.done} of ${current.total}`
+                : `${current.done} of ${current.total} stocks, ${current.trades.toLocaleString("en-IN")} trades so far`}
           </span>
         )}
       </div>
+      {pickBy === "AUTOARM" && <LabAutoArmPick value={armRule} onChange={setArmRule} disabled={running} />}
       {note && <p className={clsx("text-xs", note.ok ? "text-accentSky" : "text-amber-300")}>{note.text}</p>}
 
       {/* Runs */}
@@ -427,6 +492,7 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
               <button type="button" onClick={() => j.status !== "RUNNING" && setOpenId(j.id)} className="hover:underline" title={`${j.symbols.length} stocks, Bot ${j.bot}, ${j.trades} trades, ${j.status}`}>
                 {j.label || `${j.symbols.length} stocks`} · {j.first === j.last ? j.first : `${j.first} → ${j.last}`} · Bot {j.bot}
                 {j.minutes ? ` · ${j.minutes}-min` : ""}
+                {j.pick ? " · auto-arm picks" : ""}
                 {j.status !== "DONE" && <span className="ml-1 text-slate-500">({j.status.toLowerCase()})</span>}
               </button>
               {j.status !== "RUNNING" && (
@@ -448,6 +514,8 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
             </p>
           )}
 
+          {job.picks ? <LabArmedList picks={job.picks} /> : null}
+
           {/* Rules */}
           <BestFound
             rec={rec}
@@ -458,6 +526,7 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
             onFind={recommend}
             onUse={useBest}
           />
+          <NotPlayed job={job} />
           {missingRules.size ? (
             <p className="rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-200 ring-1 ring-inset ring-amber-400/30">
               This run was read before the lab knew {missingRules.size} of its rules (greyed below), so they are left out of
@@ -465,6 +534,15 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
               include them (the candles are cached, so it is quick).
             </p>
           ) : null}
+          <EntrySource
+            choice={choice}
+            gaps={rules.stack_gaps ?? STACK_GAPS}
+            lines={result?.stack_lines ?? null}
+            widen={result?.stack_widen ?? null}
+            stale={Boolean(result?.stack_missing)}
+            select={select}
+            onChange={change}
+          />
           <div className="grid gap-3 lg:grid-cols-[1fr_1fr_auto]">
             <RuleBox title="Checks before entering" hint="A trade is taken only when every ticked check agrees at the signal candle." kind="entry" missing={missingRules} rules={rules.entries} picked={choice.entries} onToggle={(n) => toggle("entries", n)} onAll={() => setAll("entries", rules.entries.map((r) => r.name))} onNone={() => setAll("entries", [])} />
             <RuleBox title="Exits" hint="The trade ends at the earliest ticked exit, the stop, a target or the square-off." kind="exit" missing={missingRules} rules={rules.exits} picked={choice.exits} onToggle={(n) => toggle("exits", n)} onAll={() => setAll("exits", rules.exits.map((r) => r.name))} onNone={() => setAll("exits", [])} />
@@ -483,6 +561,25 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
                     <RuleLabel id={`stop:${r.name}`} label={r.label} missing={missingRules} />
                   </label>
                 ))}
+                <label
+                  className="mt-2 block text-slate-300"
+                  title="The bot's loss limit per trade: a trade closes once its loss before charges (points against it × quantity) reaches this amount; a winner is never touched. Works next to the stop above; whichever comes first closes. 0 = off."
+                >
+                  <span className="flex items-center gap-1">
+                    Loss limit per trade (₹) <NewTag id="lab-trade-loss" />
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={500}
+                    value={choice.trade_loss_rs ?? 0}
+                    disabled={missingRules.has("loss_limit") && !(choice.trade_loss_rs ?? 0)}
+                    onChange={(e) => change({ ...choice, trade_loss_rs: Math.max(0, Number(e.target.value) || 0) })}
+                    className={clsx(select, "mt-0.5 w-28")}
+                  />
+                  <span className="ml-1 text-slate-500">0 = off</span>
+                  {missingRules.has("loss_limit") ? <span className="block text-amber-300/90">read the days again to test it</span> : null}
+                </label>
               </div>
               <div>
                 <div className="mb-1 font-semibold text-slate-200">Targets</div>
@@ -598,7 +695,7 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
                 </span>
                 <label
                   className="inline-flex items-center gap-1.5 text-xs text-slate-300"
-                  title="Off: only the lab's switches change on the bot; its other settings (entry mode, pullbacks, smart stop, hand-offs…) stay and play in the replay too. On: every other strategy setting goes back to its default first and the lab's numbers are put on, so the replay trades only what the lab tested. The Trade list, PAPER/LIVE, name and per-stock settings stay."
+                  title="Off: only the lab's switches change on the bot; its other settings (entry mode, pullbacks, smart stop, hand-offs…) stay and play in the replay too. On: every other strategy setting goes back to its default first and the lab's numbers are put on, so the replay trades only what the lab tested. The Trade list, PAPER/LIVE, name, per-stock settings and the bot's daily limits (max daily loss, max trades a day) stay."
                 >
                   <input type="checkbox" checked={resetFirst} onChange={(e) => setResetFirst(e.target.checked)} disabled={busy} />
                   Reset the bot&apos;s other settings first <NewTag id="lab-replay-reset" />
@@ -809,6 +906,161 @@ const NEWER_RULES = new Set([
 ]);
 
 /** A rule's label, greyed with a note when the run was read before the lab knew it (no answer in its trades). */
+/** What opens the trades the lab tests: the SMA cross, or the bot's "Enter on three SMAs with widening gaps" with its
+ * "each gap at least" level (backend strategy_lab._stack_signals, the same candles as stack_entry.call). */
+function EntrySource({
+  choice,
+  gaps,
+  lines,
+  widen,
+  stale,
+  select,
+  onChange,
+}: {
+  choice: StrategyLabChoice;
+  gaps: number[];
+  lines: number[] | null;
+  widen: number | null;
+  stale: boolean;
+  select: string;
+  onChange: (c: StrategyLabChoice) => void;
+}) {
+  const source = choice.source ?? "CROSS";
+  const names = lines && lines.length === 3 ? `SMA ${[...lines].sort((a, b) => a - b).join(" / ")}` : "the three SMAs";
+  return (
+    <div className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-800 bg-base/60 p-3 text-xs text-slate-300">
+      <div className="flex flex-col gap-1">
+        <span className="flex items-center gap-1 font-semibold text-slate-200">
+          Opens trades on <NewTag id="lab-stack-entry" />
+        </span>
+        <select
+          value={source}
+          onChange={(e) => onChange({ ...choice, source: e.target.value as "CROSS" | "STACK" })}
+          className={select}
+          aria-label="What opens trades"
+        >
+          <option value="CROSS">SMA cross</option>
+          <option value="STACK">3 SMAs stacked, gaps widening</option>
+        </select>
+      </div>
+      {source === "STACK" ? (
+        <div className="flex flex-col gap-1">
+          <span className="font-semibold text-slate-200">Each gap at least</span>
+          <select
+            value={String(choice.stack_gap ?? 0.05)}
+            onChange={(e) => onChange({ ...choice, stack_gap: Number(e.target.value) })}
+            className={select}
+            aria-label="Each gap at least, %"
+          >
+            {gaps.map((g) => (
+              <option key={g} value={String(g)}>
+                {g ? `${g}%` : "any gap"}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
+      {source === "STACK" ? (
+        <label className="flex flex-col gap-1">
+          <span className="flex items-center gap-1 font-semibold text-slate-200">
+            <input
+              type="checkbox"
+              checked={(choice.stack_fresh ?? 0) > 0}
+              onChange={(e) => onChange({ ...choice, stack_fresh: e.target.checked ? 6 : 0 })}
+            />
+            Only a fresh line-up <NewTag id="set-stack-fresh" />
+          </span>
+          <select
+            value={String(choice.stack_fresh ?? 0)}
+            disabled={!(choice.stack_fresh ?? 0)}
+            onChange={(e) => onChange({ ...choice, stack_fresh: Number(e.target.value) })}
+            className={select}
+            aria-label="Lined up within the last N candles"
+          >
+            {!(choice.stack_fresh ?? 0) ? <option value="0">not checked</option> : null}
+            {[1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30].map((n) => (
+              <option key={n} value={String(n)}>
+                lined up within {n} candle{n === 1 ? "" : "s"}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      <p className="max-w-2xl flex-1 leading-relaxed text-slate-400">
+        {source === "STACK" ? (
+          <>
+            Buys when {names} are lined up shortest above middle above longest (sells the other way round) and both gaps
+            between them have widened {widen ?? 2} candle(s) in a row, with each gap at least the % picked. Each widening run
+            is entered once, at the first candle that meets the gap; no SMA cross is needed. Same candles as the bot&apos;s
+            &quot;Enter on three SMAs with widening gaps&quot;. The lines and candles in a row are the bot&apos;s own (Settings);
+            &quot;Backtest this in the replay&quot; turns that entry on with &quot;Only this opens trades&quot;.
+          </>
+        ) : (
+          <>Every SMA fast / slow cross on a closed candle opens a trade (the bot&apos;s usual entry).</>
+        )}
+      </p>
+      {source === "STACK" && stale ? (
+        <p className="basis-full rounded-md bg-amber-500/10 px-3 py-2 text-amber-200 ring-1 ring-inset ring-amber-400/30">
+          This run was read before the lab knew this entry, so it has no three-SMA trades. Press &quot;Read the days&quot;
+          again with the same stocks and days (the candles are cached, so it is quick).
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** The bot's settings that are on but the lab cannot play: why a backtest of the same bot gives other trades. */
+function NotPlayed({ job }: { job: StrategyLabJob }) {
+  const rows = job.not_played;
+  if (rows === undefined) {
+    return (
+      <p className="rounded-md bg-slate-800/40 px-3 py-2 text-xs text-slate-400">
+        Read the days again to see which of this bot&apos;s settings the lab cannot play (this run was read before that check).
+      </p>
+    );
+  }
+  const show = (v: unknown) => (v === true ? "on" : v === false ? "off" : String(v));
+  return (
+    <div
+      className={`rounded-md px-3 py-2 text-xs ring-1 ring-inset ${rows.length ? "bg-amber-500/10 text-amber-200 ring-amber-400/30" : "bg-emerald-500/10 text-emerald-200 ring-emerald-400/30"}`}
+    >
+      <p className="font-semibold">
+        Will a backtest match this? <NewTag id="lab-not-played" />
+      </p>
+      {rows.length ? (
+        <>
+          <p className="mt-1">
+            Bot {job.bot} has {rows.length} setting{rows.length === 1 ? "" : "s"} on that the lab cannot play. A backtest of
+            this bot uses them, so its trades and profit will differ from the numbers here:
+          </p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5">
+            {rows.map((r) => (
+              <li key={r.field}>
+                <span className="font-medium">{settingLabel(r.field)}</span>: {show(r.value)}
+                {r.stocks.length ? ` (only ${r.stocks.slice(0, 6).join(", ")}${r.stocks.length > 6 ? ` and ${r.stocks.length - 6} more` : ""})` : ""}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1">
+            To get the same trades in both, tick &quot;Reset the bot&apos;s other settings first&quot; and press
+            &quot;Backtest this in the replay&quot;: the bot is then set to exactly what the lab tested.
+          </p>
+        </>
+      ) : (
+        <p className="mt-1">
+          Every setting Bot {job.bot} has on is one the lab plays, so a backtest of the same stocks and days should take the
+          same trades.
+        </p>
+      )}
+      <p className="mt-1 opacity-80">
+        Small differences always remain: the lab fills at the next candle&apos;s open, the backtest follows the price every 10
+        seconds. A backtest also plays hand-offs to other bots, forced orders when a stock is auto-armed, the daily loss
+        limit and the wallet; the lab does not.
+      </p>
+    </div>
+  );
+}
+
 function RuleLabel({ id, label, missing }: { id: string; label: string; missing: Set<string> }) {
   return (
     <span className={missing.has(id) ? "text-slate-500" : undefined}>

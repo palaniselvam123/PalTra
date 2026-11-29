@@ -238,6 +238,14 @@ export type SmaConfig = {
   macd_grow_candles?: number;
   macd_shrink_exit?: boolean;
   macd_shrink_candles?: number;
+  /** Candle patterns as an entry check and an exit (pattern_check.py); pc_minutes 0 = the bot's exit candle. */
+  pc_entry?: boolean;
+  pc_exit?: boolean;
+  pc_minutes?: number;
+  pc_set?: "STRONG" | "ALL";
+  pc_within?: number;
+  /** Three-line mode: close on the fast / medium SMA cross against the trade (triple_exit.py). */
+  triple_exit?: boolean;
   /** Cumulative delta (cum_delta.py): entry only while it moves the trade's way; exit on a price / delta divergence. */
   use_cvd?: boolean;
   cvd_lookback?: number;
@@ -264,7 +272,15 @@ export type SmaConfig = {
   /** Fresh trend entry check (fresh_entry.py): a new cross, beyond VWAP, the gap widening, volume fresh_rvol x usual. */
   use_fresh?: boolean;
   fresh_rvol?: number;
-  level_line?: "BB_MIDDLE" | "BB_UPPER" | "PIVOT_P" | "PIVOT_R1";
+  /** Skip sideways candles (sideways_check.py): no entry while the last N closed candles went nowhere. */
+  use_sideways?: boolean;
+  sideways_candles?: number;
+  sideways_eff?: number;
+  sideways_atr?: number;
+  level_line?: "BB_MIDDLE" | "BB_UPPER" | "PIVOT_P" | "PIVOT_R1" | "CPR" | "PREV_DAY";
+  /** Nifty direction check (index_check.py): entries only while Nifty goes the trade's way. */
+  use_index?: boolean;
+  index_rule?: "SMA" | "DAY" | "BOTH";
   /** 52-week high check (high52.py): a buy only on a close at the 52-week high (a sell at the low), from Groww daily candles. */
   use_high52?: boolean;
   high52_side?: "LONG" | "SHORT" | "BOTH";
@@ -302,6 +318,8 @@ export type SmaConfig = {
   target_net_start_pct?: number;
   target_net_start_rs?: number;
   target_net_start_atr?: number;
+  /** Loss limit per trade in ₹ before charges (trade_loss.py); 0 = off. */
+  trade_loss_rs?: number;
   entry_candle_pct?: number;
   entry_candle_max?: number;
   handoff_candle?: "OFF" | "WAIT" | "FOLLOW" | string;
@@ -424,6 +442,7 @@ export type SmaConfig = {
   recovery_atr_mult?: number;
   recovery_max_candles?: number;
   recovery_handoff?: boolean;
+  recovery_sma_target?: boolean;
   /** Trend breakout: cut the trade and hand the stock back to Bot 3 (breakout.py). */
   breakout_handoff?: boolean;
   breakout_atr_mult?: number;
@@ -447,6 +466,29 @@ export type SmaConfig = {
   tq_entry_phase?: boolean;
   tq_skip_doji?: boolean;
   tq_doji_pct?: number;
+  /** Technical setups as entries (setups.py): a CSV of ORB / VWAP_PULL / SQUEEZE / BREAKOUT / INSIDE, "" = off. */
+  setup_entry?: string;
+  setup_only?: boolean;
+  setup_side?: string;
+  setup_trend?: boolean;
+  setup_vol_mult?: number;
+  setup_orb_minutes?: number;
+  setup_break_candles?: number;
+  setup_squeeze_candles?: number;
+  /** Loss guards (loss_guard.py): the time stop and the pause after losing trades in a row (the bot's own). */
+  time_stop_candles?: number;
+  time_stop_atr?: number;
+  loss_streak_max?: number;
+  loss_streak_pause_min?: number;
+  /** Three SMAs stacked with widening gaps as an entry (stack_entry.py). */
+  stack_entry?: boolean;
+  stack_widen?: number;
+  stack_third?: number;
+  stack_min_gap?: number;
+  stack_only?: boolean;
+  /** Only a fresh line-up: the lines stacked no more than stack_fresh_candles candles ago. */
+  stack_fresh?: boolean;
+  stack_fresh_candles?: number;
   tq_only?: boolean;
   tq_exit?: boolean;
   tq_exit_score?: number;
@@ -516,7 +558,8 @@ export type ChargeBreakdown = {
   total_charges?: number;
 };
 
-export type CrossScanMinutes = 1 | 2 | 3 | 5 | 10 | 15;
+/** Candle sizes the Scalp scans read: the bots' own plus 30 minutes and 1 hour (cross_scan.SCAN_MINUTES). */
+export type CrossScanMinutes = 1 | 2 | 3 | 5 | 10 | 15 | 30 | 60;
 
 /** One stock whose SMA fast / slow are about to cross (or just did) on the scan's candle. */
 export type CrossScanRow = {
@@ -677,6 +720,26 @@ export type ChopScanRow = {
   trend_notes?: Partial<Record<ChopTrendCheck | "skip", string>>;
   /** Minutes after 09:15 left out of the trend read (0 = none). */
   trend_skip_min?: number;
+  /** Three SMAs (only when the scan had a third SMA): the third period, whether fast / slow / third are stacked one
+   * way, the two signed gaps in %, candles stacked, and candles in a row both gaps have widened (0 = not now). */
+  /** Nifty's move today in % and this stock's day move minus it (positive = stronger than Nifty); null when unread. */
+  index_move_pct?: number | null;
+  rs_pct?: number | null;
+  /** Central Pivot Range from the previous session: width in % of the pivot, where the price sits, the two lines. */
+  cpr_width_pct?: number | null;
+  cpr_side?: "ABOVE" | "INSIDE" | "BELOW" | null;
+  cpr_high?: number | null;
+  cpr_low?: number | null;
+  /** Yesterday's high / low and whether the price is beyond them. */
+  prev_high?: number | null;
+  prev_low?: number | null;
+  prev_side?: "ABOVE" | "INSIDE" | "BELOW" | null;
+  sma_third?: number;
+  stack3?: "BULLISH" | "BEARISH" | null;
+  gap_fast_slow_pct?: number | null;
+  gap_slow_third_pct?: number | null;
+  stack3_candles?: number;
+  widen_candles?: number;
   /** Morning volume since 09:15 against the usual for the same minutes (x), and the earlier sessions used. */
   rvol?: number | null;
   trend_days?: number;
@@ -792,6 +855,8 @@ export type ChopScan = {
   minutes: CrossScanMinutes;
   sma_fast: number;
   sma_slow: number;
+  /** The third, longer SMA the scan read for the three-SMA columns (0 / missing = none). */
+  sma_third?: number;
   quiet_min: number;
   /** The candles the scan read: NORMAL (real, SMA cross), COLOUR (real, by colour) or HA (Heikin Ashi); older servers leave it out. */
   candles?: ChopCandles;
@@ -1579,6 +1644,11 @@ export type ChopAuto = {
   candles?: ChopCandles;
   /** Today's first N candles left out of the trend read (0 = none). */
   skip_candles?: number;
+  /** The card's SMA periods; 0 / 0 = the main desk's own. */
+  sma_fast?: number;
+  sma_slow?: number;
+  /** A third, longer SMA for the three-SMA read (0 = off). */
+  sma_third?: number;
   on: boolean;
   every_min: number;
   minutes: CrossScanMinutes;
@@ -1597,7 +1667,7 @@ export type ChopAuto = {
 };
 
 export type ChopAutoUpdate = Partial<
-  Pick<ChopAuto, "on" | "every_min" | "minutes" | "armed_only" | "quiet_min" | "alert_on_quiet" | "price_min" | "price_max" | "lists" | "candles" | "skip_candles">
+  Pick<ChopAuto, "on" | "every_min" | "minutes" | "armed_only" | "quiet_min" | "alert_on_quiet" | "price_min" | "price_max" | "lists" | "candles" | "skip_candles" | "sma_fast" | "sma_slow" | "sma_third">
 >;
 
 /** One 1-minute review of an uncertain SMA position. Only EXIT ever closes the trade. */
@@ -1850,6 +1920,8 @@ export type Candle = {
   close: number;
   sma9: number | null;
   sma21: number | null;
+  /** The third (medium) SMA in three-line mode (sma_medium set). */
+  smaMid?: number | null;
   atr14: number | null;
   /** Session VWAP after this candle (what the VWAP filter reads). */
   vwap?: number | null;
@@ -1874,6 +1946,9 @@ export const BB_EXITS = ["OFF", "BAND", "MIDDLE", "BOTH"] as const;
 export type BbExit = (typeof BB_EXITS)[number];
 
 export type ChartFilters = {
+  /** The SMA lengths (the medium one only in three-line mode), so the chart names its lines. */
+  sma_medium?: number | null;
+  sma_slow?: number;
   /** Breakout hand-off on this bot / stock, and the candle height it needs in ATRs (breakout.py). */
   breakout_handoff?: boolean;
   breakout_atr_mult?: number;
@@ -1914,6 +1989,14 @@ export type ChartFilters = {
   macd_grow_candles?: number;
   macd_shrink_exit?: boolean;
   macd_shrink_candles?: number;
+  /** Candle patterns as an entry check and an exit (pattern_check.py); pc_minutes 0 = the bot's exit candle. */
+  pc_entry?: boolean;
+  pc_exit?: boolean;
+  pc_minutes?: number;
+  pc_set?: "STRONG" | "ALL";
+  pc_within?: number;
+  /** Three-line mode: close on the fast / medium SMA cross against the trade (triple_exit.py). */
+  triple_exit?: boolean;
   /** Draw the Supertrend line (its check or exit on) and its settings. */
   st_line?: boolean;
   st_period?: number;
@@ -2072,8 +2155,8 @@ export type WalletEntry = {
 export type EntryMode = "SMA" | "PATTERN" | "COLOUR" | "NTH_CANDLE" | "FLOW";
 export type NthCandleMinutes = 1 | 3 | 5 | 10 | 15;
 export const NTH_CANDLE_MINUTES: NthCandleMinutes[] = [1, 3, 5, 10, 15];
-export type CandleMinutes = 1 | 2 | 3 | 5 | 10 | 15;
-export const CANDLE_MINUTES: CandleMinutes[] = [1, 2, 3, 5, 10, 15];
+export type CandleMinutes = 1 | 2 | 3 | 5 | 10 | 15 | 30 | 60;
+export const CANDLE_MINUTES: CandleMinutes[] = [1, 2, 3, 5, 10, 15, 30, 60];
 /** Exit candle sizes for mixed candles (exit_candle.py); 0 = the entry candle. */
 export const EXIT_CANDLE_MINUTES = [0, 1, 2, 3, 5, 10, 15, 30, 60];
 /** Slope candle sizes for the SMA 9 line exits (slope_exit.py); 0 = the bot's own candle. */
@@ -2179,7 +2262,7 @@ export type ChartPayload = {
   /** Minutes per candle the server sends (the bot's candle interval); 1 when absent. */
   candle_minutes?: number;
   /** Classic daily pivots from the previous session (pivots.py); null until that day is loaded. */
-  pivots?: { day: string; p: number; r1: number; r2: number; s1: number; s2: number } | null;
+  pivots?: { day: string; p: number; r1: number; r2: number; s1: number; s2: number; cpr_high?: number; cpr_low?: number; cpr_width_pct?: number; pdh?: number; pdl?: number; pdc?: number } | null;
   pivot_target?: "OFF" | "R1" | "R2";
   candles: Candle[];
   markers: {
@@ -2191,6 +2274,11 @@ export type ChartPayload = {
     net_pnl?: number | null;
     /** The same before charges (what the screens show). */
     gross_pnl?: number | null;
+    /** The trade's quantity, charges, entry reason and flip (so a past run's card needs no blotter row). */
+    qty?: number | null;
+    charges?: number | null;
+    entry_reason?: string | null;
+    flipped?: boolean;
     /** Only on EXIT markers: why the trade closed. */
     reason?: string | null;
     /** The trade's id inside its book: N-12 (NSE live), P-12 (simulation), R7-12 (replay run 7). */
@@ -2572,6 +2660,10 @@ export type ReplayRun = {
   id: number;
   /** Where the run came from (Most active auto-arm, Trend quality picks, Strategy lab, ...). Display only. */
   source?: ReplayRunSource;
+  /** The completed run this one was started from (Run again / Queue again); display only. */
+  from_run?: number | null;
+  /** The person's own notes on the run (PUT /api/replay/runs/{id}/note); display only. */
+  note?: string;
   created_at: string | null;
   start_date: string;
   end_date: string;
@@ -3156,6 +3248,10 @@ export type AutoArmBody = {
   /** The picking rules (backend AutoArmStart): sent with every run so it never falls back to the server's Alerts tab. */
   min_checks?: number;
   side?: "BOTH" | "UP" | "DOWN";
+  /** Trend quality picks: three SMAs stacked the trend's way / both gaps widening N candles, with this third SMA. */
+  stack?: boolean;
+  widen?: number;
+  third?: number;
   pct?: number;
   pressure_side?: "BOTH" | "BUY" | "SELL";
   min_value_cr?: number;
@@ -3167,6 +3263,8 @@ export type AutoArmBody = {
   /** "Force order when armed" per source: the replayed bot enters at once at each arm minute (entry rule picks the side). */
   force_strong?: boolean;
   force_pressure?: boolean;
+  /** Where it was started (backend run_source.ORIGINS); display only. */
+  origin?: string;
 };
 
 export type QueueItem = {
@@ -3216,6 +3314,9 @@ export const smaApi = {
     as_armed?: boolean;
     play_handoffs?: boolean;
     note?: string;
+    /** The run it is queued again from, saved on the new run as "from run #N". */
+    from_run?: number;
+    run_note?: string;
   }) => request<BacktestQueue & { added: string }>("/api/backtest-queue/replay", { method: "POST", body: JSON.stringify(body) }),
   backtestQueueRemove: (id: string) => request<BacktestQueue>(`/api/backtest-queue/${encodeURIComponent(id)}`, { method: "DELETE" }),
   backtestQueueClear: () => request<BacktestQueue>("/api/backtest-queue/clear", { method: "POST" }),
@@ -3413,10 +3514,10 @@ export const smaApi = {
   walletMargin: (margin_pct: number) =>
     request<Wallet>("/api/wallet/margin", { method: "PUT", body: JSON.stringify({ margin_pct }) }, undefined, false),
   /** Start a cross scan (read-only; candles only). Returns at once; poll `crossScan`. */
-  crossScanStart: (symbols: string[], minutes: CrossScanMinutes = 5, force = false) =>
+  crossScanStart: (symbols: string[], minutes: CrossScanMinutes = 5, force = false, sma: { fast: number; slow: number } = { fast: 0, slow: 0 }) =>
     request<CrossScan>(
       "/api/cross-scan/start",
-      { method: "POST", body: JSON.stringify({ symbols, minutes, force }) },
+      { method: "POST", body: JSON.stringify({ symbols, minutes, force, sma_fast: sma.fast, sma_slow: sma.slow }) },
       20000,
       false
     ),
@@ -3426,7 +3527,7 @@ export const smaApi = {
     symbols: string[],
     minutes: CrossScanMinutes = 5,
     force = false,
-    opts: { quiet_min?: number; alert_on_quiet?: boolean; price_min?: number; price_max?: number; candles?: ChopCandles; skip_candles?: number } = {}
+    opts: { quiet_min?: number; alert_on_quiet?: boolean; price_min?: number; price_max?: number; candles?: ChopCandles; skip_candles?: number; sma_fast?: number; sma_slow?: number; sma_third?: number } = {}
   ) =>
     request<ChopScan>(
       "/api/chop-scan/start",
@@ -3442,6 +3543,11 @@ export const smaApi = {
           price_max: opts.price_max ?? 0,
           candles: opts.candles ?? "NORMAL",
           skip_candles: opts.skip_candles ?? 0,
+          // The SMA periods to read; 0 / 0 = the main desk's own.
+          sma_fast: opts.sma_fast ?? 0,
+          sma_slow: opts.sma_slow ?? 0,
+          // A third, longer SMA (0 = none): the rows then carry the three-SMA read.
+          sma_third: opts.sma_third ?? 0,
         }),
       },
       20000,
@@ -3510,7 +3616,7 @@ export const smaApi = {
   regimeStudyStop: () => request<RegimeStudy>("/api/regime-study/stop", { method: "POST" }, 20000, false),
   /** Strategy lab (backend strategy_lab.py): base trades with every rule's answer, any choice evaluated in seconds. */
   strategyLab: () => request<StrategyLabView>("/api/strategy-lab", undefined, undefined, false),
-  strategyLabStart: (body: { symbols: string[]; date: string; end_date?: string; bot: number; label?: string; minutes?: number; numbers?: Record<string, StrategyLabNumberValue> }) =>
+  strategyLabStart: (body: { symbols: string[]; date: string; end_date?: string; bot: number; label?: string; minutes?: number; auto_arm?: LabAutoArmBody; numbers?: Record<string, StrategyLabNumberValue> }) =>
     request<StrategyLabView & { job: StrategyLabJob }>("/api/strategy-lab/start", { method: "POST", body: JSON.stringify(body) }, 20000, false),
   strategyLabStop: () => request<StrategyLabView>("/api/strategy-lab/stop", { method: "POST" }, 20000, false),
   strategyLabJob: (id: string) =>
@@ -3879,7 +3985,9 @@ export const smaApi = {
     asArmed = false,
     playHandoffs = true,
     /** Where it is started from (backend run_source.ORIGINS), shown as the run's source tag. */
-    origin?: ReplayOrigin
+    origin?: ReplayOrigin,
+    /** The completed run it is started from (Run again) and the person's notes on the new run. */
+    extra?: { from_run?: number; run_note?: string }
   ) =>
     request<ReplayInfo>(
       "/api/replay/start",
@@ -3895,6 +4003,8 @@ export const smaApi = {
           ...(asArmed ? { as_armed: true } : {}),
           play_handoffs: playHandoffs,
           ...(origin ? { origin } : {}),
+          ...(extra?.from_run ? { from_run: extra.from_run } : {}),
+          ...(extra?.run_note?.trim() ? { run_note: extra.run_note.trim() } : {}),
         }),
       },
       20000
@@ -3943,6 +4053,9 @@ export const smaApi = {
       15000,
       false
     ),
+  /** Save (blank clears) the person's notes on a backtest run. Display only. */
+  replayRunNote: (id: number, note: string) =>
+    request<{ id: number; note: string }>(`/api/replay/runs/${id}/note`, { method: "PUT", body: JSON.stringify({ note }) }),
   deleteReplayRun: (id: number) => request<{ deleted: number }>(`/api/replay/runs/${id}`, { method: "DELETE" }),
   /** Compare 2-8 runs on the days and stocks they all played: ranking, verdict, by stock / day / exit reason, settings. */
   replayCompare: (runIds: number[], base?: number | null, basis: "gross" | "net" = "gross") =>
@@ -4051,7 +4164,16 @@ export type StrategyLabRule = { name: string; label: string };
 /** One number behind a lab rule (a bot setting); `rule` is "general" or "entry:rsi", "stop:SMART", "target:net"... */
 export type StrategyLabNumber = { field: string; label: string; rule: string; kind: "num" | "int" | "bool" | "text" | "choice"; choices?: string[] };
 export type StrategyLabNumberValue = number | string | boolean | null;
-export type StrategyLabRules = { entries: StrategyLabRule[]; exits: StrategyLabRule[]; stops: StrategyLabRule[]; targets: StrategyLabRule[]; numbers?: StrategyLabNumber[] };
+export type StrategyLabRules = {
+  entries: StrategyLabRule[];
+  exits: StrategyLabRule[];
+  stops: StrategyLabRule[];
+  targets: StrategyLabRule[];
+  /** What can open trades (CROSS = SMA cross, STACK = 3 SMAs stacked, gaps widening) and the gap levels read. */
+  sources?: StrategyLabRule[];
+  stack_gaps?: number[];
+  numbers?: StrategyLabNumber[];
+};
 export type StrategyLabStop = "NONE" | "ATR" | "TSL" | "SUPERTREND" | "VWAP" | "SMART" | "PLAN";
 export type StrategyLabChoice = {
   entries: string[];
@@ -4065,6 +4187,14 @@ export type StrategyLabChoice = {
   symbols?: string[];
   /** Intraday margin % of a trade's value, for the capital it needs (20 = 5x). */
   margin_pct?: number;
+  /** What opens trades: the SMA cross, or the three SMAs stacked with both gaps widening (backend stack_entry). */
+  source?: "CROSS" | "STACK";
+  /** With STACK: each gap at least this % (one of the run's stack_gaps). */
+  stack_gap?: number;
+  /** With STACK: only lines lined up at most this many candles before the entry (0 = not checked). */
+  stack_fresh?: number;
+  /** Loss limit per trade in ₹ (backend trade_loss.py); 0 = off. */
+  trade_loss_rs?: number;
 };
 /** The money the kept trades needed (strategy_lab.capital). */
 export type StrategyLabCapital = {
@@ -4102,6 +4232,33 @@ export type StrategyLabJob = {
   numbers?: Record<string, StrategyLabNumberValue>;
   /** The bot's numbers as read, with those changes on. */
   fields?: Record<string, StrategyLabNumberValue>;
+  /** The auto-arm form the run was started with (the Numbers panel's re-read sends it again). */
+  arm_body?: LabAutoArmBody | null;
+  /** Auto-arm picks (backend strategy_lab `pick_rule`): the rule as a backtest saves it, null for a plain list run. */
+  pick?: Record<string, unknown> | null;
+  /** Per day, each stock the auto-arm would have armed and its minute. */
+  picks?: Record<string, { symbol: string; at: string; side?: string; why?: string }[]> | null;
+  /** load = reading the candles, pick = finding each day's arms, read = reading the picked stocks' trades. */
+  phase?: "load" | "pick" | "read";
+  /** The bot's settings in use that the lab does not play (backend strategy_lab.not_played_all); `stocks` = only those stocks have it. */
+  not_played?: { field: string; value: unknown; stocks: string[] }[];
+};
+/** The Trend quality auto-arm rule for the Strategy lab's picks (backend LabAutoArm); unset values = the live auto-arm's. */
+export type LabAutoArmBody = {
+  first: string;
+  last: string;
+  every_min: 1 | 2 | 3 | 5 | 10 | 15 | 30;
+  minutes: 1 | 3 | 5 | 10 | 15;
+  candles: "NORMAL" | "HA";
+  skip_candles: number;
+  min_checks?: number;
+  side?: "BOTH" | "UP" | "DOWN";
+  stack?: boolean;
+  widen?: number;
+  third?: number;
+  max_day?: number;
+  price_min?: number;
+  price_max?: number;
 };
 export type StrategyLabView = { running: boolean; current: StrategyLabJob | null; jobs: StrategyLabJob[]; rules: StrategyLabRules };
 export type StrategyLabTotals = {
@@ -4143,6 +4300,11 @@ export type StrategyLabTrade = {
 export type StrategyLabResult = {
   /** Rules ("entry:fresh", "stop:SMART"…) the run was read without (read before the lab knew them). */
   missing?: string[];
+  /** True when the run was read before the three-SMA source existed (read the days again for it). */
+  stack_missing?: boolean;
+  /** The three SMA lengths the STACK source read, and the widening candles it needed. */
+  stack_lines?: number[] | null;
+  stack_widen?: number | null;
   totals: StrategyLabTotals;
   per_day: { day: string; trades: number; gross: number; net: number; cum_gross: number }[];
   per_stock: { symbol: string; trades: number; win_pct: number; gross: number; net: number; days: number; green_days: number; per_trade: number }[];
@@ -4290,6 +4452,11 @@ export type ScalpAlerts = {
   /** Auto-arm only stocks priced inside this range (₹, 0 = no bound), live and in the auto-arm replay. */
   arm_price_min: number;
   arm_price_max: number;
+  /** Trend quality auto-arm: the three SMAs (fast / slow / arm_strong_third) stacked the trend's way, and with
+   * arm_strong_widen N > 0 both gaps widening for at least N closed candles. */
+  arm_strong_stack?: boolean;
+  arm_strong_widen?: number;
+  arm_strong_third?: number;
   /** Auto-arm a LIVE bot too (real Groww orders on its next signal); turning it on needs confirm_live. */
   arm_live: boolean;
   /** On a LIVE bot, at most this many stocks a day per scan (1-10). */

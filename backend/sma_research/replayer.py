@@ -64,6 +64,7 @@ BASELINE_OFF = {
     "exit_within": 3,
     "use_level": False,
     "use_fresh": False,
+    "use_sideways": False,
     "use_high52": False,
     "tall_pullback": False,
     "extreme_entry": False,
@@ -94,6 +95,9 @@ BASELINE_OFF = {
     "use_or_spread": False,
     "use_or_break": False,
     "st_exit": False,
+    "setup_entry": "",
+    "time_stop_candles": 0,
+    "loss_streak_max": 0,
     "stock_settings": "{}",
 }
 

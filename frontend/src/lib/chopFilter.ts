@@ -5,7 +5,7 @@
 import type { ChopCandles, ChopScanRow, ChopScore } from "@/lib/smaApi";
 import { trendRead, type TrendDir, type TrendKind } from "@/lib/trendRank";
 
-export const CANDLE_CHOICES = [1, 2, 3, 5, 10, 15] as const;
+export const CANDLE_CHOICES = [1, 2, 3, 5, 10, 15, 30, 60] as const; // lib/scanSizes SCAN_SIZES
 
 // ---- Candle modes (chop_scan.CANDLE_KINDS) ----------------------------------------------------------------------
 // NORMAL reads the real candles by the SMA 9 / 21 cross; COLOUR reads the real candles by colour (runs and flips,
@@ -173,7 +173,43 @@ export type ChopFilter = {
   minChecks?: number;
   /** Phase now: ANY, BULL, BEAR, STRONG (either), CHOP. */
   phase?: PhaseFilter;
+  /** Three SMAs stacked: ANY (not checked), EITHER, UP, DOWN. Needs a scan with a third SMA. */
+  stack3?: Stack3Filter;
+  /** Both SMA gaps widening for at least this many candles in a row; 0 = not checked. */
+  minWiden?: number;
+  /** Against Nifty: ANY, STRONGER (day move above Nifty's), WEAKER; and by at least this many % points. */
+  vsIndex?: VsIndexFilter;
+  minVsIndex?: number;
+  /** CPR width at most this % (0 = any), and where the price sits against the CPR / yesterday's range. */
+  maxCpr?: number;
+  dayLevel?: DayLevelFilter;
 };
+
+export type VsIndexFilter = "ANY" | "STRONGER" | "WEAKER";
+export const VS_INDEX_OPTIONS: { value: VsIndexFilter; label: string }[] = [
+  { value: "ANY", label: "Any" },
+  { value: "STRONGER", label: "Stronger than Nifty" },
+  { value: "WEAKER", label: "Weaker than Nifty" },
+];
+export type DayLevelFilter = "ANY" | "ABOVE_CPR" | "BELOW_CPR" | "ABOVE_PDH" | "BELOW_PDL";
+export const DAY_LEVEL_OPTIONS: { value: DayLevelFilter; label: string }[] = [
+  { value: "ANY", label: "Any" },
+  { value: "ABOVE_CPR", label: "Above the CPR" },
+  { value: "BELOW_CPR", label: "Below the CPR" },
+  { value: "ABOVE_PDH", label: "Above yesterday's high" },
+  { value: "BELOW_PDL", label: "Below yesterday's low" },
+];
+/** A CPR this narrow (% of the pivot) often comes before a trending day; this wide, a sideways one. */
+export const CPR_NARROW = 0.2;
+export const CPR_WIDE = 0.5;
+
+export type Stack3Filter = "ANY" | "EITHER" | "UP" | "DOWN";
+export const STACK3_OPTIONS: { value: Stack3Filter; label: string }[] = [
+  { value: "ANY", label: "Any" },
+  { value: "EITHER", label: "Stacked (up or down)" },
+  { value: "UP", label: "Stacked up (fast > slow > third)" },
+  { value: "DOWN", label: "Stacked down (fast < slow < third)" },
+];
 
 export type PhaseFilter = "ANY" | "BULL" | "BEAR" | "STRONG" | "CHOP";
 export const PHASE_OPTIONS: { value: PhaseFilter; label: string }[] = [
@@ -229,6 +265,23 @@ export function chopPasses(r: ChopScanRow, f: ChopFilter): boolean {
   if (ph === "BEAR" && r.phase !== "BEAR") return false;
   if (ph === "STRONG" && r.phase !== "BULL" && r.phase !== "BEAR") return false;
   if (ph === "CHOP" && (r.phase !== "CHOP" || r.phase_early)) return false;
+  const st = f.stack3 ?? "ANY";
+  if (st === "EITHER" && !r.stack3) return false;
+  if (st === "UP" && r.stack3 !== "BULLISH") return false;
+  if (st === "DOWN" && r.stack3 !== "BEARISH") return false;
+  if ((f.minWiden ?? 0) > 0 && (r.widen_candles ?? 0) < (f.minWiden ?? 0)) return false;
+  const vs = f.vsIndex ?? "ANY";
+  if (vs !== "ANY") {
+    if (r.rs_pct == null) return false;
+    const by = vs === "STRONGER" ? r.rs_pct : -r.rs_pct;
+    if (by <= 0 || by < (f.minVsIndex ?? 0)) return false;
+  }
+  if ((f.maxCpr ?? 0) > 0 && (r.cpr_width_pct == null || r.cpr_width_pct > (f.maxCpr ?? 0))) return false;
+  const lv = f.dayLevel ?? "ANY";
+  if (lv === "ABOVE_CPR" && r.cpr_side !== "ABOVE") return false;
+  if (lv === "BELOW_CPR" && r.cpr_side !== "BELOW") return false;
+  if (lv === "ABOVE_PDH" && r.prev_side !== "ABOVE") return false;
+  if (lv === "BELOW_PDL" && r.prev_side !== "BELOW") return false;
   if (f.minSpeed > 0 && Math.abs(r.speed_pct_per_min ?? 0) < f.minSpeed) return false;
   if (!inPriceRange(r.ltp, f.priceMin, f.priceMax)) return false;
   if (

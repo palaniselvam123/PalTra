@@ -68,7 +68,9 @@ def test_the_bots_own_switches_become_the_starting_choice():
     assert choice["entries"] == ["vwap", "rsi", "gap"]
     assert set(choice["exits"]) == {"cross", "bb_band", "bb_middle", "supertrend", "counter"}
     assert choice["stop"] == "TSL" and set(choice["targets"]) == {"tsl", "pivot_r1"}
-    assert lab.choice_from_cfg(_cfg(cross_exit=False, use_stop=False)) == {"entries": [], "exits": [], "stop": "NONE", "targets": []}
+    assert lab.choice_from_cfg(_cfg(cross_exit=False, use_stop=False)) == {
+        "entries": [], "exits": [], "stop": "NONE", "targets": [], "source": "CROSS", "stack_gap": 0.05, "stack_fresh": 0,
+        "trade_loss_rs": 0.0}
     fields = lab.settings_for_choice(choice, {"counter_count": 3, "slope_bend_pct": 60.0})
     assert fields["use_vwap"] and fields["use_rsi"] and fields["use_gap_long"] and fields["use_gap_short"] and not fields["use_macd"]
     assert fields["bb_exit"] == "BOTH" and fields["st_exit"] and fields["counter_exit_count"] == 3 and fields["use_stop"] and fields["stop_type"] == "TSL"
@@ -134,7 +136,8 @@ def test_the_combiner_applies_checks_exits_stops_and_the_in_position_rule():
     # unknown names are dropped, not an error
     assert lab.clean_choice({"entries": ["nope", "rsi"], "exits": ["x"], "stop": "weird"}) == {
         "entries": ["rsi"], "exits": [], "stop": "NONE", "targets": [], "entry_from": "09:20", "entry_to": "15:30", "qty": 0,
-        "symbols": [], "margin_pct": 20.0,
+        "symbols": [], "margin_pct": 20.0, "source": "CROSS", "stack_gap": 0.05,
+        "stack_fresh": 0, "trade_loss_rs": 0.0,
     }
     # the settings the replay needs for this choice ride along
     assert stop["settings"]["use_stop"] and stop["settings"]["stop_type"] == "ATR" and stop["settings"]["cross_exit"]
@@ -304,6 +307,7 @@ def test_api_starts_evaluates_recommends_and_deletes(tmp_path, monkeypatch):
             row = db.get(Cfg, 1)
             assert row.use_vwap is False and row.always_in is True and row.sma_fast == 7 and row.flip_orders is True
             row.sma_fast = 9  # the number the run read
+            row.max_daily_loss, row.max_trades_per_day = 5_000_000, 40
             db.commit()
         reset = client.post(f"/api/strategy-lab/{job_id}/apply", json={"entries": ["rsi"], "exits": ["cross"], "stop": "TSL", "qty": 250, "reset": True})
         assert reset.status_code == 200, reset.text
@@ -312,6 +316,7 @@ def test_api_starts_evaluates_recommends_and_deletes(tmp_path, monkeypatch):
             assert row.use_rsi is True and row.use_stop is True and row.stop_type == "TSL" and row.cross_exit is True
             assert row.always_in is False and row.flip_orders is False and row.entry_mode == "SMA"  # back to defaults
             assert row.sma_fast == 9 and row.sma_slow == 21 and row.qty == 250  # the lab's numbers put back
+            assert row.max_daily_loss == 5_000_000 and row.max_trades_per_day == 40  # the bot's own daily limits stay
         # "Apply to bot": another bot, no replay
         import bots
 
@@ -419,6 +424,257 @@ def test_a_run_read_before_the_newer_rules_leaves_them_out_of_what_each_rule_add
     assert ("entry", "fresh") not in names and ("stop", "SMART") not in names and ("target", "net") not in names
     assert rec["missing"] == ["entry:fresh", "stop:SMART", "target:net"]
     assert lab.evaluate(trades, lab.clean_choice({}), settings)["missing"] == ["entry:fresh", "stop:SMART", "target:net"]
+
+
+def _bot_stack_entries(rich: pd.DataFrame, cfg) -> list[tuple[int, str]]:
+    """The candles the bot's own three-SMA entry (stack_entry.call, once per widening run) would enter on."""
+    import stack_entry
+
+    out, done = [], None
+    for i in range(1, len(rich) - 1):
+        side, start, _ = stack_entry.call(rich.iloc[: i + 2], cfg)
+        if side is None:
+            continue
+        if done and done[0] == side and start <= done[1]:
+            continue
+        out.append((i, side))
+        done = (side, int(rich["ts"].iloc[i]))
+    return out
+
+
+@pytest.mark.parametrize("gap,fresh", [(0.0, 0), (0.05, 0), (0.1, 0), (0.0, 3), (0.05, 6)])
+def test_three_sma_entries_match_the_bots_own_stack_entry(gap, fresh):
+    """The lab's STACK source enters on the same candles as the bot's "Enter on three SMAs with widening gaps", with
+    and without the fresh line-up check."""
+    from candles import resample
+    import indicators
+
+    cfg = _cfg(stack_entry=True, stack_widen=2, stack_third=50, stack_min_gap=gap, stack_fresh=bool(fresh),
+               stack_fresh_candles=fresh or 6)
+    s = lab.lab_settings(cfg)
+    rich = indicators.enrich(resample(_tape(), 5).reset_index(drop=True), 9, 21, 14)
+    got = [(i, side) for i, side, steps, age in lab._stack_signals(rich, s) if gap in steps and (not fresh or age <= fresh)]
+    assert got == _bot_stack_entries(rich, cfg)
+    if not fresh:
+        assert got  # the test tape trends enough to stack
+
+
+def test_the_stack_source_is_its_own_set_of_trades():
+    cfg = _cfg(stack_entry=True, stack_widen=2, stack_third=50)
+    trades, settings = lab.analyze_stock("TEST", _tape(), cfg, [D1, D2])
+    sources = {t["source"] for t in trades}
+    assert sources == {"cross", "stack"}
+    stack = [t for t in trades if t["source"] == "stack"]
+    assert all(t["gap_steps"] for t in stack) and set(stack[0]["exits"]) == set(lab.EXIT_RULES)
+    base = {"exits": ["cross"], "stop": "ATR"}
+    cross_out = lab.evaluate(trades, {**base, "source": "CROSS"}, settings)
+    stack_out = lab.evaluate(trades, {**base, "source": "STACK", "stack_gap": 0.0}, settings)
+    assert cross_out["totals"]["trades"] and stack_out["totals"]["trades"]
+    assert stack_out["totals"]["trades"] <= sum(1 for t in stack if 0.0 in t["gap_steps"])
+    assert lab.evaluate(trades, {**base, "source": "STACK", "stack_gap": 0.5}, settings)["totals"]["trades"] <= stack_out["totals"]["trades"]
+    every = lab.evaluate(trades, {**base, "source": "STACK", "stack_gap": 0.0}, settings)["totals"]["trades"]
+    fresh = lab.evaluate(trades, {**base, "source": "STACK", "stack_gap": 0.0, "stack_fresh": 2}, settings)["totals"]["trades"]
+    assert fresh <= every and all("stack_age" in t for t in stack)
+    assert lab.settings_for_choice({**base, "source": "STACK", "stack_fresh": 4}, settings)["stack_fresh_candles"] == 4
+    fields = lab.settings_for_choice({**base, "source": "STACK", "stack_gap": 0.1}, settings)
+    assert fields["stack_entry"] and fields["stack_only"] and fields["stack_min_gap"] == 0.1 and fields["stack_widen"] == 2
+    assert lab.settings_for_choice({**base, "source": "CROSS"}, settings)["stack_entry"] is False
+    assert lab.choice_from_cfg(_cfg(stack_entry=True, stack_only=True, stack_min_gap=0.12))["source"] == "STACK"
+    assert lab.choice_from_cfg(_cfg(stack_entry=True, stack_only=True, stack_min_gap=0.12))["stack_gap"] == 0.1
+    # a run read before the source existed says so
+    old = [{k: v for k, v in t.items() if k not in ("source", "gap_steps")} for t in trades if t["source"] == "cross"]
+    assert lab.evaluate(old, base, settings)["stack_missing"] is True
+
+
+def test_the_three_line_exit_matches_the_bots_own_triple_exit():
+    """The lab's "Three lines" exit closes on the candle the bot's triple_exit.crossed_against fires, next open."""
+    import triple_exit
+
+    cfg = _cfg(sma_slow=50, sma_medium=21, triple_exit=True, stack_entry=True, stack_widen=2)
+    trades, settings = lab.analyze_stock("TEST", _tape(), cfg, [D1, D2])
+    assert settings["sma_medium"] == 21 and lab._triple_pair(settings) == (9, 21)
+    from candles import resample
+    import indicators
+
+    rich = indicators.enrich(resample(_tape(), 5).reset_index(drop=True), 9, 50, 14)
+    ts = rich["ts"].tolist()
+    checked = 0
+    for t in trades:
+        hit = t["exits"]["triple"]
+        e = ts.index(t["entry_ts"])
+        want = None
+        j = e
+        while j < len(rich) - 1 and dt.datetime.fromtimestamp(ts[j + 1], IST).date().isoformat() == t["day"]:
+            if triple_exit.crossed_against(rich.iloc[: j + 1], t["side"], cfg)[0]:
+                want = ts[j + 1] if ts[j + 1] < t["square"][0] else None
+                break
+            j += 1
+        assert (hit[0] if hit else None) == want
+        checked += bool(hit)
+    assert checked  # the test tape turns enough to cross
+    assert "triple" in lab.choice_from_cfg(cfg)["exits"]
+    fields = lab.settings_for_choice({"exits": ["triple"], "stop": "ATR"}, settings)
+    assert fields["triple_exit"] is True and fields["cross_exit"] is False
+    # two lines only: the pair is fast / slow, so the replay gets the SMA cross exit
+    two = lab.lab_settings(_cfg())
+    assert lab._triple_pair(two) == (9, 21)
+    assert lab.settings_for_choice({"exits": ["triple"], "stop": "ATR"}, two)["cross_exit"] is True
+
+
+def test_auto_arm_picks_keep_only_trades_after_the_arm_minute():
+    """With auto-arm picks only a stock's trades on the day it was armed, entered after its arm minute, count."""
+    def at(day, hhmm):
+        hh, mm = map(int, hhmm.split(":"))
+        return int(dt.datetime.combine(day, dt.time(hh, mm), tzinfo=IST).timestamp())
+
+    trades = [
+        {"symbol": "TEST", "day": D1.isoformat(), "entry_ts": at(D1, "10:00")},   # before the arm: dropped
+        {"symbol": "TEST", "day": D1.isoformat(), "entry_ts": at(D1, "10:30")},   # the arm minute itself: dropped
+        {"symbol": "TEST", "day": D1.isoformat(), "entry_ts": at(D1, "10:35")},   # after: kept
+        {"symbol": "TEST", "day": D2.isoformat(), "entry_ts": at(D2, "11:00")},   # not armed that day: dropped
+        {"symbol": "OTHER", "day": D1.isoformat(), "entry_ts": at(D1, "11:00")},  # never armed: dropped
+    ]
+    picks = {D1.isoformat(): [{"symbol": "TEST", "at": "10:30", "side": "LONG", "why": "strong"}], D2.isoformat(): []}
+    kept = lab.armed_trades(trades, picks)
+    assert [(_hhmm(t["entry_ts"]), t["armed_at"]) for t in kept] == [("10:35", "10:30")]
+
+
+@pytest.mark.asyncio
+async def test_a_run_with_auto_arm_picks_reads_only_the_picked_stocks(tmp_path, monkeypatch):
+    monkeypatch.setenv("STRATEGY_LAB_DIR", str(tmp_path))
+    import auto_arm
+
+    tape = _tape()
+
+    async def fetch(symbol, start, end):
+        return tape
+
+    seen: list[tuple[dt.date, set]] = []
+
+    def fake_picks(frames, day, rule):
+        seen.append((day, set(frames)))
+        return [{"symbol": "TEST", "at": "09:30", "side": "LONG", "why": "strong"}] if day == D1 else []
+
+    monkeypatch.setattr(auto_arm, "picks_for_day", fake_picks)
+    room = lab.StrategyLab()
+    rule = auto_arm.AutoArmRule(source="TREND")
+    job = room.start(["TEST", "SKIP"], D1, D2, 1, lambda symbol: _cfg(), fetch, pick_rule=rule)
+    for _ in range(200):
+        if not room.running:
+            break
+        await asyncio.sleep(0.05)
+    assert job["status"] == "DONE" and job["pick"]["kind"] == auto_arm.KIND
+    # every stock of the universe is read for the picks; only the picked one is analysed, on its own day
+    assert [d for d, _ in seen] == [D1, D2] and seen[0][1] == {"TEST", "SKIP"}
+    assert job["picks"] == {D1.isoformat(): [{"symbol": "TEST", "at": "09:30", "side": "LONG", "why": "strong"}], D2.isoformat(): []}
+    rows = room.trades_of(job["id"])
+    assert rows and {r["symbol"] for r in rows} == {"TEST"} and {r["day"] for r in rows} == {D1.isoformat()}
+    assert all(r["armed_at"] == "09:30" for r in rows)
+    assert job["settings"]["qty"] == 100 and job["choice"] == lab.choice_from_cfg(_cfg())
+
+
+def test_api_starts_a_run_on_auto_arm_picks(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMA_DATABASE_URL", f"sqlite:///{tmp_path}/api.db")
+    monkeypatch.setenv("STRATEGY_LAB_DIR", str(tmp_path / "lab"))
+    monkeypatch.setenv("SCALP_ALERTS_FILE", str(tmp_path / "alerts.json"))
+    monkeypatch.delenv("GROWW_ACCESS_TOKEN", raising=False)
+    import auto_arm
+    import database
+
+    database.reset_engine()
+    database.init_db()
+    from fastapi.testclient import TestClient
+    import main
+
+    monkeypatch.setattr(lab, "_LAB", None)
+    monkeypatch.setattr(main, "market_is_open", lambda *a, **k: False)
+    tape = _tape()
+
+    async def fake_fetch(broker, name, start, end):
+        return tape
+
+    monkeypatch.setattr(main, "fetch_frame", fake_fetch)
+    rules: list = []
+
+    def fake_picks(frames, day, rule):
+        rules.append(rule)
+        return [{"symbol": "TCS", "at": "09:30", "side": "LONG", "why": "strong"}]
+
+    monkeypatch.setattr(auto_arm, "picks_for_day", fake_picks)
+    body = {"symbols": ["TCS", "INFY"], "date": D1.isoformat(), "end_date": D2.isoformat(), "bot": 1,
+            "auto_arm": {"first": "09:30", "last": "11:00", "every_min": 5, "minutes": 5, "min_checks": 7, "max_day": 3}}
+    with TestClient(main.app) as client:
+        bad = {**body, "auto_arm": {**body["auto_arm"], "first": "12:00"}}
+        assert client.post("/api/strategy-lab/start", json=bad).status_code == 400
+        ok = client.post("/api/strategy-lab/start", json=body)
+        assert ok.status_code == 200
+        for _ in range(600):
+            view = client.get("/api/strategy-lab").json()
+            if not view["running"]:
+                break
+            time.sleep(0.05)
+        job = view["jobs"][0]
+        assert job["status"] == "DONE" and job["pick"]["min_checks"] == 7 and job["pick"]["max_day"] == 3
+        assert job["pick"]["source"] == "TREND" and set(job["picks"]) == {D1.isoformat(), D2.isoformat()}
+        assert rules and rules[0].first == dt.time(9, 30) and rules[0].last == dt.time(11, 0)
+
+
+def test_the_lab_names_the_settings_it_does_not_play():
+    """A bot's settings in use that the lab cannot play are listed (why a backtest of the same bot differs)."""
+    import backtest_compare
+    import main
+
+    defaults = main.strategy_defaults()
+    assert lab.not_played(defaults, defaults, backtest_compare.in_use) == []
+    fields = {**defaults, "entry_mode": "COLOUR", "colour_exit_on": True, "join_trend": True, "use_vwap": True,
+              "flow_trigger_pct": 70, "tsl_sl_points": 3, "turn_alert": True, "counter_exit_count": 2}
+    rows = lab.not_played_all(fields, {"SBIN": {"always_in": True}, "TCS": {}}, defaults, backtest_compare.in_use)
+    names = [r["field"] for r in rows]
+    assert names[0] == "entry_mode"
+    assert {"colour_exit_on", "join_trend", "always_in"} <= set(names)
+    # Played rules, numbers whose switch is off and alert-only settings are not listed.
+    assert not {"use_vwap", "flow_trigger_pct", "tsl_sl_points", "turn_alert", "counter_exit_count"} & set(names)
+    assert next(r for r in rows if r["field"] == "always_in")["stocks"] == ["SBIN"]
+    assert next(r for r in rows if r["field"] == "join_trend")["stocks"] == []
+
+
+def test_the_loss_limit_per_trade_closes_a_losing_trade_at_any_amount_and_quantity():
+    """trade_loss.py in the lab: the same ₹ amount closes a trade that far against it, a winner is left alone."""
+    t = lambda hh, mm: int(dt.datetime.combine(D1, dt.time(hh, mm), tzinfo=IST).timestamp())  # noqa: E731
+    a, b = _synthetic_trades()
+    # A (long 100): down 0.5 by 10:05, 2.0 at 10:20 where the 10:20 minute opened already 1.5 down
+    a = {**a, "loss_steps": [[t(10, 5), 0.1, 0.5], [t(10, 20), 1.5, 2.0]]}
+    b = {**b, "loss_steps": []}
+    off = lab.evaluate([a, b], {"entries": [], "exits": ["cross"], "stop": "NONE"})
+    assert off["trades"][0]["reason"] == "MA_CROSS"
+    # ₹5 at qty 10 = 0.5 points: closed at 10:05 at 99.5
+    hit = lab.evaluate([a, b], {"entries": [], "exits": ["cross"], "stop": "NONE", "trade_loss_rs": 5})
+    first = hit["trades"][0]
+    assert first["reason"] == "TRADE_LOSS_LIMIT" and first["exit_price"] == 99.5 and first["gross"] == -5.0
+    # ₹10 = 1 point: reached in the 10:20 minute, which opened 1.5 down, so it fills at that open (98.5)
+    gap = lab.evaluate([a, b], {"entries": [], "exits": ["cross"], "stop": "NONE", "trade_loss_rs": 10})
+    assert gap["trades"][0]["exit_price"] == 98.5
+    # a bigger quantity: ₹10 at qty 100 = 0.1 point, closed at 10:05
+    big = lab.evaluate([a, b], {"entries": [], "exits": ["cross"], "stop": "NONE", "trade_loss_rs": 10, "qty": 100})
+    assert big["trades"][0]["exit_price"] == 99.9
+    # never reached: the trade keeps its own exit; B, never against it, keeps its cross exit
+    far = lab.evaluate([a, b], {"entries": [], "exits": ["cross"], "stop": "NONE", "trade_loss_rs": 1000})
+    assert [k["reason"] for k in far["trades"]] == ["MA_CROSS", "MA_CROSS"]
+    # the bot gets the same setting from the lab
+    assert hit["settings"]["trade_loss_rs"] == 5.0
+    # a run read before the rule names it as missing
+    old = {k: v for k, v in a.items() if k != "loss_steps"}
+    assert "loss_limit" in lab.missing_rules([old]) and "loss_limit" not in lab.missing_rules([a])
+
+
+def test_base_trades_carry_the_loss_steps():
+    trades, _settings = lab.analyze_stock("TCS", _tape(), _cfg(), [D1, D2])
+    assert trades and all("loss_steps" in t for t in trades)
+    worst = [t for t in trades if t["loss_steps"]]
+    assert worst and all(s[2] > 0 for t in worst for s in t["loss_steps"])
+    for t in worst:  # each step is a new worst
+        seq = [s[2] for s in t["loss_steps"]]
+        assert seq == sorted(seq)
 
 
 def test_numbers_panel_changes_a_copy_and_the_answers():
