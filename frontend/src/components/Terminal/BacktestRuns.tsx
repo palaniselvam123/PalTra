@@ -659,11 +659,28 @@ type RunFilters = {
   best: string;
   /** What "best" means: NET = P&L, PER_TRADE = P&L per trade, ROC = return on the capital used, WIN = win %. */
   bestBy: string;
+  /** Return on capital range in % (the run's P&L ÷ its capital: peak open value × the wallet's margin %), "" = no bound. */
+  rocMin: string;
+  rocMax: string;
+  /** Capital range in ₹ (peak open value × the wallet's margin %), "" = no bound. */
+  capMin: string;
+  capMax: string;
 };
 const NO_FILTERS: RunFilters = {
   text: "", bot: "ALL", result: "ALL", status: "ALL", from: "", to: "", pnlMin: "", pnlMax: "", minTrades: "", order: "NEW",
-  source: "ALL", fav: "ALL", best: "", bestBy: "NET",
+  source: "ALL", fav: "ALL", best: "", bestBy: "NET", rocMin: "", rocMax: "", capMin: "", capMax: "",
 };
+
+/** Is the value inside a typed from / to range? Blank bounds are open; a swapped range is read the right way round. */
+function inRange(value: number, rawLo: string | undefined, rawHi: string | undefined): boolean {
+  const lo = boxNumber(rawLo ?? "");
+  const hi = boxNumber(rawHi ?? "");
+  if (lo == null && hi == null) return true;
+  const [a, b] = lo != null && hi != null && lo > hi ? [hi, lo] : [lo, hi];
+  if (a != null && value < a) return false;
+  if (b != null && value > b) return false;
+  return true;
+}
 
 /** The number the "Best runs" filter ranks by (higher is better), null for a run without trades. */
 function bestScore(run: ReplayRun, by: string, capital: (r: ReplayRun) => number): number | null {
@@ -717,7 +734,7 @@ function orderRuns(runs: ReplayRun[], order: string): ReplayRun[] {
 
 /** Does a run pass the Backtests filters? Stock / run # search, bot, result, status, replayed dates, P&L range and
  * fewest trades. */
-function runMatches(run: ReplayRun, f: RunFilters): boolean {
+function runMatches(run: ReplayRun, f: RunFilters, capital: (r: ReplayRun) => number): boolean {
   const text = f.text.trim().toUpperCase();
   if (text) {
     const hay = [`#${run.id}`, String(run.id), ...run.symbols].join(" ").toUpperCase();
@@ -743,6 +760,15 @@ function runMatches(run: ReplayRun, f: RunFilters): boolean {
   }
   const fewest = boxNumber(f.minTrades);
   if (fewest != null && t.trades < fewest) return false;
+  const capSet = boxNumber(f.capMin ?? "") != null || boxNumber(f.capMax ?? "") != null;
+  const rocSet = boxNumber(f.rocMin ?? "") != null || boxNumber(f.rocMax ?? "") != null;
+  if (capSet || rocSet) {
+    // A run without a capital figure (no trades, or saved before the capital was kept) has no return to judge.
+    const cap = capital(run);
+    if (!(cap > 0)) return false;
+    if (!inRange(cap, f.capMin, f.capMax)) return false;
+    if (!inRange((t.net / cap) * 100, f.rocMin, f.rocMax)) return false;
+  }
   return true;
 }
 
@@ -1196,7 +1222,7 @@ export function BacktestRuns() {
 
   type RunKey = "id" | "days" | "strategy" | "trades" | "win" | "profit" | "loss" | "net" | "dd";
   const shownRuns = useMemo(
-    () => orderRuns(keepBest((runs ?? []).filter((run) => runMatches(run, filters)), filters, capitalOf), filters.order),
+    () => orderRuns(keepBest((runs ?? []).filter((run) => runMatches(run, filters, capitalOf)), filters, capitalOf), filters.order),
     // capitalOf follows the wallet's margin %.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [runs, filters, marginPct]
@@ -1224,6 +1250,38 @@ export function BacktestRuns() {
                     ? r.totals.net
                     : capitalOf(r)
   );
+
+  // "Select to delete": its own ticks (not the Compare ones, which stop at 8), deleted one after another.
+  const [delMode, setDelMode] = useState(false);
+  const [doomed, setDoomed] = useState<number[]>([]);
+  const [delNote, setDelNote] = useState<string | null>(null);
+  const [delBusy, setDelBusy] = useState(false);
+  const toggleDoomed = (id: number) => setDoomed((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+  const removeMany = async () => {
+    const ids = [...doomed];
+    if (!ids.length) return;
+    const list = ids.length > 12 ? `${ids.slice(0, 12).map((id) => `#${id}`).join(", ")} and ${ids.length - 12} more` : ids.map((id) => `#${id}`).join(", ");
+    if (!window.confirm(`Delete ${ids.length} run${ids.length === 1 ? "" : "s"} (${list}) and their replay trades? This cannot be undone.`)) return;
+    setDelBusy(true);
+    setDelNote(null);
+    let done = 0;
+    const failed: string[] = [];
+    for (const id of ids) {
+      try {
+        await smaApi.deleteReplayRun(id);
+        done += 1;
+      } catch (err: unknown) {
+        failed.push(`#${id}: ${err instanceof Error ? err.message : "failed"}`);
+      }
+    }
+    setDelBusy(false);
+    setDoomed(ids.filter((id) => failed.some((f) => f.startsWith(`#${id}:`))));
+    setPicked((cur) => cur.filter((id) => !ids.includes(id) || failed.some((f) => f.startsWith(`#${id}:`))));
+    if (openId != null && ids.includes(openId)) setOpenId(null);
+    setDelNote(`Deleted ${done} run${done === 1 ? "" : "s"}.${failed.length ? ` Not deleted: ${failed.join("; ")}` : ""}`);
+    if (!failed.length) setDelMode(false);
+    load();
+  };
 
   const remove = (run: ReplayRun) => {
     if (!window.confirm(`Delete run #${run.id} (${run.start_date} → ${run.end_date}) and its replay trades?`)) return;
@@ -1279,6 +1337,7 @@ export function BacktestRuns() {
           shown={shownRuns.length}
           total={runs.length}
           sources={Array.from(new Set(runs.map((r) => runSourceOf(r).label))).sort()}
+          marginPct={marginPct}
         />
         {/* Pinned under the blotter bar, so runs far down the list can be ticked and compared without scrolling back. */}
         <div
@@ -1340,6 +1399,57 @@ export function BacktestRuns() {
               This bar stays in view while you scroll. <NewTag id="term-compare-detail" />
             </span>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              setDelMode((on) => !on);
+              setDoomed([]);
+              setDelNote(null);
+            }}
+            aria-pressed={delMode}
+            className={clsx(
+              "ml-auto inline-flex min-h-9 items-center gap-1 rounded-md border px-2 font-semibold",
+              delMode ? "border-rose-400/60 bg-rose-500/10 text-rose-200" : "border-white/10 text-slate-300 hover:bg-white/5"
+            )}
+            title="Tick several runs and delete them together"
+          >
+            <Trash2 size={13} aria-hidden />
+            {delMode ? "Done selecting" : "Select to delete"} <NewTag id="bt-bulk-delete" link={false} />
+          </button>
+          {delMode ? (
+            <span className="flex w-full flex-wrap items-center gap-2 rounded-md border border-rose-400/30 bg-rose-500/[0.06] px-2 py-1.5">
+              <span className="text-rose-100">
+                {doomed.length ? `${doomed.length} run${doomed.length === 1 ? "" : "s"} ticked to delete` : "Tick the red boxes of the runs to delete."}
+              </span>
+              <button
+                type="button"
+                onClick={() => setDoomed(Array.from(new Set([...doomed, ...shownRuns.map((r) => r.id)])))}
+                className="min-h-8 rounded-md border border-white/10 px-2 text-slate-200 hover:bg-white/5"
+                title="Tick every run the filters show now"
+              >
+                Tick all shown ({shownRuns.length})
+              </button>
+              {doomed.length ? (
+                <button type="button" onClick={() => setDoomed([])} className="min-h-8 rounded-md border border-white/10 px-2 text-slate-300 hover:bg-white/5">
+                  Untick all
+                </button>
+              ) : null}
+              <button
+                type="button"
+                disabled={!doomed.length || delBusy}
+                onClick={() => void removeMany()}
+                className="inline-flex min-h-8 items-center gap-1 rounded-md bg-rose-600 px-3 font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+              >
+                {delBusy ? <Loader2 size={13} aria-hidden className="animate-spin" /> : <Trash2 size={13} aria-hidden />}
+                Delete {doomed.length || ""} run{doomed.length === 1 ? "" : "s"}
+              </button>
+            </span>
+          ) : null}
+          {delNote ? (
+            <span className="w-full text-slate-300" aria-live="polite">
+              {delNote}
+            </span>
+          ) : null}
           <LiveDayPicker
             full={picked.length >= COMPARE_MAX}
             picked={picked}
@@ -1391,6 +1501,17 @@ export function BacktestRuns() {
 {inOrder(runCols.order, {
 run: <td className="px-2 py-2 align-top">
                         <div className="flex items-center gap-1.5 font-semibold text-slate-100">
+                          {delMode ? (
+                            <input
+                              type="checkbox"
+                              aria-label={`Tick run ${run.id} to delete`}
+                              title="Tick to delete"
+                              checked={doomed.includes(run.id)}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={() => toggleDoomed(run.id)}
+                              className="h-4 w-4 accent-rose-500"
+                            />
+                          ) : null}
                           <input
                             type="checkbox"
                             aria-label={`Tick run ${run.id} to compare`}
@@ -1624,11 +1745,14 @@ function RunFilterBar({
   shown,
   total,
   sources,
+  marginPct,
 }: {
   filters: RunFilters;
   onChange: (next: RunFilters) => void;
   shown: number;
   total: number;
+  /** The practice wallet's margin %, for the capital filters' help text. */
+  marginPct: number;
   /** The source tags of the runs listed, for the "Started from" menu. */
   sources: string[];
 }) {
@@ -1775,6 +1899,58 @@ function RunFilterBar({
           placeholder="any"
           className={clsx(box, "w-20")}
         />
+      </label>
+      <label
+        className="flex flex-col gap-1 text-[11px] uppercase tracking-wider text-slate-400"
+        title={`The Capital column's %: the run's P&L ÷ its capital (most in open trades at once × ${marginPct} % margin). A minus sign for a loss, e.g. -5. Runs without a capital figure are hidden while a bound is set.`}
+      >
+        <span className="flex items-center gap-1">
+          Return on capital % <NewTag id="bt-capital-filter" />
+        </span>
+        <span className="flex items-center gap-1">
+          <input
+            inputMode="decimal"
+            value={filters.rocMin ?? ""}
+            onChange={(e) => set("rocMin", e.target.value)}
+            placeholder="from"
+            aria-label="Return on capital from %"
+            className={clsx(box, "w-16")}
+          />
+          <span aria-hidden>–</span>
+          <input
+            inputMode="decimal"
+            value={filters.rocMax ?? ""}
+            onChange={(e) => set("rocMax", e.target.value)}
+            placeholder="to"
+            aria-label="Return on capital to %"
+            className={clsx(box, "w-16")}
+          />
+        </span>
+      </label>
+      <label
+        className="flex flex-col gap-1 text-[11px] uppercase tracking-wider text-slate-400"
+        title={`The Capital column's ₹: the most the run had in open trades at once × ${marginPct} % margin.`}
+      >
+        Capital ₹
+        <span className="flex items-center gap-1">
+          <input
+            inputMode="decimal"
+            value={filters.capMin ?? ""}
+            onChange={(e) => set("capMin", e.target.value)}
+            placeholder="from"
+            aria-label="Capital from ₹"
+            className={clsx(box, "w-24")}
+          />
+          <span aria-hidden>–</span>
+          <input
+            inputMode="decimal"
+            value={filters.capMax ?? ""}
+            onChange={(e) => set("capMax", e.target.value)}
+            placeholder="to"
+            aria-label="Capital to ₹"
+            className={clsx(box, "w-24")}
+          />
+        </span>
       </label>
       <label className="flex flex-col gap-1 text-[11px] uppercase tracking-wider text-slate-400">
         Days from
