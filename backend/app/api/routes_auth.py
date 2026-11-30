@@ -94,18 +94,23 @@ async def get_credential_status(broker: str, session: AsyncSession = Depends(get
     return CredentialStatus(broker=broker, configured=True, token_valid=token_valid, token_expires_at=row.token_expires_at)
 
 
-@router.post("/login/{broker}")
-async def login(broker: str, session: AsyncSession = Depends(get_session)):
-    """Runs the morning login workflow: decrypt stored creds, generate TOTP,
-    exchange for a daily access token. Only Groww is wired to a real SDK
-    today; other brokers 404 until their adapters are implemented.
-    """
-    if broker != "groww":
-        raise HTTPException(400, f"No live adapter implemented for '{broker}' yet — use Paper mode.")
+class LoginFailed(Exception):
+    """The Groww login could not be done (no keys saved, or Groww refused). `status` is the HTTP code to answer."""
 
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+async def perform_login(session: AsyncSession, broker: str = "groww") -> dt.datetime:
+    """The morning login: decrypt the stored keys, make a TOTP code, exchange them for the day's access token, save it
+    encrypted and hand it to every price feed. Used by the Login button and the automatic morning login
+    (app/services/auto_login.py). Read-only towards Groww's order book: it never places an order."""
+    if broker != "groww":
+        raise LoginFailed(400, f"No live adapter implemented for '{broker}' yet — use Paper mode.")
     row = await session.scalar(select(BrokerCredential).where(BrokerCredential.broker == broker))
     if not row:
-        raise HTTPException(404, "No credentials saved for this broker. Save them in Settings first.")
+        raise LoginFailed(404, "No credentials saved for this broker. Save them in Settings first.")
 
     vault = get_vault()
     client = GrowwClient()
@@ -116,7 +121,7 @@ async def login(broker: str, session: AsyncSession = Depends(get_session)):
             vault.decrypt(row.totp_secret_encrypted),
         )
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(502, str(exc)) from exc
+        raise LoginFailed(502, str(exc)) from exc
 
     row.access_token_encrypted = vault.encrypt(token)
     row.token_expires_at = dt.datetime.combine(dt.date.today(), dt.time(23, 59))
@@ -133,7 +138,57 @@ async def login(broker: str, session: AsyncSession = Depends(get_session)):
         note_fresh_desk_token()
     except Exception:
         pass
-    return {"ok": True, "token_expires_at": row.token_expires_at}
+    try:
+        from app.services.auto_login import auto_login
+
+        auto_login.note_success("manual")
+    except Exception:  # noqa: BLE001
+        pass
+    return row.token_expires_at
+
+
+@router.post("/login/{broker}")
+async def login(broker: str, session: AsyncSession = Depends(get_session)):
+    """Runs the morning login workflow: decrypt stored creds, generate TOTP,
+    exchange for a daily access token. Only Groww is wired to a real SDK
+    today; other brokers 404 until their adapters are implemented.
+    """
+    try:
+        expires = await perform_login(session, broker)
+    except LoginFailed as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+    return {"ok": True, "token_expires_at": expires}
+
+
+class AutoLoginUpdate(BaseModel):
+    on: bool | None = None
+    at: str | None = None
+
+
+@router.get("/auto-login")
+async def auto_login_status():
+    from app.services.auto_login import auto_login
+
+    return auto_login.view()
+
+
+@router.put("/auto-login")
+async def auto_login_update(body: AutoLoginUpdate):
+    from app.services.auto_login import auto_login
+
+    try:
+        auto_login.update(on=body.on, at=body.at)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return auto_login.view()
+
+
+@router.post("/auto-login/now")
+async def auto_login_now():
+    from app.services.auto_login import auto_login
+
+    await auto_login.run_once(source="button")
+    return auto_login.view()
 
 
 @router.post("/test-totp/{broker}")

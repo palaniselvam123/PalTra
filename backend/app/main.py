@@ -307,6 +307,11 @@ async def lifespan(app: FastAPI):
     else:
         # SCANS=off: the Scalp scans run on the scanner server; this desk keeps them paused.
         active_scanner.paused = True
+    # Groww's token ends at 06:00 IST: log in again by itself each morning with the saved keys (every server, each
+    # with its own keys; never orders).
+    from app.services.auto_login import auto_login
+
+    auto_login.start()
     # News alerts for the bots' armed and held stocks (information only, never trades).
     from app.services.news_impact import news_watcher
 

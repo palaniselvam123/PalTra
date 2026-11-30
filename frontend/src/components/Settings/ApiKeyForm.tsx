@@ -5,6 +5,7 @@ import { CardHeader } from "@/components/Settings/SettingsCard";
 import { CheckCircle2, XCircle, Loader2, LogIn } from "lucide-react";
 import { api } from "@/lib/api";
 import { istStamp, markIst } from "@/lib/format";
+import { AutoLoginRow } from "./AutoLoginRow";
 
 type CredentialStatus = {
   broker: string;
@@ -220,6 +221,8 @@ export function ApiKeyForm() {
           <span>{loginResult.message}</span>
         </div>
       )}
+
+      {broker === "groww" && saved?.configured ? <AutoLoginRow onLoggedIn={() => refreshSaved(broker)} /> : null}
 
       {testResult && (
         <div className={`flex items-center gap-1.5 text-xs ${testOk ? "text-profit" : "text-loss"}`}>

@@ -3070,6 +3070,15 @@ spinning top), body and range) / Matched / Call columns
   opens that tab's lesson and "What do these words mean?" opens the plain-words panel, whose entries live in
   `frontend/src/lib/plainWords.ts` (term, meaning, example, why it matters; add a key there and list it in the tab's
   `terms`). The tab bar has a "Start here (guide)" link. Display only.
+- `backend/app/services/auto_login.py` – **Automatic Groww login every morning** (owner's request; never orders, logs no
+  secret). Groww's token ends at 06:00 IST; with keys saved (Settings → Account → Broker keys) and `on` (default on),
+  `AutoLogin.run` (started in the desk app's lifespan on every server, each with its own keys; `AUTO_LOGIN=off` stops it,
+  and tests set it off) checks every `CHECK_SEC` 60 s and, past `at` (06:05, 06:01-09:00) with no login since 06:00 today,
+  runs `routes_auth.perform_login` (the Connect Live Data button's login: TOTP, token saved encrypted, handed to every
+  feed and `note_fresh_desk_token`). A failure retries every `RETRY_SEC` 5 min; after `ALERT_AFTER` 3 in a row one
+  critical alert (no call) a day. A button login counts (`note_success`). `groww_auto_login.json` next to the desk DB
+  (`AUTO_LOGIN_FILE`). `GET/PUT /api/auth/auto-login`, `POST /api/auth/auto-login/now`; the card's
+  `components/Settings/AutoLoginRow.tsx`.
 - `backend/app/services/options.py` – Options page (desk `/options`, `app/api/routes_options.py`, `components/Options/`):
   Groww's option chain for an index (NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY on NSE; SENSEX on BSE) or any F&O stock.
   Expiries and lot sizes come from the instrument list (`instrument_master.option_expiries`, CE/PE rows), else Groww's

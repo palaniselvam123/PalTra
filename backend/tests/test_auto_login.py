@@ -1,0 +1,99 @@
+"""Automatic morning Groww login (app/services/auto_login.py). Groww is never called: perform_login is a stub."""
+from __future__ import annotations
+
+import datetime as dt
+
+import pytest
+
+from app.services import auto_login as al
+
+IST = al.IST
+
+
+def _at(h, m, day=0):
+    return dt.datetime(2026, 11, 30, h, m, tzinfo=IST) + dt.timedelta(days=day)
+
+
+@pytest.fixture
+def svc(tmp_path, monkeypatch):
+    monkeypatch.setenv("AUTO_LOGIN_FILE", str(tmp_path / "auto.json"))
+    return al.AutoLogin()
+
+
+def test_due_after_the_time_once_a_day(svc):
+    assert svc.on and svc.at == "06:05"
+    assert not svc.should_try(_at(6, 4))
+    assert svc.should_try(_at(6, 5))
+    svc.note_success("auto", _at(6, 5))
+    assert svc.done_today(_at(9, 0)) and not svc.should_try(_at(9, 0))
+    # The next morning it is due again; a login from before 06:00 does not count (Groww resets the token then).
+    assert svc.should_try(_at(6, 10, day=1))
+    svc.note_success("manual", _at(5, 30, day=1))
+    assert not svc.done_today(_at(7, 0, day=1))
+    assert svc.next_at(_at(7, 0, day=1)) == _at(7, 0, day=1)
+
+
+def test_failure_waits_before_trying_again_and_settings_are_checked(svc):
+    svc.last_try, svc.last_error = _at(6, 5).isoformat(), "Groww said no"
+    assert not svc.should_try(_at(6, 7)) and svc.should_try(_at(6, 11))
+    with pytest.raises(ValueError):
+        svc.update(at="05:30")
+    with pytest.raises(ValueError):
+        svc.update(at="noon")
+    svc.update(on=False, at="06:30")
+    again = al.AutoLogin()  # read back from the file
+    assert (again.on, again.at) == (False, "06:30") and not again.should_try(_at(7, 0)) and again.next_at(_at(7, 0)) is None
+
+
+@pytest.mark.asyncio
+async def test_run_once_logs_in_and_alerts_once_after_repeated_failures(svc, monkeypatch):
+    import app.api.routes_auth as ra
+    from app.services import alert_notifier as an
+
+    async def keys(self):
+        return True
+
+    monkeypatch.setattr(al.AutoLogin, "_has_keys", keys)
+    outcomes = ["fail", "fail", "fail", "fail", "ok"]
+
+    async def fake_login(session, broker="groww"):
+        if outcomes.pop(0) == "fail":
+            raise ra.LoginFailed(502, "Invalid TOTP")
+        return dt.datetime(2026, 11, 30, 23, 59)
+
+    sent = []
+
+    async def fake_critical(message, call=False, call_any_time=False):
+        sent.append((message, call))
+
+    monkeypatch.setattr(ra, "perform_login", fake_login)
+    monkeypatch.setattr(an.alert_notifier, "send_critical", fake_critical)
+    for _ in range(4):
+        assert await svc.run_once() is False
+    assert svc.fails == 4 and svc.last_error == "Invalid TOTP"
+    assert len(sent) == 1 and "Invalid TOTP" in sent[0][0] and sent[0][1] is False  # one alert a day, no call
+    assert await svc.run_once() is True
+    assert svc.fails == 0 and svc.last_error is None and svc.last_ok_source == "auto"
+
+
+@pytest.mark.asyncio
+async def test_no_keys_means_no_login(svc, monkeypatch):
+    async def none(self):
+        return False
+
+    monkeypatch.setattr(al.AutoLogin, "_has_keys", none)
+    assert await svc.run_once() is False and "No Groww keys" in svc.last_error
+
+
+def test_routes(tmp_path, monkeypatch):
+    monkeypatch.setenv("AUTO_LOGIN_FILE", str(tmp_path / "r.json"))
+    monkeypatch.setattr(al, "auto_login", al.AutoLogin())
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    with TestClient(app) as client:
+        got = client.get("/api/auth/auto-login").json()
+        assert got["on"] is True and got["at"] == "06:05"
+        assert client.put("/api/auth/auto-login", json={"at": "06:20"}).json()["at"] == "06:20"
+        assert client.put("/api/auth/auto-login", json={"at": "04:00"}).status_code == 400
