@@ -105,7 +105,7 @@ def warmup_days(settings: dict | None) -> int:
         from candles import sessions_need
 
         need, _ = history_need(candle_minutes(merged), max(int(getattr(merged, "sma_slow", None) or 21), stack_entry.longest(merged), setups.longest(merged)))
-        # The opening volume check compares with 10 earlier sessions: load them before the first day too.
+        # The opening volume check compares with 5 earlier sessions (opening_range.LOOKBACK): load them before the first day too.
         need = max(need, sessions_need(opening_range.sessions_needed(merged))[0])
         if need > 5:  # the usual five days are what WARMUP_DAYS already covers
             days = max(days, need)
@@ -123,7 +123,7 @@ def frame_bars(cfg) -> int:
     import opening_range
     from candles import sessions_need
 
-    # The opening volume check compares with 10 earlier sessions, so the frame keeps them (only while it is on:
+    # The opening volume check compares with 5 earlier sessions (opening_range.LOOKBACK), so the frame keeps them (only while it is on:
     # a longer frame makes every tick slower).
     sessions = opening_range.sessions_needed(cfg)
     extra = sessions_need(sessions)[1] if sessions else 0

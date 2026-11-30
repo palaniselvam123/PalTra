@@ -1321,9 +1321,9 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   **entries only**): four tick boxes, all ticked must agree, read on the bot's closed candles of the session of
   the last closed candle (the window is always 09:15–09:30 IST). `or_volume` (`or_volume_ratio`, default 2): the
   window's per-minute volume at least that × the usual per-minute volume for the same window on the last
-  `LOOKBACK` (10) earlier sessions (missing volume refuses; owner's choice: the live bot, replays and the Strategy lab
-  compare with the same 10 sessions, so `opening_range.sessions_needed` asks the quote client for them
-  (`candles.sessions_need` → `note_need(..., sessions)`, about 19 days / 4,500 bars), replays load them before the first
+  `LOOKBACK` (5) earlier sessions (missing volume refuses; owner's choice: the live bot, replays and the Strategy lab
+  compare with the same last 5 sessions (first 10, PR 595), so `opening_range.sessions_needed` asks the quote client for them
+  (`candles.sessions_need` → `note_need(..., sessions)`, about 12 days / 2,625 bars), replays load them before the first
   day and keep them in the frame (`replay.warmup_days`, `frame_bars`, only while the check is on) and the lab's tape
   starts `strategy_lab.TAPE_DAYS` back; before, a replay held about one earlier session and the live bot four); `or_vwap`: every window candle closed on the trade's side of
   `session_vwap_series`; `or_spread` (`or_spread_pct`, default 0.10): the SMA gap in % on the trade's side is at
