@@ -15,6 +15,7 @@ import { BacktestBasisSwitch, useBacktestBasis } from "@/components/ui/BacktestB
 import { NewTag } from "@/components/ui/NewTag";
 import { Bars, C, DayRanges, DivergingBars, Legend, TimeChart, money, short, ticks, Tip, useWidth } from "@/components/PnlDashboard/charts";
 import { saveFile } from "@/lib/chartTable";
+import { useArming } from "@/components/Scalp/useArming";
 import { smaApi, type RunAnalysis as Analysis, type RunSquareOff, type SquareOffBest, type SquareOffPick } from "@/lib/smaApi";
 
 const LINE_COLOURS = ["rgb(var(--c-sky))", "rgb(var(--c-violet))", "rgb(var(--c-amber))", "rgb(var(--c-profit))", "rgb(var(--c-loss))", "rgb(148 163 184)", "#ec4899", "#14b8a6"];
@@ -236,6 +237,54 @@ function StockCharts({ data }: { data: Analysis }) {
     const cur = picked ?? defaults;
     setPicked(cur.includes(sym) ? cur.filter((s) => s !== sym) : cur.length >= MAX_LINES ? cur : [...cur, sym]);
   };
+  // Tick stocks to arm them on a bot (the Scalp page's Arm ticked prompt) or take them off a bot's Trade list.
+  const { armSeveral, armNote, dialogs, desks, loadDesks } = useArming();
+  const [ticked, setTicked] = useState<string[]>([]);
+  const [unarmFrom, setUnarmFrom] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => loadDesks(), [loadDesks]);
+  const tick = (sym: string) => setTicked((cur) => (cur.includes(sym) ? cur.filter((s) => s !== sym) : [...cur, sym]));
+  /** Stock → short names of the desks it is armed on ("B1", "B3", "R"). */
+  const tags = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const d of desks) {
+      const short = d.target === "research" ? "R" : `B${d.target}`;
+      for (const s of d.armed) out[s] = out[s] ? `${out[s]} ${short}` : short;
+    }
+    return out;
+  }, [desks]);
+  // Desks holding at least one ticked stock, for "Unarm from".
+  const unarmDesks = desks
+    .map((d) => ({ d, n: ticked.filter((s) => d.armed.includes(s.toUpperCase())).length }))
+    .filter((x) => x.n > 0);
+  const unarm = async () => {
+    const pick = unarmDesks.find((x) => String(x.d.target) === unarmFrom) ?? unarmDesks[0];
+    if (!pick) return;
+    const names = ticked.filter((s) => pick.d.armed.includes(s.toUpperCase()));
+    const live = pick.d.mode === "LIVE";
+    if (
+      !window.confirm(
+        `Take ${names.length} stock${names.length === 1 ? "" : "s"} off ${pick.d.name}'s Trade list${live ? " (LIVE)" : ""}?\n\n${names.join(", ")}\n\nAn open position is not closed: the bot keeps managing it to its exit, then trades the stock no more.`
+      )
+    )
+      return;
+    setBusy(true);
+    setNote(null);
+    const failed: string[] = [];
+    for (const s of names) {
+      try {
+        await smaApi.setTradeSymbolOn(pick.d.target, s, false);
+      } catch (e: unknown) {
+        failed.push(`${s}: ${e instanceof Error ? e.message : "failed"}`);
+      }
+    }
+    setBusy(false);
+    setNote(`Unarmed ${names.length - failed.length} on ${pick.d.name}.${failed.length ? ` Not unarmed: ${failed.join("; ")}` : ""}`);
+    loadDesks();
+  };
+  const winners = stocks.filter((x) => x.pnl > 0).map((x) => x.symbol);
+  const losers = stocks.filter((x) => x.pnl < 0).map((x) => x.symbol);
   return (
     <Card
       title="Stock-wise P&L"
@@ -268,14 +317,81 @@ function StockCharts({ data }: { data: Analysis }) {
           )}
         </div>
         <div className="space-y-2">
-          <p className="text-xs text-slate-400">Each stock&apos;s P&amp;L over the whole run (bar chart), best first.</p>
+          <p className="text-xs text-slate-400">
+            Each stock&apos;s P&amp;L over the whole run (bar chart), best first. Tick stocks to arm or unarm them; a tag shows the
+            bots a stock is armed on now.
+          </p>
+          <div className="flex flex-wrap items-center gap-1.5 text-xs" role="group" aria-label="Arm or unarm ticked stocks">
+            <NewTag id="bt-analysis-arm" />
+            <button type="button" className="rounded border border-white/10 px-2 py-1 text-slate-200 hover:bg-white/5" onClick={() => setTicked(stocks.map((x) => x.symbol))}>
+              Tick all
+            </button>
+            <button type="button" className="rounded border border-white/10 px-2 py-1 text-slate-200 hover:bg-white/5" onClick={() => setTicked(winners)}>
+              Winners ({winners.length})
+            </button>
+            <button type="button" className="rounded border border-white/10 px-2 py-1 text-slate-200 hover:bg-white/5" onClick={() => setTicked(losers)}>
+              Losers ({losers.length})
+            </button>
+            {ticked.length ? (
+              <button type="button" className="rounded border border-white/10 px-2 py-1 text-slate-300 hover:bg-white/5" onClick={() => setTicked([])}>
+                Untick
+              </button>
+            ) : null}
+            <span className="text-slate-400">{ticked.length} ticked</span>
+            <button
+              type="button"
+              disabled={!ticked.length}
+              onClick={() => armSeveral(ticked, "Backtest analysis")}
+              className="rounded bg-accentSky px-2.5 py-1 font-semibold text-on-accent hover:opacity-90 disabled:opacity-50"
+              title="Arm the ticked stocks on one bot, with one quantity / stop / target (asks which bot first)"
+            >
+              Arm ticked
+            </button>
+            {unarmDesks.length ? (
+              <span className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void unarm()}
+                  className="inline-flex items-center gap-1 rounded border border-rose-400/50 px-2.5 py-1 font-semibold text-rose-200 hover:bg-rose-500/10 disabled:opacity-50"
+                >
+                  {busy ? <Loader2 size={12} aria-hidden className="animate-spin" /> : null}
+                  Unarm ticked
+                </button>
+                <select
+                  aria-label="Unarm from"
+                  value={unarmFrom || String(unarmDesks[0].d.target)}
+                  onChange={(e) => setUnarmFrom(e.target.value)}
+                  className="min-h-7 rounded border border-white/15 bg-black/30 px-1 text-xs text-slate-100"
+                >
+                  {unarmDesks.map(({ d, n }) => (
+                    <option key={String(d.target)} value={String(d.target)}>
+                      from {d.name}
+                      {d.mode === "LIVE" ? " (LIVE)" : ""} · {n}
+                    </option>
+                  ))}
+                </select>
+              </span>
+            ) : ticked.length ? (
+              <span className="text-slate-500">none of them is armed</span>
+            ) : null}
+          </div>
+          {note || armNote ? (
+            <p className="text-xs text-slate-300" aria-live="polite">
+              {note ?? armNote}
+            </p>
+          ) : null}
           <div className="max-h-[340px] overflow-auto pr-1">
             <DivergingBars
               items={stocks.map((x) => ({ key: x.symbol, value: x.pnl, note: `${x.trades} trades · ${x.days} days (${x.days_up} up, ${x.days_down} down)` }))}
               onPick={toggle}
               picked={lines}
+              ticked={ticked}
+              onTick={tick}
+              tags={tags}
             />
           </div>
+          {dialogs}
         </div>
       </div>
     </Card>
