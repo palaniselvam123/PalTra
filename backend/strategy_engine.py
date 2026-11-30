@@ -5096,6 +5096,20 @@ class StrategyEngine:
         order_price = self._market_price(cfg.symbol, cross_price)
         practice = (cfg.trading_mode or "PAPER").upper()
         if self.uses_wallet and practice in ("PAPER", "REPLAY"):
+            # A locked wallet short of the margin buys as many shares as the free balance covers (fit_qty).
+            try:
+                fitted, cut = paper_wallet.fits(qty, order_price)
+            except Exception:  # noqa: BLE001
+                logger.exception("paper wallet size check failed for %s", cfg.symbol)
+                fitted, cut = qty, None
+            if cut:
+                if fitted < 1:
+                    raise SlCancelFailed(f"{cut}. No order was placed.")
+                sym = (cfg.symbol or "").upper()
+                note = f"{sym} {qty} → {fitted} share(s) — {cut}"
+                self._signals[sym] = note
+                self.last_signal = note
+                qty = fitted
             # Practice wallet: block the margin, borrowing any shortfall. A locked wallet refuses instead.
             try:
                 loan = paper_wallet.cover(cfg.symbol, qty, order_price, bot=self.bot_id, replay=practice == "REPLAY")

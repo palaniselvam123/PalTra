@@ -526,6 +526,8 @@ def _ensure_wallet_columns(engine) -> None:
             conn.exec_driver_sql("ALTER TABLE paper_wallet ADD COLUMN locked BOOLEAN DEFAULT 0")
         if "auto_qty" not in names:
             conn.exec_driver_sql("ALTER TABLE paper_wallet ADD COLUMN auto_qty BOOLEAN DEFAULT 0")
+        if "fit_qty" not in names:
+            conn.exec_driver_sql("ALTER TABLE paper_wallet ADD COLUMN fit_qty BOOLEAN DEFAULT 1")
         if "auto_qty_pct" not in names:
             conn.exec_driver_sql("ALTER TABLE paper_wallet ADD COLUMN auto_qty_pct FLOAT DEFAULT 10.0")
 

@@ -121,6 +121,8 @@ class PaperWallet(Base):
     margin_pct: Mapped[float] = mapped_column(Float, default=20.0)  # share of the trade value blocked (20 = 5x)
     # Locked: no more loans. A PAPER entry the free balance cannot cover is refused instead.
     locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    # While locked, an entry the free balance cannot cover buys as many shares as it covers (off = refused).
+    fit_qty: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=True)
     # Auto quantity: arming a stock on a PAPER bot sets its quantity to auto_qty_pct % of the free balance.
     auto_qty: Mapped[bool] = mapped_column(Boolean, default=False)
     auto_qty_pct: Mapped[float] = mapped_column(Float, default=10.0)
