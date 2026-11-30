@@ -54,6 +54,19 @@ def _extract_token(payload) -> str:
     raise BrokerAuthError(f"Unexpected token response type from Groww: {type(payload).__name__}")
 
 
+
+def token_expiry(now: dt.datetime | None = None) -> dt.datetime:
+    """When the day's Groww token ends: the next 06:00 IST (Groww resets every token then), as a naive time on this
+    host's clock, which is how the expiry is stored and compared (`dt.datetime.now()`)."""
+    from zoneinfo import ZoneInfo
+
+    ist = ZoneInfo("Asia/Kolkata")
+    now_ist = (now or dt.datetime.now().astimezone()).astimezone(ist)
+    end = now_ist.replace(hour=6, minute=0, second=0, microsecond=0)
+    if end <= now_ist:
+        end += dt.timedelta(days=1)
+    return end.astimezone().replace(tzinfo=None)
+
 class BrokerDataForbidden(BrokerOrderError):
     """Raised when the session authenticates but market data is not entitled."""
 
@@ -180,7 +193,7 @@ class GrowwClient(BrokerClient):
 
         self._access_token = token
         # Groww daily tokens expire end-of-day; re-run login each morning.
-        self._token_expires_at = dt.datetime.combine(dt.date.today(), dt.time(23, 59))
+        self._token_expires_at = token_expiry()
         return token
 
     async def restore_session(self, token: str, expires_at: dt.datetime) -> None:

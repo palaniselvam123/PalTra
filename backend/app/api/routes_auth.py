@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.brokers.groww_client import GrowwClient
+from app.brokers.groww_client import GrowwClient, token_expiry
 from app.core.encryption import get_vault
 from app.models.database import BrokerCredential, async_session, get_session
 
@@ -68,9 +68,14 @@ async def save_credentials(body: SaveCredentialsRequest, session: AsyncSession =
     vault = get_vault()
     existing = await session.scalar(select(BrokerCredential).where(BrokerCredential.broker == body.broker))
     if existing:
-        existing.api_key_encrypted = vault.encrypt(body.api_key)
-        existing.api_secret_encrypted = vault.encrypt(body.api_secret)
-        existing.totp_secret_encrypted = vault.encrypt(body.totp_secret)
+        # A box left empty keeps the saved value: the form never shows saved keys, so saving only a new TOTP secret
+        # used to wipe the API key (owner's case: "Authentication failed" right after Save).
+        if body.api_key.strip():
+            existing.api_key_encrypted = vault.encrypt(body.api_key.strip())
+        if body.api_secret.strip():
+            existing.api_secret_encrypted = vault.encrypt(body.api_secret.strip())
+        if body.totp_secret.strip():
+            existing.totp_secret_encrypted = vault.encrypt(body.totp_secret.strip())
     else:
         session.add(
             BrokerCredential(
@@ -124,7 +129,7 @@ async def perform_login(session: AsyncSession, broker: str = "groww") -> dt.date
         raise LoginFailed(502, str(exc)) from exc
 
     row.access_token_encrypted = vault.encrypt(token)
-    row.token_expires_at = dt.datetime.combine(dt.date.today(), dt.time(23, 59))
+    row.token_expires_at = token_expiry()
     await session.commit()
     _active_clients[broker] = client
     # A LIVE feed already running still holds the old client and its dead

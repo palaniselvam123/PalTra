@@ -123,8 +123,8 @@ export function ApiKeyForm() {
         <div className="text-[11px] text-slate-400 bg-base border border-border rounded-md px-3 py-2 space-y-0.5">
           <div>
             Credentials for <span className="text-slate-200">{saved.broker}</span> are stored and encrypted. The
-            fields below stay blank on purpose — a saved key is never sent back to the browser. Fill them in only
-            to replace it.
+            fields below stay blank on purpose — a saved key is never sent back to the browser. Fill in only the
+            ones you want to replace: a box left empty keeps what is saved.
           </div>
           <div>
             Broker session:{" "}
