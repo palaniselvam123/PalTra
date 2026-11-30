@@ -17,6 +17,7 @@ import { backtestBasis, setBacktestBasis } from "@/lib/pnlBasis";
 import { smaApi, type StockLeaderRow, type StockLeadersOptions, type StockLeadersResult, type StockRankVerdict } from "@/lib/smaApi";
 import { useTitle } from "@/lib/useTitle";
 import { ThemeToggle } from "./Header";
+import { StrategyPick } from "./StrategyPick";
 import { SortTh, useSort } from "./sortable";
 
 const VERDICT: Record<StockRankVerdict, { text: string; cls: string; hint: string }> = {
@@ -199,18 +200,7 @@ export function BestStocks() {
             <Star size={13} aria-hidden /> Starred runs only
           </button>
         </div>
-        <div>
-          <div className="mb-1 text-xs text-slate-400">
-            Strategy (runs that played the same settings are one strategy; none ticked = all)
-          </div>
-          <div className="flex flex-wrap gap-1">
-            {(opts?.strategies ?? []).map((s) => (
-              <button key={s.id} type="button" onClick={() => setStrategies(toggle(strategies, s.id))} className={chip(strategies.includes(s.id))} aria-pressed={strategies.includes(s.id)}>
-                {s.label} <span className="text-slate-500">· {s.runs} run{s.runs === 1 ? "" : "s"}, {s.days} days</span>
-              </button>
-            ))}
-          </div>
-        </div>
+        <StrategyPick all={opts?.strategies ?? []} picked={strategies} onChange={setStrategies} />
         {(opts?.sources ?? []).length > 1 ? (
           <div>
             <div className="mb-1 text-xs text-slate-400">Started from (none ticked = all)</div>
