@@ -54,3 +54,22 @@ async def test_an_empty_box_keeps_the_saved_key(monkeypatch):
     body = ra.SaveCredentialsRequest(broker="groww", api_key="KEY2", api_secret="", totp_secret="")
     await ra.save_credentials(body, _Session(row))
     assert (row.api_key_encrypted, row.totp_secret_encrypted) == ("enc:KEY2", "enc:NEWTOTP")
+
+
+def test_scans_use_their_own_key_when_saved(monkeypatch):
+    import groww_client
+    import scan_session
+
+    tokens = {"groww": "MAIN", "groww_scan": ""}
+    monkeypatch.setattr(groww_client, "_read_desk_token", lambda broker="groww": tokens[broker])
+    scan_session.note_fresh_scan_token()
+    assert scan_session.scan_key_session() is None  # none saved: the scans use the main login
+    tokens["groww_scan"] = "SCANS"
+    got = scan_session.scan_key_session()
+    assert got is not None and got.token == "SCANS" and got.broker == "groww_scan"
+    import main
+
+    assert main._scan_broker() is got
+    tokens["groww_scan"] = ""
+    scan_session.note_fresh_scan_token()
+    assert main._scan_broker() is not got

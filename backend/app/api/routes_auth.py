@@ -34,7 +34,7 @@ async def restore_broker_sessions() -> list[str]:
     restored: list[str] = []
 
     for row in rows:
-        if row.broker != "groww" or not row.access_token_encrypted:
+        if row.broker not in LOGIN_BROKERS or not row.access_token_encrypted:
             continue
         if not row.token_expires_at or row.token_expires_at <= now:
             continue  # expired overnight — the morning login has to run again
@@ -86,6 +86,13 @@ async def save_credentials(body: SaveCredentialsRequest, session: AsyncSession =
             )
         )
     await session.commit()
+    if body.broker == SCAN_BROKER:
+        try:
+            from app.services.auto_login import auto_login
+
+            auto_login._scan_keys = True
+        except Exception:  # noqa: BLE001
+            pass
     return {"ok": True}
 
 
@@ -97,6 +104,12 @@ async def get_credential_status(broker: str, session: AsyncSession = Depends(get
     client = _active_clients.get(broker)
     token_valid = await client.is_token_valid() if client else False
     return CredentialStatus(broker=broker, configured=True, token_valid=token_valid, token_expires_at=row.token_expires_at)
+
+
+#: The Groww login rows: the main one (prices, balance, LIVE orders) and the Scalp scans' own key (candles and quotes
+#: for the scans only; never orders, never the price feed).
+SCAN_BROKER = "groww_scan"
+LOGIN_BROKERS = ("groww", SCAN_BROKER)
 
 
 class LoginFailed(Exception):
@@ -111,7 +124,7 @@ async def perform_login(session: AsyncSession, broker: str = "groww") -> dt.date
     """The morning login: decrypt the stored keys, make a TOTP code, exchange them for the day's access token, save it
     encrypted and hand it to every price feed. Used by the Login button and the automatic morning login
     (app/services/auto_login.py). Read-only towards Groww's order book: it never places an order."""
-    if broker != "groww":
+    if broker not in LOGIN_BROKERS:
         raise LoginFailed(400, f"No live adapter implemented for '{broker}' yet — use Paper mode.")
     row = await session.scalar(select(BrokerCredential).where(BrokerCredential.broker == broker))
     if not row:
@@ -132,6 +145,21 @@ async def perform_login(session: AsyncSession, broker: str = "groww") -> dt.date
     row.token_expires_at = token_expiry()
     await session.commit()
     _active_clients[broker] = client
+    if broker == SCAN_BROKER:
+        # The scans' key: only the Scalp scans use it (never the price feed, the bots or orders).
+        try:
+            import scan_session
+
+            scan_session.note_fresh_scan_token()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            from app.services.auto_login import auto_login
+
+            auto_login.note_scan_success("manual")
+        except Exception:  # noqa: BLE001
+            pass
+        return row.token_expires_at
     # A LIVE feed already running still holds the old client and its dead
     # token. Hand it the new one so quotes recover without a source switch.
     from app.services.market_data import market_data

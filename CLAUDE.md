@@ -3079,6 +3079,14 @@ spinning top), body and range) / Matched / Call columns
   critical alert (no call) a day. A button login counts (`note_success`). `groww_auto_login.json` next to the desk DB
   (`AUTO_LOGIN_FILE`). `GET/PUT /api/auth/auto-login`, `POST /api/auth/auto-login/now`; the card's
   `components/Settings/AutoLoginRow.tsx`.
+  **A separate key for the Scalp scans** (owner's request): Settings → Broker keys → Broker "Groww (Scalp scans only)"
+  saves a second Groww key as `BrokerCredential` row `groww_scan` (`routes_auth.SCAN_BROKER`; its login never touches
+  the price feed, the bots or orders). The SMA side's `main._scan_broker` uses it first (`scan_session.scan_key_session`,
+  reading that row's token), else the main login / the backtest server's own; the desk's Most active scan uses
+  `groww_funds.scan_client` (the scans' client, else the main one). The morning login logs it in on the same run
+  (`AutoLogin._scan_login`, kept apart as `scan_*`, a failure never alerts: the scans fall back to the main key). A box
+  left empty on Save keeps the saved value (`save_credentials`), and a token ends at the next 06:00 IST
+  (`app.brokers.groww_client.token_expiry`).
 - `backend/app/services/options.py` – Options page (desk `/options`, `app/api/routes_options.py`, `components/Options/`):
   Groww's option chain for an index (NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY on NSE; SENSEX on BSE) or any F&O stock.
   Expiries and lot sizes come from the instrument list (`instrument_master.option_expiries`, CE/PE rows), else Groww's

@@ -1370,6 +1370,11 @@ export type AutoLoginView = {
   fails: number;
   next_at: string | null;
   running: boolean;
+  /** The Scalp scans' own key (broker "groww_scan"), logged in on the same morning run. */
+  scan_keys?: boolean;
+  scan_done_today?: boolean;
+  scan_last_ok?: string | null;
+  scan_last_error?: string | null;
 };
 
 export const api = {
