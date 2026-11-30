@@ -701,7 +701,7 @@ export const FEATURES: Feature[] = [
     purpose: "A guide to the smart stop with its Advanced settings." },
   { id: "set-reentry-wait", area: "settings", added: "2026-11-14", pr: 425, href: S("sma-risk"), where: "Settings → 6. Size, daily limits and times → After an exit, wait N candles", title: "Wait N candles after an exit",
     purpose: "After any exit, a stock waits N candles before its next entry, so a sideways stock is not reversed on every candle." },
-  { id: "set-auto-login", area: "settings", added: "2026-11-30", pr: 0, href: S("broker-keys"), where: "Settings → Account → Broker keys → Log in to Groww by itself every morning", title: "Automatic Groww login every morning",
+  { id: "set-auto-login", area: "settings", added: "2026-11-30", pr: 600, href: S("broker-keys"), where: "Settings → Account → Broker keys → Log in to Groww by itself every morning", title: "Automatic Groww login every morning",
     purpose: "Groww's token ends at 6 AM. With your keys saved, the server logs in again by itself at the time you pick (06:05 by default), tries again if Groww says no, and alerts you after three failures." },
   { id: "set-open-lock", area: "settings", added: "2026-11-29", pr: 594, href: S("sma-open-lock"), where: "Settings → 6. Size, daily limits and times → Lock the open profit (this bot)", title: "Lock the open profit of a bot's trades",
     purpose: "Adds up the profit of the trades a bot holds. Once it reaches the amount you set, the trades keep running but a % of the best open profit is locked; if the open profit falls back to it, every open trade of that bot closes and the bot keeps trading." },
