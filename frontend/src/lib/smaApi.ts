@@ -2165,6 +2165,8 @@ export type Wallet = {
   open_loans?: number;
   /** Locked: no more loans; a PAPER entry the free balance cannot cover is refused. */
   locked?: boolean;
+  /** While locked: an entry the free balance cannot cover buys as many shares as it covers (off = refused). */
+  fit_qty?: boolean;
   /** Auto quantity: arming a stock on a PAPER bot sets its quantity to auto_qty_pct % of the free balance. */
   auto_qty?: boolean;
   auto_qty_pct?: number;
@@ -3561,6 +3563,8 @@ export const smaApi = {
   walletReset: () => request<Wallet>("/api/wallet/reset", { method: "POST" }, undefined, false),
   walletLock: (locked: boolean) =>
     request<Wallet>("/api/wallet/lock", { method: "PUT", body: JSON.stringify({ locked }) }, undefined, false),
+  walletFitQty: (on: boolean) =>
+    request<Wallet>("/api/wallet/fit-qty", { method: "PUT", body: JSON.stringify({ on }) }, undefined, false),
   walletAutoQty: (on: boolean, pct?: number) =>
     request<Wallet>("/api/wallet/auto-qty", { method: "PUT", body: JSON.stringify({ on, pct }) }, undefined, false),
   walletSize: (symbols: string[]) =>

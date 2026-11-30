@@ -2630,6 +2630,11 @@ spinning top), body and range) / Matched / Call columns
   loans)", a lock on the chip): `paper_wallet.cover` raises `WalletLocked` instead of borrowing, so `_open` refuses a PAPER
   entry the free balance cannot cover (`SlCancelFailed`, no order); replays too (owner's choice: a backtest trades only the
   money there is, so its trades depend on the balance; a run started locked saves `wallet_locked` / `wallet_free`).
+  **Buy fewer shares instead** (`PaperWallet.fit_qty`, on by default; `PUT /api/wallet/fit-qty`, the dialog's tick under the
+  lock; owner's case: ₹1 lakh free, 1,000 shares at ₹600 asked, the entry was skipped): while locked, `_open` asks
+  `paper_wallet.fits(qty, price)` first and cuts the quantity to the most whole shares the free balance covers (free ÷
+  (price × margin %), 833 there; the signal line says "1000 → 833 share(s) — wallet locked: …"); refused only when not even
+  one share fits or the tick is off. Unlocked wallets still borrow at the full quantity. Replays too.
   **Auto quantity when arming** (`auto_qty`, off by default; `auto_qty_pct` 10, 0.1-100 % of the free balance per stock;
   `PUT /api/wallet/auto-qty`): `main._set_trade_symbol` → `_auto_size` sets a stock newly armed on a PAPER bot that uses
   the wallet to `paper_wallet.qty_for` (free × pct ÷ margin % ÷ price, whole shares; price from the bots' `_ltps`, else the

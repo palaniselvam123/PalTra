@@ -6983,6 +6983,10 @@ class WalletLock(BaseModel):
     locked: bool
 
 
+class WalletFit(BaseModel):
+    on: bool
+
+
 class WalletAutoQty(BaseModel):
     on: bool
     pct: float | None = Field(default=None, ge=paper_wallet.MIN_AUTO_PCT, le=paper_wallet.MAX_AUTO_PCT)
@@ -7037,6 +7041,12 @@ async def wallet_loans(limit: int = 500):
 async def wallet_lock(body: WalletLock):
     """Lock: no more loans; a PAPER entry the free balance cannot cover is refused. Unlock: borrow again."""
     return _wallet_call(paper_wallet.set_lock, body.locked)
+
+
+@app.put("/api/wallet/fit-qty")
+async def wallet_fit_qty(body: WalletFit):
+    """While locked: buy fewer shares when the free balance is short (on, the default) or refuse the entry."""
+    return _wallet_call(paper_wallet.set_fit, body.on)
 
 
 @app.put("/api/wallet/auto-qty")

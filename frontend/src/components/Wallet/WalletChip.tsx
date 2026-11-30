@@ -461,9 +461,35 @@ function WalletDialog({
             </span>{" "}
             <NewTag id="wallet-lock" link={false} />
             <span className="block text-xs text-slate-400">
-              While locked, a bot entry the free balance cannot cover is refused (no order, no loan), and its signal line says
-              why. Backtests too: a replay entry the balance cannot cover is skipped, so its trades depend on the balance it
-              starts with. Loans already taken stay until repaid.
+              While locked, no loan is taken: a bot entry the free balance cannot cover buys fewer shares (below), or is
+              refused when that is unticked or not even one share fits. Backtests too, so their trades depend on the balance
+              they start with. Loans already taken stay until repaid.
+            </span>
+          </span>
+        </label>
+        <label className="mt-2 flex cursor-pointer items-start gap-2 pl-6 text-sm text-slate-200">
+          <input
+            type="checkbox"
+            checked={w?.fit_qty !== false}
+            disabled={busy != null || !w?.locked}
+            onChange={(e) => {
+              const on = e.target.checked;
+              void run(
+                "fit",
+                () => smaApi.walletFitQty(on),
+                on ? "Short balance: the bot buys as many shares as the free balance covers." : "Short balance: the entry is refused.",
+              );
+            }}
+            className="mt-0.5 accent-sky-500"
+          />
+          <span>
+            <span className="font-semibold">When the balance is short, buy fewer shares</span>{" "}
+            <NewTag id="wallet-fit-qty" link={false} />
+            <span className="block text-xs text-slate-400">
+              Instead of skipping the trade, the quantity is cut to what the free balance can carry. Example: ₹1,00,000 free,
+              1,000 shares asked at ₹600 with 20% margin = ₹1,20,000 needed, so it buys 833 shares (₹1,00,000 ÷ ₹120 a share).
+              The signal line shows the cut (1000 → 833). Only while the wallet is locked; unlocked, the full quantity goes and
+              the gap is borrowed.
             </span>
           </span>
         </label>
