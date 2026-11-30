@@ -123,9 +123,15 @@ def options(runs: list[dict]) -> dict:
     sources: dict[str, str] = {}
     first = last = None
     for r in runs:
-        s = strategies.setdefault(r["strategy"], {"id": r["strategy"], "label": r["strategy_label"], "runs": 0, "days": set()})
+        s = strategies.setdefault(r["strategy"], {"id": r["strategy"], "label": r["strategy_label"], "runs": 0, "days": set(),
+                                                  "run_ids": [], "bots": set(), "starred": False, "newest": None})
         s["runs"] += 1
         s["days"].update(r["days"][: r["days_done"]])
+        s["run_ids"].append(r["id"])
+        s["bots"].add(r["bot"])
+        s["starred"] = s["starred"] or r["favorite"]
+        if r["created_at"] and (s["newest"] is None or r["created_at"] > s["newest"]):
+            s["newest"] = r["created_at"]
         code = (r["source"] or {}).get("code") or "replay"
         sources.setdefault(code, (r["source"] or {}).get("label") or code)
         for d in (r["start_date"], r["end_date"]):
@@ -137,7 +143,11 @@ def options(runs: list[dict]) -> dict:
     out = []
     for s in sorted(strategies.values(), key=lambda x: -x["runs"]):
         n = seen[s["label"]] = seen.get(s["label"], 0) + 1
-        out.append({"id": s["id"], "label": s["label"] + (f" #{n}" if n > 1 else ""), "runs": s["runs"], "days": len(s["days"])})
+        days = sorted(s["days"])
+        out.append({"id": s["id"], "label": s["label"] + (f" #{n}" if n > 1 else ""), "base": s["label"], "version": n,
+                    "runs": s["runs"], "days": len(days), "first_day": days[0] if days else None,
+                    "last_day": days[-1] if days else None, "run_ids": sorted(s["run_ids"], reverse=True)[:6],
+                    "bots": sorted(s["bots"]), "starred": s["starred"], "newest": s["newest"]})
     return {
         "strategies": out,
         "bots": sorted({r["bot"] for r in runs}),

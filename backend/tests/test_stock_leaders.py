@@ -57,6 +57,9 @@ def test_strategies_group_runs_and_a_rerun_counts_once(db):
     assert by[old]["strategy_label"] == "SMA 9/21 cross · 5-min · ATR stop"
     opts = sl.options(runs)
     assert {s["runs"] for s in opts["strategies"]} == {2, 1} and opts["bots"] == [1, 2]
+    atr_opt = next(s for s in opts["strategies"] if s["id"] == by[old]["strategy"])
+    assert atr_opt["base"] == "SMA 9/21 cross · 5-min · ATR stop" and atr_opt["version"] == 1
+    assert atr_opt["run_ids"] == [new, old] and atr_opt["first_day"] == D[0] and atr_opt["last_day"] == D[-1] and atr_opt["bots"] == [1]
 
     out = sl.analyze(runs, sl.load_trades([old, new, tsl]))
     rows = {r["symbol"]: r for r in out["rows"]}

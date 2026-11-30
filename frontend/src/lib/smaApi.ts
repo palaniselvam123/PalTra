@@ -4688,8 +4688,23 @@ export type StockLeadersRun = {
   strategy: string;
   strategy_label: string;
 };
+/** One strategy (runs that played the same settings); `base` is its plain label, `version` its number among the same label. */
+export type StockLeadersStrategy = {
+  id: string;
+  label: string;
+  base?: string;
+  version?: number;
+  runs: number;
+  days: number;
+  first_day?: string | null;
+  last_day?: string | null;
+  run_ids?: number[];
+  bots?: number[];
+  starred?: boolean;
+  newest?: string | null;
+};
 export type StockLeadersOptions = {
-  strategies: { id: string; label: string; runs: number; days: number }[];
+  strategies: StockLeadersStrategy[];
   bots: number[];
   sources: { code: string; label: string }[];
   first: string | null;
