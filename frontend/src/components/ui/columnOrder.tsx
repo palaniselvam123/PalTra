@@ -3,6 +3,7 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import clsx from "clsx";
 import { RotateCcw } from "lucide-react";
+import { NewTag } from "@/components/ui/NewTag";
 
 /** Props to spread on a header cell so it can be dragged onto another one. */
 export type DragThProps = {
@@ -112,8 +113,9 @@ export function inOrder<K extends string>(order: readonly K[], cells: Record<K, 
 /** "Drag a header to move a column" with a Reset button once a column was moved. */
 export function ColumnHint({ moved, onReset }: { moved: boolean; onReset: () => void }) {
   return (
-    <p className="mb-1 flex items-center gap-2 text-[11px] text-slate-500">
-      Drag a column header to move it.
+    <p className="mb-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+      Drag a column header to move it; drag its right edge to make it wider or narrower.
+      <NewTag id="table-column-widths" />
       {moved ? (
         <button
           type="button"

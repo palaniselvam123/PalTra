@@ -198,6 +198,7 @@ export function RiskSettings() {
           ))}
           <input
             type="number"
+            aria-label="Amount to add in rupees"
             min={1}
             step={1000}
             value={loadAmount}

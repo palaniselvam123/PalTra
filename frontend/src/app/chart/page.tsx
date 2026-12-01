@@ -79,15 +79,16 @@ export default function ChartPage() {
       />
 
       <main className="max-w-[1600px] mx-auto px-4 py-4">
+        <h1 className="sr-only">Charts</h1>
         <div className="grid grid-cols-1 lg:grid-cols-[220px_1fr] gap-4 items-start">
           {/* watchlist rail */}
-          <div className="rounded-card border border-border bg-surface overflow-hidden order-2 lg:order-1">
-            <div className="px-3 py-2 border-b border-border text-[11px] text-slate-400">
-              Watchlist <span className="text-slate-600">({rows.length})</span>
-            </div>
+          <aside aria-label="Watchlist" className="rounded-card border border-border bg-surface overflow-hidden order-2 lg:order-1">
+            <h2 className="px-3 py-2 border-b border-border text-xs font-semibold text-slate-300">
+              Watchlist <span className="font-normal text-slate-500">({rows.length})</span>
+            </h2>
             <div className="max-h-[560px] overflow-y-auto">
               {rows.length === 0 && (
-                <div className="px-3 py-6 text-center text-[11px] text-slate-600">
+                <div className="px-3 py-6 text-center text-xs text-slate-500">
                   {watchLoad === "error"
                     ? "The watchlist did not load."
                     : watchLoad === "loading"
@@ -99,22 +100,27 @@ export default function ChartPage() {
                 <button
                   key={r.symbol}
                   onClick={() => setSymbol(r.symbol)}
+                  aria-pressed={symbol === r.symbol}
                   className={clsx(
-                    "w-full flex items-baseline justify-between gap-2 px-3 py-1.5 text-left transition border-l-2",
+                    "w-full flex min-h-9 items-center justify-between gap-2 px-3 py-1.5 text-left transition border-l-2",
                     symbol === r.symbol
                       ? "bg-white/[0.04] border-bot"
                       : "border-transparent hover:bg-white/[0.02]"
                   )}
                 >
-                  <span className="text-[11px] text-slate-200 truncate">
+                  <span className="text-xs font-medium text-slate-200 truncate">
                     {r.symbol}
-                    {r.has_position && <span className="ml-1 text-[8px] text-bot">●</span>}
+                    {r.has_position && (
+                      <span className="ml-1 text-[8px] text-bot" title="Position open">
+                        ●<span className="sr-only"> position open</span>
+                      </span>
+                    )}
                   </span>
-                  <span className="font-mono text-[11px] text-slate-400">{num(r.ltp)}</span>
+                  <span className="font-mono text-xs text-slate-400">{num(r.ltp)}</span>
                 </button>
               ))}
             </div>
-          </div>
+          </aside>
 
           <div className="space-y-3 order-1 lg:order-2">
             <AdvancedChart

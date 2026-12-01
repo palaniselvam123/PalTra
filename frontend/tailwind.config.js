@@ -6,6 +6,14 @@ module.exports = {
   // and the CSS-variable overrides in globals.css can hang off the same hook.
   darkMode: ["selector", '[data-theme="dark"]'],
   theme: {
+    // `text-base` is Tailwind's 16px text size. With a colour named `base` (the page ground) it ALSO became a
+    // text colour: the page's own background. Any text sized `text-base` whose colour class sorts before it
+    // (`text-[#10B981]`, `text-amber-300`, `text-accentSky`) was then painted in the background colour, i.e.
+    // invisible (the terminal's open P&L meters in the dark theme). The ground is never a text colour.
+    textColor: ({ theme }) => {
+      const { base, ...rest } = theme("colors");
+      return rest;
+    },
     extend: {
       colors: {
         // Channel triplets (not hex) so `<alpha-value>` keeps working and

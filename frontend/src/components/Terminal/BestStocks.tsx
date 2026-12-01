@@ -58,7 +58,7 @@ function DayStrip({ daily }: { daily: [string, number][] }) {
 }
 
 export function BestStocks() {
-  useTitle("Best stocks across backtests");
+  useTitle("Best stocks across backtests · PalTra");
   const [opts, setOpts] = useState<StockLeadersOptions | null>(null);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");

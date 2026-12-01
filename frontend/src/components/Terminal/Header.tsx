@@ -14,7 +14,7 @@ import { useTitle } from "@/lib/useTitle";
 import clsx from "clsx";
 import { inr, smaApi, px, type BotSummary, type Desk, type ReplayInfo, type SmaConfig, type SmaState, type StockRegime } from "@/lib/smaApi";
 import { StatusBar } from "./StatusBar";
-import { NAV, WhatsNewCount } from "@/components/Navbar";
+import { DeskNav, PhoneNav } from "@/components/Layout/MainNav";
 import { serverBadge } from "@/components/ServerAccent";
 import { useServerRole } from "@/hooks/useServerRole";
 import { Skeleton } from "./ui";
@@ -747,37 +747,20 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
           onClose={() => setArmAsk(null)}
         />
       ) : null}
-      <nav
-        aria-label="Desk pages"
+      <div
         className={clsx(
           pinned ? "sticky top-0" : "relative",
-          "z-40 flex h-11 items-center gap-1 overflow-x-auto border-b border-white/10 bg-[#0B0E14]/95 px-2 backdrop-blur sm:gap-2 sm:px-4"
+          "z-40 flex h-11 items-stretch gap-1 border-b border-white/10 bg-[#0B0E14]/95 px-2 backdrop-blur sm:gap-2 sm:px-4"
         )}
       >
-        <a href="/" className="mr-1 flex min-h-10 min-w-10 shrink-0 items-center gap-2 py-2 pr-2" aria-label="ORB Desk home">
+        <a href="/" className="mr-1 flex min-h-10 min-w-10 shrink-0 items-center gap-2 py-2 pr-2" aria-label="PalTra home">
           <span className="grad-brand grid h-7 w-7 place-items-center rounded-full text-white">
             <CandlestickChart size={14} aria-hidden />
           </span>
         </a>
-        {NAV.map(({ href, label, icon: Icon }) => {
-          const active = href === "/terminal";
-          return (
-            <a
-              key={href}
-              href={href === "/" ? "/" : `${href}/`}
-              aria-current={active ? "page" : undefined}
-              className={clsx(
-                "flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2 text-sm font-medium tracking-normal",
-                active ? "border-sky-400 text-slate-100" : "border-transparent text-slate-400 hover:text-slate-100"
-              )}
-            >
-              <Icon size={14} aria-hidden className="hidden sm:block" />
-              {label}
-              <WhatsNewCount href={href} />
-            </a>
-          );
-        })}
-      </nav>
+        <DeskNav kind="hard" className="hidden xl:flex" />
+        <PhoneNav kind="hard" className="flex min-w-0 flex-1 xl:hidden" />
+      </div>
       <header
         ref={headerRef}
         aria-label="SMA terminal"
@@ -790,9 +773,9 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
         <div className="mx-auto flex w-full min-w-0 flex-col gap-2 px-3 py-2 sm:px-4">
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <span className="flex min-w-0 flex-wrap items-center gap-2">
-              <span className="hidden truncate text-sm font-semibold tracking-tight text-slate-100 sm:inline">
+              <h1 className="sr-only truncate text-sm font-semibold tracking-tight text-slate-100 sm:not-sr-only sm:inline">
                 SMA × ATR Terminal
-              </span>
+              </h1>
               {badge && (
                 <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${badge.className}`} title="Which server this page is on">
                   {badge.text}
@@ -932,7 +915,7 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
                 type="button"
                 onClick={() => setPnlLog(true)}
                 title="P&L through the day: closed + open P&L, saved every minute"
-                aria-label="P&L through the day"
+                aria-label="P&L log: P&L through the day"
                 className="mr-2 inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-white/10 px-2 text-xs font-normal text-slate-300 hover:bg-white/5"
               >
                 <LineChart size={14} aria-hidden /> <span className="hidden md:inline">P&amp;L log</span>
@@ -959,7 +942,7 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
                 type="button"
                 onClick={() => setScanArm(true)}
                 title="Scan & arm: run the Trend quality scan and arm what it finds on a bot, now or at set times"
-                aria-label="Scan and arm"
+                aria-label="Scan & arm"
                 className="mr-2 inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-white/10 px-2 text-xs font-normal text-slate-300 hover:bg-white/5"
               >
                 <ScanSearch size={14} aria-hidden /> <span className="hidden md:inline">Scan &amp; arm</span>

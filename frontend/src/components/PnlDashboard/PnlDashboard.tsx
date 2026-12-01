@@ -461,16 +461,16 @@ function Filters({
               </div>
             </Field>
             <Field label="From">
-              <input type="date" value={f.start} onChange={(e) => set("start", e.target.value)} className={input} />
+              <input type="date" aria-label="From date" value={f.start} onChange={(e) => set("start", e.target.value)} className={input} />
             </Field>
             <Field label="To">
-              <input type="date" value={f.end} onChange={(e) => set("end", e.target.value)} className={input} />
+              <input type="date" aria-label="To date" value={f.end} onChange={(e) => set("end", e.target.value)} className={input} />
             </Field>
           </>
         )}
 
         <Field label="P&L">
-          <select value={f.basis} onChange={(e) => set("basis", e.target.value as "gross" | "net")} className={input}>
+          <select aria-label="P&L before or after charges" value={f.basis} onChange={(e) => set("basis", e.target.value as "gross" | "net")} className={input}>
             <option value="gross">Before charges</option>
             <option value="net">After charges</option>
           </select>
@@ -498,7 +498,7 @@ function Filters({
           </div>
         </Field>
         <Field label="Every">
-          <select value={f.step} onChange={(e) => set("step", Number(e.target.value))} className={input}>
+          <select aria-label="Minutes between points" value={f.step} onChange={(e) => set("step", Number(e.target.value))} className={input}>
             {STEPS.map((s) => (
               <option key={s} value={s}>
                 {s} min
@@ -532,6 +532,7 @@ function Filters({
         )}
         <input
           list="pnl-dash-stocks"
+          aria-label="Add a stock"
           value={stockText}
           placeholder="Add a stock…"
           onChange={(e) => setStockText(e.target.value)}

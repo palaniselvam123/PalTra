@@ -294,6 +294,7 @@ export default function ScannerPage() {
                   <Field label={`Fast MA — ${config.fast_type}${config.fast_period}`}>
                     <div className="flex gap-2">
                       <select
+                        aria-label="Fast average type"
                         value={config.fast_type}
                         onChange={(e) => patch({ fast_type: e.target.value as "EMA" | "SMA" })}
                         className={`${inputCls} w-20`}
@@ -304,6 +305,7 @@ export default function ScannerPage() {
                       </select>
                       <input
                         type="range"
+                        aria-label="Fast average period"
                         min={5}
                         max={100}
                         value={config.fast_period}
@@ -315,6 +317,7 @@ export default function ScannerPage() {
                   <Field label={`Slow MA — ${config.slow_type}${config.slow_period}`}>
                     <div className="flex gap-2">
                       <select
+                        aria-label="Slow average type"
                         value={config.slow_type}
                         onChange={(e) => patch({ slow_type: e.target.value as "EMA" | "SMA" })}
                         className={`${inputCls} w-20`}
@@ -325,6 +328,7 @@ export default function ScannerPage() {
                       </select>
                       <input
                         type="range"
+                        aria-label="Slow average period"
                         min={8}
                         max={250}
                         value={config.slow_period}
@@ -377,6 +381,7 @@ export default function ScannerPage() {
                 {config.trend_filter && (
                   <input
                     type="range"
+                    aria-label="Trend EMA period"
                     min={20}
                     max={250}
                     value={config.trend_period}
@@ -397,6 +402,7 @@ export default function ScannerPage() {
                 {config.volume_filter && (
                   <input
                     type="range"
+                    aria-label="Volume multiple"
                     min={0.5}
                     max={5}
                     step={0.1}
@@ -424,6 +430,7 @@ export default function ScannerPage() {
                   <div className="space-y-1 pl-6">
                     <input
                       type="range"
+                      aria-label="ADX level"
                       min={10}
                       max={40}
                       value={config.adx_threshold}
@@ -450,6 +457,7 @@ export default function ScannerPage() {
                   <div className="space-y-1 pl-6">
                     <input
                       type="range"
+                      aria-label="RSI overbought level"
                       min={60}
                       max={85}
                       value={config.rsi_overbought ?? 70}
@@ -478,6 +486,7 @@ export default function ScannerPage() {
                     <div className="flex items-center gap-2">
                       <input
                         type="range"
+                        aria-label="Pattern lookback candles"
                         min={1}
                         max={10}
                         value={config.pattern_lookback}
@@ -658,7 +667,7 @@ export default function ScannerPage() {
                   href="https://www.callmebot.com/blog/free-api-whatsapp-messages/"
                   target="_blank"
                   rel="noreferrer noopener"
-                  className="text-bot hover:underline"
+                  className="text-bot underline"
                 >
                   the setup page
                 </a>{" "}
@@ -667,7 +676,7 @@ export default function ScannerPage() {
                   href="https://www.callmebot.com/?ae_global_templates=setup-whatsapp-for-dead-bot"
                   target="_blank"
                   rel="noreferrer noopener"
-                  className="text-bot hover:underline"
+                  className="text-bot underline"
                 >
                   dead-bot backup page
                 </a>

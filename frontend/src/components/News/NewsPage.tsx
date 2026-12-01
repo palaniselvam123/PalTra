@@ -174,22 +174,24 @@ export function NewsPage() {
         {armNote ? <div className="mt-2 text-xs">{armNote}</div> : null}
       </section>
 
-      <div role="tablist" className="flex flex-wrap gap-1.5">
-        {tabs.map((t) => (
-          <button
-            key={t.key}
-            role="tab"
-            type="button"
-            aria-selected={keyOf(tab) === t.key}
-            onClick={() => setTab(t.tab)}
-            className={clsx(
-              "min-h-8 rounded-md px-3 text-xs font-semibold ring-1 ring-inset",
-              keyOf(tab) === t.key ? "bg-amber-500/15 text-slate-100 ring-amber-400/60" : "text-slate-400 ring-white/15 hover:bg-white/5"
-            )}
-          >
-            {t.label}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center gap-1.5">
+      <div role="tablist" aria-label="News lists" className="flex flex-wrap gap-1.5">
+          {tabs.map((t) => (
+            <button
+              key={t.key}
+              role="tab"
+              type="button"
+              aria-selected={keyOf(tab) === t.key}
+              onClick={() => setTab(t.tab)}
+              className={clsx(
+                "min-h-8 rounded-md px-3 text-xs font-semibold ring-1 ring-inset",
+                keyOf(tab) === t.key ? "bg-amber-500/15 text-slate-100 ring-amber-400/60" : "text-slate-400 ring-white/15 hover:bg-white/5"
+              )}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
         <label className="ml-auto flex items-center gap-1.5 text-xs text-slate-400">
           <input type="checkbox" checked={showExpired} onChange={(e) => setShowExpired(e.target.checked)} className="accent-amber-400" />
           Show expired news
