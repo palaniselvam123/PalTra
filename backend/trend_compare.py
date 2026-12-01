@@ -140,6 +140,9 @@ def interrupt_running() -> None:
         _save_all(items)
 
 
+RESTART_NOTE = "The server restarted (a deploy or a restart) while it ran. The finished runs are kept; Resume plays the rest."
+
+
 async def play(
     item: dict, start_fn, info_fn, stop_fn=None, poll: float = POLL_SEC, should_stop=lambda: False, key: str = "time",
     save=None,
@@ -188,6 +191,19 @@ async def play(
             put(item)
         item["status"] = "DONE"
     except asyncio.CancelledError:
+        if not should_stop():
+            # Not the Stop button: the server is shutting down (a deploy or restart) and cancelled this task. Say so,
+            # and leave the replay alone: its own boot handling marks it interrupted. Resume plays the rest.
+            item["status"] = "INTERRUPTED"
+            item["note"] = RESTART_NOTE
+            for entry in item["runs"]:
+                if entry["status"] in ("WAITING", "RUNNING"):
+                    entry.update(status="INTERRUPTED", note="the server restarted")
+            try:
+                put(item)
+            except Exception:  # noqa: BLE001 - saving at shutdown is best effort
+                log.exception("saving the interrupted comparison failed")
+            raise
         item["status"] = "STOPPED"
         for entry in item["runs"]:
             if entry["status"] in ("WAITING", "RUNNING"):

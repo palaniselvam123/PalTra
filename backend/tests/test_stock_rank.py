@@ -143,6 +143,7 @@ def test_api_refuses_and_lists(tmp_path, monkeypatch):
         assert client.get("/api/stock-rank").json()["items"] == []
         assert client.get("/api/stock-rank/9").status_code == 404
         assert client.post("/api/stock-rank/stop").json() == {"stopped": False}
+        assert client.post("/api/stock-rank/9/resume").status_code == 404
     database.reset_engine()
 
 
@@ -157,3 +158,62 @@ def test_a_batch_is_never_bigger_than_a_replay_takes(store):
     assert all(len(r["symbols"]) <= MAX_TRADE_SYMBOLS for r in item["runs"])
     assert sum(len(r["symbols"]) for r in item["runs"]) == 218
     assert len(item["runs"]) == 10
+
+
+@pytest.mark.asyncio
+async def test_a_restart_marks_the_job_interrupted_and_resume_plays_the_rest(store):
+    """A deploy cancels the task: the job reads INTERRUPTED (not stopped), the replay is left alone, and Resume plays
+    only the unfinished batches (owner's case: every batch read 'stopped' after a deploy, with no way to go on)."""
+    import asyncio
+
+    item = sr.new("2026-10-01", "2026-10-10", ["A", "B", "C", "D"], 1, 2, False)
+    stopped = []
+
+    class Slow(Player):
+        async def start(self, symbols):
+            await super().start(symbols)
+            self.status = "PLAYING"
+            return self.run_id
+
+    p = Slow()
+
+    async def stop():
+        stopped.append(True)
+
+    task = asyncio.create_task(sr.play(item, p.start, p.info, stop_fn=stop, poll=0.01))
+    await asyncio.sleep(0.05)
+    task.cancel()  # the server shutting down
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    saved = sr.get(item["id"])
+    assert saved["status"] == "INTERRUPTED" and "restarted" in saved["note"]
+    assert [r["status"] for r in saved["runs"]] == ["INTERRUPTED", "INTERRUPTED"]
+    assert stopped == []  # the replay is not stopped by the ranking
+    assert sr.resumable(saved)
+
+    saved["runs"][0].update(status="DONE")  # say the first batch had finished
+    resumed = sr.for_resume(saved)
+    assert resumed["status"] == "RUNNING" and resumed["resumed"] == 1
+    assert [(r["status"], r["run_id"]) for r in resumed["runs"]] == [("DONE", 1), ("WAITING", None)]
+    q = Player()
+    done = await sr.play(resumed, q.start, q.info, poll=0)
+    assert q.started == [["C", "D"]] and done["status"] == "DONE"
+    assert not sr.resumable(sr.get(item["id"]))
+
+
+@pytest.mark.asyncio
+async def test_the_stop_button_still_reads_stopped(store):
+    import asyncio
+
+    import trend_compare
+
+    item = sr.new("2026-10-01", "2026-10-10", ["A", "B"], 1, 1, False)
+    p = Player()
+    p.status = "PLAYING"  # someone else's replay: the job waits
+    comp = trend_compare.Comparer()
+    comp.start(item, p.start, p.info, key="symbols", save=sr.put)
+    await asyncio.sleep(0.02)
+    comp.stop()
+    await asyncio.wait_for(comp.task, 5)
+    saved = sr.get(item["id"])
+    assert saved["status"] == "STOPPED" and sr.resumable(saved)
