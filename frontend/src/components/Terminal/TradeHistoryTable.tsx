@@ -268,8 +268,11 @@ const BOOK_REFRESH_MS = 60_000;
  * The selected book in full (up to 20,000 trades), with the page's newest-200
  * poll laid over it so open trades and fresh fills show without a reload.
  */
-function useTradeBook(book: Book, polled: TradeRow[], active: boolean) {
-  const [books, setBooks] = useState<Partial<Record<Book, TradeBook>>>({});
+function useTradeBook(book: Book, polled: TradeRow[], active: boolean, run: number | null = null) {
+  // Keyed by book and, for the Replay book's Run # filter, the run: that run's trades come from the server,
+  // however old the run (the whole book loads only its newest 20,000).
+  const key = run != null ? `${book}:${run}` : book;
+  const [books, setBooks] = useState<Record<string, TradeBook>>({});
   const [counts, setCounts] = useState<Partial<Record<Book, number>>>({});
   const [loading, setLoading] = useState(false);
   useEffect(() => {
@@ -277,10 +280,10 @@ function useTradeBook(book: Book, polled: TradeRow[], active: boolean) {
     let live = true;
     const load = () => {
       setLoading(true);
-      Promise.allSettled([smaApi.tradeBook(book), smaApi.tradeCounts()])
+      Promise.allSettled([smaApi.tradeBook(book, run), smaApi.tradeCounts()])
         .then(([full, perBook]) => {
           if (!live) return;
-          if (full.status === "fulfilled") setBooks((prev) => ({ ...prev, [book]: full.value }));
+          if (full.status === "fulfilled") setBooks((prev) => ({ ...prev, [key]: full.value }));
           if (perBook.status === "fulfilled") setCounts(perBook.value);
         })
         .finally(() => {
@@ -293,11 +296,11 @@ function useTradeBook(book: Book, polled: TradeRow[], active: boolean) {
       live = false;
       clearInterval(timer);
     };
-  }, [book, active]);
+  }, [book, active, run, key]);
 
-  const loaded = books[book];
+  const loaded = books[key];
   const rows = useMemo(() => {
-    const fresh = polled.filter((trade) => bookOf(trade) === book);
+    const fresh = polled.filter((trade) => bookOf(trade) === book && (run == null || trade.run_id === run));
     if (!loaded) return fresh;
     const byId = new Map(loaded.rows.map((trade) => [trade.id, trade]));
     let added = 0;
@@ -308,11 +311,42 @@ function useTradeBook(book: Book, polled: TradeRow[], active: boolean) {
     const merged = Array.from(byId.values());
     if (added) merged.sort((a, b) => b.id - a.id);
     return merged;
-  }, [loaded, polled, book]);
+  }, [loaded, polled, book, run]);
   const total = loaded ? Math.max(rows.length, loaded.total + (rows.length - loaded.rows.length)) : rows.length;
   const countOf = (id: Book) =>
-    Math.max(id === book ? total : counts[id] ?? 0, polled.filter((trade) => bookOf(trade) === id).length);
+    Math.max(id === book && run == null ? total : counts[id] ?? 0, polled.filter((trade) => bookOf(trade) === id).length);
   return { rows, total, countOf, loading: loading && !loaded };
+}
+
+/** The backtest runs for the Replay blotter's Run # box (newest first): number and a short label. */
+function useRunChoices(active: boolean): { id: number; label: string }[] {
+  const [choices, setChoices] = useState<{ id: number; label: string }[]>([]);
+  useEffect(() => {
+    if (!active) return;
+    let live = true;
+    smaApi
+      .replayRuns(500)
+      .then((rows) => {
+        if (!live) return;
+        setChoices(
+          rows
+            .map((run) => ({
+              id: run.id,
+              label: `${run.start_date}${run.end_date && run.end_date !== run.start_date ? ` → ${run.end_date}` : ""}${
+                run.note ? ` · ${run.note.slice(0, 40)}` : ""
+              }`,
+            }))
+            .sort((a, b) => b.id - a.id)
+        );
+      })
+      .catch(() => {
+        /* the box still takes a typed number */
+      });
+    return () => {
+      live = false;
+    };
+  }, [active]);
+  return choices;
 }
 
 /** Replay-run settings for the run ids in this list, fetched once per new run. */
@@ -424,8 +458,12 @@ export function TradeHistoryTable({
   const [botPick, setBotPick] = useState("ALL");
   const [reason, setReason] = useState("ALL");
   const [strategy, setStrategy] = useState("ALL");
+  // Replay book only: one backtest run's trades (its number from the Backtests tab).
+  const [runPick, setRunPick] = useState("");
+  const runId = book === "REPLAY" && /^\d+$/.test(runPick.trim()) ? Number(runPick.trim()) : null;
+  const runChoices = useRunChoices(book === "REPLAY" && !backtests);
   const [sort, setSort] = useState<Sort>(null);
-  const full = useTradeBook(book, trades, !backtests);
+  const full = useTradeBook(book, trades, !backtests, runId);
   const runs = useRunSettings(full.rows);
   const [closedFolded, setClosedFolded] = useState(false);
   useEffect(() => {
@@ -488,6 +526,7 @@ export function TradeHistoryTable({
   const min = minPnl.trim() === "" ? null : Number(minPnl);
   const max = maxPnl.trim() === "" ? null : Number(maxPnl);
   const keep = (trade: TradeRow, pnl: number | null): boolean => {
+    if (runId != null && trade.run_id !== runId) return false;
     if (pickedList.length && !pickedList.includes(trade.symbol.toUpperCase())) return false;
     if (!matchesText(query, trade.symbol)) return false;
     if (side !== "ALL" && trade.direction !== side) return false;
@@ -514,7 +553,7 @@ export function TradeHistoryTable({
     () => sortRows(closedInBook.filter((trade) => keep(trade, trade.gross_pnl)), sort, null, runs),
     // `keep` reads exactly these values.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [closedInBook, runs, sort, stockFilter, query, side, reasonFilter, strategyFilter, from, to, pnlSide, min, max]
+    [closedInBook, runs, sort, runId, stockFilter, query, side, reasonFilter, strategyFilter, from, to, pnlSide, min, max]
   );
   // Open trades are few and are marked at the live price on every tick.
   const openRows = sortRows(
@@ -565,6 +604,7 @@ export function TradeHistoryTable({
     { wins: 0, losses: 0, flat: 0, profit: 0, loss: 0, charges: 0, net: 0 }
   ), [completedRows]);
   const filtersOn =
+    runId != null ||
     stockFilter !== "" ||
     query.trim() !== "" ||
     side !== "ALL" ||
@@ -577,7 +617,7 @@ export function TradeHistoryTable({
     minPnl !== "" ||
     maxPnl !== "";
   const selected = BOOKS.find((item) => item.id === book) ?? BOOKS[0];
-  const resetKey = [book, stockFilter, query, side, trendPick, reasonFilter, strategyFilter, from, to, pnlSide, minPnl, maxPnl, sort?.key, sort?.dir].join("|");
+  const resetKey = [book, runId, stockFilter, query, side, trendPick, reasonFilter, strategyFilter, from, to, pnlSide, minPnl, maxPnl, sort?.key, sort?.dir].join("|");
   const simulation = book === "PAPER";
 
   const clearFilters = () => {
@@ -587,6 +627,7 @@ export function TradeHistoryTable({
     setTrendPick("ALL");
     setReason("ALL");
     setStrategy("ALL");
+    setRunPick("");
     setFrom("");
     setTo("");
     setPnlSide("all");
@@ -605,6 +646,7 @@ export function TradeHistoryTable({
   );
   const filterWords = (): string => {
     const words: string[] = [];
+    if (runId != null) words.push(`run #${runId}`);
     if (pickedList.length) words.push(pickedList.join(", "));
     if (query.trim()) words.push(`search "${query.trim()}"`);
     if (side !== "ALL") words.push(side === "LONG" ? "long only" : "short only");
@@ -905,6 +947,30 @@ export function TradeHistoryTable({
             ))}
           </select>
         </label>
+        {book === "REPLAY" ? (
+          <label className="flex w-[8.5rem] flex-col gap-1 text-xs uppercase tracking-wider text-slate-400">
+            <span className="flex items-center gap-1.5">
+              Run # <NewTag id="blotter-run-filter" link={false} />
+            </span>
+            <input
+              type="text"
+              inputMode="numeric"
+              list="blotter-run-choices"
+              value={runPick}
+              onChange={(e) => setRunPick(e.target.value.replace(/[^\d]/g, ""))}
+              placeholder="Any run"
+              title="Show only this backtest run's trades (its number on the Backtests tab), however old the run"
+              className="min-h-11 rounded-md border border-white/15 bg-black/40 px-2 text-sm normal-case tracking-normal text-slate-100 sm:min-h-9"
+            />
+            <datalist id="blotter-run-choices">
+              {runChoices.map((run) => (
+                <option key={run.id} value={String(run.id)}>
+                  {run.label}
+                </option>
+              ))}
+            </datalist>
+          </label>
+        ) : null}
         <label className="flex min-w-[9rem] max-w-[16rem] flex-col gap-1 text-xs uppercase tracking-wider text-slate-400">
           Strategy
           <select value={strategyFilter} onChange={(e) => setStrategy(e.target.value)} className="min-h-11 rounded-md border border-white/15 bg-black/40 px-2 text-sm normal-case tracking-normal text-slate-100 sm:min-h-9">

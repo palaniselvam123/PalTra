@@ -33,7 +33,7 @@ def client(tmp_path, monkeypatch):
     get_settings.cache_clear()
 
 
-def _add(n: int, mode: str | None, strategy: dict | None = None) -> None:
+def _add(n: int, mode: str | None, strategy: dict | None = None, run_id: int | None = None) -> None:
     from database import session_factory
     from models import TradeLog
 
@@ -47,7 +47,7 @@ def _add(n: int, mode: str | None, strategy: dict | None = None) -> None:
                     atr_at_entry=1.0, sl_trigger_price=99.0 + i,
                     exit_time=start + dt.timedelta(minutes=5), exit_price=101.0 + i,
                     exit_reason="MA_CROSS", gross_pnl=1.0, net_pnl=0.5, mode=mode,
-                    strategy=json.dumps(strategy) if strategy else None,
+                    strategy=json.dumps(strategy) if strategy else None, run_id=run_id,
                 )
                 for i in range(n)
             ]
@@ -111,3 +111,15 @@ def test_a_big_book_is_sent_gzipped(client):
     res = http.get("/api/trades/book", params={"mode": "REPLAY"}, headers={"Accept-Encoding": "gzip"})
     assert res.headers.get("content-encoding") == "gzip"
     assert len(res.json()["rows"]) == 300
+
+
+def test_the_replay_book_keeps_one_run_with_run(client):
+    """The Replay blotter's Run # filter reads that run's trades from the server, however old the run."""
+    http, _ = client
+    _add(4, "REPLAY", run_id=7)
+    _add(6, "REPLAY", run_id=9)
+    body = http.get("/api/trades/book", params={"mode": "REPLAY", "run": 7}).json()
+    assert body["total"] == 4
+    assert {r["run_id"] for r in body["rows"]} == {7}
+    assert http.get("/api/trades/book", params={"mode": "REPLAY"}).json()["total"] == 10
+    assert http.get("/api/trades/book", params={"mode": "REPLAY", "run": 99}).json()["total"] == 0

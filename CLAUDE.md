@@ -715,6 +715,7 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   use `components/ui/columnOrder.tsx` (`useColumnOrder`, `inOrder`, `ColumnHint`) like the Scalp tables: drag a header
   onto another to move the column, kept per browser, "Reset columns" to undo; the blotter's Trade ID / Stock columns
   stay pinned only while they are the first two. Display only.
+  **Run # filter** (Replay blotter, display only): `GET /api/trades/book?mode=REPLAY&run=N` (`StrategyEngine.book(..., run_id=)`) gives one backtest run's trades however old the run; the blotter's Run # box (`TradeHistoryTable` `useRunChoices`, a datalist of `replayRuns(500)`) loads them and every other filter, the Summary and the PDF apply on top.
   Every bar that sticks to the top (desk menu bar, terminal header, blotter bar, Settings section links, Settings bot tabs
   (`settings-bot-tabs`, under the section links) and Save bar, chart page header) has a freeze / unfreeze pin (`components/ui/PinToggle.tsx`, `lib/usePinned.ts`, kept per browser).
   The terminal's Strategy card (`StrategySummary`) switches each part of the
