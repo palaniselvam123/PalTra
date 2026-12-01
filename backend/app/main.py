@@ -287,7 +287,7 @@ async def lifespan(app: FastAPI):
     # the market is open and Groww is connected. Market data only.
     from app.core.market_clock import is_market_open
     from app.services.active_stocks import active_scanner
-    from app.services.groww_funds import groww_client as _groww_session
+    from app.services.groww_funds import scan_client as _groww_session
 
     import server_role
     from app.api.routes_scalp import keep_active_scan

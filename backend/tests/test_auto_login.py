@@ -50,8 +50,8 @@ async def test_run_once_logs_in_and_alerts_once_after_repeated_failures(svc, mon
     import app.api.routes_auth as ra
     from app.services import alert_notifier as an
 
-    async def keys(self):
-        return True
+    async def keys(self, broker="groww"):
+        return broker == "groww"
 
     monkeypatch.setattr(al.AutoLogin, "_has_keys", keys)
     outcomes = ["fail", "fail", "fail", "fail", "ok"]
@@ -78,7 +78,7 @@ async def test_run_once_logs_in_and_alerts_once_after_repeated_failures(svc, mon
 
 @pytest.mark.asyncio
 async def test_no_keys_means_no_login(svc, monkeypatch):
-    async def none(self):
+    async def none(self, broker="groww"):
         return False
 
     monkeypatch.setattr(al.AutoLogin, "_has_keys", none)
@@ -97,3 +97,45 @@ def test_routes(tmp_path, monkeypatch):
         assert got["on"] is True and got["at"] == "06:05"
         assert client.put("/api/auth/auto-login", json={"at": "06:20"}).json()["at"] == "06:20"
         assert client.put("/api/auth/auto-login", json={"at": "04:00"}).status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_the_scans_key_logs_in_too_and_its_failure_never_alerts(svc, monkeypatch):
+    import app.api.routes_auth as ra
+    from app.services import alert_notifier as an
+
+    async def keys(self, broker="groww"):
+        return True
+
+    calls = []
+
+    async def fake_login(session, broker="groww"):
+        calls.append(broker)
+        if broker == "groww_scan":
+            raise ra.LoginFailed(502, "scan key refused")
+        return None
+
+    sent = []
+
+    async def fake_critical(message, call=False, call_any_time=False):
+        sent.append(message)
+
+    monkeypatch.setattr(al.AutoLogin, "_has_keys", keys)
+    monkeypatch.setattr(ra, "perform_login", fake_login)
+    monkeypatch.setattr(an.alert_notifier, "send_critical", fake_critical)
+    monkeypatch.setattr(al, "_now", lambda: _at(7, 0))  # after Groww's 06:00 reset, whatever the real clock says
+    for _ in range(4):
+        assert await svc.run_once() is True
+        svc.last_ok = None  # the main login due again each time, so the scans' key is tried again too
+    assert calls.count("groww_scan") == 4 and svc.scan_last_error == "scan key refused" and sent == []
+    # With the main login done but the scans' key not, a pass is still due (and only the scans' key is tried).
+    svc.note_success("auto")
+    assert svc.should_try(_at(7, 0)) is True
+    calls.clear()
+
+    async def ok_login(session, broker="groww"):
+        calls.append(broker)
+
+    monkeypatch.setattr(ra, "perform_login", ok_login)
+    assert await svc.run_once() is True and calls == ["groww_scan"]
+    assert svc.view()["scan_done_today"] is True

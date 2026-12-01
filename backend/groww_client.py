@@ -180,7 +180,7 @@ def desk_session_token() -> str:
     return remote_token()
 
 
-def _read_desk_token() -> str:
+def _read_desk_token(broker: str = "groww") -> str:
     path = os.environ.get("DESK_TRADING_DB", "/data/trading.db")
     key = os.environ.get("ENCRYPTION_KEY", "").strip()
     if not key or not os.path.isfile(path):
@@ -191,7 +191,7 @@ def _read_desk_token() -> str:
             row = con.execute(
                 "select access_token_encrypted, token_expires_at "
                 "from broker_credentials where broker = ? limit 1",
-                ("groww",),
+                (broker,),
             ).fetchone()
         if not row or not row[0] or not row[1]:
             return ""

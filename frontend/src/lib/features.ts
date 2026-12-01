@@ -701,6 +701,8 @@ export const FEATURES: Feature[] = [
     purpose: "A guide to the smart stop with its Advanced settings." },
   { id: "set-reentry-wait", area: "settings", added: "2026-11-14", pr: 425, href: S("sma-risk"), where: "Settings → 6. Size, daily limits and times → After an exit, wait N candles", title: "Wait N candles after an exit",
     purpose: "After any exit, a stock waits N candles before its next entry, so a sideways stock is not reversed on every candle." },
+  { id: "set-scan-key", area: "settings", added: "2026-12-01", pr: 601, href: S("broker-keys"), where: "Settings → Account → Broker keys → Broker: Groww (Scalp scans only)", title: "A separate Groww key for the Scalp scans",
+    purpose: "Save a second Groww API key just for the Scalp page's scans. The bots, prices and LIVE orders keep the main key; the scans download with their own. It logs in by itself each morning too." },
   { id: "set-auto-login", area: "settings", added: "2026-11-30", pr: 600, href: S("broker-keys"), where: "Settings → Account → Broker keys → Log in to Groww by itself every morning", title: "Automatic Groww login every morning",
     purpose: "Groww's token ends at 6 AM. With your keys saved, the server logs in again by itself at the time you pick (06:05 by default), tries again if Groww says no, and alerts you after three failures." },
   { id: "set-open-lock", area: "settings", added: "2026-11-29", pr: 594, href: S("sma-open-lock"), where: "Settings → 6. Size, daily limits and times → Lock the open profit (this bot)", title: "Lock the open profit of a bot's trades",

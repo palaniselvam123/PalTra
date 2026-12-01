@@ -89,8 +89,8 @@ export function AutoLoginRow({ onLoggedIn }: { onLoggedIn?: () => void }) {
         </button>
       </div>
       <p className="text-slate-400">
-        Groww ends the day&apos;s token at 06:00 IST. With your keys saved above, the server logs in again by itself at this
-        time (every day, weekends too), tries again every 5 minutes if Groww says no, and sends one critical alert after 3
+        Groww ends the day&apos;s token at 06:00 IST. With your keys saved, the server logs in again by itself at this
+        time (every day, weekends too; the Scalp scans&apos; key too when one is saved), tries again every 5 minutes if Groww says no, and sends one critical alert after 3
         failures. Pressing Connect Live Data counts as the day&apos;s login. It never places an order.
       </p>
       <div className="flex flex-wrap gap-x-4 gap-y-1">
@@ -104,6 +104,12 @@ export function AutoLoginRow({ onLoggedIn }: { onLoggedIn?: () => void }) {
         </span>
         <span>Next: {!view.on ? "off" : view.done_today ? when(view.next_at) : view.running ? "within a minute" : "when the server checks next"}</span>
       </div>
+      {view.scan_keys ? (
+        <p className={view.scan_last_error ? "text-loss" : "text-slate-400"}>
+          Scans key: {view.scan_done_today ? `logged in ${when(view.scan_last_ok)}` : "not logged in since 06:00 today"}
+          {view.scan_last_error ? ` · last try failed: ${view.scan_last_error} (the scans use the main key meanwhile)` : ""}
+        </p>
+      ) : null}
       {view.last_error ? (
         <p className="text-loss">
           Last try {when(view.last_try)} failed{view.fails > 1 ? ` (${view.fails} in a row)` : ""}: {view.last_error}

@@ -4436,11 +4436,15 @@ async def replay_bot_kill(bot: int = 1):
 
 
 def _scan_broker():
-    """The Groww session the Scalp scans download with: the bots' one, or on the backtest server its
-    own login (scan_session.py), so a scan there never shares the desk's rate limit with the bots."""
-    if server_role.is_backtest():
-        import scan_session
+    """The Groww session the Scalp scans download with: the scans' own key when one is saved (Settings → Broker keys →
+    "Groww (Scalp scans only)", scan_session.scan_key_session), else the bots' one, or on the backtest server its own
+    login (scan_session.py), so a scan never shares the live bots' session. Candles only."""
+    import scan_session
 
+    own_key = scan_session.scan_key_session()
+    if own_key is not None:
+        return own_key
+    if server_role.is_backtest():
         return scan_session.own_session()
     return engine.broker
 
