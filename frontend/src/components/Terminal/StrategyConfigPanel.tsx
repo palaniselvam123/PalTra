@@ -1489,7 +1489,9 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               minutes. On each later closed candle the filters are checked again, and the first candle on which they all agree
               places the order, as long as the fast SMA is still on the cross&apos;s side. It gives up when the SMAs cross back,
               the time runs out or the entry cut-off is reached. Catches a strong trend whose cross came on the wrong side of
-              VWAP. 0 = off. Gap mode has its own waiting entry and ignores this.
+              VWAP. A time shorter than one candle still gets one re-check on the next candle (e.g. 15 min on 1-hour
+              candles); for more candles, give it that many candles&apos; minutes (120 = two 1-hour candles). 0 = off. Gap mode
+              has its own waiting entry and ignores this.
             </InfoTip>
           </div>
           <Field

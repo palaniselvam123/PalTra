@@ -5,7 +5,7 @@ When a fresh SMA cross is refused only because a ticked entry filter (VWAP,
 RSI, volume, density, Bollinger, gap range, candle direction) or the ADX
 filter said no, the cross stays armed. On every later closed candle, while the
 fast SMA is still on the cross's side of the slow SMA and no more than
-`late_entry_min` minutes have passed since the cross candle, the bot asks the
+`late_entry_min` minutes (never less than one candle of the bot's size) have passed since the cross candle, the bot asks the
 same checks again; the first candle on which they all pass places the order
 through the usual path (`apply_signal`: cut-off, trade cap, stop, flip and
 one-LIVE-bot-per-stock all apply). It is dropped when the SMAs cross back, the
@@ -36,8 +36,20 @@ def refused_by_filter(signal: str, result: str) -> bool:
     return text.startswith(f"{signal} ignored — ") or text.startswith(f"closed on {signal} — ")
 
 
-def judge(direction: str, cross_ts: int, bar_ts: int, gap: float | None, window: int) -> tuple[str, str]:
-    """("try" | "drop", note) for a waiting cross on this closed candle."""
+def reach(window: int, candle: int) -> int:
+    """Minutes a refused cross stays armed: the window, but never less than one candle of the bot's size.
+
+    The wait counts from the cross candle's start, and the checks are read again only when the next candle closes, so
+    a window shorter than one candle (15 min on 1-hour candles) used to drop the cross at its very first re-check
+    (owner's case: a 1-hour, three-line bot never took a late entry). 0 stays off."""
+    if window <= 0:
+        return 0
+    return max(window, max(1, int(candle or 1)))
+
+
+def judge(direction: str, cross_ts: int, bar_ts: int, gap: float | None, window: int, candle: int = 1) -> tuple[str, str]:
+    """("try" | "drop", note) for a waiting cross on this closed candle (`candle` = the bot's candle in minutes)."""
+    window = reach(window, candle)
     waited = (bar_ts - cross_ts) / 60
     if gap is None:
         return "drop", "SMA not ready"

@@ -947,7 +947,8 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   (`late_entry.refused_by_filter`: `… ignored — …` / `closed on … — …`, never the cut-off or
   trade cap) stays armed (`StrategyEngine._late_pending`). On each later closed candle
   `_late_minute` drops it when the SMAs crossed back or `late_entry_min` minutes have passed
-  since the cross candle, else re-runs `apply_signal` (alert off; every check, cut-off, cap,
+  since the cross candle (never less than one candle of the bot's size, `late_entry.reach`: a 15-minute window on
+  1-hour candles used to drop the cross at its first re-check), else re-runs `apply_signal` (alert off; every check, cut-off, cap,
   stop, flip and one-LIVE-bot-per-stock still apply) and the first candle the filters agree
   opens the trade. A new cross replaces it. Gap mode ignores it. Settings → 1. When to enter.
 - `backend/join_trend.py` – join the morning trend (`join_trend`, off by default, and
