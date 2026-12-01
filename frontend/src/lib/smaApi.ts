@@ -3991,6 +3991,8 @@ export const smaApi = {
   stockRanks: () => request<{ running: number | null; items: StockRankJob[] }>("/api/stock-rank", undefined, undefined, false),
   stockRank: (id: number, earlierDays = 0) =>
     request<StockRankView>(`/api/stock-rank/${id}?earlier_days=${earlierDays}`, undefined, 30000, false),
+  stockRankResume: (id: number) =>
+    request<StockRankJob>(`/api/stock-rank/${id}/resume`, { method: "POST" }, 20000, false),
   stockRankStop: () => request<{ stopped: boolean }>("/api/stock-rank/stop", { method: "POST" }, 20000, false),
   stockRankDelete: (id: number) => request<{ deleted: number }>(`/api/stock-rank/${id}`, { method: "DELETE" }, 20000, false),
   trendPicksAuto: () => request<TrendPicksAuto>("/api/trend-picks/auto", undefined, undefined, false),

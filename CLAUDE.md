@@ -2275,7 +2275,7 @@ spinning top), body and range) / Matched / Call columns
   price, profit factor, best / worst trade and day, and a verdict (`STRONG` profit factor ≥ 1.5 and ≥ 55 % green days, `GOOD`
   ≥ 1.2, `WEAK`, `AVOID` lost money, `FEW` under `MIN_TRADES` 5 trades or `MIN_DAYS` 3 days), sorted by verdict then P&L;
   `summary` gives plain-words lines (what trading only the strong and good ones would have made). Jobs in `stock_rank.json`
-  next to the SMA DB (`STOCK_RANK_FILE`, last 20; a job playing at a restart becomes `INTERRUPTED`). `POST /api/stock-rank`,
+  next to the SMA DB (`STOCK_RANK_FILE`, last 20; a job playing at a restart becomes `INTERRUPTED`: a shutdown that cancels `trend_compare.play` marks it so with `RESTART_NOTE` and leaves the replay alone, only the Stop button reads `STOPPED`). **Resume** (`POST /api/stock-rank/{id}/resume`, `stock_rank.resumable` / `for_resume`; the card's Resume button): a stopped / interrupted / failed job plays only its unfinished batches again as fresh runs (same days, bot, hand-offs), the finished ones kept. `POST /api/stock-rank`,
   `GET /api/stock-rank[/{id}?earlier_days=]`, `POST /api/stock-rank/stop`, `DELETE /api/stock-rank/{id}`. The table has
   sorting, Show (keep / per verdict), search, tick boxes, Arm / Arm ticked (the usual arm prompt).
 - `backend/scan_history.py` – scan history (read-only; the Scalp page's History tab): every

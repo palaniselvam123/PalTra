@@ -3826,13 +3826,23 @@ async def stock_rank_start(body: StockRankStart):
     item = stock_rank.new(
         day.isoformat(), end_day.isoformat(), names, body.bot, body.batch, body.play_handoffs, lists=body.lists
     )
-    session = replays[body.bot]
+    _play_rank(item)
+    return item
+
+
+def _play_rank(item: dict) -> None:
+    """Play a ranking job's WAITING batches one after another on its bot's replay player (new and resumed jobs)."""
+    jobs = stock_rank.jobs()
+    bot = int(item.get("bot") or 1)
+    session = replays[bot]
+    day, end_day = item["start_date"], item["end_date"]
+    play_handoffs = bool(item.get("play_handoffs"))
 
     async def start(symbols: list[str]) -> int | None:
         await replay_start(
             ReplayStart(
-                date=day.isoformat(), end_date=end_day.isoformat(), symbols=symbols, bot=body.bot,
-                speed=max(SPEEDS), play_handoffs=body.play_handoffs, origin="stock_rank",
+                date=day, end_date=end_day, symbols=symbols, bot=bot,
+                speed=max(SPEEDS), play_handoffs=play_handoffs, origin="stock_rank",
             )
         )
         while session.run_id is None and session.status == "LOADING":
@@ -3849,6 +3859,36 @@ async def stock_rank_start(body: StockRankStart):
             await session.stop("REPLAY_STOPPED")
 
     jobs.start(item, start, info, stop, key="symbols", save=stock_rank.put)
+
+
+@app.post("/api/stock-rank/{jid}/resume")
+async def stock_rank_resume(jid: int):
+    """Play the batches of a stopped or interrupted ranking that did not finish (each as a fresh run on the same days,
+    bot and settings); the finished batches stay. Practice money; never sends an order."""
+    _refuse_desk_replay_in_market()
+    jobs = stock_rank.jobs()
+    if jobs.running:
+        raise HTTPException(409, "A stock ranking is already running. Stop it first.")
+    if trend_compare.comparer().running:
+        raise HTTPException(409, "A pick-time comparison is running on the replay player. Stop it first or wait for it.")
+    item = stock_rank.get(jid)
+    if item is None:
+        raise HTTPException(404, "No such ranking")
+    if not stock_rank.resumable(item):
+        raise HTTPException(409, "This ranking has nothing left to play.")
+    bot = int(item.get("bot") or 1)
+    eng = engine if bot == 1 else bot_engines.get(bot)
+    if eng is None or bot not in replays:
+        raise HTTPException(404, f"No bot {bot}")
+    cfg = eng.load_config()
+    if (cfg.trading_mode or "PAPER").upper() == "LIVE":
+        raise HTTPException(409, f"Switch {getattr(cfg, 'bot_name', None) or f'Bot {bot}'} to PAPER first.")
+    if not engine.broker.token:
+        engine.broker.adopt_saved_session()
+    if not engine.broker.token:
+        raise HTTPException(400, "Replay needs Groww candles. Log in to Groww on the Settings page first.")
+    item = stock_rank.for_resume(item)
+    _play_rank(item)
     return item
 
 

@@ -133,6 +133,30 @@ def interrupt_running() -> None:
         _save_all(items)
 
 
+#: Batches Resume plays again: any that did not finish (DONE batches are kept as they are).
+RESUMABLE = ("WAITING", "RUNNING", "STOPPED", "INTERRUPTED", "SKIPPED", "ERROR")
+
+
+def resumable(item: dict) -> bool:
+    """A job that ended (stopped, interrupted by a restart or failed) with batches left to play."""
+    return item.get("status") in ("STOPPED", "INTERRUPTED", "ERROR") and any(
+        r.get("status") in RESUMABLE for r in item.get("runs") or []
+    )
+
+
+def for_resume(item: dict) -> dict:
+    """Reset the unfinished batches to WAITING (each plays as a fresh run; a cut-off run stays in Backtests but is no
+    longer counted) and mark the job RUNNING again. The finished batches keep their runs."""
+    for r in item.get("runs") or []:
+        if r.get("status") in RESUMABLE:
+            r.update(status="WAITING", run_id=None, note="")
+    item["status"] = "RUNNING"
+    item["note"] = ""
+    item["resumed"] = int(item.get("resumed") or 0) + 1
+    put(item)
+    return item
+
+
 async def play(item: dict, start_fn, info_fn, stop_fn=None, poll: float = trend_compare.POLL_SEC, should_stop=lambda: False):
     return await trend_compare.play(item, start_fn, info_fn, stop_fn=stop_fn, poll=poll, should_stop=should_stop,
                                     key="symbols", save=put)
