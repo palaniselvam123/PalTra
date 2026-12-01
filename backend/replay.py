@@ -65,8 +65,9 @@ from scalp_picks import PickRule, picks_for_day, resumable as pick_resumable, ru
 
 SPEEDS = (1, 10, 60, 300)
 # Longest range one run may cover, in calendar days (about 22 trading days).
-# 45 calendar days: room for 30 trading days (six weeks with holidays).
-MAX_RANGE_DAYS = 45
+# 90 calendar days: room for about 60 trading days (owner's request; it was 45, about 30). Each stock's candles of the
+# whole range are held at once, so a 24-stock run of 90 days holds about 800k one-minute bars.
+MAX_RANGE_DAYS = 90
 # Settings saved with each run, so runs with different strategies compare.
 # No trade cap: a replay has none (REPLAY_TRADE_CAP).
 SESSION_OPEN = dt.time(9, 15)
@@ -2196,7 +2197,7 @@ def parse_replay_range(
     start_text: str, end_text: str | None, now: dt.datetime | None = None, allow_today: bool = False
 ) -> tuple[dt.date, dt.date]:
     """From/To for a run: both finished days (today too with `allow_today`), To on or after From, at most
-    MAX_RANGE_DAYS (45) calendar days."""
+    MAX_RANGE_DAYS (90) calendar days."""
     if not end_text or end_text.strip() == (start_text or "").strip():
         first = parse_replay_day(start_text, now, allow_today)
         return first, first
@@ -2214,7 +2215,7 @@ def parse_replay_range(
     if last < first:
         raise ValueError("To must be on or after From.")
     if (last - first).days > MAX_RANGE_DAYS:
-        raise ValueError(f"Pick a range of {MAX_RANGE_DAYS} days or less (about 30 trading days).")
+        raise ValueError(f"Pick a range of {MAX_RANGE_DAYS} days or less (about 60 trading days).")
     # The last day must have closed too; weekends inside the range are skipped.
     while last.weekday() >= 5 and last > first:
         last -= dt.timedelta(days=1)

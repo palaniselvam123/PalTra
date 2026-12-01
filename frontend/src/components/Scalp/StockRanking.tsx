@@ -7,11 +7,12 @@ import { ScanListPicker, resolveScanSymbols, useScanLists, type ScanList } from 
 import { TickBar, TickCell, TickHead, useTicks } from "@/components/Scalp/TickArm";
 import { SortTh, useSort } from "@/components/Terminal/sortable";
 import { GrowwLink } from "@/components/ui/growwLink";
+import { NewTag } from "@/components/ui/NewTag";
 import { smaApi, type StockRankJob, type StockRankRow, type StockRankVerdict, type StockRankView } from "@/lib/smaApi";
 import { lastClosedWeekdays } from "@/lib/tradingDays";
 import { GuideBar } from "./GuideBar";
 
-const DAYS = [5, 10, 15, 20, 30];
+const DAYS = [5, 10, 15, 20, 30, 45, 60];
 const BOTS = [1, 2, 3, 4];
 /** A replay plays at most 24 stocks (backend stock_rank.MAX_BATCH), so a batch is never bigger. */
 const BATCHES = [10, 15, 20, 24];
@@ -156,7 +157,9 @@ export function StockRanking({
           <ScanListPicker value={lists as ScanList[]} onChange={setLists} />
         </label>
         <label className="flex flex-col gap-1">
-          Last
+          <span className="flex items-center gap-1.5">
+            Last <NewTag id="replay-90-days" link={false} />
+          </span>
           <select value={days} onChange={(e) => setDays(Number(e.target.value))} className={select}>
             {DAYS.map((d) => (
               <option key={d} value={d}>
