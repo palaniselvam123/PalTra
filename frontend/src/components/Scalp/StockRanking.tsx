@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { ListOrdered, Loader2, Square, Trash2 } from "lucide-react";
+import { ListOrdered, Loader2, Play, Square, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ScanListPicker, resolveScanSymbols, useScanLists, type ScanList } from "@/components/Scalp/ScanLists";
 import { TickBar, TickCell, TickHead, useTicks } from "@/components/Scalp/TickArm";
@@ -129,10 +129,29 @@ export function StockRanking({
     }
   };
 
+  const resume = async (id: number) => {
+    setBusy(true);
+    setNote(null);
+    try {
+      const job = await smaApi.stockRankResume(id);
+      const left = job.runs.filter((r) => r.status === "WAITING").length;
+      setRunning(job.id);
+      setNote({ ok: true, text: `Resumed: ${left} batch(es) left to play on Bot ${job.bot}'s settings. The finished batches are kept.` });
+      void loadList();
+      void loadView(job.id, earlier);
+    } catch (e: unknown) {
+      setNote({ ok: false, text: e instanceof Error ? e.message : "Could not resume" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const select = "rounded border border-slate-700 bg-base px-1.5 py-1 text-xs text-slate-200";
   const done = view ? view.runs.filter((r) => r.status === "DONE").length : 0;
   // Batches that ended without a result, and why (each batch's own note), so the card says it instead of hiding it.
   const unfinished = view ? view.runs.filter((r) => ["SKIPPED", "INTERRUPTED", "STOPPED", "ERROR"].includes(r.status)) : [];
+  const canResume =
+    !!view && view.id !== running && ["STOPPED", "INTERRUPTED", "ERROR"].includes(view.status) && unfinished.length > 0;
   const unfinishedWhy =
     Array.from(new Set(unfinished.map((r) => (r.note || r.status.toLowerCase()).replace(/^not started: /, "")))).join("; ") ||
     "no reason recorded";
@@ -269,10 +288,24 @@ export function StockRanking({
             {unfinished.length > 0 && (
               <span className="text-amber-300">
                 {" "}
-                {unfinished.length} batch(es) did not finish: {unfinishedWhy}. Their stocks are not in the table; rank them again.
+                {unfinished.length} batch(es) did not finish: {unfinishedWhy}. Their stocks are not in the table yet
+                {canResume ? "; press Resume to play them." : "; rank them again."}
               </span>
             )}
           </p>
+          {view.status === "INTERRUPTED" && view.note && <p className="text-xs text-amber-300">{view.note}</p>}
+          {canResume && (
+            <button
+              type="button"
+              disabled={busy || running != null}
+              onClick={() => void resume(view.id)}
+              title="Play only the batches that did not finish, on the same days, bot and settings. The finished batches stay."
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-md bg-accentSky/15 px-3 text-xs font-semibold text-accentSky ring-1 ring-inset ring-accentSky/40 hover:bg-accentSky/25 disabled:opacity-40"
+            >
+              {busy ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} Resume ({unfinished.length} batch(es) left)
+              <NewTag id="rank-resume" link={false} />
+            </button>
+          )}
           <ul className="list-disc space-y-0.5 pl-5 text-sm text-slate-200">
             {view.answer.map((line) => (
               <li key={line}>{line}</li>
