@@ -5828,8 +5828,9 @@ async def trades():
 
 
 @app.get("/api/trades/book")
-async def trades_book(mode: str = "PAPER", limit: int = BOOK_LIMIT, bot: int | None = None):
-    """One book's newest trades, up to 20,000, for the blotter. `bot` keeps one SMA bot's PAPER/LIVE trades."""
+async def trades_book(mode: str = "PAPER", limit: int = BOOK_LIMIT, bot: int | None = None, run: int | None = None):
+    """One book's newest trades, up to 20,000, for the blotter. `bot` keeps one SMA bot's PAPER/LIVE trades;
+    `run` keeps one backtest run's trades (the Replay blotter's Run # filter), however old the run."""
     book = (mode or "PAPER").upper()
     if book not in BOOKS:
         raise HTTPException(status_code=422, detail=f"mode must be one of {', '.join(BOOKS)}")
@@ -5841,7 +5842,7 @@ async def trades_book(mode: str = "PAPER", limit: int = BOOK_LIMIT, bot: int | N
     only = bot if book in ("PAPER", "LIVE") else None
 
     def build() -> tuple[bytes, dict[str, str]]:
-        data = src.book(book, limit, only)
+        data = src.book(book, limit, only, run)
         rows, strategies = pack_strategies(attach_market_prices(src.with_open_extremes(data["rows"]), ltps))
         payload = json.dumps({"mode": book, "total": data["total"], "rows": rows, "strategies": strategies}).encode()
         # Compress in this same thread when it is worth it, so the gzip middleware

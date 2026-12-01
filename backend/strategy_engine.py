@@ -8660,17 +8660,19 @@ class StrategyEngine:
             "by_symbol": by_symbol,
         }
 
-    def book(self, mode: str | None, limit: int = BOOK_LIMIT, bot: int | None = None) -> dict:
+    def book(self, mode: str | None, limit: int = BOOK_LIMIT, bot: int | None = None, run_id: int | None = None) -> dict:
         """One book's newest trades (all books when mode is None), up to `limit`.
 
         `total` is how many the book holds, so the page can say when it shows
-        only the newest part of it.
+        only the newest part of it. `run_id` keeps one backtest run's trades.
         """
         limit = max(1, min(int(limit), BOOK_LIMIT))
         table = TradeLog.__table__
         where = _mode_filter(mode) if mode is not None else true()
         if bot is not None:
             where = and_(where, bot_rows(bot))
+        if run_id is not None:
+            where = and_(where, table.c.run_id == int(run_id))
         with session_factory()() as db:
             total = db.execute(select(func.count()).select_from(table).where(where)).scalar_one()
             # Plain rows, not ORM objects: about 3x faster for thousands of trades.

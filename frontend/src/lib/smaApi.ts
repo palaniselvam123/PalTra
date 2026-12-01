@@ -3868,9 +3868,11 @@ export const smaApi = {
     request<{ on: boolean }>("/api/ticks/feed", { method: "PUT", body: JSON.stringify({ on }) }),
   /** One whole book, newest first, up to 20,000 trades. */
   /** One book; on a bot's desk only that bot's PAPER / LIVE trades. */
-  tradeBook: (mode: TradeBookMode) =>
+  tradeBook: (mode: TradeBookMode, run?: number | null) =>
     request<TradeBookPayload>(
-      `/api/trades/book?mode=${mode}${deskBot() != null && (mode === "PAPER" || mode === "LIVE") ? `&bot=${deskBot()}` : ""}`,
+      `/api/trades/book?mode=${mode}${deskBot() != null && (mode === "PAPER" || mode === "LIVE") ? `&bot=${deskBot()}` : ""}${
+        run != null ? `&run=${run}` : ""
+      }`,
       undefined,
       30000
     ).then(
