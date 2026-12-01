@@ -318,10 +318,11 @@ def test_replay_range_rules():
         dt.date(2026, 9, 28),
         dt.date(2026, 10, 2),
     )
-    # Six weeks fits (30 trading days); more does not.
+    # 90 calendar days fit (about 60 trading days); more do not.
     assert parse_replay_range("2026-08-18", "2026-09-30", late)[0] == dt.date(2026, 8, 18)
-    with pytest.raises(ValueError, match="45 days or less"):
-        parse_replay_range("2026-08-01", "2026-09-30", late)
+    assert parse_replay_range("2026-07-02", "2026-09-30", late)[0] == dt.date(2026, 7, 2)
+    with pytest.raises(ValueError, match="90 days or less"):
+        parse_replay_range("2026-07-01", "2026-09-30", late)
     with pytest.raises(ValueError, match="on or after"):
         parse_replay_range("2026-09-29", "2026-09-28", late)
     with pytest.raises(ValueError, match="already closed"):

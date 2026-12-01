@@ -735,7 +735,7 @@ TOOLS: dict[str, dict] = {
         "fn": start_backtest,
         "description": (
             "Start a practice backtest (replay of past days' Groww candles) with one PAPER bot's current settings. "
-            "date and optional end_date are YYYY-MM-DD (a range up to about 30 trading days); symbols defaults to "
+            "date and optional end_date are YYYY-MM-DD (a range up to about 60 trading days); symbols defaults to "
             "the bot's armed stocks. Never sends an order. Refused on a LIVE bot, while that bot already has a "
             "backtest running, and during market hours (09:00-15:45 IST, Mon-Fri)."
         ),

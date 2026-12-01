@@ -570,7 +570,7 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   sent, and the live engine keeps running. The engine ticks on a fixed
   10-second grid of replay time (`_to_next_grid`), whatever the speed or server
   load, so the same day with the same settings always gives the same trades.
-  A run covers one day or a range up to 45 calendar days, about 30 trading days (`parse_replay_range`, `MAX_RANGE_DAYS`), one
+  A run covers one day or a range up to 90 calendar days, about 60 trading days (`parse_replay_range`, `MAX_RANGE_DAYS`; 45 before, owner's request), one
   fresh engine per day. **Candles are cached**: each stock's past days come from the Strategy lab's day cache
   (`strategy_lab.load_tape`, gzip files under `strategy_lab/candles/` next to the SMA DB, shared with the Second candle
   test), so only days not read before, and today, are downloaded; a re-run, a pick backtest or a stock ranking on the same

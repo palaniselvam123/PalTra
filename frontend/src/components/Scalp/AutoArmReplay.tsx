@@ -13,7 +13,7 @@ import { ResumePickRuns } from "@/components/Scalp/ResumePickRuns";
 
 const DAYS = [1, 2, 3, 5, 10, 15, 20, 30];
 // The longest range one replay run takes (replay.MAX_RANGE_DAYS).
-const MAX_SPAN = 45;
+const MAX_SPAN = 90;
 const STEPS = [1, 2, 3, 5, 10, 15, 30];
 const SIZES = [1, 3, 5, 10, 15];
 const SPEEDS: { value: number; label: string }[] = [
@@ -86,7 +86,7 @@ export function AutoArmReplay({ armed }: { armed: Map<string, string[]> }) {
     if (days === -1) {
       const span = (Date.parse(to) - Date.parse(from)) / 86_400_000;
       if (!from || !to || !(span >= 0)) throw new Error("Pick a From date on or before the To date.");
-      if (span > MAX_SPAN) throw new Error(`At most ${MAX_SPAN} calendar days (about 30 trading days) in one run.`);
+      if (span > MAX_SPAN) throw new Error(`At most ${MAX_SPAN} calendar days (about 60 trading days) in one run.`);
       if (to > (todayNow ?? lastClosedWeekdays(1)[0]))
         throw new Error("The To date cannot be after the last day with candles (today only while the market is open, from 09:20).");
     }
