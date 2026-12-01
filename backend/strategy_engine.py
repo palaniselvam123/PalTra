@@ -3031,7 +3031,9 @@ class StrategyEngine:
         window = max(late_entry.window_min(cfg), self._late_window.get(symbol, 0))
         bar = frame.iloc[-2]
         gap = sma_gap_signed(bar.get("sma_9"), bar.get("sma_21"))
-        action, note = late_entry.judge(pending.direction, pending.cross_ts, int(bar["ts"]), gap, window)
+        action, note = late_entry.judge(
+            pending.direction, pending.cross_ts, int(bar["ts"]), gap, window, candles_mod.candle_minutes(cfg)
+        )
         if symbol in self.positions or window <= 0:
             action = "drop"
         if action == "drop":
