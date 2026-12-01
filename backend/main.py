@@ -3788,7 +3788,9 @@ class StockRankStart(BaseModel):
     #: The stocks to test (the card's scan lists), at most stock_rank.MAX_STOCKS.
     universe: list[str]
     bot: int = Field(default=1, ge=1, le=4)
-    batch: Literal[10, 15, 20, 25, 30, 40, 50] = 25
+    #: Stocks per backtest; the old 25-50 choices (a page loaded before) are cut to `stock_rank.MAX_BATCH`, a replay's
+    #: 24-stock limit.
+    batch: Literal[10, 15, 20, 24, 25, 30, 40, 50] = 24
     play_handoffs: bool = True
     lists: list[str] = Field(default_factory=list, max_length=5)
 

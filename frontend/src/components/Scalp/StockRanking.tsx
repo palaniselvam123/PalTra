@@ -13,7 +13,8 @@ import { GuideBar } from "./GuideBar";
 
 const DAYS = [5, 10, 15, 20, 30];
 const BOTS = [1, 2, 3, 4];
-const BATCHES = [10, 15, 20, 25, 30, 40, 50];
+/** A replay plays at most 24 stocks (backend stock_rank.MAX_BATCH), so a batch is never bigger. */
+const BATCHES = [10, 15, 20, 24];
 const EARLIER = [
   { value: 0, label: "This test only" },
   { value: 30, label: "+ the bot's backtests of the last 30 days" },
@@ -53,7 +54,7 @@ export function StockRanking({
   const [lists, setLists] = useScanLists("sma.stockrank.lists", ["fno"]);
   const [days, setDays] = useState(10);
   const [bot, setBot] = useState(1);
-  const [batch, setBatch] = useState(25);
+  const [batch, setBatch] = useState(24);
   const [playHandoffs, setPlayHandoffs] = useState(true);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
@@ -129,6 +130,11 @@ export function StockRanking({
 
   const select = "rounded border border-slate-700 bg-base px-1.5 py-1 text-xs text-slate-200";
   const done = view ? view.runs.filter((r) => r.status === "DONE").length : 0;
+  // Batches that ended without a result, and why (each batch's own note), so the card says it instead of hiding it.
+  const unfinished = view ? view.runs.filter((r) => ["SKIPPED", "INTERRUPTED", "STOPPED", "ERROR"].includes(r.status)) : [];
+  const unfinishedWhy =
+    Array.from(new Set(unfinished.map((r) => (r.note || r.status.toLowerCase()).replace(/^not started: /, "")))).join("; ") ||
+    "no reason recorded";
   return (
     <section className="space-y-3 rounded-xl border border-slate-800 bg-card p-4">
       <div>
@@ -206,7 +212,7 @@ export function StockRanking({
       </div>
       <p className="text-[11px] text-slate-500">
         The backtests use this server&apos;s copy of the bot settings: on the backtest server, press Sync from desk first if you
-        changed them on the main desk. A full F&amp;O list over 10 days is about 9 runs and can take an hour or more.
+        changed them on the main desk. A full F&amp;O list over 10 days is about 10 runs and can take an hour or more.
       </p>
       {note && <p className={clsx("text-xs", note.ok ? "text-accentSky" : "text-amber-300")}>{note.text}</p>}
 
@@ -257,8 +263,11 @@ export function StockRanking({
             Bot {view.bot}&apos;s settings{view.play_handoffs ? " with hand-offs to Bot 2 / Bot 3 played" : ""} · {view.start_date} →{" "}
             {view.end_date} · {done} of {view.runs.length} batch(es) done · {view.runs_used} backtest run(s) counted · P&amp;L before
             charges unless marked.
-            {view.runs.some((r) => r.status === "SKIPPED" || r.status === "INTERRUPTED") && (
-              <span className="text-amber-300"> Some batches did not finish (see the run list in Backtests).</span>
+            {unfinished.length > 0 && (
+              <span className="text-amber-300">
+                {" "}
+                {unfinished.length} batch(es) did not finish: {unfinishedWhy}. Their stocks are not in the table; rank them again.
+              </span>
             )}
           </p>
           <ul className="list-disc space-y-0.5 pl-5 text-sm text-slate-200">
