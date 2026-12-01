@@ -2265,7 +2265,8 @@ spinning top), body and range) / Matched / Call columns
 - `backend/stock_rank.py` – **Stock ranking: which stocks does my strategy win on?** (practice money, no order path,
   nothing armed until the owner presses Arm; the Scalp page's Backtest tab, `components/Scalp/StockRanking.tsx`): the chosen
   bot's own strategy (`bot` 1-4, refused while LIVE; `play_handoffs`, on by default) backtested on the picked stocks (scan
-  lists, up to `MAX_STOCKS` 250) over the same past days, `batch` (10-50, default 25) stocks per run, one run after another
+  lists, up to `MAX_STOCKS` 250) over the same past days, `batch` (10 / 15 / 20 / 24, default 24; never above `MAX_BATCH`
+  24, a replay's stock limit: 25-stock batches used to be refused and skipped) stocks per run, one run after another
   on the bot's replay player at full speed (`trend_compare.play`, shared: `key="symbols"`, `save=stock_rank.put`;
   `main.replay_start` with `symbols`; one job at a time, never next to a pick-time comparison; keeps the backtest server
   awake). `rank` reads every closed trade of the job's runs (`trades_for_runs`; with `earlier_days` also the bot's other

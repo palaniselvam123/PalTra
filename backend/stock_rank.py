@@ -27,7 +27,10 @@ import trend_compare
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 KEEP = 20
 MAX_STOCKS = 250
-BATCH_CHOICES = (10, 15, 20, 25, 30, 40, 50)
+#: A replay plays at most `strategy_engine.MAX_TRADE_SYMBOLS` (24) stocks, so a batch is never bigger (owner's case: every
+#: 25-stock batch was refused "Replay at most 24 stocks at once." and only the last, shorter batch played).
+MAX_BATCH = 24
+BATCH_CHOICES = (10, 15, 20, 24)
 MIN_TRADES = 5
 MIN_DAYS = 3
 VERDICTS = ("STRONG", "GOOD", "WEAK", "AVOID", "FEW")
@@ -91,6 +94,7 @@ def new(start_date: str, end_date: str, symbols: list[str], bot: int, batch: int
         lists: list[str] | None = None, now: dt.datetime | None = None) -> dict:
     items = load_all()
     jid = max((int(c.get("id") or 0) for c in items), default=0) + 1
+    batch = max(1, min(int(batch), MAX_BATCH))
     groups = batches(symbols, batch)
     item = {
         "id": jid,

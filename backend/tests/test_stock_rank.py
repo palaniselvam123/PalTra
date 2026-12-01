@@ -144,3 +144,16 @@ def test_api_refuses_and_lists(tmp_path, monkeypatch):
         assert client.get("/api/stock-rank/9").status_code == 404
         assert client.post("/api/stock-rank/stop").json() == {"stopped": False}
     database.reset_engine()
+
+
+def test_a_batch_is_never_bigger_than_a_replay_takes(store):
+    """Owner's case: 25-stock batches were all refused ("Replay at most 24 stocks at once."); only the short last one ran."""
+    from strategy_engine import MAX_TRADE_SYMBOLS
+
+    assert sr.MAX_BATCH == MAX_TRADE_SYMBOLS
+    assert max(sr.BATCH_CHOICES) <= MAX_TRADE_SYMBOLS
+    item = sr.new("2026-10-01", "2026-10-10", [f"S{i}" for i in range(218)], 1, 25, False)
+    assert item["batch"] == MAX_TRADE_SYMBOLS
+    assert all(len(r["symbols"]) <= MAX_TRADE_SYMBOLS for r in item["runs"])
+    assert sum(len(r["symbols"]) for r in item["runs"]) == 218
+    assert len(item["runs"]) == 10
