@@ -113,9 +113,9 @@ export function SmaStrategySettings() {
             the bottom; the bot uses the new settings from its next trade.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 max-w-full items-center gap-2">
         <PinToggle pinned={tabsPinned} onChange={setTabsPinned} what="the bot tabs" />
-        <div role="group" aria-label="Desk" className="inline-flex rounded-md ring-1 ring-inset ring-white/15">
+        <div role="group" aria-label="Desk" className="flex min-w-0 overflow-x-auto rounded-md ring-1 ring-inset ring-white/15 [&>button]:shrink-0">
           {DESKS.map((d) => (
             <button
               key={d}

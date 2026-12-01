@@ -112,6 +112,7 @@ export function FiltersBar({
 
       <div className="flex items-center gap-2 flex-wrap">
         <select
+          aria-label="Stock"
           value={filters.symbols ?? ""}
           onChange={(e) => set({ symbols: e.target.value || undefined })}
           className={inputClass}
@@ -124,13 +125,14 @@ export function FiltersBar({
           ))}
         </select>
 
-        <select value={filters.side ?? ""} onChange={(e) => set({ side: e.target.value || undefined })} className={inputClass}>
+        <select aria-label="Side" value={filters.side ?? ""} onChange={(e) => set({ side: e.target.value || undefined })} className={inputClass}>
           <option value="">Both sides</option>
           <option value="BUY">BUY</option>
           <option value="SELL">SELL</option>
         </select>
 
         <select
+          aria-label="Source"
           value={filters.source ?? ""}
           onChange={(e) => set({ source: e.target.value || undefined })}
           className={inputClass}
@@ -144,6 +146,7 @@ export function FiltersBar({
         </select>
 
         <select
+          aria-label="Open or closed"
           value={filters.status ?? ""}
           onChange={(e) => set({ status: e.target.value || undefined })}
           className={inputClass}
@@ -154,6 +157,7 @@ export function FiltersBar({
         </select>
 
         <select
+          aria-label="Outcome"
           value={filters.outcome ?? ""}
           onChange={(e) => set({ outcome: e.target.value || undefined })}
           className={inputClass}
@@ -167,6 +171,7 @@ export function FiltersBar({
 
         {options && options.strategies.length > 1 && (
           <select
+            aria-label="Strategy"
             value={filters.strategy ?? ""}
             onChange={(e) => set({ strategy: e.target.value || undefined })}
             className={inputClass}

@@ -244,6 +244,7 @@ export default function StockChartPage() {
         <ThemeToggle />
       </header>
       <main className="mx-auto w-full min-w-0 space-y-3 px-3 py-3 sm:px-4">
+        <h1 className="sr-only">{symbol ? `${symbol} chart` : "Stock chart"}</h1>
         {note ? (
           <div role="status" className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
             {note}

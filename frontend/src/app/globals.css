@@ -144,6 +144,15 @@ body::before {
 [data-theme="dark"] .text-slate-500,
 :root:not([data-theme]) .text-slate-500 { color: #8b99b3; }
 
+/* The dark theme's faintest text (slate-600) was 2.6:1 on the page; it is the small print under tables and
+   charts, so it has to be readable too. 4.9:1 on the page, 4.6:1 on a card. */
+[data-theme="dark"] .text-slate-600,
+:root:not([data-theme]) .text-slate-600 { color: #8290ab; }
+
+/* White text on a filled sky / violet button was 4.1-4.2:1 in the dark theme: one shade deeper is 5.9 / 5.7. */
+[data-theme="dark"] .bg-sky-600.text-white { background-color: #0369a1; }
+[data-theme="dark"]:not([data-server]) .bg-violet-500.text-white { background-color: #7c3aed; }
+
 /* One visible keyboard focus ring everywhere (mouse clicks do not show it). */
 :where(a, button, summary, [role="tab"], [role="button"], [tabindex]:not([tabindex="-1"])):focus-visible {
   outline: 2px solid rgb(var(--c-sky));
@@ -184,6 +193,22 @@ select {
 [data-theme="light"] .text-slate-500 { color: #55667d; }
 [data-theme="light"] .text-slate-600 { color: #74839a; }
 [data-theme="light"] .text-slate-900 { color: #f8fafc; }
+
+/* Borders. slate-800 / -700 are hairlines on the dark ground; left as they were they drew near-black boxes on
+   white (the Scalp and Movers cards). Card edges take the theme's soft border; the edges of fields and buttons
+   (slate-700 and lighter) are 3:1 on white, so a field can be told from the page. */
+[data-theme="light"] .border-slate-800,
+[data-theme="light"] .border-slate-800\/70,
+[data-theme="light"] .border-slate-800\/60,
+[data-theme="light"] .border-slate-800\/40,
+[data-theme="light"] .divide-slate-800 > :not([hidden]) ~ :not([hidden]) { border-color: rgb(var(--c-border)); }
+[data-theme="light"] .border-slate-700,
+[data-theme="light"] .border-slate-600,
+[data-theme="light"] .border-slate-500\/40,
+[data-theme="light"] .border-slate-400\/60 { border-color: #8693a8; }
+[data-theme="light"] .border-slate-500 { border-color: #64748b; }
+[data-theme="light"] .ring-slate-800 { --tw-ring-color: rgb(var(--c-border)); }
+[data-theme="light"] .ring-slate-700 { --tw-ring-color: #8693a8; }
 
 [data-theme="light"] .bg-slate-500 { background-color: #cbd5e1; }
 [data-theme="light"] .bg-slate-600 { background-color: #dbe2ec; }
@@ -780,3 +805,45 @@ textarea:focus-visible,
   --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100;
   --s5: #e87ba4; --s6: #008300; --s7: #6250d6; --s8: #e34948;
 }
+
+/* --- column widths (components/Layout/TableResizer.tsx) -------------------
+   Every table's column can be dragged wider or narrower by the right edge of its header. */
+th[data-rz-edge],
+td[data-rz-edge] {
+  cursor: col-resize !important;
+  box-shadow: inset -3px 0 0 rgb(var(--c-sky));
+}
+html[data-rz-drag],
+html[data-rz-drag] * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+/* A faint line between header cells shows where a column ends, so there is an edge to drag. */
+thead th:not(:last-child) {
+  background-image: linear-gradient(rgb(var(--c-border)), rgb(var(--c-border)));
+  background-size: 1px 50%;
+  background-position: right center;
+  background-repeat: no-repeat;
+}
+table[data-no-resize] thead th { background-image: none; }
+
+/* --- skip link and side menu ---------------------------------------------- */
+.skip-link {
+  position: fixed;
+  left: 8px;
+  top: -60px;
+  z-index: 200;
+  border-radius: 8px;
+  background: rgb(var(--c-sky));
+  color: rgb(var(--c-on-accent));
+  padding: 10px 14px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.skip-link:focus { top: 8px; }
+
+@keyframes side-menu-in {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
+}
+.side-menu { animation: side-menu-in 160ms ease-out; }

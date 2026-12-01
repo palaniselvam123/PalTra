@@ -2987,12 +2987,34 @@ spinning top), body and range) / Matched / Call columns
   gradient, the page glow and `accentViolet` follow) and remaps every hard-coded `violet-*` utility in use, both themes.
   `serverBadge` gives the "Backtest server" / "Scanner" chip next to the logo (Navbar) and the terminal title. Green / red
   never change. Add a new `violet-*` class and add its line to that block.
+- **Menu, side menu and All pages** (display only; `frontend/src/lib/siteMap.ts`, `components/Layout/MainNav.tsx`): every
+  page is listed once in `siteMap.ts` (`MAIN_PAGES` = the everyday pages in the bar, owner's order; `MENU_GROUPS` = Markets,
+  ORB desk, Help; each page has `about` and optional `parts`, its tabs / sub-pages). `DeskNav` (wide screens: the everyday
+  links, then one button per group that opens its pages; Esc, arrow keys, outside click close it) and `PhoneNav` (under
+  `xl`: a Menu button that opens every page as a side menu, a `dialog` with a focus trap, plus the everyday pages in a
+  scroll row) are used by both the desk `Navbar` and the terminal's bar (`Header`, `kind="hard"` = plain links). 15 links
+  in one row used to run off the screen. `/site-map` ("All pages", Help menu) draws the same list with a search box. Add a
+  page by adding it to `siteMap.ts` (and a `layout.tsx` with its title).
+- **Column widths on every table** (display only; `components/Layout/TableResizer.tsx`, mounted once in the root layout):
+  drag the right edge of any column heading (`EDGE` 6 px) to make the column wider or narrower (`MIN_W` 36), double-click
+  the edge to undo that column, "Reset column widths" appears above a table that has its own widths, and Alt + Shift +
+  ← / → / 0 does it from the keyboard. It listens on the document (no code per table, nothing added inside a table): the
+  widths are CSS rules it writes for `table[data-rz]` per column (`nth-child`, a narrowed column gets `…`), kept per
+  browser in `table.widths.v1`, keyed by the page path plus the table's headings (or `data-table-id`) and each column's
+  heading text, so they survive React re-drawing, sorting and moved columns. A table opts out with `data-no-resize`. The
+  same pass makes a table's scrolling box a Tab stop (`reachable`: `tabindex`, a name from its headings), so a wide table
+  can be scrolled with the keyboard. `components/Layout/SkipLink.tsx` is the first Tab stop on every page ("Skip to the
+  page", focuses `<main>`). Every page has one `<h1>` (visually hidden where the design has none) and its own tab title.
 - **Accessibility basics** (`frontend/src/app/globals.css` "accessibility"; display only): text on a filled accent uses
   `text-on-accent` (`--c-on-accent`: near-black in the dark theme, white in the light one; never `text-white` on
   `bg-accentSky`), dark-theme `text-slate-500` is lifted to 5.3:1, one `:focus-visible` ring for every control, and
   `prefers-reduced-motion` stops animations. The Scalp tab bar (`ScalpTabs`) and `SettingsTabs` follow the tab pattern:
   `role="tablist"` per group, the open tab filled and the only one in the Tab order, arrow keys / Home / End move.
   The `danger` button is `bg-rose-600` (white text 4.7:1). Check a page with axe (WCAG 2 A / AA) in both themes.
+  Light-theme borders: `border-slate-800` (card edges) takes the theme's soft border and `border-slate-700` / `-600`
+  (fields, buttons) a 3:1 grey; unmapped they drew near-black boxes on white. Dark theme: `text-slate-600` is lifted to
+  4.6:1 and white text on `bg-sky-600` / `bg-violet-500` sits on one shade deeper. Every field needs a name (`<label>`
+  or `aria-label`), and a button's `aria-label` must start with its visible text.
   **Light theme**: the components were written for the dark ground, so `globals.css` remaps them under
   `[data-theme="light"]`: the slate scale (inverted), accent text, `hover:text-*` (hovering goes darker, never to
   white), faded accent text (`text-amber-400/80` etc., made solid), hard-coded hex text (`text-[#10B981]` → profit),
