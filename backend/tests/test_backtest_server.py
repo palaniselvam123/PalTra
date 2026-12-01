@@ -77,7 +77,7 @@ def test_quotes_use_the_desk_session_from_the_link(monkeypatch, backtest):
     import groww_client
 
     monkeypatch.setattr(groww_client, "_desk_token_cache", None)
-    monkeypatch.setattr(groww_client, "_read_desk_token", lambda: "")  # no login saved on this server
+    monkeypatch.setattr(groww_client, "_read_desk_token", lambda broker="groww": "" if broker == "groww" else "")  # no login saved on this server
     backtest_server.state.token = "desk-session"
     assert groww_client.desk_session_token() == "desk-session"
     monkeypatch.setenv("PALTRA_ROLE", "desk")
@@ -88,7 +88,7 @@ def test_without_a_desk_session_its_own_saved_login_is_used(monkeypatch, backtes
     import groww_client
 
     monkeypatch.setattr(groww_client, "_desk_token_cache", None)
-    monkeypatch.setattr(groww_client, "_read_desk_token", lambda: "own-login")
+    monkeypatch.setattr(groww_client, "_read_desk_token", lambda broker="groww": "own-login" if broker == "groww" else "")
     backtest_server.state.token = ""
     backtest_server.state.token_error = "The desk has no Groww session today: log in to Groww on the desk."
     assert groww_client.desk_session_token() == "own-login"
@@ -516,14 +516,14 @@ def test_scans_use_this_servers_own_login_not_the_desk_session(monkeypatch, back
     import scan_session
 
     backtest_server.state.token = "desk-session"  # what the replays borrow
-    monkeypatch.setattr(groww_client, "_read_desk_token", lambda: "own-login")
+    monkeypatch.setattr(groww_client, "_read_desk_token", lambda broker="groww": "own-login" if broker == "groww" else "")
     broker = main._scan_broker()
     assert isinstance(broker, scan_session.OwnSession) and broker is not main.engine.broker
     broker.adopt_saved_session()
     assert broker.token == "own-login"
     # A rejected login is not tried again; with nothing else saved the scan says where to log in.
     assert broker._recover_from_auth_failure() is False and broker.token == ""
-    monkeypatch.setattr(groww_client, "_read_desk_token", lambda: "")
+    monkeypatch.setattr(groww_client, "_read_desk_token", lambda broker="groww": "" if broker == "groww" else "")
     fresh = scan_session.OwnSession()
     with pytest.raises(RuntimeError, match="this server's Settings"):
         fresh._require_sdk()
@@ -537,7 +537,7 @@ def test_no_login_message_names_this_server(monkeypatch, backtest):
     import scan_worker
     from candle_history import HistoryError, fetch_frame
 
-    monkeypatch.setattr(groww_client, "_read_desk_token", lambda: "")
+    monkeypatch.setattr(groww_client, "_read_desk_token", lambda broker="groww": "" if broker == "groww" else "")
     start, end = dt.datetime(2026, 10, 8), dt.datetime(2026, 10, 12, 10)
     for call in (fetch_frame(scan_session.OwnSession(), "TCS", start, end),
                  scan_worker.run(scan_session.OwnSession(), lambda *a: None, "TCS", start, end)):
@@ -606,7 +606,7 @@ def test_start_bot_here_needs_this_servers_own_groww_login(monkeypatch, backtest
     import main
     from fastapi import HTTPException
 
-    monkeypatch.setattr(groww_client, "_read_desk_token", lambda: "")
+    monkeypatch.setattr(groww_client, "_read_desk_token", lambda broker="groww": "" if broker == "groww" else "")
     monkeypatch.setattr(main, "_backtest_bots_on", False)
     with pytest.raises(HTTPException) as err:
         asyncio.run(main._start_backtest_bots())
@@ -619,7 +619,7 @@ def test_first_start_switches_to_its_own_login_and_starts_the_loops(monkeypatch,
     import groww_client
     import main
 
-    monkeypatch.setattr(groww_client, "_read_desk_token", lambda: "OWN-TOKEN")
+    monkeypatch.setattr(groww_client, "_read_desk_token", lambda broker="groww": "OWN-TOKEN" if broker == "groww" else "")
     monkeypatch.setattr(main, "_backtest_bots_on", False)
     monkeypatch.setattr(backtest_server, "_own_login", False)
     monkeypatch.setattr(groww_client, "_desk_token_cache", None)

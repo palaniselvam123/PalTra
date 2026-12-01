@@ -123,13 +123,14 @@ async def test_the_scans_key_logs_in_too_and_its_failure_never_alerts(svc, monke
     monkeypatch.setattr(al.AutoLogin, "_has_keys", keys)
     monkeypatch.setattr(ra, "perform_login", fake_login)
     monkeypatch.setattr(an.alert_notifier, "send_critical", fake_critical)
+    monkeypatch.setattr(al, "_now", lambda: _at(7, 0))  # after Groww's 06:00 reset, whatever the real clock says
     for _ in range(4):
         assert await svc.run_once() is True
         svc.last_ok = None  # the main login due again each time, so the scans' key is tried again too
     assert calls.count("groww_scan") == 4 and svc.scan_last_error == "scan key refused" and sent == []
     # With the main login done but the scans' key not, a pass is still due (and only the scans' key is tried).
     svc.note_success("auto")
-    assert svc.should_try(al._now().replace(hour=7)) is True
+    assert svc.should_try(_at(7, 0)) is True
     calls.clear()
 
     async def ok_login(session, broker="groww"):
