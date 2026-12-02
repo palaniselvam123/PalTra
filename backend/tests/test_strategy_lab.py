@@ -754,3 +754,31 @@ def test_smart_stop_from_the_lab_sizes_its_room_once():
     out = lab.settings_for_choice({"stop": "SMART", "entries": [], "exits": [], "targets": []}, {})
     assert out["stop_type"] == "SMART" and out["smart_live"] is False
     assert "smart_live" not in lab.settings_for_choice({"stop": "ATR", "entries": [], "exits": [], "targets": []}, {})
+
+
+@pytest.mark.asyncio
+async def test_an_empty_download_is_not_saved_as_a_day_without_candles(tmp_path, monkeypatch):
+    """Owner's case: a replay of recent trading days said Groww had no candles. A download that came back empty
+    must not be cached as 'no candles', and a recent empty weekday file is read again."""
+    monkeypatch.setenv("STRATEGY_LAB_DIR", str(tmp_path))
+    tape = _tape()
+    answers = [tape.iloc[0:0], tape]
+    calls: list[tuple] = []
+
+    async def fetch(symbol, start, end):
+        calls.append((start.date(), end.date()))
+        return answers.pop(0)
+
+    today = D2 + dt.timedelta(days=1)
+    first = await lab.load_tape("TEST", D0, D2, fetch, today=today)
+    assert first.empty and not lab._cache_file("TEST", D0).exists()
+    again = await lab.load_tape("TEST", D0, D2, fetch, today=today)
+    assert len(again) == 3 * 375 and len(calls) == 2
+    # an empty weekday file saved by an older version is downloaded again while it is recent
+    weekday = next(D0 - dt.timedelta(days=i) for i in range(1, 8) if (D0 - dt.timedelta(days=i)).weekday() < 5)
+    lab._write_day(lab._cache_file("TEST", weekday), tape.iloc[0:0])
+    parts, missing = lab._read_cached_days("TEST", [weekday], today)
+    assert missing == [weekday]
+    old = weekday - dt.timedelta(days=lab.RECHECK_EMPTY_DAYS + 7)
+    lab._write_day(lab._cache_file("TEST", old), tape.iloc[0:0])
+    assert lab._read_cached_days("TEST", [old], today)[1] == []  # an old empty day (a holiday) stays cached

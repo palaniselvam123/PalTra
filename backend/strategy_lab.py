@@ -906,10 +906,22 @@ async def load_tape(symbol: str, first: dt.date, last: dt.date, fetch, today: dt
     parts, missing = await asyncio.to_thread(_read_cached_days, symbol, wanted, today)
     if missing:
         start = dt.datetime.combine(missing[0], dt.time(9, 0), tzinfo=IST)
+        # Never ask Groww for minutes that have not happened yet (today during the session).
         end = dt.datetime.combine(missing[-1], SESSION_END, tzinfo=IST)
+        now = dt.datetime.now(IST).replace(second=0, microsecond=0)
+        if missing[-1] == now.date():
+            end = min(end, now)
+        if end <= start:
+            return await asyncio.to_thread(_join_days, parts, wanted)
         got = await fetch(symbol, start, end)
         await asyncio.to_thread(_store_missing_days, symbol, got, missing, today, parts)
     return await asyncio.to_thread(_join_days, parts, wanted)
+
+
+#: An empty weekday file this recent is read again from Groww: it may be a failed or cut-short download saved as
+#: "no candles" (owner's case: a replay of 30 Nov - 2 Dec said Groww had no candles). A real holiday costs one
+#: small extra request while it is this recent.
+RECHECK_EMPTY_DAYS = 14
 
 
 def _read_cached_days(symbol: str, wanted: list[dt.date], today: dt.date) -> tuple[dict[dt.date, pd.DataFrame], list[dt.date]]:
@@ -919,10 +931,15 @@ def _read_cached_days(symbol: str, wanted: list[dt.date], today: dt.date) -> tup
         path = _cache_file(symbol, day)
         if day < today and path.is_file():
             try:
-                parts[day] = _read_day(path)
-                continue
+                part = _read_day(path)
             except (OSError, ValueError, KeyError):  # a bad file is downloaded again
-                pass
+                part = None
+            recent_blank = (
+                part is not None and part.empty and day.weekday() < 5 and (today - day).days <= RECHECK_EMPTY_DAYS
+            )
+            if part is not None and not recent_blank:
+                parts[day] = part
+                continue
         missing.append(day)
     return parts, missing
 
@@ -932,6 +949,10 @@ def _store_missing_days(symbol: str, got, missing: list[dt.date], today: dt.date
     for day in missing:
         part = got_days.get(day, pd.DataFrame(columns=list(_COLUMNS)))
         parts[day] = part
+        # A download with no candles at all is never saved as "no candles" for its weekdays: it may be a failed
+        # answer, and a saved empty day would never be asked for again.
+        if not got_days and day.weekday() < 5:
+            continue
         if day < today:
             try:
                 _write_day(_cache_file(symbol, day), part)
