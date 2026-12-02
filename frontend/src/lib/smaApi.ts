@@ -3322,6 +3322,8 @@ export type AutoArmBody = {
   /** "Force order when armed" per source: the replayed bot enters at once at each arm minute (entry rule picks the side). */
   force_strong?: boolean;
   force_pressure?: boolean;
+  /** Trend quality picks armed only once the replayed bot would trade them at once. */
+  ready_strong?: boolean;
   /** Where it was started (backend run_source.ORIGINS); display only. */
   origin?: string;
 };
@@ -4564,6 +4566,9 @@ export type ScalpAlerts = {
   arm_strong_stack?: boolean;
   arm_strong_widen?: number;
   arm_strong_third?: number;
+  /** Trend quality auto-arm: arm a strong stock only when the bot would trade it at once (its entry signal and every
+   * entry check, backend StrategyEngine.ready_refusal); one that fails is asked again at the next pass. */
+  arm_strong_ready?: boolean;
   /** Auto-arm a LIVE bot too (real Groww orders on its next signal); turning it on needs confirm_live. */
   arm_live: boolean;
   /** On a LIVE bot, at most this many stocks a day per scan (1-10). */
@@ -4575,6 +4580,8 @@ export type ScalpAlerts = {
   auto_arm?: {
     recent: { at: string; source: "strong" | "pressure"; bot: number; bot_name?: string; live?: boolean; armed: string[]; already: string[]; skipped: { symbol: string; why: string }[]; error: string | null; forced?: { symbol: string; placed: boolean; note: string }[] }[];
     today: { strong: string[]; pressure: string[] };
+    /** Strong stocks not armed yet because the bot would not trade them at once, with why. */
+    waiting?: { symbol: string; at: string; side?: string; why: string }[];
   };
   recent: { at: string; kind: "strong" | "pressure"; symbol: string; side: string; price?: number | null; passed?: number; of?: number; pct?: number; failed?: string }[];
   /** What the last scan in market hours found per alert, and whether Telegram took it (backend scalp_alerts.last). */

@@ -348,8 +348,21 @@ class ReplayEngine(StrategyEngine):
         on_bot: dict[str, int] | None = None,
         sources: dict[str, str] | None = None,
         pick_qty: int = 0,
+        ready_gate: dict[str, dict] | None = None,
+        ready_max: int = 0,
+        ready_every: int = 5,
     ):
         self.feed = feed
+        # Auto-arm replay's "only when the bot would trade it now" (auto_arm.ready_gate): each pick is armed only once
+        # this bot would trade it at once (ready_refusal), asked every `ready_every` minutes from its pick minute, at
+        # most `ready_max` a day in the order they became ready. None = armed at the pick minute (the old way).
+        self.ready_gate = ready_gate
+        self.ready_max = int(ready_max or 0)
+        self.ready_every = max(1, int(ready_every or 5))
+        self._ready_in: dict[str, int] = {}
+        self._ready_slot: dict[str, int] = {}
+        self.ready_why: dict[str, str] = {}
+        self.on_ready = None
         # A saved-scan backtest's own quantity for every picked stock (saved_picks.py), 0 = the bot's own.
         self.pick_qty = max(0, int(pick_qty or 0))
         # Trade list source chips of a pick run's stocks ({symbol: "Auto-arm: Most active"}), merged over the live
@@ -409,9 +422,42 @@ class ReplayEngine(StrategyEngine):
         if self.arm_windows is None:
             return self.replay_symbols
         when = int(self._now().timestamp())
-        return [s for s in self.replay_symbols if arm_log.armed_at(self.arm_windows.get(s, []), when)]
+        return [s for s in self.replay_symbols if arm_log.armed_at(self.arm_windows.get(s, []), when)
+                and (self.ready_gate is None or s not in self.ready_gate or s in self._ready_in)]
+
+    async def _ready_pass(self, now: dt.datetime) -> None:
+        """The ready gate (auto_arm.ready_gate): admit each pick once this bot would trade it at once."""
+        if not self.ready_gate:
+            return
+        when = int(now.timestamp())
+        for name, info in sorted(self.ready_gate.items(), key=lambda kv: (kv[1]["start"], kv[0])):
+            if name in self._ready_in or info["start"] > when:
+                continue
+            if self.ready_max and len(self._ready_in) >= self.ready_max:
+                break
+            if info.get("check"):
+                slot = (when - info["start"]) // (self.ready_every * 60)
+                if self._ready_slot.get(name) == slot:
+                    continue
+                self._ready_slot[name] = slot
+                try:
+                    why = await self.ready_refusal(name, info["side"])
+                except Exception as exc:  # noqa: BLE001 - a failed check never arms
+                    why = f"the check failed ({str(exc).strip() or type(exc).__name__})"
+                if why:
+                    self.ready_why[name] = why
+                    self._signals[name] = f"{name} not armed yet — Bot {self.bot_id} would not trade it now: {why}"
+                    continue
+            self._ready_in[name] = when
+            self.ready_why.pop(name, None)
+            if callable(self.on_ready):
+                try:
+                    self.on_ready(name, now.strftime("%H:%M"))
+                except Exception:  # noqa: BLE001 - bookkeeping only
+                    pass
 
     async def tick(self, now: dt.datetime) -> None:
+        await self._ready_pass(now)
         if self.arm_windows is not None:
             armed = set(self._armed_now())
             if self._armed_before is not None:
@@ -1761,6 +1807,7 @@ class ReplaySession:
             symbols = self.universe
             auto_windows = None
             auto_force: set[str] = set()
+            ready_gate = None
             day_sources: dict[str, str] = {}
             if self.rule is not None:
                 # Pick as the live Scalp page would have at the pick time, then
@@ -1802,6 +1849,7 @@ class ReplaySession:
                     # Auto-arm replay: each stock armed from the minute the rule picked it (auto_arm.py), as live.
                     auto_windows = auto_arm.arm_windows(day, picked)
                     auto_force = auto_arm.force_symbols(self.rule, picked)
+                    ready_gate = auto_arm.ready_gate(day, picked, self.rule)
                     first = min(p["at"] for p in picked)
                     start = dt.time(int(first[:2]), int(first[3:5]))
                 elif getattr(self.rule, "kind", None) == saved_picks.KIND and picked:
@@ -1839,7 +1887,12 @@ class ReplaySession:
                     force_on_arm=auto_force if auto_windows is not None else None,
                     chain=chain_snap, on_bot=day_on, sources=day_sources,
                     pick_qty=int(getattr(self.rule, "qty", 0) or 0),
+                    ready_gate=ready_gate if auto_windows is not None else None,
+                    ready_max=int(getattr(self.rule, "max_day", 0) or 0),
+                    ready_every=int(getattr(self.rule, "every_min", 5) or 5),
                 )
+                if engine.ready_gate is not None:
+                    engine.on_ready = lambda name, at, day=day: self._note_ready(day, name, at)
                 engine.handoff = engine._hand_off
                 engine.on_handoff = lambda name: self.handed_off.append(name)
                 # A 1-minute review pauses the replay so it can be answered as it
@@ -1871,6 +1924,8 @@ class ReplaySession:
                     self._seek = target
                     continue
                 break
+            if ready_gate is not None:
+                self._ready_day_end(day, engine)
             if chain_snap:
                 self.chain_on = dict(engine._on_bot)  # noqa: SLF001
                 self.handed_off = unarm_at_day_end(self.chain_on, self.bot, eod, self.handed_off)
@@ -1879,6 +1934,35 @@ class ReplaySession:
             self._mark_run(days_done=index + 1)
         self._mark_run(status="FINISHED")
         self.status = "FINISHED"
+
+    def _note_ready(self, day: dt.date, symbol: str, at: str) -> None:
+        """A pick the ready gate admitted: it was armed at `at`, when the bot would trade it (auto_arm.ready_gate)."""
+        for p in self.picks.get(day.isoformat(), []):
+            if p["symbol"] == symbol and p.get("ready_check"):
+                if "found_at" not in p:
+                    p["found_at"] = p["at"]
+                p["at"] = at
+                if at != p["found_at"]:
+                    p["why"] = f"{p.get('why') or ''} · strong at {p['found_at']}, Bot {self.bot} ready at {at}".strip(" ·")
+                break
+
+    def _ready_day_end(self, day: dt.date, engine: "ReplayEngine") -> None:
+        """End of a day with the ready gate: only the picks really armed stay in the run's picks; the rest are kept
+        apart with the bot's last reason (`scalp_pick.not_ready`)."""
+        key = day.isoformat()
+        armed = set(engine._ready_in)  # noqa: SLF001
+        kept, dropped = [], []
+        for p in self.picks.get(key, []):
+            if p["symbol"] in armed:
+                kept.append(p)
+            else:
+                dropped.append({"symbol": p["symbol"], "found_at": p.get("found_at") or p["at"],
+                                "side": p.get("side"),
+                                "why": engine.ready_why.get(p["symbol"]) or "the day's limit was reached first"})
+        self.picks[key] = kept
+        if self.run_id is not None and self._settings.get("scalp_pick") is not None:
+            self._settings["scalp_pick"].setdefault("not_ready", {})[key] = dropped
+        self._save_picks()
 
     def _save_picks(self) -> None:
         """Keep the picks on the run: its settings name them per day, and its

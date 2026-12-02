@@ -196,6 +196,7 @@ def rule_from_dict(data: dict, sma_fast: int = 9, sma_slow: int = 21):
             price_min=float(data.get("price_min") or 0.0), price_max=float(data.get("price_max") or 0.0),
             basis=str(data.get("basis") or "WAITING"), flow_pct=float(data.get("flow_pct") or 60.0),
             force_strong=bool(data.get("force_strong")), force_pressure=bool(data.get("force_pressure")),
+            ready_strong=bool(data.get("ready_strong")),
             active_hits={str(k): [tuple(h) for h in v] for k, v in hits.items() if isinstance(v, list)},
         )
     return PickRule(

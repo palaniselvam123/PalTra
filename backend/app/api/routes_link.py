@@ -144,6 +144,9 @@ ARM_PATH = "/api/link/arm"
 # Auto-arm's "Force order when armed" (auto_arm.py): the scanner / backtest server asks the desk's bot to enter at
 # once on a stock it just armed there. Its entry rule picks the side; a LIVE bot needs confirm_live.
 FORCE_PATH = "/api/link/force"
+# Auto-arm's "only when the bot would trade it now" (arm_strong_ready): the scanner / backtest server asks the desk's
+# bot whether it would trade a stock at once before arming it there. Read-only, no order.
+READY_PATH = "/api/link/ready"
 # News watch lists (news_lists.py) live on the desk: the scanner's Scalp page reads and adds to them here.
 NEWS_LISTS = "/api/link/news-lists"
 NEWS_LISTS_ADD = "/api/link/news-lists/add"
@@ -154,7 +157,7 @@ LIVE_REFUSED = "That bot is LIVE: confirm the LIVE arm first (confirm_live)."
 def token_path(path: str) -> bool:
     """Desk paths that check a link token themselves (exempt from the Google lock)."""
     return path in (
-        ARMED_PATH, ARM_PATH, FORCE_PATH, BACKTEST_SETTINGS, BACKTEST_GROWW, BACKTEST_SCANS, BACKTEST_EXPORT, BACKTEST_ACTIVE, BACKTEST_SAVED_PICKS,
+        ARMED_PATH, ARM_PATH, FORCE_PATH, READY_PATH, BACKTEST_SETTINGS, BACKTEST_GROWW, BACKTEST_SCANS, BACKTEST_EXPORT, BACKTEST_ACTIVE, BACKTEST_SAVED_PICKS,
         BACKTEST_QUEUE_DUE,
         NEWS_LISTS, NEWS_LISTS_ADD
     ) or path.startswith(
@@ -477,6 +480,27 @@ async def desk_force(body: ForceRequest, request: Request):
     that is not running is never started). A LIVE bot needs confirm_live."""
     t = _desk_guard(request, body.target, body.confirm_live)
     return await _terminal("POST", _force_path(t), {"symbol": body.symbol, "auto": True})
+
+
+class ReadyRequest(BaseModel):
+    target: str
+    symbol: str = Field(pattern=_SYMBOL)
+    side: str = Field(default="UP", max_length=8)
+
+
+@router.post(READY_PATH)
+async def desk_ready(body: ReadyRequest, request: Request):
+    """Desk side of auto-arm's readiness check: would that bot trade the stock at once (its own entry signal and every
+    entry check)? {"why": None} = yes. Read-only, so a LIVE bot needs no confirmation."""
+    t = _desk_guard(request, body.target, confirm_live=True)
+    if t == "research":
+        raise HTTPException(400, "Auto-arm arms Bots 1-5.")
+    from app.sma_host import load_terminal
+
+    mod = load_terminal()
+    if mod is None or not hasattr(mod, "arm_ready"):
+        raise HTTPException(503, "The SMA terminal is not loaded.")
+    return {"why": await mod.arm_ready(int(t), body.symbol, body.side)}
 
 
 async def _first_sync() -> None:

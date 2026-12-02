@@ -59,6 +59,9 @@ _DONE_LIVE: dict[str, dict[dt.date, list[str]]] = {"strong": {}, "pressure": {}}
 _SEEN: dict[str, dict[dt.date, list[str]]] = {"strong": {}, "pressure": {}}
 # The last runs (newest first), for the Alerts card.
 recent: list[dict] = []
+# Strong stocks held back by "only when the bot would trade it now" (arm_strong_ready) at the last Trend quality pass:
+# {symbol: {"at", "side", "why"}}. Memory only; a stock armed later drops out.
+waiting: dict[str, dict] = {}
 
 
 def _done(kind: str, now: dt.datetime, store: dict | None = None) -> list[str]:
@@ -107,11 +110,13 @@ def wanted(kind: str, s) -> tuple[bool, int]:
 
 
 async def after_scan(kind: str, snapshot: dict, *, bots, arm, notify=None, now: dt.datetime | None = None,
-                     check_market: bool = True, force=None) -> dict | None:
+                     check_market: bool = True, force=None, ready=None) -> dict | None:
     """Arm the stocks a finished scan picks. `bots()` → {bot: {"mode", "armed", "name"}}, `arm(bot, symbol, source)`
     → None when armed else why not. With "Force order when armed" on for this source, `force(bot, symbol, live)` →
-    (placed, note) runs right after each new arm (the bot's entry rule picks the side). Returns the run's record, or
-    None when nothing was to be done. Never raises."""
+    (placed, note) runs right after each new arm (the bot's entry rule picks the side). With "only when the bot would
+    trade it now" (arm_strong_ready, Trend quality only), `ready(bot, symbol, side)` → None when the bot would trade it
+    at once, else why not: such a stock is not armed and is asked again at the next pass (kept in `waiting`). Returns the
+    run's record, or None when nothing was to be done. Never raises."""
     import scalp_alerts
     from groww_client import market_is_open
 
@@ -135,6 +140,11 @@ async def after_scan(kind: str, snapshot: dict, *, bots, arm, notify=None, now: 
             "armed": [], "already": [], "skipped": [], "error": None, "forced": [],
         }
         do_force = force is not None and forced(kind, s)
+        check_ready = kind == "strong" and ready is not None and bool(getattr(s, "arm_strong_ready", False))
+        if check_ready:
+            # Only this pass's picks are still waiting; one no longer picked drops out.
+            for name in [k for k in waiting if k not in {str(p["symbol"]).upper() for p in found}]:
+                waiting.pop(name, None)
         try:
             book = await bots()
             info = book.get(bot)
@@ -164,6 +174,17 @@ async def after_scan(kind: str, snapshot: dict, *, bots, arm, notify=None, now: 
                 if room <= 0:
                     record["skipped"].append({"symbol": sym, "why": f"today's limit of {limit}{' (LIVE)' if live else ''} reached"})
                     continue
+                if check_ready:
+                    try:
+                        not_yet = await ready(bot, sym, p.get("side"))
+                    except Exception as exc:  # noqa: BLE001 - a failed check never arms
+                        not_yet = f"the bot's check failed ({str(exc).strip() or type(exc).__name__})"
+                    if not_yet:
+                        # Not armed, not remembered for the day: asked again at the next Trend quality pass.
+                        waiting[sym] = {"at": now.isoformat(timespec="seconds"), "side": p.get("side"),
+                                        "why": str(not_yet)[:200]}
+                        continue
+                    waiting.pop(sym, None)
                 why = await (arm(bot, sym, SOURCE_CHIP[kind], live=True) if live else arm(bot, sym, SOURCE_CHIP[kind]))
                 if why is None:
                     record["armed"].append(sym)
@@ -224,6 +245,8 @@ def view() -> dict:
     today = dt.datetime.now(IST)
     return {
         "recent": recent[:20],
+        # Strong stocks not armed yet: the bot would not trade them at once (arm_strong_ready), with why.
+        "waiting": [{"symbol": k, **v} for k, v in sorted(waiting.items())],
         # Today's arms, PAPER and LIVE together (each counted against its own limit).
         "today": {k: list(dict.fromkeys([*_done(k, today), *_done(k, today, _DONE_LIVE)]))
                   for k in ("strong", "pressure")},
@@ -272,6 +295,10 @@ class AutoArmRule:
     #: the replayed bot enters at once, its entry rule picking the side (StrategyEngine.force_order(auto=True)).
     force_strong: bool = False
     force_pressure: bool = False
+    #: "Only when the bot would trade it now" (scalp_alerts arm_strong_ready): a Trend quality pick is armed only once
+    #: the replayed bot's own entry signal and every entry check agree (ReplayEngine's ready gate, asked every
+    #: `every_min`); the day's `max_day` then counts the stocks really armed, in the order they became ready.
+    ready_strong: bool = False
     #: {IST day ISO: [(HH:MM, symbol, BUY/SELL, pct)]} from the saved Most active scans, filled before the run.
     active_hits: dict = field(default_factory=dict)
     kind: str = KIND
@@ -296,6 +323,7 @@ class AutoArmRule:
             "max_day": self.max_day,
             "price_min": self.price_min, "price_max": self.price_max,
             "force_strong": self.force_strong, "force_pressure": self.force_pressure,
+            "ready_strong": self.ready_strong,
             "until": self.until.strftime("%H:%M") if self.until else None,
             "active_days": sorted(self.active_hits),
         }
@@ -458,7 +486,7 @@ def picks_for_day(frames: dict[str, pd.DataFrame], day: dt.date, rule: AutoArmRu
                     rule.on_step(at)
                 except Exception:  # noqa: BLE001 - progress only
                     pass
-            if len({e[1] for e in events if e[0] < at}) >= rule.max_day:
+            if not rule.ready_strong and len({e[1] for e in events if e[0] < at}) >= rule.max_day:
                 # The day's picks are the first `max_day` by time: nothing armed later can make the list.
                 break
             for symbol, frame in tapes.items():
@@ -485,16 +513,31 @@ def picks_for_day(frames: dict[str, pd.DataFrame], day: dt.date, rule: AutoArmRu
                         except Exception:  # noqa: BLE001 - progress only
                             pass
                     events.append((at, symbol, {"source": "Trend quality", "side": "LONG" if side == "UP" else "SHORT",
-                                                "why": strong_why(read, side, rule)}))
+                                                "why": strong_why(read, side, rule),
+                                                **({"ready_check": True} if rule.ready_strong else {})}))
     out: list[dict] = []
     seen: set[str] = set()
     for at, symbol, info in sorted(events, key=lambda e: (e[0], e[1])):
         if symbol in seen:
             continue
-        if len(out) >= rule.max_day:
+        if len(out) >= rule.max_day and not rule.ready_strong:
+            # With the ready check the replayed bot arms them in the order they become ready, up to max_day.
             break
         seen.add(symbol)
         out.append({"symbol": symbol, "at": at, **info})
+    return out
+
+
+def ready_gate(day: dt.date, picks: list[dict], rule) -> dict[str, dict] | None:
+    """The replay's "only when the bot would trade it now" gate: {symbol: {"start": epoch, "side", "check"}}, every
+    pick in it (a Most active one only counts against max_day, a Trend quality one waits for the bot), or None."""
+    if not getattr(rule, "ready_strong", False):
+        return None
+    out = {}
+    for p in picks:
+        hh, mm = str(p["at"]).split(":")
+        start = int(dt.datetime.combine(day, dt.time(int(hh), int(mm)), tzinfo=IST).timestamp())
+        out[p["symbol"]] = {"start": start, "side": p.get("side") or "LONG", "check": bool(p.get("ready_check"))}
     return out
 
 

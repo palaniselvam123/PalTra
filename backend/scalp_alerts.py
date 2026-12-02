@@ -99,6 +99,11 @@ class Settings:
     arm_strong_stack: bool = True
     arm_strong_widen: int = 0
     arm_strong_third: int = 50
+    # Trend quality auto-arm only (owner's request, 2 Dec): arm a strong stock only when the bot would trade it now, so
+    # arming means trading: its own entry signal (the three-SMA stack when that entry is on, else the SMAs the trend's
+    # way) and every entry check it has ticked (StrategyEngine.ready_refusal). A stock that fails is not armed and is
+    # asked again at the next Trend quality pass. On by default.
+    arm_strong_ready: bool = True
     # Auto-arm a LIVE bot too (owner's request, to test with a small qty): off by default; turning it on needs
     # confirm_live (PUT /api/scalp-alerts, 409 without). On a LIVE bot at most arm_live_max_day stocks a day per source.
     arm_live: bool = False
@@ -106,8 +111,9 @@ class Settings:
     # Backtest server only: whose bots auto-arm fills, "here" (this server's own PAPER bots, the old way) or "desk"
     # (the main desk's bots over the link, like Scan & arm; needs SCANNER_LINK_TOKEN). The scanner always arms the desk.
     arm_on: str = "here"
-    # Settings saved before DEFAULTS_V 2 (owner's 2 Dec defaults) take all seven checks and the three-SMA stack once.
-    defaults_v: int = 2
+    # Settings saved before DEFAULTS_V 2 (owner's 2 Dec defaults) take all seven checks and the three-SMA stack once;
+    # before 3, "only when the bot would trade it now" once.
+    defaults_v: int = 3
 
 
 def settings_path() -> Path:
@@ -126,15 +132,18 @@ def settings_path() -> Path:
     return Path("scalp_alerts.json")
 
 
-DEFAULTS_V = 2
+DEFAULTS_V = 3
 
 
 def clean(raw: dict) -> Settings:
     s = Settings()
-    if int(raw.get("defaults_v", 1) or 1) < DEFAULTS_V:
+    if int(raw.get("defaults_v", 1) or 1) < 2:
         # Owner's request (2 Dec): every strong-trend alert / auto-arm now asks for all 7 checks and the three SMAs
         # stacked the trend's way. A file saved before it is moved to them once; later changes are kept.
         raw = {**raw, "strong_min_checks": 7, "arm_strong_stack": True}
+    if int(raw.get("defaults_v", 1) or 1) < 3:
+        # Owner's request (2 Dec): a strong stock is armed only when the bot would trade it at once.
+        raw = {**raw, "arm_strong_ready": True}
     s.strong_on = bool(raw.get("strong_on", s.strong_on))
     s.strong_min_checks = max(5, min(7, int(raw.get("strong_min_checks", s.strong_min_checks) or s.strong_min_checks)))
     s.strong_side = raw.get("strong_side") if raw.get("strong_side") in SIDES else s.strong_side
@@ -167,6 +176,7 @@ def clean(raw: dict) -> Settings:
     except (TypeError, ValueError):
         pass
     s.arm_strong_stack = bool(raw.get("arm_strong_stack", s.arm_strong_stack))
+    s.arm_strong_ready = bool(raw.get("arm_strong_ready", s.arm_strong_ready))
     try:
         s.arm_strong_widen = max(0, min(STACK_WIDEN_MAX, int(raw.get("arm_strong_widen", s.arm_strong_widen) or 0)))
         third = int(raw.get("arm_strong_third", s.arm_strong_third) or s.arm_strong_third)
