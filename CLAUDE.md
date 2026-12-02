@@ -1626,8 +1626,15 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   % and average move), reason groups, stocks, days, half hours, the rows and plain-words `answer`. UI: the run's Analysis
   page (`/terminal/run/?id=N`), "Missed entries" (`components/Terminal/MissedEntries.tsx`: tiles, bar chart by reason
   (solid = only reason, click filters the list), pie chart of the reasons' shares, reason table, bars by half hour and by
-  stock, By stock / By day tables, the list with filters and CSV). Live bots keep the day's misses in memory only (not
-  shown yet). Runs played before have none.
+  stock, By stock / By day tables, the list with filters and CSV). Runs played before have none.
+  **Live bots too** (owner's request): each row carries the book's `mode`; a live engine's `Book` starts each IST day fresh
+  (`day`), and `main._skip_save_loop` (every 180 s, desk boot) and `stop_engine` save every live desk's rows (bots 1-5,
+  research; `_open_pnl_desks`) through `save_live` under a negative key `live_key(bot, mode)` = -(bot × 10 + book), book 1
+  LIVE / 2 PAPER / 3 RESEARCH, with the move since the miss from the bot's `_tapes`. `GET /api/skips?desk=1-5|research&day=
+  &mode=LIVE|PAPER|RESEARCH` (default the desk's mode now) saves today's rows first, then gives `analyze` of that day plus
+  `mode`, `saved_days` (`live_days`); the trades count is that book's entries that day. UI: terminal Stocks bar "Missed"
+  (`components/Terminal/LiveMissed.tsx`: day, saved days, book; refreshes every minute for today; the shared
+  `MissedEntries.MissedView`).
 - `backend/review.py` – 1-minute human review (`review_on`, off by default, per
   bot and per stock, PAPER and LIVE, replay and research too). The bot's own
   candle stays the strategy; nothing here trades. Once per newly closed candle

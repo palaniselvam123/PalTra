@@ -113,10 +113,16 @@ class Book:
     def __init__(self) -> None:
         self.rows: list[dict] = []
         self._open: dict[tuple[str, str], dict] = {}
+        self.day: str | None = None
 
-    def note(self, symbol: str, side: str, why: str, price: float | None, ts: float, text: str, closed: bool = False) -> None:
+    def note(self, symbol: str, side: str, why: str, price: float | None, ts: float, text: str, closed: bool = False,
+             mode: str = "PAPER") -> None:
         try:
             symbol, ts = (symbol or "").upper(), int(ts)
+            day = _day_of(ts)
+            if day != self.day:
+                # A live bot runs for days: each IST day starts a fresh list (the earlier one is saved, save_live).
+                self.rows, self._open, self.day = [], {}, day
             reasons = reasons_of(text)
             if not symbol or not reasons:
                 return
@@ -131,7 +137,7 @@ class Book:
                 return
             row = {"symbol": symbol, "side": side, "why": why or "", "ts": ts, "last_ts": ts, "asks": 1,
                    "price": round(float(price), 2) if price else None, "codes": codes, "reasons": reasons,
-                   "closed": bool(closed), "entered_ts": None}
+                   "closed": bool(closed), "entered_ts": None, "mode": (mode or "PAPER").upper()}
             self.rows.append(row)
             self._open[(symbol, side)] = row
         except Exception:  # noqa: BLE001 - the log must never hurt the bot
@@ -144,7 +150,41 @@ class Book:
             row["entered_ts"] = int(ts)
 
     def clear(self) -> None:
-        self.rows, self._open = [], {}
+        self.rows, self._open, self.day = [], {}, None
+
+
+# ---- live bots ---------------------------------------------------------------------------------------------------------
+#: A live desk's book is kept under a negative "run id": -(bot × 10 + book), book 1 LIVE / 2 PAPER / 3 RESEARCH.
+BOOKS = {"LIVE": 1, "PAPER": 2, "RESEARCH": 3}
+
+
+def live_key(bot: int, mode: str) -> int:
+    return -(int(bot) * 10 + BOOKS.get((mode or "PAPER").upper(), 2))
+
+
+def save_live(bot: int, book: "Book", tapes: dict | None = None) -> int:
+    """Store a live desk's misses so far (replacing what was saved before), each with the price move since then."""
+    groups: dict[str, list[dict]] = {}
+    for r in list(book.rows):
+        row = dict(r)
+        row["after"] = outcome(r, (tapes or {}).get(r["symbol"]))
+        groups.setdefault(row.get("mode") or "PAPER", []).append(row)
+    return sum(save(live_key(bot, mode), bot, rows) for mode, rows in groups.items())
+
+
+def live_days(key: int, limit: int = 30) -> list[str]:
+    """The days a live book has missed entries saved, newest first."""
+    try:
+        with _lock, _connect() as con:
+            got = con.execute("SELECT DISTINCT day FROM skips WHERE run_id = ? ORDER BY day DESC LIMIT ?",
+                              (int(key), int(limit))).fetchall()
+        return [r["day"] for r in got]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def for_day(key: int, day: str) -> list[dict]:
+    return [r for r in for_run(key) if r.get("day") == day]
 
 
 def outcome(row: dict, tape) -> dict | None:

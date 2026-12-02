@@ -3763,7 +3763,7 @@ class StrategyEngine:
             if self._focus:
                 self._signals[self._focus] = text
             self._log_decision(signal, frame, cfg, now, text)
-            self._note_skip(signal, frame, now, text, why)
+            self._note_skip(signal, frame, now, text, why, cfg)
             return text
         cross_price = round_price(cfg.symbol, float(curr["close"]))
         want = "LONG" if signal == "BULLISH" else "SHORT"
@@ -3909,19 +3909,19 @@ class StrategyEngine:
                 self.last_signal = result
                 self._signals[self._focus] = result
                 self._log_decision(signal, frame, cfg, now, result)
-                self._note_skip(signal, frame, now, result, why)
+                self._note_skip(signal, frame, now, result, why, cfg)
                 if alert:
                     self._alert_refused(signal, frame, cfg, now, result)
                 return result
             except SlCancelFailed as exc:
                 self._note_broker_block(exc)
                 self._log_decision(signal, frame, cfg, now, self.last_signal)
-                self._note_skip(signal, frame, now, self.last_signal, why)
+                self._note_skip(signal, frame, now, self.last_signal, why, cfg)
                 return self.last_signal
             finally:
                 self.inflight = None
 
-    def _note_skip(self, signal: str, frame: pd.DataFrame, now: dt.datetime, result: str, why: str) -> None:
+    def _note_skip(self, signal: str, frame: pd.DataFrame, now: dt.datetime, result: str, why: str, cfg=None) -> None:
         """Keep an entry that was not taken, with its reasons (skip_log.py; display only, never changes a decision)."""
         try:
             got = skip_log.refusal(signal, result)
@@ -3930,6 +3930,7 @@ class StrategyEngine:
             self.skips.note(
                 self._focus, "LONG" if signal == "BULLISH" else "SHORT", why,
                 _finite(frame.iloc[-2].get("close")), now.timestamp(), got[0], got[1],
+                mode=(getattr(cfg, "trading_mode", None) or "PAPER").upper(),
             )
         except Exception:  # noqa: BLE001
             logger.exception("missed-entry note failed")

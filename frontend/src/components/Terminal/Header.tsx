@@ -4,9 +4,10 @@ import { usePinned } from "@/lib/usePinned";
 import { PinToggle } from "@/components/ui/PinToggle";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { WalletChip } from "@/components/Wallet/WalletChip";
-import { AlertTriangle, ArrowRightLeft, CandlestickChart, ChevronDown, LineChart, ListChecks, Loader2, Moon, ScanSearch, Search, Sun } from "lucide-react";
+import { AlertTriangle, ArrowRightLeft, Ban, CandlestickChart, ChevronDown, LineChart, ListChecks, Loader2, Moon, ScanSearch, Search, Sun } from "lucide-react";
 import { OpenPnlLog } from "@/components/Terminal/OpenPnlLog";
 import { ArmLog } from "@/components/Terminal/ArmLog";
+import { LiveMissed } from "@/components/Terminal/LiveMissed";
 import { HandoffTrail } from "@/components/Terminal/HandoffTrail";
 import { ScanArm } from "@/components/Terminal/ScanArm";
 import { useTheme } from "@/hooks/useTheme";
@@ -251,6 +252,7 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
   const [folded, setFolded] = useState(false);
   const [pnlLog, setPnlLog] = useState(false);
   const [armLog, setArmLog] = useState(false);
+  const [missed, setMissed] = useState(false);
   const [handoffs, setHandoffs] = useState(false);
   const [scanArm, setScanArm] = useState(false);
   const searchRef = useRef<HTMLDivElement>(null);
@@ -931,6 +933,15 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
               </button>
               <button
                 type="button"
+                onClick={() => setMissed(true)}
+                title="Missed entries: every trade the bot was asked to take and did not, with the reasons (VWAP, RSI, wallet…)"
+                aria-label="Missed entries"
+                className="mr-2 inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-white/10 px-2 text-xs font-normal text-slate-300 hover:bg-white/5"
+              >
+                <Ban size={14} aria-hidden /> <span className="hidden md:inline">Missed</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setHandoffs(true)}
                 title="Hand-offs: which stocks went to Bot 2 (choppy), Bot 3 (trend) or Bot 5, when and why"
                 aria-label="Hand-offs"
@@ -955,6 +966,13 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
               />
             )}
             {handoffs && <HandoffTrail bot={desk === "research" ? undefined : deskBot ?? 1} onClose={() => setHandoffs(false)} />}
+            {missed && (
+              <LiveMissed
+                desk={desk === "research" ? "research" : String(deskBot ?? 1)}
+                deskName={state?.bot_name || (desk === "research" ? "Research" : undefined)}
+                onClose={() => setMissed(false)}
+              />
+            )}
             {armLog && (
               <ArmLog
                 desk={desk === "research" ? "research" : String(deskBot ?? 1)}
