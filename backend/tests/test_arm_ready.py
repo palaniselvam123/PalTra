@@ -25,16 +25,17 @@ def _files(tmp_path, monkeypatch):
     auto_arm.waiting.clear()
 
 
-def test_on_by_default_and_old_files_take_it_once():
-    assert scalp_alerts.clean({}).arm_strong_ready is True
-    assert scalp_alerts.clean({"defaults_v": 2, "arm_strong_ready": False}).arm_strong_ready is True
+def test_off_by_default_and_the_short_lived_default_on_is_undone_once():
+    assert scalp_alerts.clean({}).arm_strong_ready is False
+    assert scalp_alerts.clean({"defaults_v": 3, "arm_strong_ready": True}).arm_strong_ready is False
     # A choice saved after the change is kept.
-    assert scalp_alerts.clean({"defaults_v": 3, "arm_strong_ready": False}).arm_strong_ready is False
+    assert scalp_alerts.clean({"defaults_v": 4, "arm_strong_ready": True}).arm_strong_ready is True
 
 
 @pytest.mark.asyncio
 async def test_a_strong_stock_is_armed_only_once_the_bot_would_trade_it():
-    scalp_alerts.save({"arm_strong_on": True, "arm_strong_bot": 1, "strong_min_checks": 6, "arm_strong_stack": False})
+    scalp_alerts.save({"arm_strong_on": True, "arm_strong_bot": 1, "strong_min_checks": 6, "arm_strong_stack": False,
+                       "arm_strong_ready": True})
     bots, arm, calls = _hooks()
     answers = {"UP": "three-SMA entry not ready: widening 0 of 2", "OK": None}
     asked: list[tuple] = []
