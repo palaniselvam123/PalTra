@@ -62,6 +62,7 @@ import regime_study
 import second_candle
 import trend_hold
 import strategy_lab
+import skip_log
 import trend_log
 import morning_study
 import trend_picks
@@ -4175,6 +4176,27 @@ async def replay_run_analysis(run_id: int, basis: Literal["gross", "net"] = "gro
     import run_analysis
 
     out = await asyncio.to_thread(run_analysis.analyze, run_id, basis)
+    if out is None:
+        raise HTTPException(404, "No such replay run")
+    return out
+
+
+@app.get("/api/replay/runs/{run_id}/skips")
+async def replay_run_skips(run_id: int):
+    """A run's missed entries (skip_log.py): every signal the bot did not take, with the reasons, added up by reason,
+    stock, day and half hour, and what the price did afterwards. Read-only; nothing is replayed or ordered."""
+
+    def read() -> dict | None:
+        from models import ReplayRun, TradeLog
+
+        with session_factory()() as db:
+            run = db.get(ReplayRun, run_id)
+            if run is None:
+                return None
+            trades = db.query(TradeLog).filter(TradeLog.run_id == run_id).count()
+        return {"run_id": run_id, **skip_log.analyze(skip_log.for_run(run_id), trades)}
+
+    out = await asyncio.to_thread(read)
     if out is None:
         raise HTTPException(404, "No such replay run")
     return out

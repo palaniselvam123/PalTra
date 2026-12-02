@@ -16,6 +16,7 @@ import { NewTag } from "@/components/ui/NewTag";
 import { Bars, C, DayRanges, DivergingBars, Legend, TimeChart, money, short, ticks, Tip, useWidth } from "@/components/PnlDashboard/charts";
 import { saveFile } from "@/lib/chartTable";
 import { useArming } from "@/components/Scalp/useArming";
+import { MissedEntries } from "@/components/Terminal/MissedEntries";
 import { smaApi, type RunAnalysis as Analysis, type RunSquareOff, type SquareOffBest, type SquareOffPick } from "@/lib/smaApi";
 
 const LINE_COLOURS = ["rgb(var(--c-sky))", "rgb(var(--c-violet))", "rgb(var(--c-amber))", "rgb(var(--c-profit))", "rgb(var(--c-loss))", "rgb(148 163 184)", "#ec4899", "#14b8a6"];
@@ -190,6 +191,7 @@ function Body({ data, runId }: { data: Analysis; runId: number }) {
       </div>
       <DayCharts data={data} />
       <StockCharts data={data} />
+      <MissedEntries runId={runId} />
       <SquareOffCalc runId={runId} basis={data.basis} />
       <HighLow data={data} />
       <EveryDay data={data} />

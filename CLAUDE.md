@@ -1608,6 +1608,26 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   run's SMA periods, candle size and `tq_*` settings (`trend_log.work_out`, no positions: "would enter …", `source`
   "after"). UI: the run detail's "Trend readings" (`components/Terminal/TrendReadings.tsx`: day / stock, Only when it
   changed, What changed, CSV, Work it out now). Nothing in the strategy reads it; no order path.
+- `backend/skip_log.py` – **Missed entries of a backtest** (display only; owner's request: with many checks ticked most
+  signals are refused and nothing said how many trades each check cost; nothing in the strategy reads it, no order path).
+  Every `apply_signal` that does not open a trade (`skip_log.refusal`: "… ignored — …", "closed on … — …", "entry blocked
+  — …", "blocked — …" = a broker / wallet refusal, "skipped — ATR not ready") is noted by `StrategyEngine._note_skip` in
+  the engine's `skips` (`Book`, memory, `KEEP` 4000): stock, signal side, what asked (`why`), the closed candle's price
+  and the reasons, sorted into plain groups by `reasons_of` (`_RULES`: each "; " part by how it starts: VWAP, RSI,
+  cumulative delta, ADX, Supertrend, order-flow check, wallet, cut-off, trade caps, wait after an exit…; a part that
+  names no reason stays with the one before; unknown = Other). The same stock, side and reasons asked again within
+  `GAP_SEC` 45 min is one miss (`asks` counts the tries), and a trade opening on that stock and side later the same day
+  marks it "entered later" (`Book.entered`, called in `_open`). A replay saves each day's misses at the day's end and on
+  Stop (`ReplaySession._flush_skips` → `save`, `skip_log.db` next to the SMA DB, `SKIP_LOG_FILE`; replace, never
+  doubled) with `outcome` (from the stock's 1-minute tape: the move to the day's last candle, best and worst after the
+  miss, % signed the trade's way, before charges, no stop); a run's rows go with `delete_run`, an unfinished day's with
+  `_drop_unfinished_days`. `GET /api/replay/runs/{id}/skips` → `analyze`: totals (trades, entered later, never taken), by
+  reason (`missed`, `alone` = the only reason, `alone_never` = what loosening that check alone lets through, went-its-way
+  % and average move), reason groups, stocks, days, half hours, the rows and plain-words `answer`. UI: the run's Analysis
+  page (`/terminal/run/?id=N`), "Missed entries" (`components/Terminal/MissedEntries.tsx`: tiles, bar chart by reason
+  (solid = only reason, click filters the list), pie chart of the reasons' shares, reason table, bars by half hour and by
+  stock, By stock / By day tables, the list with filters and CSV). Live bots keep the day's misses in memory only (not
+  shown yet). Runs played before have none.
 - `backend/review.py` – 1-minute human review (`review_on`, off by default, per
   bot and per stock, PAPER and LIVE, replay and research too). The bot's own
   candle stays the strategy; nothing here trades. Once per newly closed candle

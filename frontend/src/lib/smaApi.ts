@@ -4135,6 +4135,8 @@ export const smaApi = {
   /** One run looked at closely: day / stock P&L, day high / low, every-day losers and winners (read-only). */
   replayRunAnalysis: (id: number, basis: "gross" | "net") =>
     request<RunAnalysis>(`/api/replay/runs/${id}/analysis?basis=${basis}`, undefined, 30000),
+  /** A run's missed entries: signals the bot did not take, with the reasons (backend skip_log.py; read-only). */
+  replayRunSkips: (id: number) => request<RunSkips>(`/api/replay/runs/${id}/skips`, undefined, 30000),
   /** The auto square-off calculator on a run's minute P&L log (an estimate; nothing replays). */
   replayRunSquareOff: (
     id: number,
@@ -4824,4 +4826,57 @@ export type BotScan = {
   armed_today: string[];
   bot_rules: BotScanRules | null;
   bot_mode: string | null;
+};
+
+/** Counts shared by every missed-entry split (backend skip_log._tally). */
+export type SkipTally = {
+  missed: number;
+  /** Never taken that day / refused at first and entered later the same day. */
+  never: number;
+  later: number;
+  asks: number;
+  /** Misses whose later price move is known, and how many went the trade's way to the day's end. */
+  measured: number;
+  paid: number;
+  paid_pct: number | null;
+  avg_end_pct: number | null;
+  avg_best_pct: number | null;
+};
+export type SkipReason = SkipTally & {
+  code: string;
+  label: string;
+  group: "check" | "limit" | "other";
+  /** Misses where this was the only reason (and of those, the ones never taken). */
+  alone: number;
+  alone_never: number;
+  share_pct: number;
+};
+export type SkipSplit = SkipTally & { name: string; top_reason: string | null };
+export type SkipRow = {
+  symbol: string;
+  day: string;
+  side: "LONG" | "SHORT";
+  why: string;
+  ts: number;
+  at: string | null;
+  last_at: string | null;
+  entered_at: string | null;
+  entered_ts: number | null;
+  asks: number;
+  price: number | null;
+  closed: boolean;
+  codes: string[];
+  reasons: { code: string; label: string; detail: string }[];
+  after: { end_pct: number; best_pct: number; worst_pct: number } | null;
+};
+export type RunSkips = {
+  run_id: number;
+  total: SkipTally & { trades: number };
+  reasons: SkipReason[];
+  groups: SkipSplit[];
+  stocks: SkipSplit[];
+  days: SkipSplit[];
+  hours: SkipSplit[];
+  rows: SkipRow[];
+  answer: string[];
 };
