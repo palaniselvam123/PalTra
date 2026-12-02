@@ -1635,6 +1635,11 @@ class ReplaySession:
             days = sorted(d for d in traded_days if d.weekday() < 5)
             if not frames or not days:
                 span = f"{first_day:%d %b %Y}" + ("" if first_day == last_day else f" to {last_day:%d %b %Y}")
+                if self.error:
+                    # Every stock failed to download: say why, not "no candles" (the reason used to be hidden).
+                    raise HistoryError(
+                        f"Could not read Groww's candles for {span} ({len(self.skipped)} stock(s)): {self.error}"
+                    )
                 raise HistoryError(
                     f"Groww has no 1-minute candles for {span}. Pick trading days "
                     "(not weekends or holidays) within the last few months."

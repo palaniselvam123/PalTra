@@ -218,6 +218,25 @@ async def test_a_holiday_reports_no_candles(db, monkeypatch):
     assert "no 1-minute candles" in session.error
 
 
+@pytest.mark.asyncio
+async def test_a_failed_download_says_why_not_no_candles(db, monkeypatch):
+    """Owner's case: every stock's download failed and the replay said Groww had no candles for trading days."""
+    from candle_history import HistoryError
+
+    async def refuse(broker, symbol, start, end):  # noqa: ARG001
+        raise HistoryError("Groww did not send candles: rate limit")
+
+    monkeypatch.setattr("replay.fetch_frame", refuse)
+    session = ReplaySession()
+    await session.begin(object(), ["TCS"], DAY, dt.time(9, 15), 60)
+    for _ in range(40):
+        await asyncio.sleep(0.05)
+        if session.status == "ERROR":
+            break
+    assert session.status == "ERROR"
+    assert "rate limit" in session.error and "no 1-minute candles" not in session.error
+
+
 def test_api_refuses_replay_in_live_and_without_login(tmp_path, monkeypatch):
     monkeypatch.setenv("SMA_DATABASE_URL", f"sqlite:///{tmp_path}/api.db")
     monkeypatch.setenv("TRADING_MODE", "PAPER")

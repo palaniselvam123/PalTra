@@ -573,7 +573,7 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   A run covers one day or a range up to 90 calendar days, about 60 trading days (`parse_replay_range`, `MAX_RANGE_DAYS`; 45 before, owner's request), one
   fresh engine per day. **Candles are cached**: each stock's past days come from the Strategy lab's day cache
   (`strategy_lab.load_tape`, gzip files under `strategy_lab/candles/` next to the SMA DB, shared with the Second candle
-  test), so only days not read before, and today, are downloaded; a re-run, a pick backtest or a stock ranking on the same
+  test), so only days not read before, and today, are downloaded (a download that came back with no candles at all is not saved as an empty weekday, an empty weekday file under `strategy_lab.RECHECK_EMPTY_DAYS` (14) old is read again, and today is asked only up to now; owner's case: a 30 Nov - 2 Dec replay said Groww had no candles; when every stock's download fails the replay now says why instead); a re-run, a pick backtest or a stock ranking on the same
   days downloads nothing again; each run is a `ReplayRun` row with a snapshot of the
   settings it used, and its trades carry `run_id` (day-wise P&L in
   `get_run`, shown in the blotter's Backtests tab). The run detail and its PDF
