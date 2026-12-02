@@ -54,6 +54,7 @@ import handoff_chain
 import paper_wallet
 import handoff_log
 import open_pnl_log
+import skip_log
 import trend_log
 import recovery
 import server_role
@@ -1054,6 +1055,7 @@ def _drop_unfinished_days(run_id: int, days: list[str]) -> int:
         db.commit()
     handoff_log.delete_run(run_id, days)
     trend_log.delete_run(run_id, days)
+    skip_log.delete_run(run_id, days)
     return int(n)
 
 
@@ -1453,6 +1455,7 @@ def delete_run(run_id: int) -> bool:
     _RUN_CACHE.pop(run_id, None)
     open_pnl_log.delete_replay(run_id)
     trend_log.delete_run(run_id)
+    skip_log.delete_run(run_id)
     return True
 
 
@@ -2163,6 +2166,31 @@ class ReplaySession:
             log_.flush()
         if self.engine is not None:
             self._flush_trend(self.engine)
+            self._flush_skips(self.engine)
+
+    def _flush_skips(self, eng) -> None:
+        """Save the engine's missed entries so far (skip_log.py), each with what the price did afterwards. Called at
+        the day's end and on Stop; a save replaces the day's earlier one, so it is safe to repeat."""
+        book = getattr(eng, "skips", None)
+        if book is None or not book.rows or self.run_id is None:
+            return
+        rows = []
+        for r in book.rows:
+            row = dict(r)
+            row["after"] = skip_log.outcome(r, eng._tapes.get(r["symbol"]))  # noqa: SLF001
+            rows.append(row)
+        run_id, bot = self.run_id, self.bot
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            skip_log.save(run_id, bot, rows)
+            return
+        tasks = getattr(self, "_trend_tasks", None)
+        if tasks is None:
+            tasks = self._trend_tasks = set()
+        task = loop.create_task(asyncio.to_thread(skip_log.save, run_id, bot, rows))
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
 
     def _flush_trend(self, eng) -> None:
         """Save the engine's trend readings (trend_log.py) off the event loop."""

@@ -75,6 +75,7 @@ import index_check
 import pattern_check
 import loss_guard
 import setups
+import skip_log
 import stack_entry
 import arm_entry
 import triple_exit
@@ -1568,6 +1569,8 @@ class StrategyEngine:
         self._tq_logged: dict[str, int] = {}
         self._tq_exit_at: dict[str, tuple[int, str]] = {}
         self.trend_rows: list[tuple[str, dict]] | None = None
+        # Missed entries (skip_log.py; display only): every signal apply_signal refused, with its reasons.
+        self.skips = skip_log.Book()
         self._review_bar: dict[str, int] = {}
         self._review_episode: dict[str, dict] = {}
         self.reviews: list[dict] = []
@@ -3760,6 +3763,7 @@ class StrategyEngine:
             if self._focus:
                 self._signals[self._focus] = text
             self._log_decision(signal, frame, cfg, now, text)
+            self._note_skip(signal, frame, now, text, why)
             return text
         cross_price = round_price(cfg.symbol, float(curr["close"]))
         want = "LONG" if signal == "BULLISH" else "SHORT"
@@ -3905,15 +3909,30 @@ class StrategyEngine:
                 self.last_signal = result
                 self._signals[self._focus] = result
                 self._log_decision(signal, frame, cfg, now, result)
+                self._note_skip(signal, frame, now, result, why)
                 if alert:
                     self._alert_refused(signal, frame, cfg, now, result)
                 return result
             except SlCancelFailed as exc:
                 self._note_broker_block(exc)
                 self._log_decision(signal, frame, cfg, now, self.last_signal)
+                self._note_skip(signal, frame, now, self.last_signal, why)
                 return self.last_signal
             finally:
                 self.inflight = None
+
+    def _note_skip(self, signal: str, frame: pd.DataFrame, now: dt.datetime, result: str, why: str) -> None:
+        """Keep an entry that was not taken, with its reasons (skip_log.py; display only, never changes a decision)."""
+        try:
+            got = skip_log.refusal(signal, result)
+            if got is None or not self._focus:
+                return
+            self.skips.note(
+                self._focus, "LONG" if signal == "BULLISH" else "SHORT", why,
+                _finite(frame.iloc[-2].get("close")), now.timestamp(), got[0], got[1],
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("missed-entry note failed")
 
     def _alert_refused(self, signal: str, frame: pd.DataFrame, cfg: BotConfig, now: dt.datetime, result: str) -> None:
         """Telegram when a fresh cross is not ordered because a check refused it.
@@ -5398,6 +5417,7 @@ class StrategyEngine:
         )
         self.trades_today += 1
         self._stock_trades[(cfg.symbol or "").upper()] = self._stock_trades.get((cfg.symbol or "").upper(), 0) + 1
+        self.skips.entered((cfg.symbol or "").upper(), _opposite(direction) if flipped else direction, now.timestamp())
         self._rejects.pop((cfg.symbol or "").upper(), None)
         if live and sl_id:
             self._save_stop_id(SimpleNamespace(mode="LIVE", trade_id=trade_id, sl_order_id=sl_id))
