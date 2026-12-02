@@ -384,7 +384,7 @@ type Rules = {
 
 function rulesFrom(a: ScalpAlerts): Rules {
   return {
-    min_checks: Math.min(7, Math.max(5, Number(a.strong_min_checks) || 6)),
+    min_checks: Math.min(7, Math.max(5, Number(a.strong_min_checks) || 7)),
     side: a.strong_side ?? "BOTH",
     stack: Boolean(a.arm_strong_stack),
     widen: Number(a.arm_strong_widen) || 0,

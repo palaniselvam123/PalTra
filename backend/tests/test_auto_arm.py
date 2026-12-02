@@ -22,6 +22,8 @@ def _files(tmp_path, monkeypatch):
     for book in (*auto_arm._DONE.values(), *auto_arm._DONE_LIVE.values(), *auto_arm._SEEN.values()):
         book.clear()
     auto_arm.recent.clear()
+    # These tests were written for the alert's old defaults (6 of 7 checks, no three-SMA condition).
+    scalp_alerts.save({"strong_min_checks": 6, "arm_strong_stack": False})
 
 
 def _strong(symbol, trend="STRONG_BULLISH", passed=6):
@@ -531,11 +533,12 @@ def _stacked(symbol, stack3="BULLISH", widen=3, third=50, trend="STRONG_BULLISH"
 def test_live_auto_arm_can_need_the_three_smas_stacked_and_widening():
     rows = [_stacked("UP3", widen=3), _stacked("UP1", widen=1), _stacked("MIXED", stack3=None),
             _stacked("WRONG", stack3="BEARISH"), _strong("NOTHIRD")]
-    s = scalp_alerts.clean({})
+    old = {"defaults_v": 2, "strong_min_checks": 6}
+    s = scalp_alerts.clean({**old, "arm_strong_stack": False})
     assert {p["symbol"] for p in auto_arm.candidates("strong", rows, s, NOW)} == {"UP3", "UP1", "MIXED", "WRONG", "NOTHIRD"}
-    s = scalp_alerts.clean({"arm_strong_stack": True})
+    s = scalp_alerts.clean({**old, "arm_strong_stack": True})
     assert {p["symbol"] for p in auto_arm.candidates("strong", rows, s, NOW)} == {"UP3", "UP1"}
-    s = scalp_alerts.clean({"arm_strong_widen": 2})
+    s = scalp_alerts.clean({**old, "arm_strong_widen": 2})
     assert {p["symbol"] for p in auto_arm.candidates("strong", rows, s, NOW)} == {"UP3"}
     # A strong bearish trend needs the lines stacked down.
     down = [_stacked("DN", stack3="BEARISH", trend="STRONG_BEARISH")]
@@ -582,3 +585,14 @@ def test_replay_rule_skips_picks_without_the_stack():
 
     back = scalp_picks.rule_from_dict(rule.as_dict(), 9, 21)
     assert (back.stack, back.widen, back.third) == (True, 2, 60)
+
+
+def test_all_seven_checks_and_the_stack_are_the_defaults_and_old_files_move_to_them_once():
+    """Owner's choice (2 Dec): strong = all 7 checks and the three SMAs stacked, also for a file saved before."""
+    fresh = scalp_alerts.clean({})
+    assert fresh.strong_min_checks == 7 and fresh.arm_strong_stack is True
+    before = scalp_alerts.clean({"strong_min_checks": 6, "arm_strong_stack": False, "arm_strong_on": True})
+    assert before.strong_min_checks == 7 and before.arm_strong_stack is True and before.arm_strong_on is True
+    # A choice saved after the change is kept.
+    later = scalp_alerts.clean({"defaults_v": 2, "strong_min_checks": 6, "arm_strong_stack": False})
+    assert later.strong_min_checks == 6 and later.arm_strong_stack is False
