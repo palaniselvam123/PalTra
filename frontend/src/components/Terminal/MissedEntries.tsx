@@ -45,6 +45,17 @@ function Card({ title, children, right }: { title: ReactNode; children: ReactNod
   );
 }
 
+/** The same layout without the card frame (inside a dialog that has its own). */
+function Bare({ title, children, right }: { title: ReactNode; children: ReactNode; right?: ReactNode }) {
+  return (
+    <div className="space-y-3">
+      {right ? <div className="flex justify-end">{right}</div> : null}
+      <span className="sr-only">{title}</span>
+      {children}
+    </div>
+  );
+}
+
 function Tile({ label, value, sub, cls }: { label: string; value: ReactNode; sub?: ReactNode; cls?: string }) {
   return (
     <div className="rounded-lg border border-border bg-base/40 p-2.5">
@@ -170,10 +181,6 @@ function SplitTable({ title, rows, name }: { title: string; rows: SkipSplit[]; n
 export function MissedEntries({ runId }: { runId: number }) {
   const [data, setData] = useState<RunSkips | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [reason, setReason] = useState("");
-  const [show, setShow] = useState<"ALL" | "NEVER" | "LATER">("ALL");
-  const [query, setQuery] = useState("");
-  const [shown, setShown] = useState(PAGE);
 
   useEffect(() => {
     let alive = true;
@@ -187,6 +194,29 @@ export function MissedEntries({ runId }: { runId: number }) {
       alive = false;
     };
   }, [runId]);
+
+  const title = (
+    <>
+      Missed entries: trades the bot did not take, and why <NewTag id="run-missed-entries" />
+    </>
+  );
+  if (error) return <Card title={title}><p className="text-xs text-loss">{error}</p></Card>;
+  if (!data)
+    return (
+      <Card title={title}>
+        <p className="flex items-center gap-2 text-xs text-slate-400"><Loader2 size={13} className="animate-spin" /> Reading…</p>
+      </Card>
+    );
+  return <MissedView data={data} title={title} csvName={`run-${runId}-missed-entries.csv`} />;
+}
+
+/** The missed entries of a backtest run or of a live desk's day, as tiles, charts, tables and the list. */
+export function MissedView({ data, title, csvName, framed = true }: { data: RunSkips; title: ReactNode; csvName: string; framed?: boolean }) {
+  const [reason, setReason] = useState("");
+  const [show, setShow] = useState<"ALL" | "NEVER" | "LATER">("ALL");
+  const [query, setQuery] = useState("");
+  const [shown, setShown] = useState(PAGE);
+  const Frame = framed ? Card : Bare;
 
   const reasons = useMemo(
     () => (data?.reasons ?? []).map((r, i) => ({ ...r, color: SLICE[Math.min(i, SLICE.length - 1)] })),
@@ -215,31 +245,19 @@ export function MissedEntries({ runId }: { runId: number }) {
       [r.day, r.at, r.symbol, r.side === "LONG" ? "BUY" : "SELL", r.why, r.price, r.reasons.map((x) => x.label).join(" + "),
         r.reasons.map((x) => x.detail).join(" | "), r.asks, r.last_at, r.entered_at ?? "", r.after?.end_pct ?? "", r.after?.best_pct ?? "", r.after?.worst_pct ?? ""].map(cell).join(",")
     );
-    saveFile(`run-${runId}-missed-entries.csv`, [head.join(","), ...lines].join("\n"), "text/csv");
+    saveFile(csvName, [head.join(","), ...lines].join("\n"), "text/csv");
   };
 
-  const title = (
-    <>
-      Missed entries: trades the bot did not take, and why <NewTag id="run-missed-entries" />
-    </>
-  );
-  if (error) return <Card title={title}><p className="text-xs text-loss">{error}</p></Card>;
-  if (!data)
-    return (
-      <Card title={title}>
-        <p className="flex items-center gap-2 text-xs text-slate-400"><Loader2 size={13} className="animate-spin" /> Reading…</p>
-      </Card>
-    );
   const t = data.total;
   if (!t.missed)
     return (
-      <Card title={title}>
+      <Frame title={title}>
         <p className="text-xs text-slate-300">{data.answer[0]}</p>
-      </Card>
+      </Frame>
     );
   const select = "min-h-8 rounded-md border border-slate-700 bg-black/30 px-2 text-xs text-slate-100";
   return (
-    <Card
+    <Frame
       title={title}
       right={
         <button type="button" onClick={csv} className="inline-flex items-center gap-1 text-xs text-accentSky">
@@ -404,6 +422,6 @@ export function MissedEntries({ runId }: { runId: number }) {
           Show {Math.min(PAGE, rows.length - shown)} more
         </button>
       ) : null}
-    </Card>
+    </Frame>
   );
 }

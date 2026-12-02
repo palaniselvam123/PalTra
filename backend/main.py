@@ -445,6 +445,7 @@ def boot_engine() -> asyncio.Task | None:
     chop_autos.reload()
     chop_autos.start_loop(_chop_auto_start)
     _start_bot_scan_loop()
+    _start_skip_save_loop()
     scan_arm_runner.start_loop(_scan_arm_scheduled, _scan_arm_can_scan)
     _start_trend_picks_loop()
     if not server_role.is_scanner():
@@ -646,6 +647,12 @@ def stop_engine() -> None:
     if _trend_picks_task is not None and not _trend_picks_task.done():
         _trend_picks_task.cancel()
     open_pnl_recorder.stop()
+    try:
+        _save_live_skips()  # the day's missed entries survive a deploy or restart
+    except Exception:  # noqa: BLE001
+        logging.getLogger("sma.skiplog").exception("saving the live missed entries failed")
+    if _skip_save_task is not None and not _skip_save_task.done():
+        _skip_save_task.cancel()
     scan_checker.stop("Stopped: the app is shutting down.")
     scan_worker.shutdown()
     engine.stop()
@@ -5762,6 +5769,75 @@ async def open_pnl(
         "every_sec": open_pnl_log.EVERY_SEC,
         "keep_days": open_pnl_log.keep_days(),
     }
+
+
+# ---- Missed entries of the live desks (skip_log.py; display only) ------------------------------------------------------
+_skip_save_task: asyncio.Task | None = None
+
+
+def _skip_desk_bot(desk: str, eng) -> int:
+    return 1 if desk == "research" else int(desk)
+
+
+def _save_live_skips() -> None:
+    for desk, eng in _open_pnl_desks():
+        book = getattr(eng, "skips", None)
+        if book is not None and book.rows:
+            skip_log.save_live(_skip_desk_bot(desk, eng), book, eng._tapes)  # noqa: SLF001
+
+
+async def _skip_save_loop() -> None:
+    """Every few minutes the live desks' missed entries go to skip_log.db, so a restart keeps the day's list."""
+    while True:
+        await asyncio.sleep(180)
+        try:
+            await asyncio.to_thread(_save_live_skips)
+        except Exception:  # noqa: BLE001 - bookkeeping only
+            logging.getLogger("sma.skiplog").exception("saving the live missed entries failed")
+
+
+def _start_skip_save_loop() -> None:
+    global _skip_save_task
+    if _skip_save_task is None or _skip_save_task.done():
+        _skip_save_task = asyncio.create_task(_skip_save_loop())
+
+
+@app.get("/api/skips")
+async def live_skips(
+    desk: Literal["1", "2", "3", "4", "5", "research"] = "1",
+    day: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    mode: Literal["LIVE", "PAPER", "RESEARCH"] | None = None,
+):
+    """A live desk's missed entries on one IST day (today when none): every signal the bot did not take, with the
+    reasons, added up like a backtest run's (skip_log.analyze). `mode` = which book (default the desk's mode now).
+    Read-only: nothing is changed or ordered."""
+    eng = _desk_engine(desk)
+    pick = day or dt.datetime.now(IST).date().isoformat()
+    if mode is None:
+        mode = "RESEARCH" if desk == "research" else ((eng.load_config().trading_mode or "PAPER").upper())
+        if mode not in skip_log.BOOKS:
+            mode = "PAPER"
+    bot = _skip_desk_bot(desk, eng)
+
+    def read() -> dict:
+        from models import TradeLog
+        from strategy_engine import _mode_filter, bot_rows
+
+        book = getattr(eng, "skips", None)
+        if book is not None and book.rows and book.day == pick:
+            skip_log.save_live(bot, book, eng._tapes)  # noqa: SLF001
+        rows = skip_log.for_day(skip_log.live_key(bot, mode), pick)
+        start = dt.datetime.fromisoformat(pick)
+        with session_factory()() as db:
+            q = db.query(TradeLog).filter(_mode_filter(mode), TradeLog.entry_time >= start,
+                                          TradeLog.entry_time < start + dt.timedelta(days=1))
+            if desk != "research":
+                q = q.filter(bot_rows(bot))
+            trades = q.count()
+        days = skip_log.live_days(skip_log.live_key(bot, mode))
+        return {**skip_log.analyze(rows, trades), "desk": desk, "day": pick, "mode": mode, "saved_days": days}
+
+    return await asyncio.to_thread(read)
 
 
 @app.get("/api/arm-log")

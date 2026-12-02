@@ -135,3 +135,39 @@ async def test_a_backtest_keeps_what_its_entry_checks_refused(monkeypatch, tmp_p
     out = skip_log.analyze(rows, 0)
     assert out["reasons"][0]["code"] == "adx" and out["reasons"][0]["alone"] == len(rows)
     database.reset_engine()
+
+
+def test_a_live_book_starts_each_day_fresh_and_is_saved_per_mode(tmp_path, monkeypatch):
+    monkeypatch.setenv("SKIP_LOG_FILE", str(tmp_path / "skips.db"))
+    book = skip_log.Book()
+    book.note("AAA", "LONG", "SMA_CROSS", 100.0, T0, "VWAP: 100 is below 101", mode="LIVE")
+    book.note("BBB", "LONG", "SMA_CROSS", 100.0, T0 + 60, "RSI 75.0 is outside 40–70", mode="PAPER")
+    assert book.day == DAY.isoformat() and len(book.rows) == 2
+    assert skip_log.save_live(2, book) == 2
+    assert [r["symbol"] for r in skip_log.for_day(skip_log.live_key(2, "LIVE"), DAY.isoformat())] == ["AAA"]
+    assert [r["symbol"] for r in skip_log.for_day(skip_log.live_key(2, "PAPER"), DAY.isoformat())] == ["BBB"]
+    assert skip_log.live_key(2, "LIVE") != skip_log.live_key(3, "LIVE") < 0
+    assert skip_log.live_days(skip_log.live_key(2, "LIVE")) == [DAY.isoformat()]
+    book.note("CCC", "SHORT", "SMA_CROSS", 50.0, T0 + 86400, "ADX below 20", mode="LIVE")  # the next day
+    assert [r["symbol"] for r in book.rows] == ["CCC"]
+
+
+def test_api_lists_a_live_desks_missed_entries(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMA_DATABASE_URL", f"sqlite:///{tmp_path}/api.db")
+    monkeypatch.setenv("SKIP_LOG_FILE", str(tmp_path / "skips.db"))
+    monkeypatch.delenv("GROWW_ACCESS_TOKEN", raising=False)
+    import database
+
+    database.reset_engine()
+    database.init_db()
+    from fastapi.testclient import TestClient
+    import main
+
+    with TestClient(main.app) as client:
+        main.engine.skips.note("ACME", "LONG", "SMA_CROSS", 100.0, T0, "VWAP: 100 is below 101", mode="PAPER")
+        got = client.get(f"/api/skips?desk=1&day={DAY.isoformat()}").json()
+        assert got["mode"] == "PAPER" and got["total"]["missed"] == 1 and got["reasons"][0]["code"] == "vwap"
+        assert got["saved_days"] == [DAY.isoformat()]
+        assert client.get(f"/api/skips?desk=1&day={DAY.isoformat()}&mode=LIVE").json()["total"]["missed"] == 0
+        assert client.get("/api/skips?desk=9").status_code == 422
+    database.reset_engine()

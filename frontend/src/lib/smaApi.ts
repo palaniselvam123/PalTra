@@ -4094,6 +4094,9 @@ export const smaApi = {
     if (q.bot != null) p.set("bot", String(q.bot));
     return request<{ run_id: number | null; day: string | null; rows: HandoffRow[] }>(`/api/handoffs?${p.toString()}`);
   },
+  /** A live desk's missed entries on one day: signals the bot did not take, and why (backend skip_log.py; read-only). */
+  liveSkips: (desk: string, day?: string, mode?: string) =>
+    request<LiveSkips>(`/api/skips?desk=${desk}${day ? `&day=${day}` : ""}${mode ? `&mode=${mode}` : ""}`, undefined, 30000),
   armLog: (desk: string, day?: string) =>
     request<ArmLogDay>(`/api/arm-log?desk=${encodeURIComponent(desk)}${day ? `&day=${day}` : ""}`),
   /** The newest `limit` runs (server default 50, at most 500). */
@@ -4880,3 +4883,4 @@ export type RunSkips = {
   rows: SkipRow[];
   answer: string[];
 };
+export type LiveSkips = RunSkips & { desk: string; day: string; mode: "LIVE" | "PAPER" | "RESEARCH"; saved_days: string[] };

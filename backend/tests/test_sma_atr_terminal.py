@@ -993,10 +993,16 @@ def test_a_fresh_price_does_not_download_candles_again():
     assert float(client._quotes["SUNTV"][0]) == 610.0
 
 
-def test_real_tape_does_not_open_a_position_after_the_close(monkeypatch):
+def test_real_tape_does_not_open_a_position_after_the_close(monkeypatch, tmp_path):
     import asyncio
 
+    import database
     from groww_client import GrowwClient
+
+    # Its own database: run alone (or first on a test worker) it found no bot_config table.
+    monkeypatch.setenv("SMA_DATABASE_URL", f"sqlite:///{tmp_path}/close.db")
+    database.reset_engine()
+    database.init_db()
     from strategy_engine import StrategyEngine
 
     monkeypatch.setattr("strategy_engine.market_is_open", lambda now=None: False)
@@ -1022,6 +1028,7 @@ def test_real_tape_does_not_open_a_position_after_the_close(monkeypatch):
     assert called["entry"] is False
     # 19:00 is past square-off, so the practice day is complete; no entry either way.
     assert engine.status == "DAY_COMPLETED"
+    database.reset_engine()
 
 
 def test_day_change_uses_the_previous_close(monkeypatch):
