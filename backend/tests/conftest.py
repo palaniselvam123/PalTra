@@ -22,6 +22,14 @@ if os.environ.get("PYTEST_XDIST_WORKER") or "RESEARCH_DB_PATH" not in os.environ
     os.environ["RESEARCH_DB_PATH"] = os.path.join(tempfile.mkdtemp(prefix="paltra-research-"), "research.db")
     os.environ["_PALTRA_TEST_RESEARCH_DB"] = "1"
 
+# The ORB desk's DB (app.models.database, read when the desk app starts in a TestClient) the same way: one file per
+# xdist worker. They all shared ./trading.db, and two workers starting the desk app at once both ran create_all, so
+# one failed with "table broker_credentials already exists" (test_close_orders.py::test_routes, CI run 1595).
+if os.environ.get("PYTEST_XDIST_WORKER") or "DATABASE_URL" not in os.environ or os.environ.get("_PALTRA_TEST_DESK_DB"):
+    _desk_db = os.path.join(tempfile.mkdtemp(prefix="paltra-desk-"), "trading.db")
+    os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_desk_db}"
+    os.environ["_PALTRA_TEST_DESK_DB"] = "1"
+
 import pytest
 
 
