@@ -3545,6 +3545,154 @@ class StrategyEngine:
         except Exception:  # noqa: BLE001
             logger.exception("signal report failed")
 
+    def _entry_checks(
+        self, signal: str, frame: pd.DataFrame, cfg, *, focus: str, tape, waits: bool, price: float | None,
+        record: bool = True,
+    ) -> tuple[bool, str | None]:
+        """The ADX gate and every ticked entry check for `signal` on this stock: (ADX blocks, why the checks refuse or
+        None). Shared by apply_signal and the auto-arm's "would the bot trade it now?" (ready_refusal). `waits` =
+        the entry waits as a pullback / candle order (the live SMA re-check is then judged on each price instead);
+        `record` keeps the order-flow reading for the chart (off for a dry check)."""
+        want = "LONG" if signal == "BULLISH" else "SHORT"
+        curr = frame.iloc[-2]
+        adx = _finite(curr.get("adx_14"))
+        adx_blocks_entry = bool(cfg.use_adx_filter) and (adx is None or adx < float(cfg.adx_threshold))
+        entry_block = _entry_block(frame, "LONG" if signal == "BULLISH" else "SHORT", cfg)
+        if small_colour.entry_on(cfg):
+            # Smaller-candle colours (small_colour.py): the last N smaller candles must be the trade's colour.
+            small = small_colour.entry_reason(
+                tape, "LONG" if signal == "BULLISH" else "SHORT", cfg,
+                self._exit_minutes(focus, cfg),
+            )
+            if small:
+                entry_block = f"{entry_block}; {small}" if entry_block else small
+        if pattern_check.entry_on(cfg):
+            # Candle patterns as an entry check (pattern_check.py): a pattern of the signal's side on one of the last
+            # closed pattern candles.
+            pattern = pattern_check.entry_reason(
+                tape, "LONG" if signal == "BULLISH" else "SHORT", cfg,
+                self._exit_minutes(focus, cfg),
+            )
+            if pattern:
+                entry_block = f"{entry_block}; {pattern}" if entry_block else pattern
+        if index_check.on(cfg):
+            # Nifty direction (index_check.py): the market must go the signal's way.
+            market = index_check.entry_reason(
+                self._index_tape, "LONG" if signal == "BULLISH" else "SHORT", cfg, self._exit_minutes(focus, cfg),
+            )
+            if market:
+                entry_block = f"{entry_block}; {market}" if entry_block else market
+        only_flow = flow_exit.only_mode(cfg)
+        if flow_exit.entry_on(cfg) and not only_flow:
+            # Executed volume (flow_exit.py): the real order's own side must have done the set % of the shares traded.
+            # Not read in "Executed volume only" mode: its own % and window already decide (one rule, no duplicate).
+            side = "LONG" if signal == "BULLISH" else "SHORT"
+            if getattr(cfg, "flip_orders", False):
+                side = "SHORT" if side == "LONG" else "LONG"
+            start, end = flow_exit.entry_span(
+                self._now().timestamp(), flow_exit.entry_window(cfg), self._exit_minutes(focus, cfg)
+            )
+            points = trade_flow.minutes(focus or "", tape, start, end)
+            flow = flow_exit.entry_refusal(points, side, flow_exit.entry_pct(cfg), (end - start) // 60)
+            if flow:
+                entry_block = f"{entry_block}; {flow}" if entry_block else flow
+        if order_gate.entry_on(cfg):
+            # Simple order-flow check (order_gate.py): the real order's side, executed in the last closed exit candle
+            # and / or waiting in a fresh Most active read, each at least its typed %.
+            side = "LONG" if signal == "BULLISH" else "SHORT"
+            if getattr(cfg, "flip_orders", False):
+                side = "SHORT" if side == "LONG" else "LONG"
+            symbol = (focus or "").upper()
+            reading = order_gate.read(
+                symbol, side, tape, self._now().timestamp(), self._exit_minutes(focus, cfg)
+            )
+            allowed, note = order_gate.entry_verdict(cfg, reading)
+            if record:
+                self._og_note(
+                    symbol, reading.end, "entry",
+                    f"{'BUY' if side == 'LONG' else 'SELL'} {'allowed' if allowed else 'refused, waits'} — {note}",
+                    exec=reading.exec_pct, wait=reading.wait_pct, side=side, ok=allowed,
+                )
+            if not allowed:
+                gate = f"order-flow check: {note}"
+                entry_block = f"{entry_block}; {gate}" if entry_block else gate
+        if not waits and live_sma.on(cfg):
+            # Live SMA re-check (live_sma.py): the order goes now, so the SMAs must agree on the live price too.
+            # A waiting order is judged on every price instead (_watch_pullbacks).
+            live = live_sma.refusal(frame, price, want, cfg)
+            if live:
+                entry_block = f"{entry_block}; {live}" if entry_block else live
+        # Waiting orders are never read in "Executed volume only" mode (as its label says).
+        if not only_flow and pressure_exit.entry_mode(cfg) != "OFF" and pressure_exit.from_most_active(
+            trade_sources(cfg).get((focus or "").upper())
+        ):
+            # Most active stocks (pressure_exit.py): the order's own side must still hold at least the set %.
+            real = "LONG" if signal == "BULLISH" else "SHORT"
+            if getattr(cfg, "flip_orders", False):
+                real = "SHORT" if real == "LONG" else "LONG"
+            held = pressure_exit.entry_refusal(
+                focus or "", real, self._now().timestamp(), pressure_exit.entry_pct(cfg)
+            )
+            if held:
+                entry_block = f"{entry_block}; {held}" if entry_block else held
+
+        return adx_blocks_entry, entry_block
+
+    async def ready_refusal(self, symbol: str, side: str) -> str | None:
+        """Would this bot trade `symbol` on `side` (LONG / SHORT) right now? None = yes, else why not. A dry check, no
+        order: its own entry signal (the three-SMA stack when that entry is on, else the SMAs pointing that way) and
+        every ticked entry check (ADX and the rest, as apply_signal reads them) on the stock's own candles from the
+        bot's quote client (live: Groww; a replay: its own feed). The Trend quality auto-arm asks it before arming
+        (arm_strong_ready, auto_arm.py), so a stock armed is one the bot trades at once."""
+        symbol = (symbol or "").upper()
+        want = "LONG" if str(side).upper() in ("LONG", "UP", "BUY") else "SHORT"
+        cfg = _cfg_for(self.load_config(), symbol)
+        now = self._now()
+        if not market_is_open(now):
+            return "the market is closed"
+        if now.time() < OPENING_BUFFER_END:
+            return "before 09:20"
+        if now.time() >= _entry_cutoff(cfg):
+            return "past the bot's entry cut-off"
+        if self.trades_today >= int(cfg.max_trades_per_day or 0) > 0:
+            return "the bot's trade cap for the day is reached"
+        if uses_gap_mode(cfg) or per_candle(cfg) or flow_exit.only_mode(cfg):
+            return None  # these modes open trades on their own trigger, not read here: the arm goes ahead
+        try:
+            ltp, tape, _ = await self.broker.refresh(symbol)
+        except Exception as exc:  # noqa: BLE001
+            return f"could not read {symbol}'s candles ({str(exc).strip() or type(exc).__name__})"[:200]
+        if tape is None or getattr(tape, "empty", True):
+            return f"no candles for {symbol} yet"
+        frame = resample(tape, candle_minutes(cfg, stock_overrides(cfg, symbol)))
+        if len(frame) < 3:
+            return "not enough candles yet"
+        enriched = enrich(frame, cfg.sma_fast, cfg.sma_slow, cfg.atr_period, getattr(cfg, "sma_medium", None))
+        curr = enriched.iloc[-2]
+        if _finite(curr.get("atr_14")) is None:
+            return "ATR not ready"
+        if stack_entry.enabled(cfg):
+            got, _run, note = stack_entry.call(frame, cfg)
+            if got is None:
+                return f"three-SMA entry not ready: {note}"
+            if got != want:
+                return f"the three SMAs point {'up' if got == 'LONG' else 'down'}, the trend {'up' if want == 'LONG' else 'down'}"
+        else:
+            got, note = arm_entry.side(enriched)
+            if got is None:
+                return note
+            if got != want:
+                return f"SMA fast is {'above' if got == 'LONG' else 'below'} slow, against the trend"
+        signal = "BULLISH" if want == "LONG" else "BEARISH"
+        price = float(ltp) if ltp else float(curr["close"])
+        adx_blocks, block = self._entry_checks(
+            signal, enriched, cfg, focus=symbol, tape=tape, waits=False, price=price, record=False,
+        )
+        if adx_blocks:
+            adx = _finite(curr.get("adx_14"))
+            return f"ADX {adx:.1f} below {float(cfg.adx_threshold):g}" if adx is not None else "ADX not formed"
+        return block or None
+
     async def apply_signal(
         self,
         signal: str,
@@ -3680,86 +3828,10 @@ class StrategyEngine:
                 note="entry candle",
                 why=why,
             )
-        adx = _finite(curr.get("adx_14"))
-        adx_blocks_entry = bool(cfg.use_adx_filter) and (adx is None or adx < float(cfg.adx_threshold))
-        entry_block = _entry_block(frame, "LONG" if signal == "BULLISH" else "SHORT", cfg)
-        if small_colour.entry_on(cfg):
-            # Smaller-candle colours (small_colour.py): the last N smaller candles must be the trade's colour.
-            small = small_colour.entry_reason(
-                self._tapes.get(self._focus), "LONG" if signal == "BULLISH" else "SHORT", cfg,
-                self._exit_minutes(self._focus, cfg),
-            )
-            if small:
-                entry_block = f"{entry_block}; {small}" if entry_block else small
-        if pattern_check.entry_on(cfg):
-            # Candle patterns as an entry check (pattern_check.py): a pattern of the signal's side on one of the last
-            # closed pattern candles.
-            pattern = pattern_check.entry_reason(
-                self._tapes.get(self._focus), "LONG" if signal == "BULLISH" else "SHORT", cfg,
-                self._exit_minutes(self._focus, cfg),
-            )
-            if pattern:
-                entry_block = f"{entry_block}; {pattern}" if entry_block else pattern
-        if index_check.on(cfg):
-            # Nifty direction (index_check.py): the market must go the signal's way.
-            market = index_check.entry_reason(
-                self._index_tape, "LONG" if signal == "BULLISH" else "SHORT", cfg, self._exit_minutes(self._focus, cfg),
-            )
-            if market:
-                entry_block = f"{entry_block}; {market}" if entry_block else market
-        only_flow = flow_exit.only_mode(cfg)
-        if flow_exit.entry_on(cfg) and not only_flow:
-            # Executed volume (flow_exit.py): the real order's own side must have done the set % of the shares traded.
-            # Not read in "Executed volume only" mode: its own % and window already decide (one rule, no duplicate).
-            side = "LONG" if signal == "BULLISH" else "SHORT"
-            if getattr(cfg, "flip_orders", False):
-                side = "SHORT" if side == "LONG" else "LONG"
-            start, end = flow_exit.entry_span(
-                self._now().timestamp(), flow_exit.entry_window(cfg), self._exit_minutes(self._focus, cfg)
-            )
-            points = trade_flow.minutes(self._focus or "", self._tapes.get(self._focus), start, end)
-            flow = flow_exit.entry_refusal(points, side, flow_exit.entry_pct(cfg), (end - start) // 60)
-            if flow:
-                entry_block = f"{entry_block}; {flow}" if entry_block else flow
-        if order_gate.entry_on(cfg):
-            # Simple order-flow check (order_gate.py): the real order's side, executed in the last closed exit candle
-            # and / or waiting in a fresh Most active read, each at least its typed %.
-            side = "LONG" if signal == "BULLISH" else "SHORT"
-            if getattr(cfg, "flip_orders", False):
-                side = "SHORT" if side == "LONG" else "LONG"
-            symbol = (self._focus or "").upper()
-            reading = order_gate.read(
-                symbol, side, self._tapes.get(self._focus), self._now().timestamp(), self._exit_minutes(self._focus, cfg)
-            )
-            allowed, note = order_gate.entry_verdict(cfg, reading)
-            self._og_note(
-                symbol, reading.end, "entry",
-                f"{'BUY' if side == 'LONG' else 'SELL'} {'allowed' if allowed else 'refused, waits'} — {note}",
-                exec=reading.exec_pct, wait=reading.wait_pct, side=side, ok=allowed,
-            )
-            if not allowed:
-                gate = f"order-flow check: {note}"
-                entry_block = f"{entry_block}; {gate}" if entry_block else gate
-        if pullback is None and live_sma.on(cfg):
-            # Live SMA re-check (live_sma.py): the order goes now, so the SMAs must agree on the live price too.
-            # A waiting order is judged on every price instead (_watch_pullbacks).
-            live = live_sma.refusal(frame, self._market_price(self._focus, cross_price), want, cfg)
-            if live:
-                entry_block = f"{entry_block}; {live}" if entry_block else live
-        # Waiting orders are never read in "Executed volume only" mode (as its label says).
-        if not only_flow and pressure_exit.entry_mode(cfg) != "OFF" and pressure_exit.from_most_active(
-            trade_sources(cfg).get((self._focus or "").upper())
-        ):
-            # Most active stocks (pressure_exit.py): the order's own side must still hold at least the set %.
-            real = "LONG" if signal == "BULLISH" else "SHORT"
-            if getattr(cfg, "flip_orders", False):
-                real = "SHORT" if real == "LONG" else "LONG"
-            held = pressure_exit.entry_refusal(
-                self._focus or "", real, self._now().timestamp(), pressure_exit.entry_pct(cfg)
-            )
-            if held:
-                entry_block = f"{entry_block}; {held}" if entry_block else held
-
+        adx_blocks_entry, entry_block = self._entry_checks(
+            signal, frame, cfg, focus=self._focus, tape=self._tapes.get(self._focus), waits=pullback is not None,
+            price=self._market_price(self._focus, cross_price),
+        )
         async with self.lock:
             if self.inflight in IN_FLIGHT or self.inflight in ("PENDING", "TRANSIT"):
                 self.last_signal = "blocked — order PENDING/TRANSIT"

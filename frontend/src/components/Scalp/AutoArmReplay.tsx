@@ -123,6 +123,7 @@ export function AutoArmReplay({ armed }: { armed: Map<string, string[]> }) {
       price_max: th.price_max,
       force_strong: th.force,
       force_pressure: th.force,
+      ready_strong: th.ready,
     };
   };
 
@@ -380,6 +381,8 @@ type Rules = {
   price_max: number;
   /** "Force order when armed": the replayed bot enters at once at each arm minute (both sources). */
   force: boolean;
+  /** Trend quality picks armed only once the replayed bot would trade them at once. */
+  ready: boolean;
 };
 
 function rulesFrom(a: ScalpAlerts): Rules {
@@ -399,6 +402,7 @@ function rulesFrom(a: ScalpAlerts): Rules {
     price_min: Number(a.arm_price_min) || 0,
     price_max: Number(a.arm_price_max) || 0,
     force: Boolean(a.arm_strong_force || a.arm_pressure_force),
+    ready: a.arm_strong_ready !== false,
   };
 }
 
@@ -567,6 +571,13 @@ function RulesBox({
         >
           <input type="checkbox" checked={th.force} onChange={(e) => set("force", e.target.checked)} />
           Force order when armed <NewTag id="auto-arm-force" link={false} />
+        </label>
+        <label
+          className="flex min-h-9 items-center gap-2 text-xs text-slate-200"
+          title="A Trend quality pick is armed only once the replayed bot's own entry signal and every entry check it has ticked agree, asked every few minutes from its pick minute; the day's limit counts the stocks really armed."
+        >
+          <input type="checkbox" checked={th.ready} onChange={(e) => set("ready", e.target.checked)} />
+          Arm only when the bot would trade it straight away <NewTag id="arm-strong-ready" link={false} />
         </label>
       </div>
     </div>

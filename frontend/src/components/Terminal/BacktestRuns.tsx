@@ -286,6 +286,12 @@ export function pickRuleRows(run: { settings: Settings; days_total?: number; sta
       const which = r.force_strong && r.force_pressure ? "every armed stock" : r.force_strong ? "Trend quality stocks" : "Most active stocks";
       rows.push(["Force order when armed", `on (${which}): entered at once at the arm minute, side from the bot's entry rule`]);
     }
+    if (r.ready_strong) {
+      const missed = r.not_ready && typeof r.not_ready === "object"
+        ? Object.values(r.not_ready as Record<string, unknown[]>).reduce((n, v) => n + (Array.isArray(v) ? v.length : 0), 0)
+        : 0;
+      rows.push(["Arm only when the bot would trade it", `on: a Trend quality pick was armed once the bot's signal and entry checks agreed${missed ? ` (${missed} strong pick(s) never got there)` : ""}`]);
+    }
     return rows;
   }
   if (pick.kind === "SAVED") {

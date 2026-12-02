@@ -106,6 +106,7 @@ export function ScalpAlertsCard() {
               onForce={(on) => setForce("arm_strong_force", on)}
             />
             {view.arm_strong_on ? <StackCondition view={view} busy={busy} select={select} save={save} /> : null}
+            {view.arm_strong_on ? <ReadyCondition view={view} busy={busy} save={save} /> : null}
             <LastCheck row={view.last?.strong} scan="Trend quality" />
           </div>
           <div className={clsx(box, view.pressure_on ? "border-emerald-400/40 bg-emerald-400/[0.04]" : "border-slate-800")}>
@@ -455,6 +456,55 @@ function StackCondition({
               ))}
             </select>
           </label>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Trend quality auto-arm: only stocks the bot would trade at once (backend scalp_alerts.arm_strong_ready,
+ * StrategyEngine.ready_refusal). Owner's request: a 7 / 7 stock armed and then waiting for the bot's own rules. */
+function ReadyCondition({
+  view,
+  busy,
+  save,
+}: {
+  view: ScalpAlerts;
+  busy: boolean;
+  save: (patch: Partial<ScalpAlerts>) => Promise<void>;
+}) {
+  const on = view.arm_strong_ready !== false;
+  const waiting = view.auto_arm?.waiting ?? [];
+  return (
+    <div id="scalp-arm-ready" className="mt-2 rounded-md border border-slate-800 p-2 text-xs text-slate-400">
+      <label className="flex items-center gap-2 font-semibold text-slate-200">
+        <input
+          type="checkbox"
+          checked={on}
+          disabled={busy}
+          onChange={(e) => void save({ arm_strong_ready: e.target.checked })}
+          className="accent-[#10B981]"
+        />
+        Arm only when Bot {view.arm_strong_bot} would trade it straight away
+        <NewTag id="arm-strong-ready" />
+      </label>
+      <p className="mt-1 leading-relaxed">
+        Before a strong stock is armed, the bot is asked whether it would trade it right now: its own entry signal (the
+        three-SMA entry with its gaps widening, when that entry is on; else the SMAs pointing the trend&apos;s way) and every
+        entry check you have ticked on it (VWAP, volume, CVD, Supertrend, candle colour, waiting orders…). Only a stock
+        that passes them all is armed, so arming means trading. One that fails is not armed and is asked again at the next
+        Trend quality pass. Nothing is ordered by the check itself. The auto-arm backtest reads the same.
+      </p>
+      {on && waiting.length ? (
+        <div className="mt-2">
+          <p className="font-semibold text-slate-300">Strong but not armed yet ({waiting.length}):</p>
+          <ul className="mt-1 space-y-0.5">
+            {waiting.slice(0, 15).map((w) => (
+              <li key={w.symbol}>
+                <b className="text-slate-200">{w.symbol}</b> {w.side === "DOWN" ? "↓" : "↑"} · {w.at.slice(11, 16)} · {w.why}
+              </li>
+            ))}
+          </ul>
         </div>
       ) : null}
     </div>

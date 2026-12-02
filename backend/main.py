@@ -3174,6 +3174,9 @@ class AutoArmStart(BaseModel):
     #: "Force order when armed" per source; None = the auto-arm's own (arm_strong_force / arm_pressure_force).
     force_strong: bool | None = None
     force_pressure: bool | None = None
+    #: Trend quality picks armed only once the replayed bot would trade them at once; None = the auto-arm's own
+    #: (arm_strong_ready).
+    ready_strong: bool | None = None
     #: Trade until this time each day ("HH:MM", 09:20-15:30; positions squared off there); None = 15:30.
     until: str | None = None
     bot: int = Field(default=1, ge=1, le=4)
@@ -3233,6 +3236,7 @@ def _auto_arm_rule(body, source: str, first: dt.time, last: dt.time, until: dt.t
         price_max=alerts.arm_price_max if get("price_max") is None else get("price_max"),
         force_strong=alerts.arm_strong_force if get("force_strong") is None else get("force_strong"),
         force_pressure=alerts.arm_pressure_force if get("force_pressure") is None else get("force_pressure"),
+        ready_strong=bool(getattr(alerts, "arm_strong_ready", False)) if get("ready_strong") is None else bool(get("ready_strong")),
     )
     if (rule.stack or rule.widen) and rule.third in (rule.sma_fast, rule.sma_slow):
         raise HTTPException(
@@ -4920,6 +4924,8 @@ class ScalpAlertUpdate(BaseModel):
     arm_strong_stack: bool | None = None
     arm_strong_widen: int | None = Field(default=None, ge=0, le=scalp_alerts.STACK_WIDEN_MAX)
     arm_strong_third: int | None = Field(default=None, ge=3, le=200)
+    # Trend quality auto-arm: only stocks the bot would trade at once (its signal and every entry check).
+    arm_strong_ready: bool | None = None
     # Auto-arm a LIVE bot too (real Groww orders on its next signal); turning it on needs confirm_live.
     arm_live: bool | None = None
     arm_live_max_day: int | None = Field(default=None, ge=1, le=10)
@@ -5107,6 +5113,38 @@ async def _auto_arm_force(bot: int, symbol: str, live: bool = False) -> tuple[bo
     return symbol.upper() in eng.positions, str(result)
 
 
+async def arm_ready(bot: int, symbol: str, side: str) -> str | None:
+    """Would `bot` trade `symbol` on `side` at once? None = yes, else why not (StrategyEngine.ready_refusal: its own
+    entry signal and every ticked entry check on the stock's candles). Read-only, no order."""
+    try:
+        eng = _bot_engine_for(int(bot))
+    except KeyError:
+        return f"Bot {bot} was not found"
+    return await eng.ready_refusal(symbol, side)
+
+
+async def _auto_arm_ready(bot: int, symbol: str, side: str) -> str | None:
+    """Auto-arm's "only when the bot would trade it now": asked on the server whose bots are armed (the desk's over
+    the link from the scanner / a backtest server arming the desk)."""
+    if _auto_arm_remote():
+        from app.api import routes_link
+
+        try:
+            res = await routes_link._to_desk(
+                "POST", routes_link.READY_PATH, {"target": str(bot), "symbol": symbol, "side": str(side or "UP")}
+            )
+        except HTTPException as exc:
+            return f"the desk could not be asked ({exc.detail})"
+        try:
+            data = json.loads(res.body)
+        except (ValueError, AttributeError):
+            data = {}
+        if res.status_code != 200:
+            return f"the desk could not be asked ({data.get('detail') or res.status_code})"
+        return data.get("why") or None
+    return await arm_ready(bot, symbol, side)
+
+
 async def _auto_arm_notify(message: str) -> None:
     from app.services.alert_notifier import alert_notifier
 
@@ -5125,7 +5163,8 @@ def pressure_note(snapshot: dict) -> int:
 async def auto_arm_after(kind: str, snapshot: dict) -> dict | None:
     """Auto-arm after a finished Trend quality pass (`strong`) or Most active scan (`pressure`). Never raises."""
     return await auto_arm.after_scan(
-        kind, snapshot, bots=_auto_arm_bots, arm=_auto_arm_arm, notify=_auto_arm_notify, force=_auto_arm_force
+        kind, snapshot, bots=_auto_arm_bots, arm=_auto_arm_arm, notify=_auto_arm_notify, force=_auto_arm_force,
+        ready=_auto_arm_ready,
     )
 
 

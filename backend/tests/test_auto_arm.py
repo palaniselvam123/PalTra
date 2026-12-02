@@ -22,6 +22,7 @@ def _files(tmp_path, monkeypatch):
     for book in (*auto_arm._DONE.values(), *auto_arm._DONE_LIVE.values(), *auto_arm._SEEN.values()):
         book.clear()
     auto_arm.recent.clear()
+    auto_arm.waiting.clear()
     # These tests were written for the alert's old defaults (6 of 7 checks, no three-SMA condition).
     scalp_alerts.save({"strong_min_checks": 6, "arm_strong_stack": False})
 
