@@ -749,6 +749,10 @@ class BotConfig(Base):
     # Only a fresh line-up: the three lines stacked no more than stack_fresh_candles closed candles ago (stack_entry).
     stack_fresh: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     stack_fresh_candles: Mapped[int | None] = mapped_column(Integer, nullable=True, default=6)
+    # Enter when the Trend quality auto-arm arms a stock (arm_entry.py): the arm is the signal; asked each closed
+    # candle for arm_entry_wait_min minutes (0 = until the cut-off), every entry check applies.
+    arm_entry: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    arm_entry_wait_min: Mapped[int | None] = mapped_column(Integer, nullable=True, default=30)
     # Technical setups as entries (setups.py): a CSV of ORB / VWAP_PULL / SQUEEZE / BREAKOUT / INSIDE ("" = off), only
     # these open trades, the side kept, the with-the-day's-trend (VWAP) and volume confirmations, and each setup's number.
     setup_entry: Mapped[str | None] = mapped_column(String(80), nullable=True, default="")

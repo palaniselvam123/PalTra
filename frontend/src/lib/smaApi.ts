@@ -501,6 +501,9 @@ export type SmaConfig = {
   /** Only a fresh line-up: the lines stacked no more than stack_fresh_candles candles ago. */
   stack_fresh?: boolean;
   stack_fresh_candles?: number;
+  /** Enter when the Trend quality auto-arm arms a stock (arm_entry.py), asked for arm_entry_wait_min minutes. */
+  arm_entry?: boolean;
+  arm_entry_wait_min?: number;
   tq_only?: boolean;
   tq_exit?: boolean;
   tq_exit_score?: number;

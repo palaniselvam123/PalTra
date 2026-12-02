@@ -76,6 +76,7 @@ import pattern_check
 import loss_guard
 import setups
 import stack_entry
+import arm_entry
 import triple_exit
 import cum_delta
 import reverse_exit
@@ -479,7 +480,7 @@ SNAPSHOT_FIELDS = (
     "breakout_handoff", "breakout_atr_mult", "breakout_gap_pct", "breakout_volume_mult", "breakout_rule", "breakout_cut",
     "breakout_trend_checks", "breakout_trend_need", "breakout_when", "breakout_min_profit_pct",
     "breakout_min_profit_rs", "chop_losses", "fade_unarm", "fade_unarm_rule", "fade_unarm_min",
-    "tq_entry", "tq_entry_score", "tq_entry_phase", "tq_only", "tq_exit", "tq_exit_score", "tq_exit_phase", "tq_all", "tq_skip_doji", "tq_doji_pct", "stack_entry", "stack_widen", "stack_third", "stack_min_gap", "stack_only", "stack_fresh", "stack_fresh_candles",
+    "tq_entry", "tq_entry_score", "tq_entry_phase", "tq_only", "tq_exit", "tq_exit_score", "tq_exit_phase", "tq_all", "tq_skip_doji", "tq_doji_pct", "stack_entry", "stack_widen", "stack_third", "stack_min_gap", "stack_only", "stack_fresh", "stack_fresh_candles", "arm_entry", "arm_entry_wait_min",
     "setup_entry", "setup_only", "setup_side", "setup_trend", "setup_vol_mult", "setup_orb_minutes", "setup_break_candles", "setup_squeeze_candles",
     "time_stop_candles", "time_stop_atr", "loss_streak_max", "loss_streak_pause_min",
     "entry_mode", "pattern_tf", "pattern_trend", "pattern_set", "pattern_min_edge", "colour_count", "colour_min_body", "colour_body_unit", "colour_body_by_tf", "colour_body_atr", "colour_body_seq", "colour_inside_minutes", "colour_inside_body", "colour_exit_on", "colour_exit_count", "colour_exit_body", "colour_exit_inside", "colour_force", "colour_pull", "colour_pull_candles", "colour_pull_market", "candle_minutes",
@@ -1521,6 +1522,11 @@ class StrategyEngine:
         # (side, the closed candle at the entry) already traded. Memory only.
         self._stack_tried: dict[str, int] = {}
         self._stack_done: dict[str, tuple[str, int]] = {}
+        # Enter when the Trend quality auto-arm arms a stock (arm_entry.py): when each stock was first seen armed, the
+        # last closed candle asked, and the stocks already entered that way today. Memory only.
+        self._ae_since: dict[str, float] = {}
+        self._ae_tried: dict[str, int] = {}
+        self._ae_done: set[str] = set()
         # Technical setups (setups.py): the last closed candle asked per stock, and the events already traded today.
         self._setup_tried: dict[str, int] = {}
         self._setup_done: dict[str, set[str]] = {}
@@ -1883,6 +1889,9 @@ class StrategyEngine:
             self._always_tried.clear()
             self._stack_tried.clear()
             self._stack_done.clear()
+            self._ae_since.clear()
+            self._ae_tried.clear()
+            self._ae_done.clear()
             self._setup_tried.clear()
             self._setup_done.clear()
             self._loss_run, self._loss_run_at = 0, None
@@ -2101,6 +2110,9 @@ class StrategyEngine:
                 self._record_trend(symbol, cfg)
                 if self.status != "RUNNING":
                     break
+                await self._arm_entry_pass(symbol, frame, cfg, now)
+                if self.status != "RUNNING":
+                    break
                 await self._flow_trigger_pass(symbol, frame, cfg, now)
                 if self.status != "RUNNING":
                     break
@@ -2162,6 +2174,9 @@ class StrategyEngine:
                 break
             await self._trend_entry_pass(symbol, frame, cfg, now)
             self._record_trend(symbol, cfg)
+            if self.status != "RUNNING":
+                break
+            await self._arm_entry_pass(symbol, frame, cfg, now)
             if self.status != "RUNNING":
                 break
             await self._flow_trigger_pass(symbol, frame, cfg, now)
@@ -2711,6 +2726,52 @@ class StrategyEngine:
             text = f"{result} — {note}"
         else:
             text = f"{symbol} three-SMA entry: no {want} order yet — {result.split(' — ', 1)[-1]} ({note})"
+        self._signals[symbol] = text
+        self.last_signal = text
+
+    async def _arm_entry_pass(self, symbol: str, frame: pd.DataFrame, cfg: BotConfig, now: dt.datetime) -> None:
+        """Enter when the Trend quality auto-arm arms a stock (arm_entry.py): the arm is the signal, so a flat stock is
+        asked for an entry on the SMAs' side once per closed candle for `arm_entry_wait_min` minutes after it was first
+        seen armed, once a day. Everything else goes through apply_signal (every entry check, stop, flip, caps, cut-off,
+        one LIVE bot per stock); a check that says no is asked again on the next closed candle."""
+        symbol_cfg = _cfg_for(cfg, symbol)
+        if not arm_entry.enabled(symbol_cfg) or self.status != "RUNNING" or symbol in self._ae_done:
+            return
+        if not trend_trade.from_trend_quality(trade_sources(symbol_cfg).get(symbol)):
+            return
+        if not self._still_armed(symbol):
+            return
+        now_ts = now.timestamp()
+        since = self._ae_since.setdefault(symbol, now_ts)
+        if not arm_entry.in_window(symbol_cfg, since, now_ts):
+            return
+        if symbol in self.positions or symbol in self._pullback:
+            return
+        if not market_is_open(now) or now.time() < OPENING_BUFFER_END or now.time() >= _entry_cutoff(symbol_cfg):
+            return
+        closed_ts = _closed_bar_ts(frame)
+        if closed_ts is None or self._ae_tried.get(symbol) == closed_ts:
+            return
+        self._ae_tried[symbol] = int(closed_ts)
+        enriched = enrich(frame, symbol_cfg.sma_fast, symbol_cfg.sma_slow, symbol_cfg.atr_period, getattr(symbol_cfg, "sma_medium", None))
+        want, note = arm_entry.side(enriched)
+        if want is None:
+            text = f"{symbol} entry on arm: waiting — {note}"
+            self._signals[symbol] = text
+            return
+        self._focus = symbol
+        self.ltp = self._ltps.get(symbol, self.ltp)
+        result = await self.apply_signal(
+            "BULLISH" if want == "LONG" else "BEARISH", enriched, symbol_cfg, now, alert=False, why=arm_entry.ENTRY_REASON
+        )
+        if result.startswith("blocked — order PENDING"):
+            self._ae_tried.pop(symbol, None)
+            return
+        if symbol in self.positions or symbol in self._pullback:
+            self._ae_done.add(symbol)
+            text = f"{result} — entered on the Trend quality arm ({note})"
+        else:
+            text = f"{symbol} entry on arm: no {want} order yet — {result.split(' — ', 1)[-1]} (asked again next candle)"
         self._signals[symbol] = text
         self.last_signal = text
 

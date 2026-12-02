@@ -30,7 +30,7 @@ DEFAULT_EXIT_SCORE = 40
 DEFAULT_DOJI_PCT = 10
 # Entries that still go through with "only the trend opens trades": orders a person or another bot asked for.
 PASS_REASONS = (ENTRY_REASON, "FORCE_ORDER", "MANUAL_REVERSE", "NEWS", "HANDOFF", "FAST_MOVE", "BREAKOUT_ARRIVAL",
-                "AUTO_REVIEW_REVERSE", "MOST_ACTIVE")
+                "AUTO_REVIEW_REVERSE", "MOST_ACTIVE", "AUTO_ARM_TREND")
 
 
 def _score(cfg, name: str, default: int) -> int:

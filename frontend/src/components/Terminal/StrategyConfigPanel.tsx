@@ -630,6 +630,8 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
     stack_only: Boolean(form.stack_only),
     stack_fresh: Boolean(form.stack_fresh),
     stack_fresh_candles: Math.min(30, Math.max(1, Math.round(Number(form.stack_fresh_candles ?? 6)) || 6)),
+    arm_entry: Boolean(form.arm_entry),
+    arm_entry_wait_min: Math.min(330, Math.max(0, Math.round(Number(form.arm_entry_wait_min ?? 30)) || 0)),
     setup_entry: setupKeys(form.setup_entry).join(","),
     setup_only: Boolean(form.setup_only),
     setup_side: ["BOTH", "LONG", "SHORT"].includes(String(form.setup_side ?? "BOTH").toUpperCase()) ? String(form.setup_side ?? "BOTH").toUpperCase() : "BOTH",
@@ -1409,6 +1411,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
           <OrderFlowCheck form={form} set={set} isOwn={isOwn} />
           <BuyersSellersMap form={form} set={set} />
           <TrendTrade form={form} set={set} isOwn={isOwn} />
+          <ArmEntry form={form} set={set} isOwn={isOwn} />
           <StackEntry form={form} set={set} isOwn={isOwn} />
           <TechSetups form={form} set={set} isOwn={isOwn} />
           <PressureEntry form={form} set={set} isOwn={isOwn} />
@@ -4537,6 +4540,13 @@ export function activeRules(f: SmaConfig): Rule[] {
       text: `After ${f.loss_streak_max} losing trades in a row the bot takes no new entry ${Number(f.loss_streak_pause_min ?? 30) > 0 ? `for ${f.loss_streak_pause_min ?? 30} min` : "for the rest of the day"}`,
       off: { loss_streak_max: "0" },
     });
+  if (f.arm_entry)
+    add({
+      group: "enter",
+      key: "arm_entry",
+      text: `Trend quality arm: a stock the Trend quality auto-arm armed is entered at once on the SMAs' side (every entry check still applies, asked each candle for ${Number(f.arm_entry_wait_min ?? 30) > 0 ? `${f.arm_entry_wait_min ?? 30} min` : "the rest of the day"})`,
+      off: { arm_entry: false },
+    });
   if (f.stack_entry)
     add({
       group: "enter",
@@ -7190,6 +7200,48 @@ function StackEntry({
       <label className="mt-2 flex items-center gap-2 pl-6 text-sm text-slate-300">
         <input type="checkbox" disabled={!on} checked={Boolean(form.stack_only)} onChange={(e) => set("stack_only", e.target.checked)} />
         Only this opens trades (the SMA cross and the other signals open nothing; a cross still closes a trade)
+      </label>
+    </div>
+  );
+}
+
+/** Enter when the Trend quality auto-arm arms a stock (backend arm_entry.py). Owner's request: a 7 / 7 strong-trend
+ *  arm waited for the three-SMA stack to widen and seldom traded; the arm itself is the signal, the checks stay. */
+function ArmEntry({
+  form,
+  set,
+  isOwn,
+}: {
+  form: Partial<SmaConfig>;
+  set: (key: keyof SmaConfig, value: string | boolean) => void;
+  isOwn: (key: keyof SmaConfig) => boolean;
+}) {
+  const own = (["arm_entry", "arm_entry_wait_min"] as const).some((k) => isOwn(k));
+  const box = "min-h-11 w-20 rounded-md border border-white/15 bg-black/30 px-2 text-sm text-slate-100 disabled:opacity-50 sm:min-h-9";
+  const on = Boolean(form.arm_entry);
+  return (
+    <div id="sma-arm-entry" className="mb-3 scroll-mt-24 rounded-md p-2 ring-1 ring-inset ring-white/10">
+      <p className="text-sm text-slate-300">
+        {own && <OwnTag />}
+        <b className="text-slate-100">Enter when the Trend quality auto-arm arms a stock</b> <NewTag id="set-arm-entry" />{" "}
+        <InfoTip label="About entering on the Trend quality arm">
+          A stock the Trend quality auto-arm puts on the Trade list (its strong trend, for example 7 of 7 checks, source
+          chip &quot;Auto-arm: Trend quality&quot;) usually waits for this bot&apos;s own signal. With &quot;Only this opens trades&quot; on
+          the three-SMA entry, that means both gaps must widen first, so many arms never trade. With this ticked, the arm
+          itself is the signal: from the moment the stock is armed, on each closed candle a stock the bot is not holding is
+          entered on the side the SMAs point to (fast above slow buys, below sells). Every entry check you have ticked (VWAP,
+          volume, CVD, Supertrend, candle direction, waiting orders…) still has to agree; a check that says no is asked again
+          on the next closed candle, for the minutes you set (0 = until the entry cut-off). Once a day per stock: after that
+          trade your own strategy decides. Your stop and exits run the trade. Stocks armed by hand or by other scans are not
+          touched. PAPER and LIVE, backtests too. Entry reason &quot;Trend quality arm&quot;.
+        </InfoTip>
+      </p>
+      <label className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-300">
+        <input type="checkbox" checked={on} onChange={(e) => set("arm_entry", e.target.checked)} className="accent-[#10B981]" />
+        Enter at once on the arm, asking the entry checks each candle for
+        <input type="number" min={0} max={330} step={1} disabled={!on} value={Number(form.arm_entry_wait_min ?? 30)}
+          onChange={(e) => set("arm_entry_wait_min", e.target.value)} className={box} aria-label="Minutes after the arm the entry is asked" />
+        minutes (0 = until the cut-off)
       </label>
     </div>
   );

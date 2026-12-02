@@ -372,6 +372,7 @@ _KEY_RULES: dict[str, object] = {
     "exit_within": lambda s: str(_setting_value(s, "exit_join") or "OR").upper() == "AND",
     "vturn_handoff": lambda s: _on(s, "vturn_exit"),
     "stop_handoff_loss": lambda s: str(_setting_value(s, "stop_handoff") or "OFF").upper() != "OFF",
+    "arm_entry_wait_min": lambda s: _on(s, "arm_entry"),
 }
 
 
