@@ -153,6 +153,8 @@ STEP_SECONDS = 10
 # A replay has no daily trade cap: it is practice on a past day, and the cap
 # exists to protect a real session. The daily loss limit still applies.
 REPLAY_TRADE_CAP = 1_000_000
+#: Picks the ready gate never armed that a run keeps per day (with the count of the rest).
+NOT_READY_KEEP = 40
 COLUMNS = ("ts", "open", "high", "low", "close", "volume")
 
 
@@ -362,6 +364,7 @@ class ReplayEngine(StrategyEngine):
         self._ready_in: dict[str, int] = {}
         self._ready_slot: dict[str, int] = {}
         self.ready_why: dict[str, str] = {}
+        self.ready_info: dict[str, dict] = {}
         self.on_ready = None
         # A saved-scan backtest's own quantity for every picked stock (saved_picks.py), 0 = the bot's own.
         self.pick_qty = max(0, int(pick_qty or 0))
@@ -401,7 +404,10 @@ class ReplayEngine(StrategyEngine):
         # Only read here; a replay never writes to a bot's settings row.
         self.bot_id = int(bot)
         self.config_id = 1 if self.bot_id == 1 else self.bot_id + 1
-        self.replay_symbols = [s.upper() for s in symbols][:MAX_TRADE_SYMBOLS]
+        # With the ready gate a pick joins the replayed stocks only once it is armed (the gate may hold a whole scan
+        # list, far more than a bot's Trade list takes).
+        gated = {g.upper() for g in (ready_gate or {})}
+        self.replay_symbols = [s.upper() for s in symbols if s.upper() not in gated][:MAX_TRADE_SYMBOLS]
         # Set by ReplaySession: a "Recovered" exit moves the stock to Bot 2 (recovery.py).
         self.on_handoff = None
         super().__init__(broker=ReplayBroker(feed))
@@ -430,26 +436,41 @@ class ReplayEngine(StrategyEngine):
         if not self.ready_gate:
             return
         when = int(now.timestamp())
+        asked = 0
         for name, info in sorted(self.ready_gate.items(), key=lambda kv: (kv[1]["start"], kv[0])):
-            if name in self._ready_in or info["start"] > when:
+            if name in self._ready_in or info["start"] > when or (info.get("end") and when > info["end"]):
                 continue
-            if self.ready_max and len(self._ready_in) >= self.ready_max:
+            if (self.ready_max and len(self._ready_in) >= self.ready_max) or len(self.replay_symbols) >= MAX_TRADE_SYMBOLS:
                 break
+            verdict = None
             if info.get("check"):
                 slot = (when - info["start"]) // (self.ready_every * 60)
                 if self._ready_slot.get(name) == slot:
                     continue
                 self._ready_slot[name] = slot
+                asked += 1
+                if asked % 10 == 0:
+                    await asyncio.sleep(0)  # a whole scan list is asked: let the page requests through
                 try:
-                    why = await self.ready_refusal(name, info["side"])
+                    if info.get("side") is None:
+                        # The Bot-ready backtest: the bot's own signal picks the side.
+                        verdict = await self.ready_verdict(name, None, cfg=self._cfg_cache)
+                        why = verdict.get("why")
+                    else:
+                        why = await self.ready_refusal(name, info["side"])
                 except Exception as exc:  # noqa: BLE001 - a failed check never arms
                     why = f"the check failed ({str(exc).strip() or type(exc).__name__})"
                 if why:
                     self.ready_why[name] = why
-                    self._signals[name] = f"{name} not armed yet — Bot {self.bot_id} would not trade it now: {why}"
+                    if info.get("side") is not None:
+                        self._signals[name] = f"{name} not armed yet — Bot {self.bot_id} would not trade it now: {why}"
                     continue
             self._ready_in[name] = when
+            if name not in self.replay_symbols:
+                self.replay_symbols.append(name)
             self.ready_why.pop(name, None)
+            if verdict:
+                self.ready_info[name] = {"side": verdict.get("side"), "signal": verdict.get("signal")}
             if callable(self.on_ready):
                 try:
                     self.on_ready(name, now.strftime("%H:%M"))
@@ -801,6 +822,8 @@ def pick_sources(rule, picked: list[dict]) -> dict[str, str]:
             out[name] = "Most active pick"
         elif kind == saved_picks.KIND:
             out[name] = "Most active pick"
+        elif kind == auto_arm.KIND and p.get("source") == auto_arm.READY_SOURCE:
+            out[name] = auto_arm.READY_SOURCE
         elif kind == auto_arm.KIND and p.get("source"):
             out[name] = f"Auto-arm: {p['source']}"
     return out
@@ -1872,7 +1895,7 @@ class ReplaySession:
             if not symbols:
                 self._mark_run(days_done=index + 1)
                 continue
-            self.symbols = symbols
+            self.symbols = [s for s in symbols if s not in ready_gate] if ready_gate else symbols
             # Played hand-offs: each day starts where the last ended, or back on this bot with "send back".
             if chain_snap and (eod or chain_snap.get("return_eod")):
                 # UNARM / BACK: no stock starts a day on Bot 2 / Bot 3 (the ones unarmed were dropped above).
@@ -1892,7 +1915,8 @@ class ReplaySession:
                     ready_every=int(getattr(self.rule, "every_min", 5) or 5),
                 )
                 if engine.ready_gate is not None:
-                    engine.on_ready = lambda name, at, day=day: self._note_ready(day, name, at)
+                    engine.on_ready = lambda name, at, day=day, engine=engine: self._note_ready(
+                        day, name, at, engine.ready_info.get(name))
                 engine.handoff = engine._hand_off
                 engine.on_handoff = lambda name: self.handed_off.append(name)
                 # A 1-minute review pauses the replay so it can be answered as it
@@ -1935,10 +1959,19 @@ class ReplaySession:
         self._mark_run(status="FINISHED")
         self.status = "FINISHED"
 
-    def _note_ready(self, day: dt.date, symbol: str, at: str) -> None:
+    def _note_ready(self, day: dt.date, symbol: str, at: str, info: dict | None = None) -> None:
         """A pick the ready gate admitted: it was armed at `at`, when the bot would trade it (auto_arm.ready_gate)."""
+        if symbol not in self.symbols:
+            self.symbols = [*self.symbols, symbol]
         for p in self.picks.get(day.isoformat(), []):
             if p["symbol"] == symbol and p.get("ready_check"):
+                if p.get("source") == auto_arm.READY_SOURCE:
+                    # The Bot-ready backtest: armed the first time the bot's own entry and checks all agreed.
+                    p["at"] = at
+                    if info and info.get("side"):
+                        p["side"] = info["side"]
+                    p["why"] = f"Bot {self.bot} would trade it at {at}: {(info or {}).get('signal') or 'its entry and every ticked check agreed'}"[:240]
+                    break
                 if "found_at" not in p:
                     p["found_at"] = p["at"]
                 p["at"] = at
@@ -1960,8 +1993,12 @@ class ReplaySession:
                                 "side": p.get("side"),
                                 "why": engine.ready_why.get(p["symbol"]) or "the day's limit was reached first"})
         self.picks[key] = kept
+        total = len(dropped)
+        dropped = dropped[:NOT_READY_KEEP]  # a whole scan list can wait: the run keeps the first few, and the count
         if self.run_id is not None and self._settings.get("scalp_pick") is not None:
             self._settings["scalp_pick"].setdefault("not_ready", {})[key] = dropped
+            if total > len(dropped):
+                self._settings["scalp_pick"].setdefault("not_ready_more", {})[key] = total - len(dropped)
         self._save_picks()
 
     def _save_picks(self) -> None:

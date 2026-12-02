@@ -240,6 +240,7 @@ function pickKindLabel(pick: ScalpPickRule): string {
 function pickHeadline(pick: ScalpPickInfo): string {
   if (pick.kind === "AUTOARM") {
     const r = pick as unknown as Record<string, unknown>;
+    if (r.source === "READY") return `Bot-ready scan ${String(r.first ?? pick.pick_time)}-${String(r.last ?? "")}`;
     const src = r.source === "TREND" ? "Trend quality" : r.source === "ACTIVE" ? "Most active" : "Trend quality + Most active";
     return `Auto-arm (${src}) ${String(r.first ?? pick.pick_time)}-${String(r.last ?? "")}`;
   }
@@ -261,6 +262,21 @@ export function pickRuleRows(run: { settings: Settings; days_total?: number; sta
   if (n("universe") != null) rows.push(["Stocks read", String(n("universe"))]);
   if (pick.kind === "AUTOARM") {
     const src = s("source");
+    if (src === "READY") {
+      const left = r.not_ready && typeof r.not_ready === "object"
+        ? Object.values(r.not_ready as Record<string, unknown[]>).reduce((t, v) => t + (Array.isArray(v) ? v.length : 0), 0)
+        : 0;
+      const more = r.not_ready_more && typeof r.not_ready_more === "object"
+        ? Object.values(r.not_ready_more as Record<string, number>).reduce((t, v) => t + (Number(v) || 0), 0)
+        : 0;
+      rows.push(["Stocks found by", "Bot-ready scan: no scan rule of its own; a stock was armed the first time the bot's own entry signal and every ticked entry check agreed"]);
+      rows.push(["Asked between", `${s("first") ?? "-"} and ${s("last") ?? "-"} IST, every ${n("every_min") ?? 5} min`]);
+      rows.push(["Side", s("side") === "UP" ? "buys only" : s("side") === "DOWN" ? "sells only" : "buys and sells"]);
+      if (s("until")) rows.push(["Trade until", `${s("until")} IST (squared off there)`]);
+      rows.push(["At most", `${n("max_day") ?? 10} stocks a day`]);
+      if (left + more) rows.push(["Never ready", `${left + more} stock-day(s) the bot would not have traded`]);
+      return rows;
+    }
     rows.push(["Stocks found by", src === "TREND" ? "Trend quality" : src === "ACTIVE" ? "Most active" : "Trend quality and Most active"]);
     rows.push(["Arm between", `${s("first") ?? "-"} and ${s("last") ?? "-"} IST`]);
     if (src !== "ACTIVE") {

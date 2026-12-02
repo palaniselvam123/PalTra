@@ -144,6 +144,7 @@ async def test_replay_gate_arms_in_the_order_they_become_ready_up_to_the_days_li
     eng = replay_mod.ReplayEngine.__new__(replay_mod.ReplayEngine)
     eng.ready_gate, eng.ready_max, eng.ready_every = gate, 2, 5
     eng._ready_in, eng._ready_slot, eng.ready_why, eng._signals, eng.bot_id = {}, {}, {}, {}, 1
+    eng.ready_info, eng.replay_symbols, eng._cfg_cache = {}, [], None
     noted = []
     eng.on_ready = lambda name, at: noted.append((name, at))
     ready_now = {"AAA": "not yet", "BBB": None, "CCC": "not yet"}

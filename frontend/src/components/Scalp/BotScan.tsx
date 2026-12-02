@@ -13,6 +13,7 @@ import { Pager, usePaged } from "@/components/ui/pagination";
 import { GrowwLink } from "@/components/ui/growwLink";
 import { TickBar, TickCell, TickHead, useTicks } from "@/components/Scalp/TickArm";
 import { NewTag } from "@/components/ui/NewTag";
+import { BotReadyBacktest } from "@/components/Scalp/BotReadyBacktest";
 
 const POLL_MS = 3_000;
 const IDLE_POLL_MS = 30_000;
@@ -235,6 +236,7 @@ export function BotScan({ armed, arming, onArm, onArmMany, paused = false }: Pro
             </p>
           ) : null}
           {data?.recent[0]?.error ? <p className="mt-2 text-amber-300">Last auto-arm: {data.recent[0].error}</p> : null}
+          <BotReadyBacktest bot={s.bot} live={live && data?.bot === s.bot} lists={cleanLists(s.lists, ["fno"])} side={s.side} armed={armed} />
         </div>
       ) : null}
 

@@ -30,6 +30,7 @@ _AUTOARM = {
     "TREND": ("AUTOARM_TREND", "Auto-arm · Trend quality"),
     "ACTIVE": ("AUTOARM_ACTIVE", "Auto-arm · Most active"),
     "BOTH": ("AUTOARM_BOTH", "Auto-arm · Trend quality + Most active"),
+    "READY": ("BOT_READY", "Bot-ready scan"),
 }
 _PICKS = {
     "TREND": ("TREND_PICKS", "Trend quality picks"),

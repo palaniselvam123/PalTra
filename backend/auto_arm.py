@@ -468,6 +468,8 @@ def _times(rule: AutoArmRule) -> list[dt.time]:
 
 def picks_for_day(frames: dict[str, pd.DataFrame], day: dt.date, rule: AutoArmRule) -> list[dict]:
     """Each stock the rule would have armed that day, with the minute (`at`, HH:MM), oldest first."""
+    if rule.source == READY:
+        return ready_candidates(frames, day, rule)
     found: dict[str, dict] = {}
     events: list[tuple[str, str, dict]] = []
     if rule.source in ("ACTIVE", "BOTH"):
@@ -528,16 +530,42 @@ def picks_for_day(frames: dict[str, pd.DataFrame], day: dt.date, rule: AutoArmRu
     return out
 
 
+#: AutoArmRule.source of the Bot-ready scan's backtest (bot_scan.py): no scan rule of its own; every stock of the
+#: universe is a candidate from `first`, and the replayed bot arms each one the first time it would trade it at once.
+READY = "READY"
+READY_SOURCE = "Bot-ready scan"
+
+
+def ready_candidates(frames: dict[str, pd.DataFrame], day: dt.date, rule) -> list[dict]:
+    """The Bot-ready backtest's candidates for `day`: every stock with candles that day, asked from `rule.first`.
+    The side is the bot's own (None) unless the rule keeps one side."""
+    start = int(dt.datetime.combine(day, dt.time(0, 0), tzinfo=IST).timestamp())
+    side = {"UP": "LONG", "DOWN": "SHORT"}.get(str(getattr(rule, "side", "BOTH")).upper())
+    at = rule.first.strftime("%H:%M")
+    out = []
+    for symbol in sorted(frames):
+        ts = frames[symbol]["ts"].astype("int64")
+        if not ((ts >= start) & (ts < start + 86400)).any():
+            continue
+        out.append({"symbol": symbol, "at": at, "source": READY_SOURCE, "side": side, "why": "", "ready_check": True})
+    return out
+
+
 def ready_gate(day: dt.date, picks: list[dict], rule) -> dict[str, dict] | None:
     """The replay's "only when the bot would trade it now" gate: {symbol: {"start": epoch, "side", "check"}}, every
     pick in it (a Most active one only counts against max_day, a Trend quality one waits for the bot), or None."""
-    if not getattr(rule, "ready_strong", False):
+    own = getattr(rule, "source", "") == READY
+    if not own and not getattr(rule, "ready_strong", False):
         return None
     out = {}
     for p in picks:
         hh, mm = str(p["at"]).split(":")
         start = int(dt.datetime.combine(day, dt.time(int(hh), int(mm)), tzinfo=IST).timestamp())
-        out[p["symbol"]] = {"start": start, "side": p.get("side") or "LONG", "check": bool(p.get("ready_check"))}
+        out[p["symbol"]] = {"start": start, "side": p.get("side") if own else (p.get("side") or "LONG"),
+                            "check": bool(p.get("ready_check"))}
+        if own:
+            # The Bot-ready backtest stops asking after the rule's last scan time.
+            out[p["symbol"]]["end"] = int(dt.datetime.combine(day, rule.last, tzinfo=IST).timestamp()) + 59
     return out
 
 
