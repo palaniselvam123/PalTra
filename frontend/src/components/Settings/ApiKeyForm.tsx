@@ -174,8 +174,9 @@ export function ApiKeyForm() {
           {broker === "groww_scan" ? (
             <>
               A second Groww API key just for the Scalp page&apos;s scans (Most active, Trend quality, Cross scan and the
-              rest). The bots, prices and LIVE orders keep the main Groww key. With none saved, the scans use the main
-              key. Needs no static IP (it never places orders).
+              rest) and the backtests&apos; past candles (replays, stock ranking, pick backtests). The bots, prices and LIVE
+              orders keep the main Groww key. With none saved or not logged in, they use the main key. Needs no static IP
+              (it never places orders).
             </>
           ) : broker === "groww" ? (
             <>The main key: the SMA terminal&apos;s bots, prices, balance and LIVE orders (needs the static IP on Groww).</>

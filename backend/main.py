@@ -555,7 +555,7 @@ async def _auto_resume_replays(run_ids: list[int], wait: float = 20.0) -> None:
             if not engine.broker.token:
                 auto_resume_notes.append(f"Run #{run_id}: not resumed, no Groww session yet.")
                 continue
-            await session.resume(engine.broker, run_id, AUTO_RESUME_SPEED)
+            await session.resume(_history_broker(), run_id, AUTO_RESUME_SPEED)
             auto_resume_notes.append(f"Run #{run_id} (Bot {bot}) resumed by itself after the restart.")
             logging.getLogger("sma.backtest").warning("resumed run #%s on bot %s after a restart", run_id, bot)
         except Exception as exc:  # noqa: BLE001
@@ -1316,7 +1316,7 @@ async def _history(eng: StrategyEngine, symbol: str, start: str, end: str, inter
         # marks only its own trades on them.
         book = "RESEARCH" if isinstance(eng, ResearchEngine) else None
         bot = None if isinstance(eng, ResearchEngine) else eng.bot_id
-        return await load_history(engine.broker, symbol, start, end, eng.load_config(), interval, run_id, book, bot)
+        return await load_history(_history_broker(), symbol, start, end, eng.load_config(), interval, run_id, book, bot)
     except HistoryError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -3013,7 +3013,7 @@ async def replay_scalp_picks(body: ScalpPickStart):
         require_bias=body.require_bias,
     )
     await replay.begin(
-        engine.broker,
+        _history_broker(),
         universe,
         day,
         pick_time,
@@ -3090,7 +3090,7 @@ async def _start_trend_picks(
         )
     session = replays[bot]
     await session.begin(
-        engine.broker,
+        _history_broker(),
         names,
         day,
         pick_time,
@@ -3984,7 +3984,7 @@ async def replay_start(body: ReplayStart):
         raise HTTPException(400, "Replay needs Groww candles. Log in to Groww on the desk Settings page first.")
     session = _replay_for(body.bot)
     await session.begin(
-        engine.broker,
+        _history_broker(),
         symbols,
         day,
         start,
@@ -4046,7 +4046,7 @@ async def replay_resume(body: ReplayResume, bot: int = 1):
         raise HTTPException(400, "Replay needs Groww candles. Log in to Groww on the desk Settings page first.")
     session = _replay_for(run_bot)
     try:
-        await session.resume(engine.broker, body.run_id, body.speed)
+        await session.resume(_history_broker(), body.run_id, body.speed)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     return session.info()
@@ -4489,6 +4489,17 @@ def _scan_broker():
     if server_role.is_backtest():
         return scan_session.own_session()
     return engine.broker
+
+
+def _history_broker():
+    """The Groww session backtests read past candles with (replays, stock ranking, pick backtests, resumes, a chart's
+    past days): the scans' own key when one is logged in, so a long backtest never uses up the live bots' and price
+    feed's Groww limit on the main key (owner's case: "too many requests" while backtests downloaded). Candles only:
+    replays fill locally and never order. Falls back to the main login like the scans."""
+    broker = _scan_broker()
+    if broker is not engine.broker and not getattr(broker, "token", ""):
+        return engine.broker
+    return broker
 
 
 def _scan_job(fn, sma_fast: int, sma_slow: int, minutes: int, extra: tuple = (), cached: bool = False):
