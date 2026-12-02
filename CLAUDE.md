@@ -1552,6 +1552,19 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   news, hand-offs pass). Not in gap mode or the per-candle / executed-volume-only modes. The tape keeps enough candles
   for the third line (`stack_entry.longest` in `tick`'s history need and `replay.warmup_days`). Exits are the bot's own.
   The Strategy lab does not know it; the stock research baseline keeps it off.
+- `backend/arm_entry.py` – **Enter when the Trend quality auto-arm arms a stock** (`arm_entry`, off by default;
+  `arm_entry_wait_min` 30, 0 = until the entry cut-off, max 330; per bot and per stock, PAPER and LIVE, replays too;
+  Settings → 1. When to enter, `StrategyConfigPanel.ArmEntry`, anchor `#sma-arm-entry`; owner's request: 7 / 7 strong-trend
+  arms waited for the three-SMA stack to widen and seldom traded). For a stock whose Trade list source is "Auto-arm: Trend
+  quality" (the auto-arm backtest's Trend quality picks carry it, `replay.pick_sources`), the arm is the entry signal:
+  `StrategyEngine._arm_entry_pass` (armed loop, after `_trend_entry_pass`), from the first pass that sees it armed
+  (`_ae_since`, memory only; a restart starts the window again) for that many minutes, once per closed candle (`_ae_tried`),
+  for a flat stock asks `apply_signal(..., why="AUTO_ARM_TREND")` on the SMAs' side (`arm_entry.side`: fast vs slow on the
+  last closed candle; with a medium SMA, fast vs medium must agree), so every entry check, the stop, flip, cut-off, caps,
+  wait after an exit and one LIVE bot per stock apply; a refusal is asked again next candle. Once a day per stock
+  (`_ae_done`). `AUTO_ARM_TREND` is in `trend_trade.PASS_REASONS`, so "only the three-SMA stack / setups / trend reading
+  opens trades" let it through. Exits are the bot's own. The Strategy lab does not know it; the stock research baseline
+  keeps it off.
 - `backend/setups.py` – **Technical setups as entries** (`setup_entry`, a CSV of `KEYS`, "" = off by default; per bot and
   per stock, PAPER and LIVE, replays too; Settings → 1. When to enter, `StrategyConfigPanel.TechSetups`, anchor
   `#sma-setups`). Five setups read on the bot's closed candles (`read_one`, `call`): `ORB` (first close beyond the high /

@@ -105,6 +105,7 @@ import pattern_check
 import loss_guard
 import setups as setups_mod
 import stack_entry as stack_entry_mod
+import arm_entry as arm_entry_mod
 import cum_delta
 import reverse_exit
 import supertrend
@@ -1051,6 +1052,9 @@ class ConfigUpdate(BaseModel):
     stack_only: bool | None = None
     stack_fresh: bool | None = None
     stack_fresh_candles: int | None = Field(default=None, ge=1, le=stack_entry_mod.FRESH_MAX)
+    # Enter when the Trend quality auto-arm arms a stock (arm_entry.py).
+    arm_entry: bool | None = None
+    arm_entry_wait_min: int | None = Field(default=None, ge=0, le=arm_entry_mod.WAIT_MAX)
     # Technical setups as entries (setups.py): a CSV of ORB / VWAP_PULL / SQUEEZE / BREAKOUT / INSIDE, "" = off.
     setup_entry: str | None = Field(default=None, max_length=80)
     setup_only: bool | None = None
@@ -2279,6 +2283,8 @@ def _gap_dict(row) -> dict:
         "stack_only": bool(getattr(row, "stack_only", False)),
         "stack_fresh": bool(getattr(row, "stack_fresh", False)),
         "stack_fresh_candles": int(getattr(row, "stack_fresh_candles", None) or stack_entry_mod.FRESH_DEFAULT),
+        "arm_entry": arm_entry_mod.enabled(row),
+        "arm_entry_wait_min": arm_entry_mod.wait_min(row),
         "setup_entry": setups_mod.clean(getattr(row, "setup_entry", "") or ""),
         "setup_only": bool(getattr(row, "setup_only", False)),
         "setup_side": setups_mod.side_rule(row),
