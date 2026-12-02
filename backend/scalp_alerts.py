@@ -65,7 +65,8 @@ _log_loaded = False
 @dataclass
 class Settings:
     strong_on: bool = False
-    strong_min_checks: int = 6
+    # 7 = all seven checks (owner's choice, 2 Dec): a 6-of-7 pick often missed VWAP and waited for the bot's entry.
+    strong_min_checks: int = 7
     strong_side: str = "BOTH"
     pressure_on: bool = False
     pressure_pct: float = 70.0
@@ -93,8 +94,9 @@ class Settings:
     arm_price_max: float = 0.0
     # Trend quality auto-arm only (owner's request): the three SMAs (fast / slow / arm_strong_third) must be stacked the
     # trend's way, and with arm_strong_widen N > 0 both gaps widening for at least N closed candles (chop_scan.three_read
-    # on the scan's row; the auto-arm replay reads the same from the candles). Off / 0 by default.
-    arm_strong_stack: bool = False
+    # on the scan's row; the auto-arm replay reads the same from the candles). The stack is on by default (owner's
+    # choice, 2 Dec: stocks armed with the SMAs against the trend only waited); widening 0.
+    arm_strong_stack: bool = True
     arm_strong_widen: int = 0
     arm_strong_third: int = 50
     # Auto-arm a LIVE bot too (owner's request, to test with a small qty): off by default; turning it on needs
@@ -104,6 +106,8 @@ class Settings:
     # Backtest server only: whose bots auto-arm fills, "here" (this server's own PAPER bots, the old way) or "desk"
     # (the main desk's bots over the link, like Scan & arm; needs SCANNER_LINK_TOKEN). The scanner always arms the desk.
     arm_on: str = "here"
+    # Settings saved before DEFAULTS_V 2 (owner's 2 Dec defaults) take all seven checks and the three-SMA stack once.
+    defaults_v: int = 2
 
 
 def settings_path() -> Path:
@@ -122,8 +126,15 @@ def settings_path() -> Path:
     return Path("scalp_alerts.json")
 
 
+DEFAULTS_V = 2
+
+
 def clean(raw: dict) -> Settings:
     s = Settings()
+    if int(raw.get("defaults_v", 1) or 1) < DEFAULTS_V:
+        # Owner's request (2 Dec): every strong-trend alert / auto-arm now asks for all 7 checks and the three SMAs
+        # stacked the trend's way. A file saved before it is moved to them once; later changes are kept.
+        raw = {**raw, "strong_min_checks": 7, "arm_strong_stack": True}
     s.strong_on = bool(raw.get("strong_on", s.strong_on))
     s.strong_min_checks = max(5, min(7, int(raw.get("strong_min_checks", s.strong_min_checks) or s.strong_min_checks)))
     s.strong_side = raw.get("strong_side") if raw.get("strong_side") in SIDES else s.strong_side
@@ -162,6 +173,7 @@ def clean(raw: dict) -> Settings:
         s.arm_strong_third = third if 3 <= third <= 200 else s.arm_strong_third
     except (TypeError, ValueError):
         pass
+    s.defaults_v = DEFAULTS_V
     return s
 
 
