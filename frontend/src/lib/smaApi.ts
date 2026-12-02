@@ -3291,7 +3291,8 @@ export type AutoArmBody = {
   date: string;
   end_date: string;
   universe: string[];
-  source: "TREND" | "ACTIVE" | "BOTH";
+  /** READY = the Bot-ready scan's backtest: the bot's own entry and checks arm a stock (no scan rule). */
+  source: "TREND" | "ACTIVE" | "BOTH" | "READY";
   first: string;
   last: string;
   every_min: number;

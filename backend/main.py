@@ -3147,7 +3147,8 @@ class AutoArmStart(BaseModel):
     end_date: str | None = None
     #: The stocks the Trend quality rule reads (the card's scan lists); Most active hits are added to them.
     universe: list[str] = Field(default_factory=list)
-    source: Literal["TREND", "ACTIVE", "BOTH"] = "BOTH"
+    #: READY = the Bot-ready scan's backtest (auto_arm.READY): no scan rule, the bot's own entry and checks arm a stock.
+    source: Literal["TREND", "ACTIVE", "BOTH", "READY"] = "BOTH"
     first: str = "09:30"
     last: str = "14:30"
     every_min: Literal[1, 2, 3, 5, 10, 15, 30] = 5
@@ -3243,6 +3244,11 @@ def _auto_arm_rule(body, source: str, first: dt.time, last: dt.time, until: dt.t
         force_pressure=alerts.arm_pressure_force if get("force_pressure") is None else get("force_pressure"),
         ready_strong=bool(getattr(alerts, "arm_strong_ready", False)) if get("ready_strong") is None else bool(get("ready_strong")),
     )
+    if source == auto_arm.READY:
+        # The bot's own settings are the whole rule: none of the Trend quality / Most active thresholds is read.
+        rule.stack, rule.widen, rule.ready_strong = False, 0, False
+        rule.force_strong = rule.force_pressure = False
+        rule.side = get("side") or "BOTH"
     if (rule.stack or rule.widen) and rule.third in (rule.sma_fast, rule.sma_slow):
         raise HTTPException(
             400, f"The third SMA must be a different length from SMA {rule.sma_fast} and SMA {rule.sma_slow}."
@@ -3289,8 +3295,8 @@ async def replay_auto_arm(body: AutoArmStart):
             d += dt.timedelta(days=1)
         if body.source == "ACTIVE" and not rule.active_hits:
             raise HTTPException(400, " ".join(notes[:3]) or "No saved Most active scans for those days.")
-    if body.source in ("TREND", "BOTH") and not body.universe:
-        raise HTTPException(400, "Pick the stocks the Trend quality rule should read (the scan lists).")
+    if body.source in ("TREND", "BOTH", "READY") and not body.universe:
+        raise HTTPException(400, "Pick the stocks to read (the scan lists).")
     if len(names) > auto_arm.MAX_UNIVERSE:
         names = names[: auto_arm.MAX_UNIVERSE]
     info = await _start_trend_picks(
@@ -3547,7 +3553,7 @@ async def backtest_queue_schedule(body: QueueSchedule):
             parse_start(checked.last)
         except (ValidationError, ValueError, TypeError) as exc:
             raise HTTPException(422, f"Those backtest settings are not valid: {exc}") from exc
-        if checked.source in ("TREND", "BOTH") and not checked.universe:
+        if checked.source in ("TREND", "BOTH", "READY") and not checked.universe:
             raise HTTPException(422, "Pick the stocks the Trend quality rule should read (the scan lists).")
         s.template = checked.model_dump(exclude={"date", "end_date", "bot", "speed"})
     if body.on is not None:

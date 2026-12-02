@@ -3638,6 +3638,16 @@ class StrategyEngine:
 
         return adx_blocks_entry, entry_block
 
+    async def ready_verdict(self, symbol: str, side: str | None = None, cfg=None) -> dict:
+        """`ready_read` on the stock's candles from the bot's quote client (`side` None = the bot's own signal's)."""
+        symbol = (symbol or "").upper()
+        try:
+            ltp, tape, _ = await self.broker.refresh(symbol)
+        except Exception as exc:  # noqa: BLE001
+            return {"side": None, "ready": False, "signal": None, "price": None,
+                    "why": f"could not read {symbol}'s candles ({str(exc).strip() or type(exc).__name__})"[:200]}
+        return self.ready_read(symbol, tape, ltp, side=side, cfg=cfg)
+
     async def ready_refusal(self, symbol: str, side: str) -> str | None:
         """Would this bot trade `symbol` on `side` (LONG / SHORT) right now? None = yes, else why not. A dry check, no
         order: its own entry signal (the three-SMA stack when that entry is on, else the SMAs pointing that way) and

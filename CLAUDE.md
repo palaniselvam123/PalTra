@@ -1892,6 +1892,17 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   the table's Arm buttons still ask as usual); one Telegram per run that armed something (quiet channel). Settings in
   `bot_scan.json` next to the SMA DB (`BOT_SCAN_FILE`). `GET /api/bot-scan`, `PUT /api/bot-scan/settings`,
   `POST /api/bot-scan/start` (optional `symbols`), `POST /api/bot-scan/stop`. Not on the scanner server (it has no bots).
+  **On past days** (owner's request: "scan old records for backtest"; the tab's "Test it on past days",
+  `components/Scalp/BotReadyBacktest.tsx`): `POST /api/replay/auto-arm` with `source: "READY"` (`auto_arm.READY`, an
+  `AutoArmRule` with no scan rule: `ready_candidates` = every stock of the lists with candles that day, from `first`).
+  The replay's ready gate (`auto_arm.ready_gate`, side None = the bot's own signal's, `end` = the rule's `last`) asks each
+  candidate `StrategyEngine.ready_verdict` every `every_min` of replay time (`ReplayEngine._ready_pass`, about 5 ms a
+  stock, so a 200-stock list adds about a minute a replayed day) and arms it the first time the bot would trade it, at
+  most `max_day` a day; a gated stock joins `replay_symbols` only once armed (the gate may hold far more than a Trade
+  list takes). The bot then trades it by its own rules. Picks carry the arm minute, side and "Bot N would trade it at
+  HH:MM: …" (source chip "Bot-ready scan", `pick_sources`); the stocks never ready are kept per day up to
+  `replay.NOT_READY_KEEP` 40 (`scalp_pick.not_ready`, the rest counted in `not_ready_more`). Run source "Bot-ready scan"
+  (`run_source` `BOT_READY`). Bots 1-4, PAPER only, practice money.
 - `backend/scan_arm.py` – **Scan & arm** (arming only, no order; desk, scanner and backtest server): saved recipes
   (`Preset`, `scan_arm.json` next to the SMA DB, `SCAN_ARM_FILE`, at most 20) that run one Trend quality pass on `lists`
   (F&O / Nifty 50 / 100 / Bank / armed, `main._auto_symbols`) through the shared `chop_scanner` (`main._scan_arm_scan`
