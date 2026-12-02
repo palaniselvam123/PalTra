@@ -10,7 +10,9 @@ stop, P&L, bot status). REST lives under `/api`.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
+import time
 import datetime as dt
 import os
 import json
@@ -86,6 +88,8 @@ import morning_scan
 import first_candles
 import carry_scan
 import turn_scan
+import bot_scan
+import candles as candles_mod
 import groww_pressure
 import open_pnl_log
 import pnl_dashboard
@@ -439,6 +443,7 @@ def boot_engine() -> asyncio.Task | None:
     _task = asyncio.create_task(engine.run())
     chop_autos.reload()
     chop_autos.start_loop(_chop_auto_start)
+    _start_bot_scan_loop()
     scan_arm_runner.start_loop(_scan_arm_scheduled, _scan_arm_can_scan)
     _start_trend_picks_loop()
     if not server_role.is_scanner():
@@ -4572,6 +4577,7 @@ async def scans_pause(body: ScanPause):
         high52_scanner.stop("Stopped: scans are paused.")
         carry_scanner.stop("Stopped: scans are paused.")
         turn_scanner.stop("Stopped: scans are paused.")
+        bot_scanner.stop("Stopped: scans are paused.")
         first_candle_scanner.stop("Stopped: scans are paused.")
         scan_checker.stop("Stopped: scans are paused.")
     return {"paused": _scans_paused}
@@ -5482,6 +5488,160 @@ async def turn_scan_start(body: TurnScanStart):
 @app.get("/api/turn-scan")
 async def turn_scan_status():
     return {**turn_scanner.snapshot(), "alert": _turn_alert["on"], "paused": _scans_paused}
+
+
+# ---- Bot-ready scan (bot_scan.py): which stocks would this bot trade right now? -------------------------------
+bot_scanner = bot_scan.BotScanner()
+_bot_scan_last = {"started": 0.0}
+_bot_scan_loop_task: asyncio.Task | None = None
+
+
+def _bot_scan_reader(eng: StrategyEngine, cfg, hours: bool):
+    """One stock's verdict for the Bot-ready scan: its 1-minute candles (a bot's own tape when one watches it, else
+    the day cache plus today's download on the scans' Groww login, paced, after the bots), then the bot's own reading
+    (StrategyEngine.ready_read). Read-only."""
+    own = _cfg_for(cfg, "")
+    need_days = candles_mod.history_need(
+        int(getattr(own, "candle_minutes", 1) or 1),
+        max(int(own.sma_slow or 21), stack_entry_mod.longest(own)),
+    )[0]
+    today = dt.datetime.now(IST).date()
+    first = today - dt.timedelta(days=max(5, int(need_days)))
+
+    async def fetch(symbol, start, end):
+        await groww_pressure.wait_for_bots()
+        try:
+            return await fetch_frame(_scan_broker(), symbol, start, end)
+        finally:
+            await asyncio.sleep(scan_worker.MIN_GAP_SEC)
+
+    async def read(symbol: str) -> dict:
+        tape, ltp = _tape_for(symbol), None
+        if tape is not None:
+            for e in [engine, *bot_engines.values()]:
+                ltp = getattr(e, "_ltps", {}).get(symbol) or ltp
+        else:
+            tape = await strategy_lab.load_tape(symbol, first, today, fetch)
+        verdict = eng.ready_read(symbol, tape, ltp, None, cfg, hours)
+        await asyncio.sleep(0)  # let the bots' own pass run between two stocks
+        return verdict
+
+    return read
+
+
+async def _bot_scan_start(source: str = "manual", symbols: list[str] | None = None) -> dict:
+    if server_role.is_scanner():
+        raise HTTPException(400, "The Bot-ready scan reads a bot's own settings, so it runs where the bots are: open it on the desk.")
+    _refuse_when_paused()
+    s = await asyncio.to_thread(bot_scan.load)
+    try:
+        eng = _bot_engine_for(int(s.bot))
+    except KeyError:
+        raise HTTPException(400, f"Bot {s.bot} is not on this server.") from None
+    cfg = eng.load_config()
+    names = symbols or await _auto_symbols(False, s.lists)
+    try:
+        return bot_scanner.start(
+            names, _bot_scan_reader(eng, cfg, market_is_open()), bot=int(s.bot),
+            bot_name=(getattr(cfg, "bot_name", None) or f"Bot {s.bot}"),
+            mode=(cfg.trading_mode or "PAPER").upper(), rules=bot_scan.rules(_cfg_for(cfg, "")), source=source,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+async def _bot_scan_arm(bot: int, symbol: str, source: str) -> str | None:
+    return await _scan_arm_arm(bot, symbol, source, False, remote=False)
+
+
+async def _bot_scan_done(rows: list[dict], bot: int) -> None:
+    async def bots():
+        return await _scan_arm_bots(remote=False)
+
+    await bot_scan.after_scan(rows, bot, bots=bots, arm=_bot_scan_arm, notify=_auto_arm_notify)
+
+
+bot_scanner.on_done = _bot_scan_done
+
+
+async def _bot_scan_loop() -> None:
+    """The Bot-ready scan by itself every `every_min` minutes while NSE is open (settings: `auto`)."""
+    while True:
+        await asyncio.sleep(bot_scan.CHECK_SEC)
+        try:
+            if _scans_paused or not server_role.scans_enabled() or server_role.is_scanner() or not market_is_open():
+                continue
+            s = await asyncio.to_thread(bot_scan.load)
+            if bot_scanner.running or not bot_scan.due(s, _bot_scan_last["started"], time.monotonic()):
+                continue
+            _bot_scan_last["started"] = time.monotonic()
+            await _bot_scan_start("auto")
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - the loop never dies on one bad pass
+            logging.getLogger("sma.bot_scan").exception("auto bot-ready scan failed")
+
+
+def _start_bot_scan_loop() -> None:
+    global _bot_scan_loop_task
+    if _bot_scan_loop_task is None or _bot_scan_loop_task.done():
+        _bot_scan_loop_task = asyncio.create_task(_bot_scan_loop())
+
+
+class BotScanSettings(BaseModel):
+    bot: int | None = Field(default=None, ge=1, le=5)
+    lists: list[Literal["armed", "fno", "nifty50", "nifty100", "niftybank"]] | None = None
+    side: Literal["BOTH", "LONG", "SHORT"] | None = None
+    auto: bool | None = None
+    every_min: Literal[1, 2, 3, 5, 10, 15, 30] | None = None
+    arm: bool | None = None
+    arm_max_day: int | None = Field(default=None, ge=1, le=bot_scan.MAX_DAY)
+
+
+def _bot_scan_view() -> dict:
+    s = bot_scan.load()
+    out = {**bot_scanner.snapshot(), "settings": dataclasses.asdict(s), "paused": _scans_paused,
+           "every_choices": list(bot_scan.EVERY_CHOICES), "recent": bot_scan.recent[:10],
+           "armed_today": list(bot_scan.armed_today(dt.datetime.now(IST)))}
+    try:
+        # What the picked bot asks for right now, even before the first scan.
+        cfg = _bot_engine_for(int(s.bot)).load_config()
+        out["bot_rules"] = bot_scan.rules(_cfg_for(cfg, ""))
+        out["bot_mode"] = (cfg.trading_mode or "PAPER").upper()
+    except Exception:  # noqa: BLE001
+        out["bot_rules"], out["bot_mode"] = None, None
+    return out
+
+
+@app.get("/api/bot-scan")
+async def bot_scan_status():
+    """The Bot-ready scan (bot_scan.py): the last pass's rows, its settings and what the picked bot asks for."""
+    return await asyncio.to_thread(_bot_scan_view)
+
+
+@app.put("/api/bot-scan/settings")
+async def bot_scan_settings(body: BotScanSettings):
+    """Save the Bot-ready scan's bot, stock lists, side, auto scan and auto-arm. Nothing is ordered."""
+    await asyncio.to_thread(bot_scan.save, body.model_dump(exclude_none=True))
+    return await asyncio.to_thread(_bot_scan_view)
+
+
+class BotScanStart(BaseModel):
+    symbols: list[str] = Field(default_factory=list, max_length=CROSS_SCAN_MAX)
+
+
+@app.post("/api/bot-scan/start")
+async def bot_scan_start(body: BotScanStart):
+    """Start one Bot-ready pass (read-only: candles and the bot's own checks, no order). Poll GET /api/bot-scan."""
+    _bot_scan_last["started"] = time.monotonic()
+    await _bot_scan_start("manual", [s for s in body.symbols if is_nse_symbol((s or "").strip().upper())] or None)
+    return await asyncio.to_thread(_bot_scan_view)
+
+
+@app.post("/api/bot-scan/stop")
+async def bot_scan_stop():
+    bot_scanner.stop("Stopped.")
+    return await asyncio.to_thread(_bot_scan_view)
 
 
 class High52ScanStart(BaseModel):

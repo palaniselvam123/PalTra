@@ -3633,6 +3633,12 @@ export const smaApi = {
   turnScanStart: (body: { symbols: string[]; minutes: number; count: number; rule: TurnRule; need_fast: boolean; alert: boolean; force?: boolean }) =>
     request<TurnScan>("/api/turn-scan/start", { method: "POST", body: JSON.stringify({ force: true, ...body }) }, 20000, false),
   turnScan: () => request<TurnScan>("/api/turn-scan", undefined, undefined, false),
+  /** The Bot-ready scan (backend bot_scan.py): stocks the picked bot would trade now, by the bot's own settings. */
+  botScan: () => request<BotScan>("/api/bot-scan", undefined, undefined, false),
+  botScanStart: () => request<BotScan>("/api/bot-scan/start", { method: "POST", body: JSON.stringify({}) }, 30000, false),
+  botScanStop: () => request<BotScan>("/api/bot-scan/stop", { method: "POST" }, undefined, false),
+  botScanSettings: (patch: Partial<BotScanSettings>) =>
+    request<BotScan>("/api/bot-scan/settings", { method: "PUT", body: JSON.stringify(patch) }, undefined, false),
   /** Stop one running Scalp scan; the last finished rows stay (backend main.scan_stop). */
   scanStop: (kind: "cross" | "chop" | "morning" | "high52" | "carry" | "turn" | "first") =>
     request<{ stopped: boolean; running: boolean }>(`/api/scan-stop/${kind}`, { method: "POST" }, 20000, false),
@@ -4767,4 +4773,54 @@ export type StockLeadersResult = {
   summary: { counts: Record<StockRankVerdict, number>; steady: number; answer: string[] };
   basis: "gross" | "net";
   runs: number[];
+};
+
+/** One stock of the Bot-ready scan: the side the bot's signal points to, ready or why not. */
+export type BotScanRow = {
+  symbol: string;
+  side: "LONG" | "SHORT" | null;
+  ready: boolean;
+  why: string | null;
+  signal: string | null;
+  price: number | null;
+  failed?: boolean;
+};
+
+export type BotScanSettings = {
+  bot: number;
+  lists: ("armed" | "fno" | "nifty50" | "nifty100" | "niftybank")[];
+  side: "BOTH" | "LONG" | "SHORT";
+  /** The server runs the scan by itself every `every_min` minutes in market hours. */
+  auto: boolean;
+  every_min: number;
+  /** Ready stocks are put on the bot's Trade list after each pass (PAPER bots only). */
+  arm: boolean;
+  arm_max_day: number;
+};
+
+/** What a bot's saved settings ask for, in plain words. */
+export type BotScanRules = { signal: string; checks: string[]; candle: number };
+
+export type BotScan = {
+  running: boolean;
+  done: number;
+  total: number;
+  failed: number;
+  error: string | null;
+  bot: number;
+  bot_name: string;
+  mode: string;
+  rules: Partial<BotScanRules>;
+  as_of: string | null;
+  finished_at: string | null;
+  source: string;
+  rows: BotScanRow[];
+  ready: number;
+  settings: BotScanSettings;
+  paused: boolean;
+  every_choices: number[];
+  recent: { at: string; bot: number; bot_name?: string; ready: number; armed: string[]; already: string[]; skipped: { symbol: string; why: string }[]; error: string | null }[];
+  armed_today: string[];
+  bot_rules: BotScanRules | null;
+  bot_mode: string | null;
 };

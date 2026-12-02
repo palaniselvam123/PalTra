@@ -3645,44 +3645,72 @@ class StrategyEngine:
         bot's quote client (live: Groww; a replay: its own feed). The Trend quality auto-arm asks it before arming
         (arm_strong_ready, auto_arm.py), so a stock armed is one the bot trades at once."""
         symbol = (symbol or "").upper()
-        want = "LONG" if str(side).upper() in ("LONG", "UP", "BUY") else "SHORT"
-        cfg = _cfg_for(self.load_config(), symbol)
-        now = self._now()
-        if not market_is_open(now):
-            return "the market is closed"
-        if now.time() < OPENING_BUFFER_END:
-            return "before 09:20"
-        if now.time() >= _entry_cutoff(cfg):
-            return "past the bot's entry cut-off"
-        if self.trades_today >= int(cfg.max_trades_per_day or 0) > 0:
-            return "the bot's trade cap for the day is reached"
-        if uses_gap_mode(cfg) or per_candle(cfg) or flow_exit.only_mode(cfg):
-            return None  # these modes open trades on their own trigger, not read here: the arm goes ahead
         try:
             ltp, tape, _ = await self.broker.refresh(symbol)
         except Exception as exc:  # noqa: BLE001
             return f"could not read {symbol}'s candles ({str(exc).strip() or type(exc).__name__})"[:200]
+        return self.ready_read(symbol, tape, ltp, side=side)["why"]
+
+    def ready_read(self, symbol: str, tape, ltp: float | None = None, side: str | None = None, cfg=None,
+                   hours: bool = True) -> dict:
+        """The bot's own verdict on `symbol` from its 1-minute candles `tape` (no Groww call, no order): {"side",
+        "ready", "why", "signal", "price"}. `side` None = the side the bot's entry signal points to; given, the signal
+        must point that way. `cfg` = the bot's settings row already loaded (the Bot-ready scan loads it once per pass).
+        `hours` False leaves the market-hours / cut-off / trade-cap lines out (a scan after hours still reads the
+        candles). Read-only: nothing is kept, changed or ordered."""
+        symbol = (symbol or "").upper()
+        out = {"side": None, "ready": False, "why": None, "signal": None, "price": None}
+
+        def no(why: str) -> dict:
+            out["why"] = str(why)[:240]
+            return out
+
+        want = None
+        if side is not None:
+            want = "LONG" if str(side).upper() in ("LONG", "UP", "BUY") else "SHORT"
+            out["side"] = want
+        cfg = _cfg_for(cfg if cfg is not None else self.load_config(), symbol)
+        now = self._now()
+        if hours:
+            if not market_is_open(now):
+                return no("the market is closed")
+            if now.time() < OPENING_BUFFER_END:
+                return no("before 09:20")
+            if now.time() >= _entry_cutoff(cfg):
+                return no("past the bot's entry cut-off")
+            if self.trades_today >= int(cfg.max_trades_per_day or 0) > 0:
+                return no("the bot's trade cap for the day is reached")
+        if uses_gap_mode(cfg) or per_candle(cfg) or flow_exit.only_mode(cfg):
+            if want is not None:
+                out["ready"] = True  # these modes open trades on their own trigger, not read here: the arm goes ahead
+                return out
+            return no("this bot's entry mode (gap mode / candle colour / pattern / second candle / executed volume only) is not read by this check")
         if tape is None or getattr(tape, "empty", True):
-            return f"no candles for {symbol} yet"
+            return no(f"no candles for {symbol} yet")
         frame = resample(tape, candle_minutes(cfg, stock_overrides(cfg, symbol)))
         if len(frame) < 3:
-            return "not enough candles yet"
+            return no("not enough candles yet")
         enriched = enrich(frame, cfg.sma_fast, cfg.sma_slow, cfg.atr_period, getattr(cfg, "sma_medium", None))
         curr = enriched.iloc[-2]
+        out["price"] = _finite(float(ltp)) if ltp else _finite(curr.get("close"))
         if _finite(curr.get("atr_14")) is None:
-            return "ATR not ready"
+            return no("ATR not ready")
         if stack_entry.enabled(cfg):
             got, _run, note = stack_entry.call(frame, cfg)
+            out["signal"] = f"three-SMA entry: {note}"
             if got is None:
-                return f"three-SMA entry not ready: {note}"
-            if got != want:
-                return f"the three SMAs point {'up' if got == 'LONG' else 'down'}, the trend {'up' if want == 'LONG' else 'down'}"
+                return no(f"three-SMA entry not ready: {note}")
+            if want is not None and got != want:
+                return no(f"the three SMAs point {'up' if got == 'LONG' else 'down'}, the trend {'up' if want == 'LONG' else 'down'}")
         else:
             got, note = arm_entry.side(enriched)
+            out["signal"] = note
             if got is None:
-                return note
-            if got != want:
-                return f"SMA fast is {'above' if got == 'LONG' else 'below'} slow, against the trend"
+                return no(note)
+            if want is not None and got != want:
+                return no(f"SMA fast is {'above' if got == 'LONG' else 'below'} slow, against the trend")
+        want = got
+        out["side"] = want
         signal = "BULLISH" if want == "LONG" else "BEARISH"
         price = float(ltp) if ltp else float(curr["close"])
         adx_blocks, block = self._entry_checks(
@@ -3690,8 +3718,11 @@ class StrategyEngine:
         )
         if adx_blocks:
             adx = _finite(curr.get("adx_14"))
-            return f"ADX {adx:.1f} below {float(cfg.adx_threshold):g}" if adx is not None else "ADX not formed"
-        return block or None
+            return no(f"ADX {adx:.1f} below {float(cfg.adx_threshold):g}" if adx is not None else "ADX not formed")
+        if block:
+            return no(block)
+        out["ready"] = True
+        return out
 
     async def apply_signal(
         self,

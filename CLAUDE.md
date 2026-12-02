@@ -1835,8 +1835,8 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   unless **Also arm a LIVE bot** (`arm_live`, off by default; `PUT /api/scalp-alerts` turning it on needs `confirm_live`,
   409 without; the card asks for LIVE typed, `ScalpAlertsCard.LiveArmRow`) is on: then at most `arm_live_max_day` (3, 1-10)
   stocks a day per source go on the LIVE bot, counted apart from the PAPER arms of the same day (`_DONE_LIVE`; owner's case: arms made while the bot was still PAPER used up the day's limit and the LIVE bot got none) (`_auto_arm_arm(..., live=True)` → `confirm_live`; one LIVE bot per stock
-  still applies; the Telegram says LIVE). **Three SMAs stacked** (`arm_strong_stack`, `arm_strong_widen` 0-30 candles, `arm_strong_third` 50; Trend quality source only, on by default since 2 Dec with widening 0; owner's request): a strong up pick is armed only while SMA fast > slow > third on the scan's candles (down: the mirror), and with widen N > 0 both gaps widening N closed candles too (`scalp_alerts.stack_refusal` on the row's `chop_scan.three_read` fields, `auto_arm.candidates`); while it is on each Trend quality pass reads the third SMA by itself (`main._start_chop`). The alert is unchanged. The auto-arm replay reads the same (`AutoArmRule.stack` / `widen` / `third`, `strong_read(..., third=)` → `_three_at`, the form's "Three SMAs stacked"). The Alerts tab's `ScalpAlertsCard.StackCondition`. **Only when the bot would trade it now** (`arm_strong_ready`, on by default since 2 Dec, `DEFAULTS_V` 3 moves a file
-  saved before once; Trend quality source only; owner's request: a 7 / 7 arm waited for Bot 1's own rules): before arming,
+  still applies; the Telegram says LIVE). **Three SMAs stacked** (`arm_strong_stack`, `arm_strong_widen` 0-30 candles, `arm_strong_third` 50; Trend quality source only, on by default since 2 Dec with widening 0; owner's request): a strong up pick is armed only while SMA fast > slow > third on the scan's candles (down: the mirror), and with widen N > 0 both gaps widening N closed candles too (`scalp_alerts.stack_refusal` on the row's `chop_scan.three_read` fields, `auto_arm.candidates`); while it is on each Trend quality pass reads the third SMA by itself (`main._start_chop`). The alert is unchanged. The auto-arm replay reads the same (`AutoArmRule.stack` / `widen` / `third`, `strong_read(..., third=)` → `_three_at`, the form's "Three SMAs stacked"). The Alerts tab's `ScalpAlertsCard.StackCondition`. **Only when the bot would trade it now** (`arm_strong_ready`, off by default: it was on for a few hours on 2 Dec, the
+  owner wanted the separate Bot-ready scan instead, `bot_scan.py`, and `DEFAULTS_V` 4 turns a file saved before off once; Trend quality source only; owner's request: a 7 / 7 arm waited for Bot 1's own rules): before arming,
   `after_scan`'s `ready` hook (`main._auto_arm_ready` → `arm_ready` → `StrategyEngine.ready_refusal`; over the link from
   the scanner / a backtest server arming the desk, desk `POST /api/link/ready`, `routes_link.desk_ready`) asks the target bot
   whether it would trade the stock at once on the trend's side: its own entry signal (`stack_entry.call` when the three-SMA
@@ -1873,6 +1873,25 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   `main._auto_arm_scans`); the alert thresholds are the defaults. `ReplaySession` gives the engine `arm_windows`
   (`auto_arm.arm_windows`, the "as armed" path: a stock armed mid-day waits for a fresh signal) and starts the day at the
   first arm; speeds 1× (as live) to 300×. The Trend quality reads stop once the day's `max_day` picks are in (nothing armed later can make the list), each tape is cut to the day once, and `AutoArmRule.on_step` feeds `ReplaySession.finding` ("day 1 of 5 (…): reading 10:35 · found so far (2): DIVISLAB 09:45 ↑, …"; `on_found` reports each Trend quality pick as it is found, the day's Most active arms come from the saved scans), shown on the replay bar while the arm minutes are found; the day plays once they all are. The run is a Scalp-pick run (`scalp_pick.kind = AUTOARM`, picks with `at` per day); a Trend quality pick's `why` (`auto_arm.strong_why`) names the checks passed, the candle size and kind, morning rules before 10:00 and the checks missed, shown in the run's armed log (Why column, `BacktestRuns`) and PDF.
+- `backend/bot_scan.py` – **Bot-ready scan** (the Scalp page's "Bot-ready" tab, group 2 During the day,
+  `components/Scalp/BotScan.tsx`; owner's request: a scan whose conditions are the bot's own ticks, not picked on the page;
+  read-only apart from its auto-arm, no order path). Pick a bot (1-5): each stock of the ticked scan lists (`Settings.lists`,
+  up to `MAX_STOCKS` 250) is asked `StrategyEngine.ready_read(symbol, tape, ltp, None, cfg, hours)`, the sync core of
+  `ready_refusal`: the bot's own entry signal picks the side (`stack_entry.call` when the three-SMA entry is on, else
+  `arm_entry.side`), then the ADX gate and every ticked entry check (`_entry_checks`, `record=False`) on the bot's candle
+  size; `hours` (market open) adds the cut-off / trade-cap lines, so a scan after hours still reads the candles. Rows:
+  side, ready, `why` (what says no), `signal`, price; ready first. Gap mode, colour / pattern / second-candle and
+  executed-volume-only bots are not read (the row says so). Candles: a bot's own `_tapes` when one watches the stock, else
+  `strategy_lab.load_tape` (the day cache; today downloaded on `_scan_broker()`, after `groww_pressure.wait_for_bots`,
+  paced `scan_worker.MIN_GAP_SEC`). `bot_scan.rules(cfg)` gives the page's "Bot N needs: …" line (signal + ticked checks
+  in plain words). `BotScanner` (one pass at a time, stopped by Pause scans; a pass that cannot read its first `FAIL_LIMIT`
+  stocks stops and says why). **Auto scan** (`auto`, `every_min` 1-30: `main._bot_scan_loop`, desk only, market hours).
+  **Auto-arm** (`arm`, off by default, `arm_max_day` 10, `side`): after a finished pass in market hours
+  (`bot_scan.after_scan`) the ready stocks go on that bot's Trade list (source chip "Bot-ready scan"), each once a day
+  (`_ARMED`, memory), already-armed ones left alone, nothing unarmed; PAPER bots only (a LIVE bot is refused with a note;
+  the table's Arm buttons still ask as usual); one Telegram per run that armed something (quiet channel). Settings in
+  `bot_scan.json` next to the SMA DB (`BOT_SCAN_FILE`). `GET /api/bot-scan`, `PUT /api/bot-scan/settings`,
+  `POST /api/bot-scan/start` (optional `symbols`), `POST /api/bot-scan/stop`. Not on the scanner server (it has no bots).
 - `backend/scan_arm.py` – **Scan & arm** (arming only, no order; desk, scanner and backtest server): saved recipes
   (`Preset`, `scan_arm.json` next to the SMA DB, `SCAN_ARM_FILE`, at most 20) that run one Trend quality pass on `lists`
   (F&O / Nifty 50 / 100 / Bank / armed, `main._auto_symbols`) through the shared `chop_scanner` (`main._scan_arm_scan`
@@ -3070,7 +3089,7 @@ spinning top), body and range) / Matched / Call columns
   assistant to set this up** opens the chat widget with the question typed in (`paltra:ask` window event, `ChatWidget`); the
   assistant still only proposes. Add a setting to the form inside the matching `<Only>` (or leave it bare to always show).
 - **Scalp tabs grouped by use** (`app/scalp/page.tsx` `TAB_GROUPS` / `TABS` / `ScalpTabs`; display only): the tab bar is four
-  boxes in the order of a trading day: 1 At the open (09:30 Morning, Carry-over), 2 During the day (Most active, Trend quality,
+  boxes in the order of a trading day: 1 At the open (09:30 Morning, Carry-over), 2 During the day (Most active, Bot-ready, Trend quality,
   Cross scan, Turning, 52-week high, Monitor), 3 Test an idea (Second candle, Backtest, Strategy lab, Sideways test, Morning
   test), 4 Look back (After the close, History, Alerts). Each tab carries `ask` (the question it answers), `use` (what it does, plain words) and
   `next` (what to do with the answer), shown in a strip under the tabs for the open tab; "Which one do I use?" lists every
