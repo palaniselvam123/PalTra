@@ -3108,7 +3108,9 @@ spinning top), body and range) / Matched / Call columns
   saves a second Groww key as `BrokerCredential` row `groww_scan` (`routes_auth.SCAN_BROKER`; its login never touches
   the price feed, the bots or orders). The SMA side's `main._scan_broker` uses it first (`scan_session.scan_key_session`,
   reading that row's token), else the main login / the backtest server's own; the desk's Most active scan uses
-  `groww_funds.scan_client` (the scans' client, else the main one). The morning login logs it in on the same run
+  `groww_funds.scan_client` (the scans' client, else the main one). Backtests read their past candles with it too (`main._history_broker`: every replay start, resume, pick backtest, stock
+  ranking batch and a chart's past days; the main login when the scans' key is not logged in; owner's case: "too many
+  requests" on the main key while backtests downloaded). The morning login logs it in on the same run
   (`AutoLogin._scan_login`, kept apart as `scan_*`, a failure never alerts: the scans fall back to the main key). A box
   left empty on Save keeps the saved value (`save_credentials`), and a token ends at the next 06:00 IST
   (`app.brokers.groww_client.token_expiry`).
