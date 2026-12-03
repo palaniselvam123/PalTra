@@ -246,6 +246,7 @@ FIELD_HELP = {
     "og_entry_exec_pct": "executed % the entry needs (1-99, default 60)",
     "og_entry_wait": "simple order-flow check: enter only when the order's own side holds og_entry_wait_pct % of the waiting orders in a Most active read at most 20 min old (no read = no entry)",
     "og_entry_wait_pct": "waiting % the entry needs (1-99, default 60)",
+    "og_entry_wait_missing_pass": "backtests only: when no Most active scan was saved near the signal (e.g. days before 2 Nov), let the entry through instead of refusing it; live bots always refuse without a read",
     "og_exit_exec": "simple order-flow check: close a trade once its own side's executed % in a closed candle is at or under og_exit_exec_pct (with og_exit_wait both must be)",
     "og_exit_exec_pct": "executed % at or under which the trade closes (1-99, default 45)",
     "og_exit_wait": "simple order-flow check: close a trade once its own side's waiting % is at or under og_exit_wait_pct (with og_exit_exec both must be)",

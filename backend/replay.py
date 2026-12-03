@@ -330,6 +330,7 @@ class ReplayEngine(StrategyEngine):
     """The SMA bot on a replayed day: its own clock, books and broker."""
 
     records_ticks = False  # its prices are walked from minute candles
+    is_backtest = True  # backtest-only settings (order_gate.wait_missing_pass) apply here
     asks_history = False  # its candles are loaded for the run (warmup_days)
     # The all-bots day target / stop loss / square-off time (all_bots_guard.py), judged on this
     # replayed day's own P&L and clock, so a backtest shows what the rule would have done.

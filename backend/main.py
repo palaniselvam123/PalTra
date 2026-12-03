@@ -996,6 +996,7 @@ class ConfigUpdate(BaseModel):
     og_entry_exec_pct: float | None = Field(default=None, ge=order_gate_mod.MIN_PCT, le=order_gate_mod.MAX_PCT)
     og_entry_wait: bool | None = None
     og_entry_wait_pct: float | None = Field(default=None, ge=order_gate_mod.MIN_PCT, le=order_gate_mod.MAX_PCT)
+    og_entry_wait_missing_pass: bool | None = None
     og_exit_exec: bool | None = None
     og_exit_exec_pct: float | None = Field(default=None, ge=order_gate_mod.MIN_PCT, le=order_gate_mod.MAX_PCT)
     og_exit_wait: bool | None = None
@@ -2241,6 +2242,7 @@ def _gap_dict(row) -> dict:
         "og_entry_exec_pct": order_gate_mod.entry_exec_pct(row),
         "og_entry_wait": order_gate_mod.entry_wait(row),
         "og_entry_wait_pct": order_gate_mod.entry_wait_pct(row),
+        "og_entry_wait_missing_pass": order_gate_mod.wait_missing_pass(row),
         "og_exit_exec": order_gate_mod.exit_exec(row),
         "og_exit_exec_pct": order_gate_mod.exit_exec_pct(row),
         "og_exit_wait": order_gate_mod.exit_wait(row),

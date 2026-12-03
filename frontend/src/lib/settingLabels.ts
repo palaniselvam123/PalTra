@@ -237,6 +237,7 @@ export const SETTING_LABELS: Record<string, string> = {
   og_entry_exec_pct: "Order-flow check: entry executed % at least",
   og_entry_wait: "Order-flow check: entry reads waiting",
   og_entry_wait_pct: "Order-flow check: entry waiting % at least",
+  og_entry_wait_missing_pass: "Order-flow check: backtests let a missing waiting reading through",
   og_exit_exec: "Order-flow check: exit reads executed",
   og_exit_exec_pct: "Order-flow check: exit when executed % at or under",
   og_exit_wait: "Order-flow check: exit reads waiting",

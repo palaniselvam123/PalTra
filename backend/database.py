@@ -304,6 +304,7 @@ def _ensure_bot_config_columns(engine) -> None:
             "og_entry_exec_pct": "FLOAT DEFAULT 60",
             "og_entry_wait": "BOOLEAN DEFAULT 0",
             "og_entry_wait_pct": "FLOAT DEFAULT 60",
+            "og_entry_wait_missing_pass": "BOOLEAN DEFAULT 0",
             "og_exit_exec": "BOOLEAN DEFAULT 0",
             "og_exit_exec_pct": "FLOAT DEFAULT 45",
             "og_exit_wait": "BOOLEAN DEFAULT 0",

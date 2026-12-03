@@ -352,7 +352,10 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   `trade_flow.minutes`; too little volume = unknown) and **waiting** = its share in a Most active read at most
   `pressure_exit.MAX_AGE_SEC` old (`pressure_exit.fresh_read`; none = unknown). **Entry** (`apply_signal`, joins
   `entry_block`, so it waits and late entry can retry): every ticked number at least its %, unknown refuses
-  (`entry_verdict`). **Exit** (`StrategyEngine._watch_order_gate`, held-stock loop after the executed volume exit): once per
+  (`entry_verdict`); **backtests only**, `og_entry_wait_missing_pass` (off; per bot and per stock; the tick under
+  Waiting, anchor `#sma-og-missing`; owner's request: no Most active scans were saved before 2 Nov) lets a missing waiting
+  read through (`entry_verdict(..., backtest=StrategyEngine.is_backtest)`, True only on `ReplayEngine`; a real read under
+  the % still refuses, executed still checked; live bots always refuse). **Exit** (`StrategyEngine._watch_order_gate`, held-stock loop after the executed volume exit): once per
   closed exit candle that began at or after the entry's first minute (`_og_seen`), closes (`ORDER_FLOW_EXIT` via `_exit_now`,
   LIVE stop cancelled first; a LIVE position restored without its stop id is left to that stop) when every ticked number is
   known and at or under its % (`exit_verdict`); else held. Each reading is kept per stock (`_og_note` → `_og_log`, memory,

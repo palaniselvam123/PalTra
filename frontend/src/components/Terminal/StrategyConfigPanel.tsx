@@ -546,6 +546,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
     og_entry_exec_pct: gatePct(form.og_entry_exec_pct, 60),
     og_entry_wait: Boolean(form.og_entry_wait),
     og_entry_wait_pct: gatePct(form.og_entry_wait_pct, 60),
+    og_entry_wait_missing_pass: Boolean(form.og_entry_wait_missing_pass),
     og_exit_exec: Boolean(form.og_exit_exec),
     og_exit_exec_pct: gatePct(form.og_exit_exec_pct, 45),
     og_exit_wait: Boolean(form.og_exit_wait),
@@ -6108,7 +6109,7 @@ function OrderFlowCheck({
   set: (key: keyof SmaConfig, value: string | boolean) => void;
   isOwn: (key: keyof SmaConfig) => boolean;
 }) {
-  const own = (["og_entry_exec", "og_entry_exec_pct", "og_entry_wait", "og_entry_wait_pct", "og_exit_exec", "og_exit_exec_pct", "og_exit_wait", "og_exit_wait_pct"] as const).some(isOwn);
+  const own = (["og_entry_exec", "og_entry_exec_pct", "og_entry_wait", "og_entry_wait_pct", "og_entry_wait_missing_pass", "og_exit_exec", "og_exit_exec_pct", "og_exit_wait", "og_exit_wait_pct"] as const).some(isOwn);
   const row = (tick: keyof SmaConfig, pctKey: keyof SmaConfig, fallback: number, word: string, rule: string, label: string) => {
     const on = Boolean(form[tick]);
     const raw = form[pctKey];
@@ -6160,6 +6161,24 @@ function OrderFlowCheck({
           <div className="mt-2 space-y-2">
             {row("og_entry_exec", "og_entry_exec_pct", 60, "Executed", "the order's side did at least", "Entry: the order's side's executed share must be at least, %")}
             {row("og_entry_wait", "og_entry_wait_pct", 60, "Waiting", "the order's side holds at least", "Entry: the order's side's waiting share must be at least, %")}
+            <label id="sma-og-missing" className={clsx("flex items-start gap-2 pl-6 text-xs text-slate-300", !form.og_entry_wait && "opacity-50")}>
+              <input
+                type="checkbox"
+                className="mt-0.5 accent-[#10B981]"
+                disabled={!form.og_entry_wait}
+                checked={Boolean(form.og_entry_wait_missing_pass)}
+                onChange={(e) => set("og_entry_wait_missing_pass", e.target.checked)}
+              />
+              <span>
+                Backtests only: when no Most active scan was saved near the signal, let the entry through{" "}
+                <NewTag id="og-missing-pass" link={false} />
+                <span className="block text-slate-400">
+                  Days before 2 Nov have no saved scans, so the waiting check refused every trade on them. With this on, a
+                  backtest skips only a missing waiting reading (a real reading under the % still refuses, and executed is
+                  still checked). Live bots always refuse an entry without a reading.
+                </span>
+              </span>
+            </label>
           </div>
           <p className="mt-2 text-xs text-slate-400">
             {entryTicks.length
