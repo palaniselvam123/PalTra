@@ -2632,6 +2632,10 @@ spinning top), body and range) / Matched / Call columns
   `scan_worker.run` (Cross scan, Trend quality), the desk's most-active scan and the Scalp
   monitor's history fill. `/api/stall` reports it under `groww` and keeps the blocking frames
   of each stall (`recent[].where`). Bookkeeping only: no order is placed, changed or held back.
+  **Not while the scans use their own key** (`groww_pressure.scans_on_own_key`, read again every
+  `OWN_KEY_RECHECK_SEC` 30 s): with "Groww (Scalp scans only)" logged in (another Groww account, its own limit),
+  `wait_for_bots` returns at once (owner's case: two accounts, yet each Most active pass took an hour waiting on the
+  bots' refusals, so only 1-2 scans a day were saved); `/api/stall` `groww.scans_on_own_key`.
   The desk's live price feed (`app/services/market_data.LiveGrowwFeed`, Dashboard "Live", also on
   the scanner) asks bid/ask for `depth_per_poll` (1) symbol per poll in turn, never the whole
   universe in one burst; a "rate limit" answer pauses its calls `RATE_PAUSE_SEC` (20 s), depth
