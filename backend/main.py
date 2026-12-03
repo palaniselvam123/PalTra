@@ -61,6 +61,7 @@ import tsl_calc as tsl_calc_mod
 import regime_study
 import second_candle
 import trend_hold
+import miss_tune
 import wait_agree
 import strategy_lab
 import skip_log
@@ -4211,6 +4212,124 @@ async def replay_run_skips(run_id: int):
     if out is None:
         raise HTTPException(404, "No such replay run")
     return out
+
+
+def _run_and_trades(run_id: int):
+    from models import ReplayRun, TradeLog
+    from replay import _run_settings
+
+    with session_factory()() as db:
+        run = db.get(ReplayRun, run_id)
+        if run is None:
+            return None, None, None
+        rows = db.query(TradeLog.gross_pnl, TradeLog.net_pnl, TradeLog.exit_reason).filter(TradeLog.run_id == run_id).all()
+        pnl = {"gross": sum(float(r[0] or 0) for r in rows if r[2] != "REPLAY_STOPPED"),
+               "net": sum(float(r[1] or 0) for r in rows if r[2] != "REPLAY_STOPPED"),
+               "trades": sum(1 for r in rows if r[2] != "REPLAY_STOPPED")}
+        return run, _run_settings(run), pnl
+
+
+@app.get("/api/replay/runs/{run_id}/skips/tune")
+async def replay_run_skips_tune(run_id: int):
+    """Find better settings from the run's missed entries (miss_tune.py): loosen the checks one change at a time and keep
+    the combination whose let-through trades would have made the most, held to the day's end, after charges. An
+    estimate; nothing is saved, replayed or ordered."""
+
+    def work() -> dict | None:
+        run, settings, pnl = _run_and_trades(run_id)
+        if run is None:
+            return None
+        rows = skip_log.analyze(skip_log.for_run(run_id), pnl["trades"])["rows"]
+        return {"run_id": run_id, **miss_tune.tune(rows, settings, pnl)}
+
+    out = await asyncio.to_thread(work)
+    if out is None:
+        raise HTTPException(404, "No such replay run")
+    return out
+
+
+class TuneBacktest(BaseModel):
+    changes: dict
+    speed: int = 300
+
+
+#: The fields "Backtest these settings" may change, and their types (miss_tune.KNOBS plus the RSI range).
+_TUNE_FIELDS: dict[str, type] = {
+    **{name: bool for k in miss_tune.KNOBS for name, v in k.off.items() if isinstance(v, bool)},
+    **{k.level: float for k in miss_tune.KNOBS if k.level},
+    **{f"rsi_{s}_{e}": float for s in ("long", "short") for e in ("min", "max")},
+}
+
+
+@app.post("/api/replay/runs/{run_id}/tune-backtest")
+async def replay_run_tune_backtest(run_id: int, body: TuneBacktest):
+    """Play the run's days again with its saved settings plus the changes found from its missed entries. Only this new
+    run uses them: the bot's own settings are not touched. Practice money; never sends an order."""
+    _refuse_desk_replay_in_market()
+    changes: dict = {}
+    for name, value in (body.changes or {}).items():
+        if name == "pressure_entry":
+            if str(value).upper() != "OFF":
+                raise HTTPException(400, "pressure_entry can only be turned OFF here.")
+            changes[name] = "OFF"
+            continue
+        kind = _TUNE_FIELDS.get(name)
+        if kind is None:
+            raise HTTPException(400, f"{name} cannot be changed from the missed entries.")
+        if kind is bool:
+            changes[name] = bool(value)
+        else:
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                raise HTTPException(400, f"{name} must be a number.") from None
+            if not 0 <= number <= 100:
+                raise HTTPException(400, f"{name} must be between 0 and 100.")
+            changes[name] = number
+    if not changes:
+        raise HTTPException(400, "No change to test.")
+    if body.speed not in SPEEDS:
+        raise HTTPException(400, f"Speed must be one of {', '.join(str(s) for s in SPEEDS)}.")
+    run, saved, _pnl = await asyncio.to_thread(_run_and_trades, run_id)
+    if run is None:
+        raise HTTPException(404, "No such replay run")
+    bot = int(saved.get("bot") or 1)
+    eng = engine if bot == 1 else bot_engines.get(bot)
+    if eng is None:
+        raise HTTPException(404, f"No bot {bot}")
+    cfg = eng.load_config()
+    bot_label = getattr(cfg, "bot_name", None) or f"Bot {bot}"
+    if (cfg.trading_mode or "PAPER").upper() == "LIVE":
+        raise HTTPException(409, f"Switch {bot_label} to PAPER before replaying its settings.")
+    session = _replay_for(bot)
+    if session.status in ("LOADING", "PLAYING", "PAUSED"):
+        raise HTTPException(409, f"{bot_label} is already playing a backtest: stop it first.")
+    days = [dt.date.fromisoformat(d) for d in (run.days or "").split(",") if d]
+    if not days:
+        raise HTTPException(400, f"Run #{run_id} has no days saved.")
+    settings = miss_tune.tuned_settings(saved, changes, run_id)
+    pick = settings.get("scalp_pick") if isinstance(settings.get("scalp_pick"), dict) else None
+    rule = None
+    symbols = [x for x in (run.symbols or "").split(",") if x]
+    if pick is not None:
+        from scalp_picks import resumable as pick_resumable, rule_from_dict
+
+        if not pick_resumable(pick):
+            raise HTTPException(400, f"Run #{run_id} did not save the stocks it picks from, so it cannot be played again.")
+        symbols = [x for x in pick.get("universe_symbols") or [] if isinstance(x, str) and x]
+        rule = rule_from_dict(pick, int(settings.get("sma_fast") or 9), int(settings.get("sma_slow") or 21))
+    if not symbols:
+        raise HTTPException(400, f"Run #{run_id} has no stocks saved.")
+    if not engine.broker.token:
+        engine.broker.adopt_saved_session()
+    if not engine.broker.token:
+        raise HTTPException(400, "Replay needs Groww candles. Log in to Groww on the desk Settings page first.")
+    lines = [f"{k} → {v}" for k, v in changes.items()]
+    settings["run_note"] = f"Best settings test from run #{run_id}: " + ", ".join(lines)
+    start = parse_start(run.start_time or "09:15")
+    await session.begin(_history_broker(), symbols, days[0], start, body.speed, end_day=days[-1], settings=settings,
+                        rule=rule, bot=bot, bot_name=bot_label)
+    return session.info()
 
 
 @app.get("/api/replay/runs/{run_id}/square-off/best")

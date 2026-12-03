@@ -10,6 +10,7 @@ import clsx from "clsx";
 import { Download, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { NewTag } from "@/components/ui/NewTag";
+import { BestSettings } from "@/components/Terminal/BestSettings";
 import { Bars, C } from "@/components/PnlDashboard/charts";
 import { saveFile } from "@/lib/chartTable";
 import { entryReasonShort } from "@/lib/entryReason";
@@ -551,7 +552,12 @@ export function MissedEntries({ runId }: { runId: number }) {
         <p className="flex items-center gap-2 text-xs text-slate-400"><Loader2 size={13} className="animate-spin" /> Reading…</p>
       </Card>
     );
-  return <MissedView data={data} title={title} csvName={`run-${runId}-missed-entries.csv`} />;
+  return (
+    <>
+      <BestSettings runId={runId} />
+      <MissedView data={data} title={title} csvName={`run-${runId}-missed-entries.csv`} />
+    </>
+  );
 }
 
 /** The missed entries of a backtest run or of a live desk's day, as tiles, charts, tables and the list. */

@@ -1762,13 +1762,16 @@ class ReplaySession:
         if resume is None:
             # The fast-mover hand-off to Bot 5 as set now, kept on the run so Resume plays the same.
             fast = fast_bot.replay_snapshot(self.bot)
+            if settings.get("tuned"):
+                fast = None  # a "best settings" test keeps the run's own hand-off snapshots, so only the changes differ
             if fast:
                 settings = {**settings, "fast_bot": fast}
-            if settings.get("play_handoffs"):
+            if settings.get("play_handoffs") and not (settings.get("tuned") and isinstance(settings.get("chain"), dict)):
                 # Bot 2's and Bot 3's settings as they are now, so the hand-offs play the same on Resume.
                 settings = {**settings, "chain": handoff_chain.replay_snapshot(self.bot)}
             # What a stock that ends a day handed off does the next day (UNARM / BACK); runs saved before: carried on.
-            settings = {**settings, "handoff_eod": handoff_chain.backtest_eod()}
+            settings = {**settings, "handoff_eod": settings.get("handoff_eod") if settings.get("tuned") and settings.get(
+                "handoff_eod") else handoff_chain.backtest_eod()}
             # Shown on the run: a locked practice wallet refuses entries it cannot pay for, so the trades depend on
             # the balance the run started with.
             try:
@@ -1823,7 +1826,8 @@ class ReplaySession:
         quoted = frames if self.index_frame is None else {**frames, index_check.INDEX: self.index_frame}
         feed = ReplayFeed(quoted, dt.datetime.combine(days[done], self.start if done == 0 else SESSION_OPEN, tzinfo=IST), bars)
         bot_paused = False
-        saved = settings if resume is not None else None
+        # A resumed run, or a "best settings" test (miss_tune.py), plays its saved settings instead of the bot's row.
+        saved = settings if resume is not None or settings.get("tuned") else None
         for index, day in enumerate(days):
             if index < done:
                 continue  # finished before the run was cut short
