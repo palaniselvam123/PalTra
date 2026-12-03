@@ -4162,6 +4162,11 @@ export const smaApi = {
   replayRunAnalysis: (id: number, basis: "gross" | "net") =>
     request<RunAnalysis>(`/api/replay/runs/${id}/analysis?basis=${basis}`, undefined, 30000),
   /** A run's missed entries: signals the bot did not take, with the reasons (backend skip_log.py; read-only). */
+  /** Better settings found from the run's missed entries (miss_tune.py; an estimate, nothing saved). */
+  replayRunTune: (id: number) => request<RunTune>(`/api/replay/runs/${id}/skips/tune`, undefined, 60000),
+  /** Play the run's days again with its settings plus these changes; the bot's own settings are not touched. */
+  replayRunTuneBacktest: (id: number, changes: Record<string, number | boolean | string>) =>
+    request<ReplayInfo>(`/api/replay/runs/${id}/tune-backtest`, { method: "POST", body: JSON.stringify({ changes, speed: 300 }) }, 30000, false),
   replayRunSkips: (id: number) => request<RunSkips>(`/api/replay/runs/${id}/skips`, undefined, 30000),
   /** The auto square-off calculator on a run's minute P&L log (an estimate; nothing replays). */
   replayRunSquareOff: (
@@ -4897,6 +4902,18 @@ export type SkipRow = {
   codes: string[];
   reasons: { code: string; label: string; detail: string; measures?: SkipMeasure[] }[];
   after: { end_pct: number; best_pct: number; worst_pct: number } | null;
+};
+export type TuneResult = { trades: number; gross: number; net: number; wins: number; first: number; second: number; symbols: number };
+export type TunePlan = {
+  changes: Record<string, number | boolean | string>; lines: string[]; holds: boolean; added: TuneResult;
+  steps: { text: string; gain: number; trades: number }[];
+};
+export type RunTune = {
+  run_id: number; run: { gross: number; net: number; trades: number }; misses: number; measurable: number;
+  knobs: { key: string; label: string; moves: (number | "off")[] }[];
+  best: TunePlan | null; safe: TunePlan | null;
+  singles: (TuneResult & { knob: string; label: string; text: string; changes: Record<string, number | boolean | string>; holds: boolean })[];
+  answer: string[];
 };
 export type RunSkips = {
   run_id: number;

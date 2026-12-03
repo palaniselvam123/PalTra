@@ -1638,6 +1638,26 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   `mode`, `saved_days` (`live_days`); the trades count is that book's entries that day. UI: terminal Stocks bar "Missed"
   (`components/Terminal/LiveMissed.tsx`: day, saved days, book; refreshes every minute for today; the shared
   `MissedEntries.MissedView`).
+- `backend/miss_tune.py` – **Find better settings from a backtest's missed entries** (owner's request: a "best settings"
+  button like the Strategy lab's, read from why trades were missed; estimate only, nothing saved or ordered). From the run's
+  skip_log rows (each reason with its `measures`: got / needed) and `after.end_pct`, `KNOBS` maps each reason code to the
+  setting that loosens it: a lower level (`og_entry_exec_pct`, `og_entry_wait_pct`, `pressure_entry_pct`, `flow_entry_pct`,
+  `density_min_pct`, `adx_threshold`, `volume_min_ratio`; `candidates`: up to `LEVELS_PER_KNOB` 6 levels from the readings
+  the misses got), an RSI range widened by `RSI_WIDEN` 5 / 10 / 15, or the check off (VWAP, EMA, CVD, MACD, Bollinger, SMA
+  gap, candle direction, Supertrend, level, fresh, sideways, room, 52-week high, opening range, smaller candles, pattern,
+  Nifty, live SMA). A miss passes when every one of its reasons does (`passes`; limits such as the cut-off, caps and wallet
+  never do; a miss that entered later is left out). `Scorer`: each passing miss held to the day's last candle at the run's
+  quantity (`qty_of`), after charges (`money`), once per stock and day, split by the first / second half of the days.
+  `_climb` keeps the best single change each step (`MAX_STEPS` 8, at least `MIN_GAIN_RS`); the safe climb only keeps
+  changes that pay in both halves. `tune` gives `best`, `safe`, `singles` and plain-words `answer`.
+  `GET /api/replay/runs/{id}/skips/tune`. **Backtest these settings** (`POST /api/replay/runs/{id}/tune-backtest`
+  {changes, speed}; fields only from `_TUNE_FIELDS`): the run's saved settings plus the changes (`tuned_settings`: a changed
+  field is dropped from every stock's own settings; `tuned` marks it) replay the same days and stocks (a pick run: its
+  universe and rule, picks made again) on the run's bot, origin `best_settings`, note "Best settings test from run #N";
+  `_load_and_play` plays such a run from its saved settings (`saved = settings if resume or tuned`) and keeps its hand-off
+  snapshots, so the bot's own settings are never read or written. Refused while the bot is LIVE or its player is busy.
+  UI: the run Analysis page's Missed entries, `components/Terminal/BestSettings.tsx` (Find best settings, the best and safer
+  picks with each step's gain, each change on its own, Backtest these settings → the new run's real P&L next to this run).
 - `backend/review.py` – 1-minute human review (`review_on`, off by default, per
   bot and per stock, PAPER and LIVE, replay and research too). The bot's own
   candle stays the strategy; nothing here trades. Once per newly closed candle

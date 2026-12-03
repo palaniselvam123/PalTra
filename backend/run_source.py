@@ -21,6 +21,7 @@ ORIGINS: dict[str, str] = {
     "queue_schedule": "Backtest queue (daily schedule)",
     "live_compare": "Compare: Backtest the same days",
     "mcp": "AI tool (MCP)",
+    "best_settings": "Missed entries: Backtest these settings",
 }
 
 #: Origins that only say how a pick backtest was started; the pick rule itself names what it is.
