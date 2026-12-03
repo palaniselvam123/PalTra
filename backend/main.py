@@ -61,6 +61,7 @@ import tsl_calc as tsl_calc_mod
 import regime_study
 import second_candle
 import trend_hold
+import wait_agree
 import strategy_lab
 import skip_log
 import trend_log
@@ -517,6 +518,7 @@ def _boot_backtest_server() -> asyncio.Task:
     backtest_server.add_busy_check(lambda: strategy_lab.lab().running)
     backtest_server.add_busy_check(lambda: second_candle.test().running)
     backtest_server.add_busy_check(lambda: trend_hold.test().running)
+    backtest_server.add_busy_check(lambda: wait_agree.test().running)
     backtest_server.add_busy_check(lambda: morning_study.study().running)
     backtest_server.add_busy_check(lambda: trend_compare.comparer().running)
     backtest_server.add_busy_check(lambda: stock_rank.jobs().running)
@@ -7222,6 +7224,47 @@ async def trend_hold_start(body: TrendHoldStart):
         raise HTTPException(400, str(exc)) from exc
     out["params"]["bot_name"] = getattr(cfg, "bot_name", None) or f"Bot {body.bot}"
     return out
+
+
+class WaitAgreeStart(BaseModel):
+    days: int = Field(default=10, ge=1, le=wait_agree.MAX_DAYS)
+    window: int = Field(default=15, ge=1, le=60)
+    top: int = Field(default=40, ge=1, le=wait_agree.MAX_TOP)
+    every_min: int = Field(default=15, ge=1, le=120)
+    level: float = Field(default=60.0, ge=51, le=95)
+
+
+@app.get("/api/wait-agree")
+async def wait_agree_get(rows: bool = True):
+    """Waiting vs executed test (wait_agree.py): progress, the last report and its readings. Read-only."""
+    return wait_agree.test().view(with_rows=rows)
+
+
+@app.post("/api/wait-agree/start")
+async def wait_agree_start(body: WaitAgreeStart):
+    """Do the executed buy / sell split from candles and the saved waiting orders point the same way? Saved Most active
+    scans of the last finished days against cached Groww 1-minute candles. Arithmetic only: no order, nothing armed.
+    Same hours rule as the Trend hold test."""
+    _refuse_when_paused()
+    if server_role.is_desk() and market_is_open() and not desk_market_hours_free():
+        raise HTTPException(409, "During market hours run this test on the backtest server, so it never shares the bots' Groww limit.")
+
+    async def fetch(name, start, end):
+        return await fetch_frame(_scan_broker(), name, start, end)
+
+    rule = wait_agree.Rule(days=body.days, window=body.window, top=body.top, every_min=body.every_min, level=body.level)
+    try:
+        return wait_agree.test().start(rule, fetch, wait=groww_pressure.wait_for_bots)
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/wait-agree/stop")
+async def wait_agree_stop():
+    """Stop after the stock being read; the report covers what was read so far."""
+    return wait_agree.test().stop()
 
 
 @app.post("/api/trend-hold/stop")

@@ -2546,6 +2546,20 @@ spinning top), body and range) / Matched / Call columns
   and calendar days held, the dip on the way, where the misses ended, and a rough holding cost (delivery STT about 0.2 % +
   MTF interest at a typed % a year × calendar days); sellers are left out (a cash short cannot be carried overnight).
   No order path; nothing in the strategy reads it.
+- `backend/wait_agree.py` – **Waiting orders vs executed volume** (read-only research; the Most active card's Buyers / sellers
+  test view, `components/Scalp/WaitAgreement.tsx`; no order path, nothing in the strategy reads it; owner's request: no Most
+  active scans were saved before 2 Nov and Groww keeps no order-book history, so can the executed split stand in?). On the
+  last `days` (1-30) finished days with saved Most active scans (`scan_history.days("active")`), the busiest `top` (1-150)
+  stocks of each day by money traded, one saved read every `every_min` minutes between 09:30 and 15:25 (`pick_reads`): the
+  waiting buyers % against the executed buyers % of the `window` minutes of 1-minute candles closed before it
+  (`executed_buy_pct`: `trade_flow.candle_share` weighted by `derive_minute_volume`, always the candle shape, as the older
+  days have it; under half the minutes with volume = no reading), candles from `strategy_lab.load_tape`. `summarize`: how
+  often both point the same way (waiting more than `NEUTRAL` 2 points off 50), correlation, per side when one side held
+  `level` % of the waiting orders (executed same side, executed at the level too), waiting-% buckets, by day, by stock,
+  verdict strong ≥ 70 / some ≥ 60 / weak (few under `MIN_PAIRS` 30) and plain-words `answer`. `WaitAgree` (one at a time,
+  after `groww_pressure.wait_for_bots`, last run in `wait_agree.json` next to the SMA DB, `WAIT_AGREE_FILE`, keeps the
+  backtest server awake). `GET /api/wait-agree[?rows=false]`, `POST /api/wait-agree/start`, `POST /api/wait-agree/stop`
+  (same hours rule as the Trend hold test).
 - `backend/scan_trade_test.py` – **Trade a saved scan** (arithmetic on real candles; no order, nothing armed; the Most active
   card's "Trade a saved scan" view, `components/Scalp/ScanTradeTest.tsx`): one saved Most active scan gives the day, the time
   and the stocks. `picks` (`pick` `PRESSURE` = buyers ≥ `pct` % buys / sellers ≥ `pct` % sells, `BIAS` = the row's bias, `MOVE`
