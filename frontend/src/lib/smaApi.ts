@@ -4855,6 +4855,9 @@ export type SkipReason = SkipTally & {
   share_pct: number;
 };
 export type SkipSplit = SkipTally & { name: string; top_reason: string | null };
+/** One number a refused check read (backend skip_log.measures): what it got (null = no reading) and what it needed. */
+export type SkipMeasure = { name: string; got: number | null; need: number | null; unit: string; got_text: string; need_text: string };
+
 export type SkipRow = {
   symbol: string;
   day: string;
@@ -4869,7 +4872,7 @@ export type SkipRow = {
   price: number | null;
   closed: boolean;
   codes: string[];
-  reasons: { code: string; label: string; detail: string }[];
+  reasons: { code: string; label: string; detail: string; measures?: SkipMeasure[] }[];
   after: { end_pct: number; best_pct: number; worst_pct: number } | null;
 };
 export type RunSkips = {
