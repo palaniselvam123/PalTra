@@ -107,6 +107,113 @@ def refusal(signal: str, result: str) -> tuple[str, bool] | None:
     return None
 
 
+
+# ---- received vs needed ------------------------------------------------------------------------------------------------
+_N = r"([+-]?\d[\d,]*(?:\.\d+)?)"
+
+
+def _num(text: str) -> float:
+    return float(text.replace(",", ""))
+
+
+def _m(name: str, got, need=None, unit: str = "", need_text: str = "", got_text: str = "") -> dict:
+    """One number a check read: what it got and what it needed (owner's request: the list showed only the needed one)."""
+    got_v = None if got is None else round(float(got), 4)
+    need_v = None if need is None else round(float(need), 4)
+    if not got_text:
+        got_text = "no reading" if got_v is None else f"{got_v:g}{unit}"
+    if not need_text and need_v is not None:
+        need_text = f"{need_v:g}{unit}"
+    return {"name": name, "got": got_v, "need": need_v, "unit": unit, "got_text": got_text, "need_text": need_text}
+
+
+def measures(code: str, detail: str) -> list[dict]:
+    """The numbers in one refusal's words: each {name, got, need, unit, got_text, need_text}; got None = no reading.
+
+    Read from the saved text, so runs saved before this also show them. A reason with no number in its words gives []."""
+    d = str(detail or "")
+    out: list[dict] = []
+    try:
+        if code == "order_flow":
+            for part in re.split(r";\s*", d):
+                need = re.search(r"needs\s+" + _N + r"%", part)
+                needv = _num(need.group(1)) if need else None
+                kind = "executed" if "executed" in part else "waiting" if "waiting" in part else None
+                if kind is None:
+                    continue
+                got = re.search(r"(?:executed|waiting) (?:buyers|sellers) " + _N + r"%", part)
+                out.append(_m(f"{kind.capitalize()} share", _num(got.group(1)) if got else None, needv, "%",
+                              need_text=f"≥ {needv:g}%" if needv is not None else ""))
+            return out
+        if code == "most_active":
+            got = re.search(r"(?:buyers|sellers) " + _N + r"% at \S+, under " + _N + "%", d)
+            if got:
+                return [_m("Waiting share", _num(got.group(1)), _num(got.group(2)), "%", need_text=f"≥ {_num(got.group(2)):g}%")]
+            if "no Most active read" in d:
+                return [_m("Waiting share", None)]
+            return []
+        if code == "flow":
+            got = re.search(r"did only " + _N + r"% .*\(need " + _N + r"%\)", d)
+            if got:
+                return [_m("Executed share", _num(got.group(1)), _num(got.group(2)), "%", need_text=f"≥ {_num(got.group(2)):g}%")]
+            if "too little volume" in d:
+                return [_m("Executed share", None)]
+            return []
+        if code == "density":
+            got = re.search(r"density " + _N + r"% is below " + _N + "%", d, re.I)
+            return [_m("Density", _num(got.group(1)), _num(got.group(2)), "%", need_text=f"≥ {_num(got.group(2)):g}%")] if got else []
+        if code == "adx":
+            got = re.search(r"ADX " + _N + r" (?:is )?below " + _N, d)
+            if got:
+                return [_m("ADX", _num(got.group(1)), _num(got.group(2)), need_text=f"≥ {_num(got.group(2)):g}")]
+            return [_m("ADX", None)] if "not" in d else []
+        if code == "rsi":
+            got = re.search(r"RSI " + _N + r" is outside " + _N + r"[–-]" + _N, d)
+            if got:
+                return [_m("RSI", _num(got.group(1)), None, need_text=f"{_num(got.group(2)):g}–{_num(got.group(3)):g}")]
+            return []
+        if code == "vwap":
+            got = re.search(r"VWAP: " + _N + r" is (below|above) " + _N, d)
+            if got:
+                px, vw = _num(got.group(1)), _num(got.group(3))
+                gap = (px - vw) / vw * 100 if vw else 0.0
+                want = "above" if got.group(2) == "below" else "below"
+                return [_m("Price vs VWAP", gap, 0.0, "%", got_text=f"{gap:+.2f}% ({px:g} vs {vw:g})",
+                           need_text=f"{want} VWAP")]
+            return [_m("Price vs VWAP", None)] if "not ready" in d else []
+        if code == "volume":
+            got = re.search(r"volume " + _N + r" is below " + _N + r"× the \d+-candle average " + _N, d, re.I)
+            if got:
+                cur, ratio, avg = _num(got.group(1)), _num(got.group(2)), _num(got.group(3))
+                return [_m("Volume vs average", cur / avg if avg else 0.0, ratio, "×", need_text=f"≥ {ratio:g}×")]
+            return []
+        if code == "gap":
+            got = re.search(r"SMA gap " + _N + r"% is outside the \w+ range " + _N + r"% to " + _N + "%", d)
+            if got:
+                return [_m("SMA gap", _num(got.group(1)), None, "%", need_text=f"{_num(got.group(2)):g}% to {_num(got.group(3)):g}%")]
+            return []
+        if code == "cvd":
+            got = re.search(r"has not (risen|fallen) since .*\(" + _N + r"\)\s*$", d)
+            if got:
+                v = _num(got.group(2))
+                return [_m("Delta change", v, 0.0, got_text=f"{v:+,.0f}", need_text="above 0" if got.group(1) == "risen" else "below 0")]
+            return []
+        if code == "ema":
+            got = re.search(r"EMA \d+ " + _N + r" is not (above|below) EMA \d+ " + _N, d)
+            if got:
+                a, b = _num(got.group(1)), _num(got.group(3))
+                gap = (a - b) / b * 100 if b else 0.0
+                return [_m("EMA fast vs slow", gap, 0.0, "%", got_text=f"{gap:+.2f}%", need_text=f"{got.group(2)} 0%")]
+            return []
+        # Anything else that says "X … below / under / above Y" or "needs Y".
+        got = re.search(_N + r"\s*(%|×)?\s+(?:is\s+)?(?:below|under|above|over)\s+" + _N + r"\s*(%|×)?", d)
+        if got:
+            unit = got.group(2) or got.group(4) or ""
+            return [_m("Value", _num(got.group(1)), _num(got.group(3)), unit)]
+    except Exception:  # noqa: BLE001 - the numbers are a help, never a reason to fail the page
+        return []
+    return out
+
 class Book:
     """One engine's missed entries (memory): refusals grouped into episodes."""
 
@@ -339,6 +446,8 @@ def analyze(rows: list[dict], trades: int = 0) -> dict:
     for r in rows:
         r["at"], r["last_at"], r["entered_at"] = _clock(r.get("ts")), _clock(r.get("last_ts")), _clock(r.get("entered_ts"))
         r["codes"] = [x["code"] for x in r.get("reasons") or []]
+        for x in r.get("reasons") or []:
+            x["measures"] = measures(x.get("code", ""), x.get("detail", ""))
     never = [r for r in rows if not r.get("entered_ts")]
     by_reason: dict[str, list[dict]] = {}
     for r in rows:

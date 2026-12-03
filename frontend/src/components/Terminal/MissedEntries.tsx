@@ -13,7 +13,7 @@ import { NewTag } from "@/components/ui/NewTag";
 import { Bars, C } from "@/components/PnlDashboard/charts";
 import { saveFile } from "@/lib/chartTable";
 import { entryReasonShort } from "@/lib/entryReason";
-import { smaApi, type RunSkips, type SkipReason, type SkipRow, type SkipSplit } from "@/lib/smaApi";
+import { smaApi, type RunSkips, type SkipMeasure, type SkipReason, type SkipRow, type SkipSplit } from "@/lib/smaApi";
 
 /** One colour per reason, in the order of the list (the biggest first); the rest share the last one. */
 const SLICE = [
@@ -98,7 +98,7 @@ function ReasonBars({ items, picked, onPick }: { items: (SkipReason & { color: s
 }
 
 /** A pie (donut) of the reasons' shares. A miss with two reasons counts in both, so the slices are shares of reasons. */
-function Pie({ items }: { items: { label: string; value: number; color: string }[] }) {
+function Pie({ items, word = "reasons" }: { items: { label: string; value: number; color: string }[]; word?: string }) {
   const total = items.reduce((t, i) => t + i.value, 0);
   const size = 180;
   const r = 70;
@@ -119,14 +119,14 @@ function Pie({ items }: { items: { label: string; value: number; color: string }
   });
   return (
     <div className="flex flex-wrap items-center gap-4">
-      <svg width={size} height={size} role="img" aria-label="Share of each reason among the missed entries" className="shrink-0">
+      <svg width={size} height={size} role="img" aria-label={`Share of each ${word === "reasons" ? "reason" : "range"}`} className="shrink-0">
         {arcs.map((a) => (
           <path key={a.label} d={a.d} fill={a.color} stroke="rgb(var(--c-surface))" strokeWidth={1.5}>
             <title>{`${a.label}: ${a.value} (${a.share.toFixed(0)}%)`}</title>
           </path>
         ))}
         <text x={cx} y={cx - 2} textAnchor="middle" fill="currentColor" className="text-lg font-semibold text-slate-100">{total}</text>
-        <text x={cx} y={cx + 14} textAnchor="middle" fill="currentColor" className="text-[10px] text-slate-400">reasons</text>
+        <text x={cx} y={cx + 14} textAnchor="middle" fill="currentColor" className="text-[10px] text-slate-400">{word}</text>
       </svg>
       <ul className="min-w-0 flex-1 space-y-1 text-xs">
         {arcs.map((a) => (
@@ -137,6 +137,116 @@ function Pie({ items }: { items: { label: string; value: number; color: string }
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+/** "got 27% · needs ≥ 30%" under a reason in the list. */
+function GotNeed({ m }: { m: SkipMeasure }) {
+  return (
+    <div className="text-[11px] text-slate-400">
+      {m.name}: got <b className={m.got == null ? "text-loss" : "text-amber-300"}>{m.got_text}</b>
+      {m.need_text ? <> · needs <b className="text-slate-200">{m.need_text}</b></> : null}
+    </div>
+  );
+}
+
+/** A round step near `raw` (1, 2, 2.5 or 5 × a power of ten). */
+function niceStep(raw: number): number {
+  if (!(raw > 0)) return 1;
+  const p = Math.pow(10, Math.floor(Math.log10(raw)));
+  const f = raw / p;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
+}
+
+const fmtNum = (v: number) => (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString("en-IN") : String(Number(v.toFixed(2))));
+const RANGE_COLORS = ["#14b8a6", "rgb(var(--c-sky))", "rgb(var(--c-violet))", "rgb(var(--c-amber))", "#f97316", "#ec4899", "rgb(var(--c-profit))", "rgb(148 163 184)"];
+
+/** What a check received across its misses, in ranges: a bar chart and a pie chart, plus how near the needed level they
+ * came. Display only (owner's request: the list showed only the needed number). */
+function ReceivedRanges({ rows, reasons, picked }: { rows: SkipRow[]; reasons: (SkipReason & { color: string })[]; picked: string }) {
+  // Every (reason, number) pair the misses carry, with its readings.
+  const pairs = useMemo(() => {
+    const box = new Map<string, { code: string; label: string; name: string; unit: string; need: number | null; needText: string; ge: boolean; vals: (number | null)[] }>();
+    for (const r of rows)
+      for (const x of r.reasons)
+        for (const m of x.measures ?? []) {
+          const key = `${x.code}|${m.name}`;
+          let b = box.get(key);
+          if (!b) {
+            b = { code: x.code, label: x.label, name: m.name, unit: m.unit, need: m.need, needText: m.need_text, ge: m.need_text.startsWith("≥"), vals: [] };
+            box.set(key, b);
+          }
+          b.vals.push(m.got);
+        }
+    const order = new Map(reasons.map((r, i) => [r.code, i]));
+    return [...box.entries()].sort((a, b) => (order.get(a[1].code) ?? 99) - (order.get(b[1].code) ?? 99)).map(([key, v]) => ({ key, ...v }));
+  }, [rows, reasons]);
+  const [choice, setChoice] = useState("");
+  const pair = pairs.find((p) => p.key === choice) ?? pairs.find((p) => p.code === picked) ?? pairs[0];
+  if (!pair) return null;
+
+  const got = pair.vals.filter((v): v is number => v != null);
+  const missing = pair.vals.length - got.length;
+  const ranges: { label: string; value: number; color: string }[] = [];
+  if (got.length) {
+    const lo = Math.min(...got);
+    const hi = Math.max(...got, pair.ge && pair.need != null ? pair.need : -Infinity);
+    const step = niceStep((hi - lo) / 6 || Math.abs(lo) / 10 || 1);
+    const start = Math.floor(lo / step) * step;
+    const n = Math.max(1, Math.floor((Math.max(...got) - start) / step) + 1);
+    for (let i = 0; i < n; i++) {
+      const a = start + i * step;
+      const count = got.filter((v) => v >= a && (v < a + step || (i === n - 1 && v <= a + step))).length;
+      if (count) ranges.push({ label: `${fmtNum(a)} to ${fmtNum(a + step)}${pair.unit}`, value: count, color: RANGE_COLORS[ranges.length % (RANGE_COLORS.length - 1)] });
+    }
+  }
+  if (missing) ranges.push({ label: "No reading", value: missing, color: "rgb(var(--c-loss))" });
+  const sorted = [...got].sort((a, b) => a - b);
+  const median = sorted.length ? sorted[Math.floor(sorted.length / 2)] : null;
+  const near = pair.ge && pair.need != null ? got.filter((v) => v >= pair.need! * 0.9).length : null;
+  const best = pair.ge && got.length ? Math.max(...got) : null;
+  const select = "min-h-8 rounded-md border border-slate-700 bg-black/30 px-2 text-xs text-slate-100";
+  return (
+    <div className="space-y-3 rounded-lg border border-border p-3">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <h3 className="text-xs font-semibold text-slate-200">
+          What the check received <NewTag id="run-missed-got-need" />
+        </h3>
+        <label className="flex flex-col gap-1 text-xs text-slate-400">
+          Check
+          <select className={select} value={pair.key} onChange={(e) => setChoice(e.target.value)}>
+            {pairs.map((p) => (
+              <option key={p.key} value={p.key}>
+                {p.label}{p.name !== p.label ? ` · ${p.name}` : ""} ({p.vals.length})
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="flex flex-wrap gap-2 text-[11px] text-slate-400">
+        <span className="rounded border border-border px-2 py-0.5">Needed: <b className="text-slate-200">{pair.needText || "—"}</b></span>
+        <span className="rounded border border-border px-2 py-0.5">Misses: <b className="text-slate-200">{pair.vals.length}</b></span>
+        {median != null ? <span className="rounded border border-border px-2 py-0.5">Middle reading: <b className="text-amber-300">{fmtNum(median)}{pair.unit}</b></span> : null}
+        {best != null ? <span className="rounded border border-border px-2 py-0.5">Closest: <b className="text-amber-300">{fmtNum(best)}{pair.unit}</b></span> : null}
+        {near != null ? <span className="rounded border border-border px-2 py-0.5" title="Readings at 90% or more of the needed level: lowering the level a little would let these through">Near misses (within 10%): <b className="text-slate-200">{near}</b></span> : null}
+        {missing ? <span className="rounded border border-border px-2 py-0.5">No reading: <b className="text-loss">{missing}</b></span> : null}
+      </div>
+      {missing && !got.length ? (
+        <p className="text-[11px] text-amber-300">
+          No number was read at all for this check, so it said no every time. For waiting orders that means no Most active scan was saved for those days on this server: the check can never pass in this backtest.
+        </p>
+      ) : null}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div>
+          <h4 className="mb-1 text-[11px] font-semibold text-slate-300">Misses by range received (bar chart)</h4>
+          <Bars items={ranges.map((r) => ({ key: r.label, value: r.value }))} color={C.avg} height={170} />
+        </div>
+        <div>
+          <h4 className="mb-1 text-[11px] font-semibold text-slate-300">Share of each range (pie chart)</h4>
+          <Pie items={ranges} word="misses" />
+        </div>
+      </div>
     </div>
   );
 }
@@ -239,11 +349,13 @@ export function MissedView({ data, title, csvName, framed = true }: { data: RunS
   useEffect(() => setShown(PAGE), [reason, show, query]);
 
   const csv = () => {
-    const head = ["day", "time", "stock", "side", "asked_by", "price", "reasons", "details", "tries", "last_try", "entered_later_at", "move_to_day_end_pct", "best_pct", "worst_pct"];
+    const head = ["day", "time", "stock", "side", "asked_by", "price", "reasons", "details", "tries", "last_try", "entered_later_at", "move_to_day_end_pct", "best_pct", "worst_pct", "received", "needed"];
     const cell = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const lines = rows.map((r: SkipRow) =>
       [r.day, r.at, r.symbol, r.side === "LONG" ? "BUY" : "SELL", r.why, r.price, r.reasons.map((x) => x.label).join(" + "),
-        r.reasons.map((x) => x.detail).join(" | "), r.asks, r.last_at, r.entered_at ?? "", r.after?.end_pct ?? "", r.after?.best_pct ?? "", r.after?.worst_pct ?? ""].map(cell).join(",")
+        r.reasons.map((x) => x.detail).join(" | "), r.asks, r.last_at, r.entered_at ?? "", r.after?.end_pct ?? "", r.after?.best_pct ?? "", r.after?.worst_pct ?? "",
+        r.reasons.flatMap((x) => (x.measures ?? []).map((m) => `${m.name} ${m.got_text}`)).join(" | "),
+        r.reasons.flatMap((x) => (x.measures ?? []).map((m) => `${m.name} ${m.need_text}`)).join(" | ")].map(cell).join(",")
     );
     saveFile(csvName, [head.join(","), ...lines].join("\n"), "text/csv");
   };
@@ -331,6 +443,7 @@ export function MissedView({ data, title, csvName, framed = true }: { data: RunS
           </tbody>
         </table>
       </div>
+      <ReceivedRanges rows={rows} reasons={reasons} picked={reason} />
       <div className="grid gap-4 lg:grid-cols-2">
         <div>
           <h3 className="mb-1 text-xs font-semibold text-slate-200">By time of day (half hours)</h3>
@@ -400,6 +513,9 @@ export function MissedView({ data, title, csvName, framed = true }: { data: RunS
                   {r.reasons.map((x) => (
                     <div key={x.code}>
                       <b className="text-slate-100">{x.label}:</b> {plainDetail(x.label, x.detail)}
+                      {(x.measures ?? []).map((m) => (
+                        <GotNeed key={m.name} m={m} />
+                      ))}
                     </div>
                   ))}
                 </td>

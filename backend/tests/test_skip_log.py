@@ -171,3 +171,23 @@ def test_api_lists_a_live_desks_missed_entries(tmp_path, monkeypatch):
         assert client.get(f"/api/skips?desk=1&day={DAY.isoformat()}&mode=LIVE").json()["total"]["missed"] == 0
         assert client.get("/api/skips?desk=9").status_code == 422
     database.reset_engine()
+
+
+def test_each_reason_carries_what_it_got_and_needed():
+    """Owner's request: the list said only the needed number ("needs 60%"); each reason now also gives what it got."""
+    from skip_log import analyze, measures
+
+    assert measures("density", "density 27% is below 30%") == [
+        {"name": "Density", "got": 27.0, "need": 30.0, "unit": "%", "got_text": "27%", "need_text": "≥ 30%"}]
+    both = measures("order_flow", "order-flow check: executed buyers 45% (09:40–09:45), needs 60% ✗; "
+                                  "waiting sellers 52% (read 09:41), needs 60% ✗")
+    assert [(m["name"], m["got"], m["need"]) for m in both] == [("Executed share", 45.0, 60.0), ("Waiting share", 52.0, 60.0)]
+    none = measures("order_flow", "order-flow check: waiting: no Most active read in the last 20 min, needs 60% ✗")
+    assert none[0]["got"] is None and none[0]["got_text"] == "no reading" and none[0]["need"] == 60.0
+    assert measures("vwap", "VWAP: 876.30 is above 876.24")[0]["need_text"] == "below VWAP"
+    assert measures("cvd", "Cumulative delta +1,163,824 has not fallen since 5 candles (+24,893)")[0]["got"] == 24893.0
+    assert measures("supertrend", "Supertrend is down") == []
+    row = {"symbol": "X", "side": "LONG", "ts": 1_764_000_000, "day": "2025-11-24", "reasons": [{"code": "density", "label": "Candle density",
+                                                                          "detail": "density 16% is below 30%"}]}
+    out = analyze([row])
+    assert out["rows"][0]["reasons"][0]["measures"][0]["got"] == 16.0
