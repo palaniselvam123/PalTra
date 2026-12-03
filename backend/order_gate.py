@@ -61,6 +61,13 @@ def entry_wait(cfg) -> bool:
     return _flag(cfg, "og_entry_wait")
 
 
+def wait_missing_pass(cfg) -> bool:
+    """Backtests only: a waiting-orders entry read with no Most active scan saved near that minute lets the entry
+    through instead of refusing it (owner's request: no scans were saved before 2 Nov, so the check blocked every
+    trade of those days). Live bots always refuse an entry without a read."""
+    return _flag(cfg, "og_entry_wait_missing_pass")
+
+
 def exit_exec(cfg) -> bool:
     return _flag(cfg, "og_exit_exec")
 
@@ -168,8 +175,9 @@ def _wait_words(r: Reading) -> str:
     return f"waiting {_who(r.side)} {r.wait_pct:g}% (read {_clock(r.wait_at or 0)})"
 
 
-def entry_verdict(cfg, r: Reading) -> tuple[bool, str]:
-    """(allowed?, plain note): every ticked number at least its %; an unknown number refuses."""
+def entry_verdict(cfg, r: Reading, backtest: bool = False) -> tuple[bool, str]:
+    """(allowed?, plain note): every ticked number at least its %; an unknown number refuses, except a missing
+    waiting-orders read in a backtest with `og_entry_wait_missing_pass` on (that part is then not checked)."""
     parts: list[str] = []
     ok = True
     if entry_exec(cfg):
@@ -177,7 +185,9 @@ def entry_verdict(cfg, r: Reading) -> tuple[bool, str]:
         good = r.exec_pct is not None and r.exec_pct >= need
         ok = ok and good
         parts.append(f"{_exec_words(r)}, needs {need:g}% {'✓' if good else '✗'}")
-    if entry_wait(cfg):
+    if entry_wait(cfg) and r.wait_pct is None and backtest and wait_missing_pass(cfg):
+        parts.append("waiting: no Most active read saved for this time, not checked (backtest switch) ✓")
+    elif entry_wait(cfg):
         need = entry_wait_pct(cfg)
         good = r.wait_pct is not None and r.wait_pct >= need
         ok = ok and good

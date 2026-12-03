@@ -411,6 +411,7 @@ export type SmaConfig = {
   og_entry_exec_pct?: number;
   og_entry_wait?: boolean;
   og_entry_wait_pct?: number;
+  og_entry_wait_missing_pass?: boolean;
   og_exit_exec?: boolean;
   og_exit_exec_pct?: number;
   og_exit_wait?: boolean;
@@ -2120,6 +2121,7 @@ export type ChartFilters = {
   og_entry_exec_pct?: number;
   og_entry_wait?: boolean;
   og_entry_wait_pct?: number;
+  og_entry_wait_missing_pass?: boolean;
   og_exit_exec?: boolean;
   og_exit_exec_pct?: number;
   og_exit_wait?: boolean;

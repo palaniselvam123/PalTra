@@ -629,6 +629,8 @@ class BotConfig(Base):
     og_entry_exec_pct: Mapped[float | None] = mapped_column(Float, nullable=True, default=60.0)
     og_entry_wait: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     og_entry_wait_pct: Mapped[float | None] = mapped_column(Float, nullable=True, default=60.0)
+    # Backtests only: no saved Most active read near the signal lets the entry through (order_gate.wait_missing_pass).
+    og_entry_wait_missing_pass: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     og_exit_exec: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     og_exit_exec_pct: Mapped[float | None] = mapped_column(Float, nullable=True, default=45.0)
     og_exit_wait: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)

@@ -203,3 +203,22 @@ def test_settings_api_and_snapshot():
         assert name in SNAPSHOT_FIELDS and name in STOCK_FIELDS
     f = chart_filters(_cfg(og_entry_exec=True, og_entry_exec_pct=70))
     assert f["og_entry_exec"] is True and f["og_entry_exec_pct"] == 70 and f["og_exit_wait"] is False
+
+
+def test_a_backtest_can_let_a_missing_waiting_read_through():
+    """Owner's request: no Most active scans were saved before 2 Nov, so the waiting check refused every backtest trade
+    of those days. With the switch on a backtest skips only a missing waiting read; a live bot never does."""
+    on = _cfg(og_entry_wait=True, og_entry_wait_pct=60, og_entry_wait_missing_pass=True)
+    off = _cfg(og_entry_wait=True, og_entry_wait_pct=60)
+    assert order_gate.entry_verdict(on, _reading(None, None), backtest=True)[0] is True
+    assert "not checked" in order_gate.entry_verdict(on, _reading(None, None), backtest=True)[1]
+    assert order_gate.entry_verdict(on, _reading(None, None), backtest=False)[0] is False  # live: still refused
+    assert order_gate.entry_verdict(off, _reading(None, None), backtest=True)[0] is False  # switch off: refused
+    assert order_gate.entry_verdict(on, _reading(None, 40), backtest=True)[0] is False     # a real read still counts
+    both = _cfg(og_entry_exec=True, og_entry_exec_pct=60, og_entry_wait=True, og_entry_wait_pct=60,
+                og_entry_wait_missing_pass=True)
+    assert order_gate.entry_verdict(both, _reading(40, None), backtest=True)[0] is False  # executed still checked
+    import replay
+    from strategy_engine import StrategyEngine
+
+    assert replay.ReplayEngine.is_backtest is True and StrategyEngine.is_backtest is False
