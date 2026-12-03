@@ -5,6 +5,7 @@ import clsx from "clsx";
 import { Loader2, RefreshCw } from "lucide-react";
 import { api, type PressureAfter, type PressureTest } from "@/lib/api";
 import { PressureDayView } from "@/components/Scalp/PressureDay";
+import { WaitAgreement } from "@/components/Scalp/WaitAgreement";
 
 /**
  * Buyers / sellers test on the Most active card (backend/pressure_study.py): each time buyers or sellers reached the
@@ -55,6 +56,7 @@ export function PressureTestView() {
   return (
     <div className="space-y-3">
       <PressureDayView />
+      <WaitAgreement />
       <div className="rounded-lg border border-sky-400/25 bg-sky-400/[0.05] p-3 text-xs leading-relaxed text-slate-300">
         <p className="text-sm font-semibold text-slate-100">Many days at once: does the price follow the buyers or sellers?</p>
         <p className="mt-1">

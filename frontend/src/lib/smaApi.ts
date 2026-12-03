@@ -1195,6 +1195,23 @@ export type SecondCandleReport = {
 };
 export type SecondCandleStock = { symbol: string; best_trail_pct: number | null; best_trail_total: number | null } & SecondCandleGroup;
 /** Trend hold test (backend trend_hold.py): does a strong trend / phase keep going to the end of the day? */
+export type WaitAgreePair = { symbol: string; day: string; at: string; wait: number; exec: number };
+export type WaitAgreeVerdict = "strong" | "some" | "weak" | "few";
+export type WaitAgreeReport = {
+  pairs: number; sided: number; agree: number; agree_pct: number | null; corr: number | null; base_exec_buy_pct: number | null;
+  verdict: WaitAgreeVerdict; stopped?: boolean;
+  strong: { side: "buyers" | "sellers"; reads: number; agree: number; agree_pct: number | null; also_level: number; also_level_pct: number | null; verdict: WaitAgreeVerdict }[];
+  buckets: { range: string; reads: number; avg_exec: number | null; exec_buy_pct: number | null }[];
+  by_day: { day: string; reads: number; agree_pct: number | null }[];
+  by_stock: { symbol: string; reads: number; agree_pct: number | null }[];
+  answer: string[];
+};
+export type WaitAgreeRule = { days: number; window: number; top: number; every_min: number; level: number };
+export type WaitAgreeView = {
+  status: "IDLE" | "RUNNING" | "DONE" | "FAILED"; done: number; total: number; errors: { symbol: string; day?: string; error: string }[];
+  params: Partial<WaitAgreeRule> & { day_list?: string[] }; started_at: string | null; finished_at: string | null;
+  report: WaitAgreeReport | null; rows: WaitAgreePair[];
+};
 export type TrendHoldKind = "TREND" | "PHASE" | "EITHER" | "BOTH";
 export type TrendHoldRow = {
   symbol: string; day: string; at: string; side: "LONG" | "SHORT"; price: number; passed: number; of: number;
@@ -3673,6 +3690,10 @@ export const smaApi = {
     dir_rule?: CandleDirRule;
     ha?: boolean;
   }) => request<SecondCandleView>("/api/second-candle/start", { method: "POST", body: JSON.stringify(body) }, 20000, false),
+  /** Waiting vs executed test (wait_agree.py; saved scans against candles, no order). */
+  waitAgree: (rows = true) => request<WaitAgreeView>(`/api/wait-agree${rows ? "" : "?rows=false"}`, undefined, 30000, false),
+  waitAgreeStart: (body: WaitAgreeRule) => request<WaitAgreeView>("/api/wait-agree/start", { method: "POST", body: JSON.stringify(body) }, 20000, false),
+  waitAgreeStop: () => request<WaitAgreeView>("/api/wait-agree/stop", { method: "POST" }, 20000, false),
   /** Trend hold test (trend_hold.py; arithmetic on real candles, no order). */
   trendHold: (rows = true) => request<TrendHoldView>(`/api/trend-hold${rows ? "" : "?rows=false"}`, undefined, 30000, false),
   trendHoldStart: (body: TrendHoldStart) => request<TrendHoldView>("/api/trend-hold/start", { method: "POST", body: JSON.stringify(body) }, 20000, false),
