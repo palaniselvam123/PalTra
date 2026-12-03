@@ -459,7 +459,7 @@ SNAPSHOT_FIELDS = (
     "pressure_entry", "pressure_entry_pct",
     "pressure_flip", "pressure_flip_pct", "pressure_flip_flow",
     "flow_exit", "flow_exit_pct", "flow_exit_window", "flow_exit_loss", "flow_exit_streak", "flow_exit_book", "flow_exit_mode",
-    "og_entry_exec", "og_entry_exec_pct", "og_entry_wait", "og_entry_wait_pct",
+    "og_entry_exec", "og_entry_exec_pct", "og_entry_wait", "og_entry_wait_pct", "og_entry_wait_missing_pass",
     "og_exit_exec", "og_exit_exec_pct", "og_exit_wait", "og_exit_wait_pct",
     "flow_entry", "flow_entry_pct", "flow_entry_window",
     "flow_trigger", "flow_trigger_pct", "flow_trigger_window", "flow_trigger_book",
@@ -1208,6 +1208,7 @@ def chart_filters(cfg) -> dict:
         "og_entry_exec_pct": order_gate.entry_exec_pct(cfg),
         "og_entry_wait": order_gate.entry_wait(cfg),
         "og_entry_wait_pct": order_gate.entry_wait_pct(cfg),
+        "og_entry_wait_missing_pass": order_gate.wait_missing_pass(cfg),
         "og_exit_exec": order_gate.exit_exec(cfg),
         "og_exit_exec_pct": order_gate.exit_exec_pct(cfg),
         "og_exit_wait": order_gate.exit_wait(cfg),
@@ -1363,6 +1364,9 @@ def _own_view(mirror: bool = False):
 class StrategyEngine:
     #: The BotConfig row this engine trades with. The research desk has its own.
     config_id = 1
+    #: True only on a replay of past days (ReplayEngine): backtest-only settings such as
+    #: og_entry_wait_missing_pass apply there and never on a live bot.
+    is_backtest = False
     #: Which SMA bot this is (TradeLog.bot): 1 the main desk, 2-4 the extra bots.
     #: Research and replay engines stay 1; their mode tag keeps their books apart.
     bot_id = 1
@@ -3609,7 +3613,7 @@ class StrategyEngine:
             reading = order_gate.read(
                 symbol, side, tape, self._now().timestamp(), self._exit_minutes(focus, cfg)
             )
-            allowed, note = order_gate.entry_verdict(cfg, reading)
+            allowed, note = order_gate.entry_verdict(cfg, reading, backtest=self.is_backtest)
             if record:
                 self._og_note(
                     symbol, reading.end, "entry",
