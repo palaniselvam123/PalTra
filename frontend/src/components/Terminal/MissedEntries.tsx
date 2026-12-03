@@ -132,7 +132,7 @@ function Pie({ items, word = "reasons" }: { items: { label: string; value: numbe
         {arcs.map((a) => (
           <li key={a.label} className="flex items-center gap-2">
             <span className="h-2.5 w-3.5 shrink-0 rounded-sm" style={{ background: a.color }} aria-hidden />
-            <span className="truncate text-slate-200">{a.label}</span>
+            <span className="min-w-0 break-words text-slate-200">{a.label}</span>
             <span className="ml-auto tabular-nums text-slate-400">{a.value} · {a.share.toFixed(0)}%</span>
           </li>
         ))}
@@ -162,91 +162,238 @@ function niceStep(raw: number): number {
 const fmtNum = (v: number) => (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString("en-IN") : String(Number(v.toFixed(2))));
 const RANGE_COLORS = ["#14b8a6", "rgb(var(--c-sky))", "rgb(var(--c-violet))", "rgb(var(--c-amber))", "#f97316", "#ec4899", "rgb(var(--c-profit))", "rgb(148 163 184)"];
 
-/** What a check received across its misses, in ranges: a bar chart and a pie chart, plus how near the needed level they
- * came. Display only (owner's request: the list showed only the needed number). */
+type Reading = { got: number | null; alone: boolean };
+type Pair = { key: string; code: string; label: string; name: string; unit: string; need: number | null; needText: string; vals: Reading[] };
+type Bucket = { label: string; value: number; alone: number; color: string; edge?: number; none?: boolean };
+type Plan = {
+  kind: "min" | "wrong" | "plain";
+  axis: string; // what the bars count along
+  line: string; // the threshold line's words
+  buckets: Bucket[];
+  whatIf: { level: string; pass: number; alone: number }[];
+};
+
+const MAX_BUCKETS = 10;
+/** A check whose passing side depends on buy / sell, worded for both when a chart holds both. */
+const BOTH_WAYS: Record<string, string> = {
+  vwap: "the trade's side of VWAP (above to buy, below to sell)",
+  cvd: "the trade's way (rising to buy, falling to sell)",
+  ema: "the trade's way (fast above slow to buy, below to sell)",
+};
+const NONE_COLOR = "rgb(148 163 184)";
+const NEAR = "rgb(var(--c-amber))";
+const FAR = "rgb(var(--c-sky))";
+
+/** Two numbers in "40–70" / "0.05% to 1%" (a range the check wanted), else null. */
+function rangeOf(text: string): [number, number] | null {
+  const m = text.match(/(-?\d+(?:\.\d+)?)%?\s*(?:–|-|to)\s*(-?\d+(?:\.\d+)?)/);
+  return m ? [Number(m[1]), Number(m[2])] : null;
+}
+
+/** How the misses of one check are put into ranges. "min" (needs at least a level, e.g. waiting orders ≥ 60%): ranges
+ * counted down from the level (55–60, 50–55 …) with the level drawn as a line. "wrong" (VWAP, cumulative delta, EMA, a
+ * range like RSI): how far each reading was on the wrong side, ranges counted up from 0 (where it would pass). */
+function planFor(p: Pair): Plan {
+  const got = p.vals.filter((v): v is { got: number; alone: boolean } => v.got != null);
+  const none = p.vals.filter((v) => v.got == null);
+  const noneBucket: Bucket[] = none.length
+    ? [{ label: "No reading", value: none.length, alone: none.filter((v) => v.alone).length, color: NONE_COLOR, none: true }]
+    : [];
+  const u = p.unit;
+  const fill = (n: number, i: number) => (i >= n - 2 ? NEAR : FAR);
+  if (p.needText.startsWith("≥") && p.need != null && got.length) {
+    const need = p.need;
+    const low = Math.min(...got.map((v) => v.got));
+    const step = niceStep((need - low) / 8 || need / 10 || 1);
+    const count = Math.min(MAX_BUCKETS, Math.max(1, Math.ceil((need - low) / step - 1e-9)));
+    const bs: Bucket[] = [];
+    for (let k = count - 1; k >= 0; k--) {
+      const hi = need - k * step;
+      const lo = need - (k + 1) * step;
+      const last = k === count - 1;
+      const inIt = got.filter((v) => v.got < hi && (last ? true : v.got >= lo));
+      bs.push({ label: last && low < lo ? `under ${fmtNum(hi)}${u}` : `${fmtNum(lo)}–${fmtNum(hi)}${u}`, value: inIt.length,
+        alone: inIt.filter((v) => v.alone).length, color: "", edge: lo });
+    }
+    bs.forEach((b, i) => (b.color = fill(bs.length, i)));
+    const whatIf = [...bs].reverse().map((b, i, arr) => {
+      const upto = arr.slice(0, i + 1);
+      return { level: `≥ ${fmtNum(b.edge!)}${u}`, pass: upto.reduce((t, x) => t + x.value, 0), alone: upto.reduce((t, x) => t + x.alone, 0) };
+    });
+    return { kind: "min", axis: `${p.name} received`, line: `needs ${p.needText}`, buckets: [...noneBucket, ...bs], whatIf };
+  }
+  const range = rangeOf(p.needText);
+  if ((p.need != null || range) && got.length) {
+    const dist = got.map((v) => ({
+      d: range ? (v.got < Math.min(...range) ? Math.min(...range) - v.got : Math.max(0, v.got - Math.max(...range))) : Math.abs(v.got - (p.need ?? 0)),
+      alone: v.alone,
+    }));
+    const high = Math.max(...dist.map((x) => x.d));
+    const step = niceStep(high / 8 || 1);
+    const count = Math.min(MAX_BUCKETS, Math.max(1, Math.ceil(high / step + 1e-9)));
+    const bs: Bucket[] = [];
+    for (let k = 0; k < count; k++) {
+      const lo = k * step;
+      const hi = (k + 1) * step;
+      const last = k === count - 1;
+      const inIt = dist.filter((x) => x.d >= lo && (last ? true : x.d < hi));
+      bs.push({ label: last && high > hi ? `${fmtNum(lo)}${u} or more` : `${fmtNum(lo)}–${fmtNum(hi)}${u}`, value: inIt.length,
+        alone: inIt.filter((x) => x.alone).length, color: k < 2 ? NEAR : FAR, edge: hi });
+    }
+    const whatIf = bs.map((b, i) => {
+      const upto = bs.slice(0, i + 1);
+      return { level: `within ${fmtNum(b.edge!)}${u}`, pass: upto.reduce((t, x) => t + x.value, 0), alone: upto.reduce((t, x) => t + x.alone, 0) };
+    });
+    const wanted = range ? `inside ${p.needText}` : p.needText;
+    return { kind: "wrong", axis: `how far on the wrong side (${wanted} passes)`, line: `passes (${wanted})`, buckets: [...noneBucket, ...bs], whatIf };
+  }
+  const bs: Bucket[] = [];
+  if (got.length) {
+    const lo = Math.min(...got.map((v) => v.got));
+    const hi = Math.max(...got.map((v) => v.got));
+    const step = niceStep((hi - lo) / 6 || 1);
+    const start = Math.floor(lo / step) * step;
+    for (let a = start, i = 0; a <= hi && i < MAX_BUCKETS; a += step, i++) {
+      const inIt = got.filter((v) => v.got >= a && v.got < a + step);
+      if (inIt.length) bs.push({ label: `${fmtNum(a)}–${fmtNum(a + step)}${u}`, value: inIt.length, alone: inIt.filter((v) => v.alone).length, color: FAR });
+    }
+  }
+  return { kind: "plain", axis: `${p.name} received`, line: "", buckets: [...noneBucket, ...bs], whatIf: [] };
+}
+
+/** Bars with the threshold drawn as a dashed line: on the right for "needs at least", on the left (0 = passes) for
+ * "how far on the wrong side". Solid = it was the only reason; faint = other reasons said no too. */
+function RangeBars({ plan }: { plan: Plan }) {
+  const bars = plan.buckets;
+  const W = 560;
+  const H = 210;
+  const padL = 30;
+  const padR = plan.kind === "min" ? 70 : 14;
+  const padT = 18;
+  const padB = 46;
+  const left = plan.kind === "wrong" ? padL + 56 : padL;
+  const top = Math.max(1, ...bars.map((b) => b.value));
+  const slot = (W - left - padR) / Math.max(1, bars.length);
+  const bw = Math.min(56, slot * 0.72);
+  const y = (v: number) => padT + (H - padT - padB) * (1 - v / top);
+  const real = bars.filter((b) => !b.none);
+  const firstReal = bars.findIndex((b) => !b.none);
+  const lineX = plan.kind === "min" ? left + slot * bars.length + 4 : plan.kind === "wrong" ? left + slot * firstReal - 4 : null;
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label={`Misses by ${plan.axis}`}>
+      <line x1={padL} x2={W - 4} y1={H - padB} y2={H - padB} stroke="rgb(var(--c-border))" />
+      {[0, 0.5, 1].map((f) => (
+        <text key={f} x={padL - 4} y={y(top * f) + 3} textAnchor="end" fill="currentColor" className="text-slate-500 text-[9px]">{Math.round(top * f)}</text>
+      ))}
+      {bars.map((b, i) => {
+        const x = left + slot * i + (slot - bw) / 2;
+        return (
+          <g key={b.label}>
+            <rect x={x} y={y(b.value)} width={bw} height={H - padB - y(b.value)} fill={b.color} opacity={0.35} rx={2} />
+            <rect x={x} y={y(b.alone)} width={bw} height={H - padB - y(b.alone)} fill={b.color} rx={2} />
+            <text x={x + bw / 2} y={y(b.value) - 4} textAnchor="middle" fill="currentColor" className="text-slate-100 text-[10px] font-semibold">{b.value}</text>
+            <text x={x + bw / 2} y={H - padB + 13} textAnchor="middle" fill="currentColor" className="text-slate-400 text-[9px]">{b.label}</text>
+            <title>{`${b.label}: ${b.value} misses (${b.alone} with no other reason)`}</title>
+          </g>
+        );
+      })}
+      {lineX != null && real.length ? (
+        <g>
+          <line x1={lineX} x2={lineX} y1={padT - 8} y2={H - padB + 4} stroke="rgb(var(--c-loss))" strokeWidth={2} strokeDasharray="5 3" />
+          <text x={plan.kind === "min" ? lineX + 4 : lineX - 4} y={padT} textAnchor={plan.kind === "min" ? "start" : "end"} fill="currentColor" className="text-loss text-[10px] font-semibold">
+            {plan.kind === "min" ? "threshold" : "passes"}
+          </text>
+          <text x={plan.kind === "min" ? lineX + 4 : lineX - 4} y={padT + 12} textAnchor={plan.kind === "min" ? "start" : "end"} fill="currentColor" className="text-slate-400 text-[9px]">
+            {plan.kind === "min" ? plan.line.replace("needs ", "") : "at 0"}
+          </text>
+        </g>
+      ) : null}
+      <text x={(left + W - padR) / 2} y={H - 8} textAnchor="middle" fill="currentColor" className="text-slate-400 text-[10px]">{plan.axis}</text>
+    </svg>
+  );
+}
+
+function CheckRanges({ pair }: { pair: Pair }) {
+  const plan = planFor(pair);
+  const missing = pair.vals.filter((v) => v.got == null).length;
+  const got = pair.vals.length - missing;
+  return (
+    <div className="space-y-2 rounded-lg border border-border p-3">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h4 className="text-xs font-semibold text-slate-100">{pair.label}{pair.name !== pair.label ? ` · ${pair.name}` : ""}</h4>
+        <span className="text-[11px] text-slate-400">{pair.vals.length} misses · needed <b className="text-slate-200">{pair.needText || "—"}</b></span>
+      </div>
+      {missing && !got ? (
+        <p className="text-[11px] text-amber-300">
+          No number was received on any of these misses, so the check said no every time. For waiting orders that means no Most active scan was saved for those days on this server: this check can never pass in this backtest, whatever the level.
+        </p>
+      ) : null}
+      <div className="grid gap-3 xl:grid-cols-[3fr_2fr]">
+        <RangeBars plan={plan} />
+        <Pie items={plan.buckets.filter((b) => b.value).map((b, i) => ({ label: b.label, value: b.value, color: b.none ? NONE_COLOR : RANGE_COLORS[i % (RANGE_COLORS.length - 1)] }))} word="misses" />
+      </div>
+      {plan.whatIf.length ? (
+        <details open className="text-xs">
+          <summary className="cursor-pointer text-slate-300">
+            {plan.kind === "min" ? "If you lower the level" : "How close they came"} (solid in the chart = no other reason said no)
+          </summary>
+          <table className="mt-1 w-full max-w-lg text-xs">
+            <thead className="text-left text-slate-400">
+              <tr className="[&>th]:px-2 [&>th]:py-1">
+                <th>{plan.kind === "min" ? "Level" : "Reading on the wrong side"}</th>
+                <th className="text-right">Would pass this check</th>
+                <th className="text-right" title="Of those, the misses where this check was the only reason: they would have become trades">…and no other reason said no</th>
+              </tr>
+            </thead>
+            <tbody>
+              {plan.whatIf.map((w) => (
+                <tr key={w.level} className="border-t border-border/60 [&>td]:px-2 [&>td]:py-1">
+                  <td className="text-slate-200">{w.level}</td>
+                  <td className="text-right tabular-nums">{w.pass}</td>
+                  <td className="text-right font-semibold tabular-nums text-slate-100">{w.alone}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
+/** What each check received across its misses, one chart per check (owner's request: ranges up to the threshold, the
+ * threshold drawn, for the waiting orders, VWAP, cumulative delta and the rest). Display only. */
 function ReceivedRanges({ rows, reasons, picked }: { rows: SkipRow[]; reasons: (SkipReason & { color: string })[]; picked: string }) {
-  // Every (reason, number) pair the misses carry, with its readings.
   const pairs = useMemo(() => {
-    const box = new Map<string, { code: string; label: string; name: string; unit: string; need: number | null; needText: string; ge: boolean; vals: (number | null)[] }>();
+    const box = new Map<string, Pair>();
     for (const r of rows)
       for (const x of r.reasons)
         for (const m of x.measures ?? []) {
           const key = `${x.code}|${m.name}`;
           let b = box.get(key);
           if (!b) {
-            b = { code: x.code, label: x.label, name: m.name, unit: m.unit, need: m.need, needText: m.need_text, ge: m.need_text.startsWith("≥"), vals: [] };
+            b = { key, code: x.code, label: x.label, name: m.name, unit: m.unit, need: m.need, needText: m.need_text, vals: [] };
             box.set(key, b);
           }
-          b.vals.push(m.got);
+          b.vals.push({ got: m.got, alone: r.reasons.length === 1 });
+          if (m.need_text && b.needText !== m.need_text && !b.needText.startsWith("≥")) b.needText = BOTH_WAYS[x.code] ?? "the trade's way";
         }
     const order = new Map(reasons.map((r, i) => [r.code, i]));
-    return [...box.entries()].sort((a, b) => (order.get(a[1].code) ?? 99) - (order.get(b[1].code) ?? 99)).map(([key, v]) => ({ key, ...v }));
+    return [...box.values()].sort((a, b) => (order.get(a.code) ?? 99) - (order.get(b.code) ?? 99));
   }, [rows, reasons]);
-  const [choice, setChoice] = useState("");
-  const pair = pairs.find((p) => p.key === choice) ?? pairs.find((p) => p.code === picked) ?? pairs[0];
-  if (!pair) return null;
-
-  const got = pair.vals.filter((v): v is number => v != null);
-  const missing = pair.vals.length - got.length;
-  const ranges: { label: string; value: number; color: string }[] = [];
-  if (got.length) {
-    const lo = Math.min(...got);
-    const hi = Math.max(...got, pair.ge && pair.need != null ? pair.need : -Infinity);
-    const step = niceStep((hi - lo) / 6 || Math.abs(lo) / 10 || 1);
-    const start = Math.floor(lo / step) * step;
-    const n = Math.max(1, Math.floor((Math.max(...got) - start) / step) + 1);
-    for (let i = 0; i < n; i++) {
-      const a = start + i * step;
-      const count = got.filter((v) => v >= a && (v < a + step || (i === n - 1 && v <= a + step))).length;
-      if (count) ranges.push({ label: `${fmtNum(a)} to ${fmtNum(a + step)}${pair.unit}`, value: count, color: RANGE_COLORS[ranges.length % (RANGE_COLORS.length - 1)] });
-    }
-  }
-  if (missing) ranges.push({ label: "No reading", value: missing, color: "rgb(var(--c-loss))" });
-  const sorted = [...got].sort((a, b) => a - b);
-  const median = sorted.length ? sorted[Math.floor(sorted.length / 2)] : null;
-  const near = pair.ge && pair.need != null ? got.filter((v) => v >= pair.need! * 0.9).length : null;
-  const best = pair.ge && got.length ? Math.max(...got) : null;
-  const select = "min-h-8 rounded-md border border-slate-700 bg-black/30 px-2 text-xs text-slate-100";
+  const shown = picked ? pairs.filter((p) => p.code === picked) : pairs;
+  if (!shown.length) return null;
   return (
-    <div className="space-y-3 rounded-lg border border-border p-3">
-      <div className="flex flex-wrap items-end justify-between gap-2">
-        <h3 className="text-xs font-semibold text-slate-200">
-          What the check received <NewTag id="run-missed-got-need" />
-        </h3>
-        <label className="flex flex-col gap-1 text-xs text-slate-400">
-          Check
-          <select className={select} value={pair.key} onChange={(e) => setChoice(e.target.value)}>
-            {pairs.map((p) => (
-              <option key={p.key} value={p.key}>
-                {p.label}{p.name !== p.label ? ` · ${p.name}` : ""} ({p.vals.length})
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <div className="flex flex-wrap gap-2 text-[11px] text-slate-400">
-        <span className="rounded border border-border px-2 py-0.5">Needed: <b className="text-slate-200">{pair.needText || "—"}</b></span>
-        <span className="rounded border border-border px-2 py-0.5">Misses: <b className="text-slate-200">{pair.vals.length}</b></span>
-        {median != null ? <span className="rounded border border-border px-2 py-0.5">Middle reading: <b className="text-amber-300">{fmtNum(median)}{pair.unit}</b></span> : null}
-        {best != null ? <span className="rounded border border-border px-2 py-0.5">Closest: <b className="text-amber-300">{fmtNum(best)}{pair.unit}</b></span> : null}
-        {near != null ? <span className="rounded border border-border px-2 py-0.5" title="Readings at 90% or more of the needed level: lowering the level a little would let these through">Near misses (within 10%): <b className="text-slate-200">{near}</b></span> : null}
-        {missing ? <span className="rounded border border-border px-2 py-0.5">No reading: <b className="text-loss">{missing}</b></span> : null}
-      </div>
-      {missing && !got.length ? (
-        <p className="text-[11px] text-amber-300">
-          No number was read at all for this check, so it said no every time. For waiting orders that means no Most active scan was saved for those days on this server: the check can never pass in this backtest.
-        </p>
-      ) : null}
-      <div className="grid gap-4 lg:grid-cols-2">
-        <div>
-          <h4 className="mb-1 text-[11px] font-semibold text-slate-300">Misses by range received (bar chart)</h4>
-          <Bars items={ranges.map((r) => ({ key: r.label, value: r.value }))} color={C.avg} height={170} />
-        </div>
-        <div>
-          <h4 className="mb-1 text-[11px] font-semibold text-slate-300">Share of each range (pie chart)</h4>
-          <Pie items={ranges} word="misses" />
-        </div>
-      </div>
+    <div className="space-y-3">
+      <h3 className="text-xs font-semibold text-slate-200">
+        What each check received <NewTag id="run-missed-got-need" />
+      </h3>
+      <p className="text-[11px] text-slate-400">
+        One chart per check. A check that needs at least a level (waiting / executed orders, density, ADX, volume) counts the misses in ranges up to its threshold, drawn as the red dashed line. VWAP, cumulative delta, EMA and range checks (RSI, SMA gap) count how far each reading was on the wrong side, from 0 (where it would pass). Amber = closest to passing. {picked ? "Showing the reason picked above; click it again to see every check." : "Click a reason above to see only its chart."}
+      </p>
+      {shown.map((p) => (
+        <CheckRanges key={p.key} pair={p} />
+      ))}
     </div>
   );
 }
