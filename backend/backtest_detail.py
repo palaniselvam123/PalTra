@@ -41,6 +41,21 @@ def _trend(raw: str | None) -> str | None:
     return str(data.get("phase") or "") or None if isinstance(data, dict) else None
 
 
+def _flow(raw) -> dict | None:
+    """A trade's saved readings at its entry / exit (TradeLog.entry_flow / exit_flow, flow_exit.entry_reads): executed
+    buy % over a window and the latest fresh waiting-orders buy %. None when not saved (older rows)."""
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw) if isinstance(raw, str) else raw
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    keep = {k: data[k] for k in ("buy", "src", "from", "to", "wait_buy", "read_at") if data.get(k) is not None}
+    return keep or None
+
+
 def load(run_ids: list[int], reads: bool = True) -> dict[int, list[dict]]:
     """Each run's closed trades (a run stopped mid-day leaves REPLAY_STOPPED rows: left out), oldest first."""
     from database import session_factory
@@ -92,6 +107,8 @@ def load(run_ids: list[int], reads: bool = True) -> dict[int, list[dict]]:
                     "best_pts": _r(best),
                     "worst_pts": _r(worst),
                     "trend": _trend(t.entry_regime),
+                    "entry_flow": _flow(getattr(t, "entry_flow", None)),
+                    "exit_flow": _flow(getattr(t, "exit_flow", None)),
                     "buy_pct": None,
                     "rvol": None,
                     "value_cr": None,
