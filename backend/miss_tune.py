@@ -13,6 +13,10 @@ misses, so it is left out), the bot would have closed most trades before the day
 new trade can change what follows on that stock. The pick is meant to be checked with a real backtest of the same days
 (`tuned_settings`, the run page's "Backtest these settings"), which never touches the bot's own settings.
 
+Since 4 Dec 2026 (owner's case: estimate +₹7.5 lakh, backtest +₹5k) the main figure is the *likely* one: each miss is
+followed with the run's own stop, target and square-off (miss_follow.py), one trade per stock at a time, and the run's
+trades a new trade would have pushed out are taken off at their real P&L. The held-to-close figure stays as the best case.
+
 Read-only: nothing is saved, replayed or ordered here.
 """
 from __future__ import annotations
@@ -230,37 +234,119 @@ def candidates(rows: list[dict], settings: dict) -> dict[str, list]:
     return out
 
 
+def money_follow(row: dict, settings: dict) -> dict | None:
+    """What the missed trade would have made followed as the bot would have (miss_follow.py: the run's stop, target
+    and square-off): ₹ before and after charges, and when it was open."""
+    f = row.get("follow") or {}
+    entry, exit_ = float(f.get("entry_price") or 0), float(f.get("exit_price") or 0)
+    if entry <= 0 or exit_ <= 0:
+        return None
+    qty = qty_of(row.get("symbol") or "", settings)
+    sign = 1.0 if row.get("side") == "LONG" else -1.0
+    gross = sign * (exit_ - entry) * qty
+    buy, sell = (entry, exit_) if sign > 0 else (exit_, entry)
+    try:
+        cost = float(calculate_charges(buy, sell, qty).get("total_charges", 0.0))
+    except Exception:  # noqa: BLE001
+        cost = 0.0
+    return {"gross": round(gross, 2), "net": round(gross - cost, 2), "qty": qty, "start": int(f["entry_ts"]),
+            "end": int(f["exit_ts"]), "reason": f.get("reason")}
+
+
 class Scorer:
-    def __init__(self, rows: list[dict], settings: dict) -> None:
+    """Scores a setting state two ways:
+
+    - **likely** (the main numbers, when the misses could be followed on cached candles): each let-through miss is
+      followed with the run's stop / target / square-off (`follow`), a miss is not taken while the run already held
+      that stock or a new trade on it is still open (one trade per stock at a time), and every trade the run took on
+      that stock while a new trade was open is taken back off (`displaced`, at its real P&L);
+    - **close** (`close_*`, the best case): each let-through miss held to the day's last candle, once per stock a day.
+    """
+
+    def __init__(self, rows: list[dict], settings: dict, trades: list[dict] | None = None) -> None:
         self.settings = settings
         days = sorted({r.get("day") or "" for r in rows})
-        half = set(days[: len(days) // 2]) if len(days) >= 2 else set()
+        self.half = set(days[: len(days) // 2]) if len(days) >= 2 else set()
         self.rows = []
         for r in sorted(rows, key=lambda x: int(x.get("ts") or 0)):
             if r.get("entered_ts"):
                 continue  # it became a trade later anyway: entering earlier cannot be judged from the record
             m = money(r, settings)
-            if m is None:
+            f = money_follow(r, settings)
+            if m is None and f is None:
                 continue
-            self.rows.append((r, m, (r.get("day") or "") in half))
+            self.rows.append((r, m, f, (r.get("day") or "") in self.half))
         self.measurable = len(self.rows)
+        self.followed = sum(1 for _r, _m, f, _h in self.rows if f is not None)
+        self.likely = self.followed > 0
+        self.trades: dict[str, list[dict]] = {}
+        for t in trades or []:
+            if t.get("symbol") and t.get("entry_ts") is not None:
+                self.trades.setdefault(t["symbol"], []).append(t)
+        for mine in self.trades.values():
+            mine.sort(key=lambda t: t["entry_ts"])
+
+    def _held(self, symbol: str, at: int, gone: set) -> bool:
+        for t in self.trades.get(symbol, ()):
+            if t["entry_ts"] > at:
+                break
+            if t["id"] not in gone and t["entry_ts"] <= at < (t.get("exit_ts") or t["entry_ts"]):
+                return True
+        return False
 
     def score(self, state: State) -> dict:
+        close = {"trades": 0, "gross": 0.0, "net": 0.0, "wins": 0}
         seen: set[tuple[str, str]] = set()
-        out = {"trades": 0, "gross": 0.0, "net": 0.0, "wins": 0, "first": 0.0, "second": 0.0, "symbols": set()}
-        for r, m, first in self.rows:
-            key = (r.get("symbol") or "", r.get("day") or "")
-            if key in seen or not passes(r, state, self.settings):
+        out = {"trades": 0, "gross": 0.0, "net": 0.0, "wins": 0, "first": 0.0, "second": 0.0, "symbols": set(),
+               "displaced": 0, "displaced_net": 0.0, "stopped": 0, "busy": 0}
+        busy: dict[str, int] = {}
+        gone: set = set()
+        close_halves = {"first": 0.0, "second": 0.0}
+        close_syms: set = set()
+        for r, m, f, first in self.rows:
+            if not passes(r, state, self.settings):
                 continue
-            seen.add(key)  # held to the day's end: later misses of the same stock that day would be the same trade
+            symbol, day = r.get("symbol") or "", r.get("day") or ""
+            if m is not None and (symbol, day) not in seen:
+                seen.add((symbol, day))  # held to the day's end: later misses that day would be the same trade
+                close["trades"] += 1
+                close["gross"] += m["gross"]
+                close["net"] += m["net"]
+                close["wins"] += 1 if m["net"] > 0 else 0
+                close_halves["first" if first else "second"] += m["net"]
+                close_syms.add(symbol)
+            if not self.likely or f is None:
+                continue
+            if f["start"] < busy.get(symbol, 0) or self._held(symbol, f["start"], gone):
+                out["busy"] += 1  # the stock already had a trade open: the bot takes one at a time
+                continue
+            busy[symbol] = f["end"]
+            half = "first" if first else "second"
             out["trades"] += 1
-            out["gross"] += m["gross"]
-            out["net"] += m["net"]
-            out["wins"] += 1 if m["net"] > 0 else 0
-            out["first" if first else "second"] += m["net"]
-            out["symbols"].add(key[0])
+            out["gross"] += f["gross"]
+            out["net"] += f["net"]
+            out["wins"] += 1 if f["net"] > 0 else 0
+            out["stopped"] += 1 if f["reason"] == "STOP" else 0
+            out[half] += f["net"]
+            out["symbols"].add(symbol)
+            for t in self.trades.get(symbol, ()):
+                if t["id"] in gone or not f["start"] <= t["entry_ts"] < f["end"]:
+                    continue
+                gone.add(t["id"])  # the run took this trade while the new one would have kept the stock busy
+                out["displaced"] += 1
+                out["displaced_net"] += float(t.get("net") or 0)
+                out["gross"] -= float(t.get("gross") or 0)
+                out["net"] -= float(t.get("net") or 0)
+                out["first" if (t.get("day") or "") in self.half else "second"] -= float(t.get("net") or 0)
+        if not self.likely:
+            out.update(close)
+            out.update(close_halves)
+            out["symbols"] = close_syms
         out["symbols"] = len(out["symbols"])
-        for k in ("gross", "net", "first", "second"):
+        out["basis"] = "likely" if self.likely else "close"
+        out["close_trades"], out["close_wins"] = close["trades"], close["wins"]
+        out["close_gross"], out["close_net"] = round(close["gross"], 2), round(close["net"], 2)
+        for k in ("gross", "net", "first", "second", "displaced_net"):
             out[k] = round(out[k], 2)
         return out
 
@@ -337,10 +423,12 @@ def _plan(state: State, result: dict, steps: list[dict], settings: dict) -> dict
     }
 
 
-def tune(rows: list[dict], settings: dict, run_pnl: dict | None = None) -> dict:
+def tune(rows: list[dict], settings: dict, run_pnl: dict | None = None, trades: list[dict] | None = None) -> dict:
     """The best settings found from the misses. `rows` from skip_log.analyze (reasons carry `measures`); `settings` the
-    run's saved settings; `run_pnl` {gross, net, trades} of the run as it played."""
-    scorer = Scorer(rows, settings)
+    run's saved settings; `run_pnl` {gross, net, trades} of the run as it played; `trades` the run's own trades
+    ({id, symbol, day, entry_ts, exit_ts, gross, net}) for one trade per stock at a time. Misses that carry `follow`
+    (miss_follow.follow_all) are scored as the bot would have traded them; else held to the day's end."""
+    scorer = Scorer(rows, settings, trades)
     cands = candidates(rows, settings)
     by_key = {k.key: k for k in KNOBS}
     singles = []
@@ -360,6 +448,8 @@ def tune(rows: list[dict], settings: dict, run_pnl: dict | None = None) -> dict:
                 "trades": int(pnl.get("trades") or 0)},
         "misses": len(rows),
         "measurable": scorer.measurable,
+        "followed": scorer.followed,
+        "basis": "likely" if scorer.likely else "close",
         "knobs": [{"key": k, "label": by_key[k].label, "moves": [m if m == "off" else float(m) for m in v]}
                   for k, v in cands.items()],
         "best": _plan(best_state, best, best_steps, settings) if best_steps else None,
@@ -387,22 +477,44 @@ def _answer(out: dict) -> list[str]:
                      "have lost after charges. The checks are doing their job on these days.")
         return lines
     a = best["added"]
-    lines.append(
-        f"Best found: {'; '.join(best['lines'])}. It would have let {a['trades']} more trades through "
-        f"({a['wins']} ending the day in profit), adding about {_rs(a['net'])} after charges "
-        f"to the run's {_rs(run['net'])}."
-    )
+    if out.get("basis") == "likely":
+        dropped = (f", and {a['displaced']} of the run's own trades would not have happened (the stock was busy), "
+                   f"together {_rs(a['displaced_net'])}") if a.get("displaced") else ""
+        lines.append(
+            f"Best found: {'; '.join(best['lines'])}. Traded as the bot would (its stop, target and square-off, one "
+            f"trade per stock at a time), it would have let {a['trades']} more trades through ({a['wins']} in profit, "
+            f"{a['stopped']} closed by the stop){dropped}. Likely change: about {_rs(a['net'])} after charges to the "
+            f"run's {_rs(run['net'])}."
+        )
+        lines.append(
+            f"Best case, every new trade held to the day's last candle: {_rs(a['close_net'])} "
+            f"({a['close_trades']} trades). The real result is usually near the likely figure, not this one."
+        )
+    else:
+        lines.append(
+            f"Best found: {'; '.join(best['lines'])}. It would have let {a['trades']} more trades through "
+            f"({a['wins']} ending the day in profit), adding about {_rs(a['net'])} after charges "
+            f"to the run's {_rs(run['net'])}."
+        )
     if not best["holds"]:
         lines.append("It does not pay in both halves of the run's days, so part of it may be luck.")
     if safe is not None and safe["changes"] != best["changes"]:
         lines.append(
             f"Safer pick (every change pays in both halves): {'; '.join(safe['lines'])}, about {_rs(safe['added']['net'])}."
         )
-    lines.append(
-        "This assumes each new trade was held to the day's last candle; the bot's own stop and exits would close most "
-        "of them sooner, and the trades the run did take may change too. Press \"Backtest these settings\" to play the "
-        "same days with them: your bot's own settings are not touched."
-    )
+    if out.get("basis") == "likely":
+        lines.append(
+            "Still an estimate: the bot's other exits (crosses, counter candles, V-turn …), the wallet balance and the "
+            "trades after a dropped one are not played. Press \"Backtest these settings\" to play the same days with "
+            "them: your bot's own settings are not touched."
+        )
+    else:
+        lines.append(
+            "The candles of these days are not in the cache, so this assumes each new trade was held to the day's last "
+            "candle; the bot's own stop and exits would close most of them sooner, and the trades the run did take may "
+            "change too. Press \"Backtest these settings\" to play the same days with them: your bot's own settings are "
+            "not touched."
+        )
     return lines
 
 

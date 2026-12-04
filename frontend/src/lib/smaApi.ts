@@ -4903,13 +4903,22 @@ export type SkipRow = {
   reasons: { code: string; label: string; detail: string; measures?: SkipMeasure[] }[];
   after: { end_pct: number; best_pct: number; worst_pct: number } | null;
 };
-export type TuneResult = { trades: number; gross: number; net: number; wins: number; first: number; second: number; symbols: number };
+export type TuneResult = {
+  trades: number; gross: number; net: number; wins: number; first: number; second: number; symbols: number;
+  /** "likely" = each new trade followed with the run's stop / target / square-off, one trade per stock at a time, the
+   * run's trades it pushed out taken off; "close" = held to the day's last candle (the candles were not cached). */
+  basis?: "likely" | "close";
+  displaced?: number; displaced_net?: number; stopped?: number; busy?: number;
+  /** Best case: every new trade held to the day's last candle. */
+  close_trades?: number; close_wins?: number; close_gross?: number; close_net?: number;
+};
 export type TunePlan = {
   changes: Record<string, number | boolean | string>; lines: string[]; holds: boolean; added: TuneResult;
   steps: { text: string; gain: number; trades: number }[];
 };
 export type RunTune = {
   run_id: number; run: { gross: number; net: number; trades: number }; misses: number; measurable: number;
+  followed?: number; basis?: "likely" | "close";
   knobs: { key: string; label: string; moves: (number | "off")[] }[];
   best: TunePlan | null; safe: TunePlan | null;
   singles: (TuneResult & { knob: string; label: string; text: string; changes: Record<string, number | boolean | string>; holds: boolean })[];

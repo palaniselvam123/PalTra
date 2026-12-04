@@ -82,12 +82,12 @@ export function BestSettings({ runId }: { runId: number }) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="max-w-3xl text-xs leading-relaxed text-slate-300">
           <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-            <Sparkles size={15} className="text-violet-300" /> Find better settings from these missed entries <NewTag id="run-best-settings" />
+            <Sparkles size={15} className="text-violet-300" /> Find better settings from these missed entries <NewTag id="run-best-settings" /> <NewTag id="run-best-settings-likely" />
           </h3>
           <p className="mt-1">
             Tries looser levels for the checks that held trades back (order-flow %, executed volume, ADX, volume, RSI range, or a
             check off), one change at a time, and keeps the combination whose let-through trades would have made the most after
-            charges. Then <b>Backtest these settings</b> plays the same days with them so you see the real profit. Your bot&apos;s
+            charges, each traded as the bot would (its stop, target and square-off, one trade per stock at a time). Then <b>Backtest these settings</b> plays the same days with them so you see the real profit. Your bot&apos;s
             own settings are not changed.
           </p>
         </div>
@@ -104,6 +104,9 @@ export function BestSettings({ runId }: { runId: number }) {
           </ul>
           <p className="text-[11px] text-slate-500">
             Read from {data.measurable} of {data.misses} missed entries (the rest entered later anyway, or have no price after them).
+            {data.basis === "likely"
+              ? ` ${data.followed ?? 0} followed on the day's candles with this run's stop, target and square-off, one trade per stock at a time.`
+              : " The candles of these days are not cached here, so each trade is held to the day's end (best case)."}
           </p>
           <div className="grid gap-3 lg:grid-cols-2">
             {([["best", "Best found", data.best], ["safe", "Safer pick (pays in both halves of the days)", data.safe]] as const).map(
@@ -124,7 +127,9 @@ export function BestSettings({ runId }: { runId: number }) {
                       <th className="px-2 py-1 text-left font-medium">Change</th>
                       <th className="px-2 py-1 text-right font-medium">Trades added</th>
                       <th className="px-2 py-1 text-right font-medium">Ended in profit</th>
-                      <th className="px-2 py-1 text-right font-medium">Added (after charges)</th>
+                      <th className="px-2 py-1 text-right font-medium">Run trades dropped</th>
+                      <th className="px-2 py-1 text-right font-medium">Likely (after charges)</th>
+                      <th className="px-2 py-1 text-right font-medium">Held to close</th>
                       <th className="px-2 py-1 text-right font-medium">Both halves</th>
                       <th className="px-2 py-1" />
                     </tr>
@@ -137,7 +142,9 @@ export function BestSettings({ runId }: { runId: number }) {
                           <td className="px-2 py-1">{s.text}</td>
                           <td className="px-2 py-1 text-right tabular-nums">{s.trades}</td>
                           <td className="px-2 py-1 text-right tabular-nums">{s.wins}</td>
+                          <td className="px-2 py-1 text-right tabular-nums">{s.displaced ?? 0}</td>
                           <td className={clsx("px-2 py-1 text-right tabular-nums", s.net >= 0 ? "text-profit" : "text-loss")}>{rs(s.net)}</td>
+                          <td className="px-2 py-1 text-right tabular-nums text-slate-400">{rs(s.close_net ?? s.net)}</td>
                           <td className="px-2 py-1 text-right">{s.holds ? "yes" : "no"}</td>
                           <td className="px-2 py-1 text-right">
                             <TestButton test={tests[key]} small onTest={() => void test(key, { changes: s.changes, lines: [s.text], holds: s.holds, added: s, steps: [] })} />
@@ -195,11 +202,22 @@ function PlanCard({ title, plan, run, test, base, basis, onTest }: {
           ))}
         </tbody>
       </table>
-      <div className="grid grid-cols-3 gap-2">
-        <Stat label="This run (after charges)" value={rs(run.net, false)} sub={`${run.trades} trades`} />
-        <Stat label="Estimated extra" value={rs(plan.added.net)} sub={`${plan.added.trades} more trades`} cls="text-profit" />
-        <Stat label="Estimated total" value={rs(run.net + plan.added.net, false)} sub="held to the day's end" />
-      </div>
+      {plan.added.basis === "likely" ? (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <Stat label="This run (after charges)" value={rs(run.net, false)} sub={`${run.trades} trades`} />
+          <Stat label="Likely extra" value={rs(plan.added.net)} cls={plan.added.net >= 0 ? "text-profit" : "text-loss"}
+            sub={`${plan.added.trades} new trades (${plan.added.stopped ?? 0} stopped) · ${plan.added.displaced ?? 0} of the run's dropped`} />
+          <Stat label="Likely total" value={rs(run.net + plan.added.net, false)} sub="with the stop, one trade per stock" />
+          <Stat label="Best case total" value={rs(run.net + (plan.added.close_net ?? 0), false)} cls="text-slate-400"
+            sub={`each of ${plan.added.close_trades ?? 0} trades held to the day's end`} />
+        </div>
+      ) : (
+        <div className="grid grid-cols-3 gap-2">
+          <Stat label="This run (after charges)" value={rs(run.net, false)} sub={`${run.trades} trades`} />
+          <Stat label="Estimated extra" value={rs(plan.added.net)} sub={`${plan.added.trades} more trades`} cls="text-profit" />
+          <Stat label="Estimated total" value={rs(run.net + plan.added.net, false)} sub="held to the day's end (best case)" />
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <TestButton test={test} onTest={onTest} />
         {test?.status && !test.result && <span className="text-slate-400">{test.status}</span>}
