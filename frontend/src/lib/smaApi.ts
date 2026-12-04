@@ -2900,6 +2900,9 @@ export type CompareVerdict = {
 };
 
 /** One closed trade of a compared run (backend/backtest_detail.py). `pnl` follows the basis asked for. */
+/** A trade's saved reading (flow_exit.entry_reads): `buy` executed buy % over `from`..`to` (epoch s), `src` T ticks /
+ * C candle shape; `wait_buy` waiting buy % of the Most active read at `read_at`. */
+export type CmpFlow = { buy?: number; src?: string; from?: number; to?: number; wait_buy?: number; read_at?: number };
 export type CmpTrade = {
   id: number;
   run_id: number;
@@ -2922,6 +2925,9 @@ export type CmpTrade = {
   best_pts: number | null;
   worst_pts: number | null;
   trend: string | null;
+  /** What the bot read at the entry / exit (saved on the trade): executed buy % over a window, latest waiting buy %. */
+  entry_flow?: CmpFlow | null;
+  exit_flow?: CmpFlow | null;
   /** Buyers' share of the waiting orders in the latest saved Most active read before the entry (0-100). */
   buy_pct: number | null;
   rvol: number | null;
@@ -3477,6 +3483,8 @@ export const smaApi = {
     request<StrategyPresets>(`/api/config/presets/${id}?desk=${presetDesk()}`, { method: "DELETE" }, 12000, false),
   saveConfig: (body: Partial<SmaConfig>) =>
     request<SmaConfig>("/api/config", { method: "PUT", body: JSON.stringify(body) }),
+  /** The default value of every strategy field (what "Reset to defaults" sets). Read-only. */
+  configDefaults: () => request<Partial<SmaConfig>>("/api/config/defaults"),
   /** Put this desk's strategy settings back to the defaults (Trade list, mode and name stay). */
   resetConfig: (confirmLive = false, withStocks = false) =>
     request<{ changed: string[]; config: SmaConfig }>("/api/config/reset", {

@@ -28,6 +28,7 @@ import {
 } from "@/lib/smaApi";
 import { strategyLabel, type Settings } from "./BacktestRuns";
 import { CompareCandles, runCandle } from "./CompareCandles";
+import { CompareRunRules } from "./CompareRunRules";
 import { REASON_SHORT } from "./TradeHistoryTable";
 import { pnlTone } from "./ui";
 
@@ -820,6 +821,7 @@ function StockByStock({ detail, runs, tag }: { detail: Detail; runs: Run[]; tag:
   const shown = find.trim() ? stocks.filter((s) => s.symbol.includes(find.trim().toUpperCase())) : stocks;
   const dayTrades = useMemo(() => mine.filter((t) => t.date === theDay).sort((a, b) => a.entry_ts - b.entry_ts || a.run_id - b.run_id), [mine, theDay]);
   const candleRuns = useMemo(() => runs.map((r, i) => ({ id: r.id, place: i })), [runs]);
+  const ruleRuns = useMemo(() => runs.map((r, i) => ({ id: r.id, place: i, settings: r.settings as unknown as Record<string, unknown> })), [runs]);
   const baseSize = runCandle((runs.find((r) => r.id === detail.base) ?? runs[0])?.settings);
   const lines = chart && chart.symbol === picked && chart.day === theDay ? chart.runs.map((r) => lineOf(r, colorOf(place.get(r.run_id) ?? 0))) : [];
   const anyLogged = lines.some((l) => l.logged);
@@ -917,7 +919,10 @@ function StockByStock({ detail, runs, tag }: { detail: Detail; runs: Run[]; tag:
           </div>
           <p className="mb-1 hidden text-xs text-slate-400 print:block">{dayShort(theDay)}</p>
           {picked && theDay ? (
-            <CompareCandles symbol={picked} day={theDay} runs={candleRuns} trades={dayTrades} defaultSize={baseSize} exitWord={exitWord} entryWord={entryWord} />
+            <>
+              <CompareCandles symbol={picked} day={theDay} runs={candleRuns} trades={dayTrades} defaultSize={baseSize} exitWord={exitWord} entryWord={entryWord} />
+              <CompareRunRules symbol={picked} runs={ruleRuns} />
+            </>
           ) : null}
           <p className="mb-1 text-xs font-semibold text-slate-200">Each run&apos;s P&amp;L on {picked} through the day</p>
           {lines.length ? (

@@ -4219,9 +4219,9 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
 type RuleGroup = "enter" | "check" | "exit" | "gap" | "stop" | "advanced";
 
 /** One switched-on setting, in plain words, and what "Turn off" sets (none for the core exits). */
-type Rule = { group: RuleGroup; key: string; text: string; off?: Partial<Record<keyof SmaConfig, string | boolean>>; warn?: boolean };
+export type Rule = { group: RuleGroup; key: string; text: string; off?: Partial<Record<keyof SmaConfig, string | boolean>>; warn?: boolean };
 
-const RULE_GROUPS: { id: RuleGroup; title: string }[] = [
+export const RULE_GROUPS: { id: RuleGroup; title: string }[] = [
   { id: "enter", title: "1. When to enter" },
   { id: "check", title: "2. Checks before entering" },
   { id: "exit", title: "3. When to exit" },

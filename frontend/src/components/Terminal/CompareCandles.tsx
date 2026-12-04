@@ -12,7 +12,7 @@ import { ColorType, LineStyle, createChart, type IChartApi, type ISeriesApi, typ
 import { NewTag } from "@/components/ui/NewTag";
 import { heikinAshi, shown, useChartStyle } from "@/lib/chartStyle";
 import { runName } from "@/lib/liveBook";
-import { smaApi, type Candle, type CmpTrade } from "@/lib/smaApi";
+import { smaApi, type Candle, type CmpFlow, type CmpTrade } from "@/lib/smaApi";
 
 /** The medium SMA's colour, as on the strategy chart (StrategyChart MID_LINE_COLOR). */
 const MID_LINE_COLOR = "#F59E0B";
@@ -83,6 +83,22 @@ export function snapMarkers<M extends { time: number }>(markers: M[], times: num
     }
     return at < 0 || sorted[at] === m.time ? m : { ...m, time: sorted[at] };
   });
+}
+
+/** What a trade read at its entry / exit, in words: executed buy / sell % over its window and the waiting orders. */
+export function flowText(flow: CmpFlow | null | undefined, fallbackWait?: number | null): string {
+  const parts: string[] = [];
+  if (flow?.buy != null) {
+    const b = Math.round(flow.buy);
+    const span = flow.from && flow.to ? ` ${clockOf(flow.from)}-${clockOf(flow.to)}` : "";
+    parts.push(`executed buy ${b}% · sell ${100 - b}%${span}${flow.src === "C" ? " (from candles)" : ""}`);
+  }
+  const wait = flow?.wait_buy ?? fallbackWait;
+  if (wait != null) {
+    const w = Math.round(wait);
+    parts.push(`waiting buy ${w}% · sell ${100 - w}%${flow?.wait_buy != null && flow.read_at ? ` (read ${clockOf(flow.read_at)})` : ""}`);
+  }
+  return parts.length ? parts.join(" · ") : "no executed / waiting reading saved";
 }
 
 const money = (v: number) => `${v < 0 ? "−" : "+"}₹${Math.abs(v).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
@@ -297,6 +313,7 @@ export function CompareCandles({
                 {bar.sma9 != null ? ` · SMA fast ${bar.sma9.toFixed(2)}` : ""}
                 {bar.smaMid != null ? ` · middle ${bar.smaMid.toFixed(2)}` : ""}
                 {bar.sma21 != null ? ` · slow ${bar.sma21.toFixed(2)}` : ""}
+                {bar.vwap != null ? ` · VWAP ${bar.vwap.toFixed(2)} (close ${bar.close >= bar.vwap ? "above" : "below"})` : ""}
               </span>
             ) : null}
             {hovered.map((m) => (
@@ -306,11 +323,13 @@ export function CompareCandles({
                 {m.kind === "in" ? (
                   <span>
                     {m.trade.side === "LONG" ? "bought" : "sold"} {m.trade.entry_at.slice(0, 5)} at ₹{m.trade.entry_price} · {entryWord(m.trade.entry_reason)}
+                    <span className="text-slate-300"> · read at entry: {flowText(m.trade.entry_flow, m.trade.buy_pct)}</span>
                   </span>
                 ) : (
                   <span>
                     exit {m.trade.exit_at.slice(0, 5)} at ₹{m.trade.exit_price} · {exitWord(m.trade.exit_reason)} ·{" "}
                     <span className={m.trade.pnl >= 0 ? "text-emerald-400" : "text-rose-400"}>{money(m.trade.pnl)}</span>
+                    {m.trade.exit_flow ? <span className="text-slate-300"> · read at exit: {flowText(m.trade.exit_flow)}</span> : null}
                   </span>
                 )}
               </span>
