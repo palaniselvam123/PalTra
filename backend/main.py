@@ -61,6 +61,7 @@ import tsl_calc as tsl_calc_mod
 import regime_study
 import second_candle
 import trend_hold
+import miss_follow
 import miss_tune
 import wait_agree
 import strategy_lab
@@ -4229,6 +4230,30 @@ def _run_and_trades(run_id: int):
         return run, _run_settings(run), pnl
 
 
+def _run_trade_spans(run_id: int) -> list[dict]:
+    """The run's closed trades as {id, symbol, day, entry_ts, exit_ts, gross, net} (miss_tune: one trade per stock at a
+    time). Times are saved as IST wall time."""
+    from models import TradeLog
+
+    def ts(when):
+        if when is None:
+            return None
+        return int((when if when.tzinfo else when.replace(tzinfo=IST)).timestamp())
+
+    out = []
+    with session_factory()() as db:
+        q = db.query(TradeLog.id, TradeLog.symbol, TradeLog.entry_time, TradeLog.exit_time, TradeLog.gross_pnl,
+                     TradeLog.net_pnl, TradeLog.exit_reason).filter(TradeLog.run_id == run_id)
+        for tid, symbol, entry, exit_, gross, net, why in q.all():
+            if why == "REPLAY_STOPPED" or entry is None:
+                continue
+            start = ts(entry)
+            out.append({"id": tid, "symbol": symbol, "day": dt.datetime.fromtimestamp(start, IST).date().isoformat(),
+                        "entry_ts": start, "exit_ts": ts(exit_) or start, "gross": float(gross or 0),
+                        "net": float(net or 0)})
+    return out
+
+
 @app.get("/api/replay/runs/{run_id}/skips/tune")
 async def replay_run_skips_tune(run_id: int):
     """Find better settings from the run's missed entries (miss_tune.py): loosen the checks one change at a time and keep
@@ -4240,7 +4265,8 @@ async def replay_run_skips_tune(run_id: int):
         if run is None:
             return None
         rows = skip_log.analyze(skip_log.for_run(run_id), pnl["trades"])["rows"]
-        return {"run_id": run_id, **miss_tune.tune(rows, settings, pnl)}
+        miss_follow.follow_all(rows, settings)  # the run's stop / target / square-off on cached candles; no download
+        return {"run_id": run_id, **miss_tune.tune(rows, settings, pnl, _run_trade_spans(run_id))}
 
     out = await asyncio.to_thread(work)
     if out is None:
