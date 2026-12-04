@@ -597,3 +597,28 @@ def test_all_seven_checks_and_the_stack_are_the_defaults_and_old_files_move_to_t
     # A choice saved after the change is kept.
     later = scalp_alerts.clean({"defaults_v": 2, "strong_min_checks": 6, "arm_strong_stack": False})
     assert later.strong_min_checks == 6 and later.arm_strong_stack is False
+
+
+def test_most_active_replay_ignores_the_three_sma_stack_even_when_its_third_repeats_the_slow_sma():
+    """Owner's case, 4 Dec: Bot 1 on SMA 9 / 50 and the stack's third SMA 50 refused a "Most active only" replay."""
+    import datetime as dt
+    from types import SimpleNamespace
+
+    import pytest
+    from fastapi import HTTPException
+
+    import main
+    import scalp_alerts
+
+    alerts = scalp_alerts.clean({"arm_strong_stack": True, "arm_strong_third": 50})
+    cfg = SimpleNamespace(sma_fast=9, sma_slow=50)
+    body = SimpleNamespace()
+    t = dt.time
+    rule = main._auto_arm_rule(body, "ACTIVE", t(9, 30), t(14, 30), None, alerts, cfg)
+    assert rule.stack is False and rule.widen == 0
+    for source in ("TREND", "BOTH"):
+        with pytest.raises(HTTPException) as refused:
+            main._auto_arm_rule(body, source, t(9, 30), t(14, 30), None, alerts, cfg)
+        assert "third SMA (50)" in refused.value.detail and "Alerts tab" in refused.value.detail
+    ok = main._auto_arm_rule(SimpleNamespace(third=100), "TREND", t(9, 30), t(14, 30), None, alerts, cfg)
+    assert ok.stack and ok.third == 100

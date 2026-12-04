@@ -3263,9 +3263,15 @@ def _auto_arm_rule(body, source: str, first: dt.time, last: dt.time, until: dt.t
         rule.stack, rule.widen, rule.ready_strong = False, 0, False
         rule.force_strong = rule.force_pressure = False
         rule.side = get("side") or "BOTH"
+    if source == "ACTIVE":
+        # Most active picks come from the saved scans: the three-SMA stack is a Trend quality rule and is never read
+        # (owner's case, 4 Dec: a bot on SMA 9 / 50 with the stack's third SMA 50 refused every Most active replay).
+        rule.stack, rule.widen = False, 0
     if (rule.stack or rule.widen) and rule.third in (rule.sma_fast, rule.sma_slow):
         raise HTTPException(
-            400, f"The third SMA must be a different length from SMA {rule.sma_fast} and SMA {rule.sma_slow}."
+            400,
+            f"The third SMA ({rule.third}) must be a different length from SMA {rule.sma_fast} and SMA {rule.sma_slow}. "
+            "Change \"Three SMAs stacked\" → third SMA on the Alerts tab (or untick it), or pick Most active only.",
         )
     return rule
 
