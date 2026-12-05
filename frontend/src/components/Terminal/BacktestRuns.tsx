@@ -283,7 +283,12 @@ export function pickRuleRows(run: { settings: Settings; days_total?: number; sta
       rows.push(["Trend read every", `${n("every_min") ?? "-"} min`]);
       rows.push(["Trend candle", `${n("minutes") ?? "-"} min${s("candles") === "HA" ? ", Heikin Ashi" : ""}`]);
       if (n("skip_candles")) rows.push(["Skip today's first candles", `${n("skip_candles")}`]);
+      if (n("sma_fast") && n("sma_slow")) rows.push(["Trend read on", `SMA ${n("sma_fast")} / ${n("sma_slow")}`]);
       rows.push(["Strong trend", `${n("min_checks") ?? 6} of 7 checks or more, ${s("side") === "UP" ? "up only" : s("side") === "DOWN" ? "down only" : "up or down"}`]);
+      if (r.stack || n("widen")) {
+        const lines = [n("sma_fast"), n("sma_slow"), n("third")].filter((v): v is number => !!v).sort((a, b) => a - b);
+        rows.push(["Three SMAs stacked", `SMA ${lines.join(" / ")} in order the trend's way${n("widen") ? `, both gaps widening ${n("widen")}+ candles` : ""}`]);
+      }
     }
     if (src !== "TREND") {
       const who = s("pressure_side") === "BUY" ? "buyers" : s("pressure_side") === "SELL" ? "sellers" : "buyers or sellers";

@@ -3337,6 +3337,9 @@ export type AutoArmBody = {
   stack?: boolean;
   widen?: number;
   third?: number;
+  /** The SMA periods the Trend quality picks are read on (both or neither); left out = Bot 1's own. Picking only. */
+  sma_fast?: number;
+  sma_slow?: number;
   pct?: number;
   pressure_side?: "BOTH" | "BUY" | "SELL";
   min_value_cr?: number;

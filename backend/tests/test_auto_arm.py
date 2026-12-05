@@ -622,3 +622,50 @@ def test_most_active_replay_ignores_the_three_sma_stack_even_when_its_third_repe
         assert "third SMA (50)" in refused.value.detail and "Alerts tab" in refused.value.detail
     ok = main._auto_arm_rule(SimpleNamespace(third=100), "TREND", t(9, 30), t(14, 30), None, alerts, cfg)
     assert ok.stack and ok.third == 100
+
+
+def test_auto_arm_replay_reads_its_own_sma_periods_and_a_middle_third_sma():
+    """Owner's request, 5 Dec: an auto-arm backtest on SMA 5 / 9 / 13 while Bot 1 trades 9 / 21."""
+    import datetime as dt
+    from types import SimpleNamespace
+
+    import pytest
+    from fastapi import HTTPException
+
+    import main
+    import scalp_alerts
+    import scalp_picks
+
+    alerts = scalp_alerts.clean({"arm_strong_stack": True, "arm_strong_third": 50})
+    cfg = SimpleNamespace(sma_fast=9, sma_slow=21)
+    t = dt.time
+    rule = main._auto_arm_rule(SimpleNamespace(sma_fast=5, sma_slow=13, third=9), "TREND", t(9, 30), t(14, 30), None,
+                               alerts, cfg)
+    assert (rule.sma_fast, rule.sma_slow, rule.third, rule.stack) == (5, 13, 9, True)
+    # Saved with the run and played the same on Resume.
+    again = scalp_picks.rule_from_dict(rule.as_dict(), 9, 21)
+    assert (again.sma_fast, again.sma_slow, again.third) == (5, 13, 9)
+    # Left out = Bot 1's own, as before.
+    plain = main._auto_arm_rule(SimpleNamespace(), "TREND", t(9, 30), t(14, 30), None, alerts, cfg)
+    assert (plain.sma_fast, plain.sma_slow) == (9, 21)
+    for bad in ({"sma_fast": 13, "sma_slow": 5}, {"sma_fast": 5, "sma_slow": 0}):
+        with pytest.raises(HTTPException) as refused:
+            main._auto_arm_rule(SimpleNamespace(**bad), "TREND", t(9, 30), t(14, 30), None, alerts, cfg)
+        assert refused.value.status_code == 400
+    with pytest.raises(HTTPException) as same:
+        main._auto_arm_rule(SimpleNamespace(sma_fast=5, sma_slow=13, third=13), "TREND", t(9, 30), t(14, 30), None,
+                            alerts, cfg)
+    assert "SMA 5 and SMA 13" in same.value.detail
+
+
+def test_three_sma_read_puts_a_middle_third_sma_in_order():
+    import numpy as np
+    import pandas as pd
+
+    import chop_scan
+
+    closes = np.linspace(100, 130, 60)
+    bars = pd.DataFrame({"ts": np.arange(60) * 300, "open": closes, "high": closes + 0.5, "low": closes - 0.5,
+                         "close": closes})
+    read = chop_scan.three_read(bars, 5, 13, 9)
+    assert read["stack3"] == "BULLISH"
