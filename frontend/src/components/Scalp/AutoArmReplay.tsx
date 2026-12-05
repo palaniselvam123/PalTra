@@ -10,6 +10,8 @@ import { replayActive, smaApi, type AutoArmBody, type ScalpAlerts } from "@/lib/
 import { BacktestQueuePanel } from "@/components/Scalp/BacktestQueue";
 import { lastClosedWeekdays, todayInSession } from "@/lib/tradingDays";
 import { ResumePickRuns } from "@/components/Scalp/ResumePickRuns";
+import { SmaPick } from "@/components/Scalp/SmaPick";
+import { DESK_SMA, smaError, type ScanSma } from "@/lib/scanSizes";
 
 const DAYS = [1, 2, 3, 5, 10, 15, 20, 30];
 // The longest range one replay run takes (replay.MAX_RANGE_DAYS).
@@ -42,6 +44,9 @@ export function AutoArmReplay({ armed }: { armed: Map<string, string[]> }) {
   const [minutes, setMinutes] = useState(5);
   const [candles, setCandles] = useState<"NORMAL" | "HA">("NORMAL");
   const [skipFirst, setSkipFirst] = useState(0);
+  // The SMA periods the Trend quality picks are read on: Bot 1's own (DESK_SMA) or a pair of its own. Starts on the Trend
+  // quality scan's own choice, which the live auto-arm reads.
+  const [sma, setSma] = useState<ScanSma>(DESK_SMA);
   const [bot, setBot] = useState(1);
   const [speed, setSpeed] = useState(300);
   const [handoffs, setHandoffs] = useState(true);
@@ -59,6 +64,9 @@ export function AutoArmReplay({ armed }: { armed: Map<string, string[]> }) {
         if (!SIZES.includes(m)) return;
         const kind = c.auto?.candles === "HA" ? "HA" : "NORMAL";
         setScanCandle({ minutes: m, candles: kind });
+        const f = Number(c.auto?.sma_fast ?? 0);
+        const sl = Number(c.auto?.sma_slow ?? 0);
+        if (f && sl && !smaError(f, sl)) setSma({ fast: f, slow: sl });
         setMinutes(m);
         setCandles(kind);
       })
@@ -92,6 +100,11 @@ export function AutoArmReplay({ armed }: { armed: Map<string, string[]> }) {
     }
     const range = days === -1 ? [from, to] : days === 0 ? [todayNow as string] : lastClosedWeekdays(days);
     if (!th) throw new Error("The picking rules are still loading; try again in a moment.");
+    if (source !== "ACTIVE" && (th.stack || th.widen > 0)) {
+      if (th.third < 2) throw new Error("Type a third SMA from 2 to 200, or set Three SMAs stacked to Not needed.");
+      if (sma.fast && (th.third === sma.fast || th.third === sma.slow))
+        throw new Error(`The third SMA must differ from SMA ${sma.fast} and SMA ${sma.slow}.`);
+    }
     const universe = source === "ACTIVE" ? [] : await resolveScanSymbols(lists, armed.keys());
     if (source !== "ACTIVE" && !universe.length) throw new Error("No stocks in the picked lists.");
     return {
@@ -105,13 +118,14 @@ export function AutoArmReplay({ armed }: { armed: Map<string, string[]> }) {
       minutes,
       candles,
       skip_candles: skipFirst,
+      ...(sma.fast ? { sma_fast: sma.fast, sma_slow: sma.slow } : {}),
       until: fitUntil(until, last),
       play_handoffs: handoffs,
       min_checks: th.min_checks,
       side: th.side,
       stack: th.stack || th.widen > 0,
       widen: th.widen,
-      third: th.third,
+      third: th.third >= 2 ? th.third : undefined,
       pct: th.pct,
       pressure_side: th.pressure_side,
       min_value_cr: th.min_value_cr,
@@ -150,7 +164,7 @@ export function AutoArmReplay({ armed }: { armed: Map<string, string[]> }) {
   };
 
   const select = "rounded border border-slate-700 bg-base px-1.5 py-1 text-xs text-slate-200";
-  const rule = th ? ruleText(th, source) : "";
+  const rule = th ? ruleText(th, source, sma) : "";
   return (
     <section className="space-y-3 rounded-xl border border-slate-800 bg-card p-4">
       <ResumePickRuns kinds={["AUTOARM"]} label="Auto-arm replay" />
@@ -288,6 +302,12 @@ export function AutoArmReplay({ armed }: { armed: Map<string, string[]> }) {
             ))}
           </select>
         </label>
+        <div className="flex flex-col gap-1">
+          <SmaPick value={sma} onChange={setSma} />
+          <span className="text-[11px] text-slate-400">
+            for picking only <NewTag id="autoarm-sma-pick" />
+          </span>
+        </div>
           </>
         ) : null}
         {source !== "ACTIVE" && scanCandle && (scanCandle.minutes !== minutes || scanCandle.candles !== candles) ? (
@@ -312,6 +332,7 @@ export function AutoArmReplay({ armed }: { armed: Map<string, string[]> }) {
           <RulesBox
             th={th}
             source={source}
+            sma={sma}
             onChange={setTh}
             onReset={alerts ? () => setTh(rulesFrom(alerts)) : undefined}
             select={select}
@@ -406,10 +427,12 @@ function rulesFrom(a: ScalpAlerts): Rules {
   };
 }
 
-function ruleText(t: Rules, source: "TREND" | "ACTIVE" | "BOTH"): string {
+function ruleText(t: Rules, source: "TREND" | "ACTIVE" | "BOTH", sma: ScanSma = DESK_SMA): string {
   return [
     source !== "ACTIVE"
       ? `strong ${t.side === "BOTH" ? "up or down" : t.side.toLowerCase()} trend, ${t.min_checks === 7 ? "all 7 checks" : `${t.min_checks} of 7 checks or more`}${
+          sma.fast ? ` on SMA ${sma.fast} / ${sma.slow}` : ""
+        }${
           t.stack || t.widen ? `, three SMAs (third SMA ${t.third}) stacked${t.widen ? ` with both gaps widening ${t.widen}+ candles` : ""}` : ""
         }`
       : null,
@@ -435,12 +458,14 @@ function ruleText(t: Rules, source: "TREND" | "ACTIVE" | "BOTH"): string {
 function RulesBox({
   th,
   source,
+  sma,
   onChange,
   onReset,
   select,
 }: {
   th: Rules;
   source: "TREND" | "ACTIVE" | "BOTH";
+  sma: ScanSma;
   onChange: (t: Rules) => void;
   onReset?: () => void;
   select: string;
@@ -501,14 +526,35 @@ function RulesBox({
             </label>
             {th.stack || th.widen > 0 ? (
               <label className="flex flex-col gap-1">
-                Third SMA
-                <select value={th.third} onChange={(e) => set("third", Number(e.target.value))} className={select}>
-                  {[21, 30, 50, 100, 200].map((n) => (
-                    <option key={n} value={n}>
-                      SMA {n}
-                    </option>
+                <span>
+                  Third SMA <NewTag id="autoarm-sma-pick" />
+                </span>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={2}
+                  max={200}
+                  step={1}
+                  list="autoarm-third-sma"
+                  value={th.third || ""}
+                  title="Any length from 2 to 200 other than the two SMAs above. The three lines are put in order shortest to longest, so 9 with SMA 5 / 13 is the middle line."
+                  onChange={(e) => set("third", num(e.target.value, 0, 200))}
+                  className={box}
+                />
+                <datalist id="autoarm-third-sma">
+                  {[9, 13, 21, 30, 50, 100, 200].map((n) => (
+                    <option key={n} value={n} />
                   ))}
-                </select>
+                </datalist>
+                {th.third < 2 ? (
+                  <span role="alert" className="text-[11px] text-amber-400">
+                    Type a length from 2 to 200.
+                  </span>
+                ) : sma.fast && (th.third === sma.fast || th.third === sma.slow) ? (
+                  <span role="alert" className="text-[11px] text-amber-400">
+                    Must differ from SMA {sma.fast} and SMA {sma.slow}.
+                  </span>
+                ) : null}
               </label>
             ) : null}
           </>

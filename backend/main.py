@@ -3178,7 +3178,11 @@ class AutoArmStart(BaseModel):
     #: SMA; None = the auto-arm's own (arm_strong_stack / arm_strong_widen / arm_strong_third).
     stack: bool | None = None
     widen: int | None = Field(default=None, ge=0, le=scalp_alerts.STACK_WIDEN_MAX)
-    third: int | None = Field(default=None, ge=3, le=200)
+    third: int | None = Field(default=None, ge=2, le=200)
+    #: The SMA periods the Trend quality picks are read on (both or neither); None / 0 = the main desk's (Bot 1's), as
+    #: the live scan reads them. Only the picking: the replayed bot trades on its own settings.
+    sma_fast: int | None = Field(default=None, ge=0, le=200)
+    sma_slow: int | None = Field(default=None, ge=0, le=200)
     pct: float | None = Field(default=None, ge=50, le=99)
     pressure_side: Literal["BOTH", "BUY", "SELL"] | None = None
     min_value_cr: float | None = Field(default=None, ge=0, le=100000)
@@ -3234,13 +3238,19 @@ def _auto_arm_rule(body, source: str, first: dt.time, last: dt.time, until: dt.t
     """The auto-arm rule from a start body (the auto-arm replay's, or the Strategy lab's auto-arm picks): each value left
     None takes the Scalp alerts' own (scalp_alerts.json), as the live auto-arm reads them. The Trend quality scan (and so
     its History and the live auto-arm) reads the main desk's SMA periods whichever bot it arms (`scan_cfg`), so this does
-    too. Raises HTTPException 400 when the third SMA repeats one of the two."""
+    too, unless the body names its own `sma_fast` / `sma_slow` (the auto-arm replay's "Moving averages" choice). Raises
+    HTTPException 400 for a bad SMA pair or when the third SMA repeats one of the two."""
     def get(name: str):
         return getattr(body, name, None)
 
+    try:
+        fast, slow = cross_scan.pick_smas(get("sma_fast"), get("sma_slow"), scan_cfg.sma_fast, scan_cfg.sma_slow)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
     rule = auto_arm.AutoArmRule(
         source=source, first=first, last=last, every_min=get("every_min") or 5, minutes=get("minutes") or 5, until=until,
-        sma_fast=int(scan_cfg.sma_fast), sma_slow=int(scan_cfg.sma_slow), candles=get("candles") or "NORMAL",
+        sma_fast=int(fast), sma_slow=int(slow), candles=get("candles") or "NORMAL",
         skip_candles=get("skip_candles") or 0,
         min_checks=get("min_checks") or alerts.strong_min_checks, side=get("side") or alerts.strong_side,
         stack=alerts.arm_strong_stack if get("stack") is None else get("stack"),
@@ -3271,7 +3281,8 @@ def _auto_arm_rule(body, source: str, first: dt.time, last: dt.time, until: dt.t
         raise HTTPException(
             400,
             f"The third SMA ({rule.third}) must be a different length from SMA {rule.sma_fast} and SMA {rule.sma_slow}. "
-            "Change \"Three SMAs stacked\" → third SMA on the Alerts tab (or untick it), or pick Most active only.",
+            "Pick another third SMA (the form's \"Third SMA\" or the Alerts tab's), untick \"Three SMAs stacked\", "
+            "or pick Most active only.",
         )
     return rule
 
