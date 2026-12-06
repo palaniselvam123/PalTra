@@ -3163,6 +3163,8 @@ class AutoArmStart(BaseModel):
     universe: list[str] = Field(default_factory=list)
     #: READY = the Bot-ready scan's backtest (auto_arm.READY): no scan rule, the bot's own entry and checks arm a stock.
     source: Literal["TREND", "ACTIVE", "BOTH", "READY"] = "BOTH"
+    #: Fixed stocks: never picked (they trade on their own bot); None = the auto-arm's own (scalp_alerts arm_exclude).
+    exclude: list[str] | None = None
     first: str = "09:30"
     last: str = "14:30"
     every_min: Literal[1, 2, 3, 5, 10, 15, 30] = 5
@@ -3267,6 +3269,8 @@ def _auto_arm_rule(body, source: str, first: dt.time, last: dt.time, until: dt.t
         force_strong=alerts.arm_strong_force if get("force_strong") is None else get("force_strong"),
         force_pressure=alerts.arm_pressure_force if get("force_pressure") is None else get("force_pressure"),
         ready_strong=bool(getattr(alerts, "arm_strong_ready", False)) if get("ready_strong") is None else bool(get("ready_strong")),
+        exclude=tuple(scalp_alerts.clean_symbols(
+            getattr(alerts, "arm_exclude", None) or [] if get("exclude") is None else get("exclude"))),
     )
     if source == auto_arm.READY:
         # The bot's own settings are the whole rule: none of the Trend quality / Most active thresholds is read.
@@ -5138,6 +5142,8 @@ class ScalpAlertUpdate(BaseModel):
     arm_live_max_day: int | None = Field(default=None, ge=1, le=10)
     # Backtest server: arm this server's own bots ("here") or the main desk's over the link ("desk").
     arm_on: Literal["here", "desk"] | None = None
+    #: Fixed stocks the auto-arm never picks (scalp_alerts.arm_exclude); [] clears them.
+    arm_exclude: list[str] | None = Field(default=None, max_length=scalp_alerts.EXCLUDE_MAX)
     confirm_live: bool = False
 
 
@@ -5145,6 +5151,46 @@ class ScalpAlertUpdate(BaseModel):
 async def scalp_alerts_get():
     """The Scalp page's two Telegram alerts (scalp_alerts.py) and the last ones sent. Information only."""
     return await asyncio.to_thread(scalp_alerts.view)
+
+
+@app.get("/api/auto-arm/exact-check")
+async def auto_arm_exact_check(fixed_bot: int = 1, extra_bot: int = 4, fixed: str = "", run_id: int | None = None):
+    """Fixed stocks plus auto-armed extra stocks (exact_arm.py): what to change so the fixed stocks' P&L stays exactly
+    what they make alone. `fixed` = the fixed stocks (comma list; blank = the auto-arm's saved fixed list, else Bot
+    `fixed_bot`'s Trade list); `run_id` = the fixed-stock backtest to hold it to. Read-only."""
+    import exact_arm
+    from dataclasses import asdict
+
+    if not (1 <= fixed_bot <= 5 and 1 <= extra_bot <= 5):
+        raise HTTPException(400, "Bots are 1 to 5.")
+
+    def work() -> dict:
+        from models import ReplayRun
+        from replay import _run_settings
+
+        alerts = asdict(scalp_alerts.load())
+        one, two = _export_desk(str(fixed_bot)), _export_desk(str(extra_bot))
+        names = scalp_alerts.clean_symbols(fixed) or list(alerts.get("arm_exclude") or []) or list(one["trade_symbols"])
+        with session_factory()() as db:
+            row1 = db.get(BotConfig, 1)
+            guard = {k: getattr(row1, k, None) for k in ("all_bots_target", "all_bots_stop", "all_bots_trail",
+                                                         "all_bots_squareoff")} if row1 is not None else {}
+            run = None
+            if run_id is not None:
+                rr = db.get(ReplayRun, run_id)
+                if rr is None:
+                    raise HTTPException(404, "No such replay run")
+                saved = _run_settings(rr)
+                run = {"id": run_id, "settings": saved, "strategy": _strategy_fields(saved),
+                       "symbols": [x for x in (rr.symbols or "").split(",") if x]}
+        return {"fixed_bot": fixed_bot, "extra_bot": extra_bot, "fixed": names, **exact_arm.check(
+            fixed_bot=fixed_bot, extra_bot=extra_bot, fixed=names,
+            fixed_cfg={**one["settings"], "stock_settings": one["stock_settings"]},
+            extra_cfg={**two["settings"], "stock_settings": two["stock_settings"]},
+            fixed_trade_list=one["trade_symbols"], extra_mode=two["mode"], wallet=paper_wallet.summary(), guard=guard,
+            alerts=alerts, fast=asdict(fast_bot.load()), run=run)}
+
+    return await asyncio.to_thread(work)
 
 
 @app.put("/api/scalp-alerts")
