@@ -95,8 +95,7 @@ def candidates(kind: str, rows: list[dict], s, now: dt.datetime) -> list[dict]:
     else:
         found = scalp_alerts.pressure_picks(rows, s, now, alerting=False)
     lo, hi = getattr(s, "arm_price_min", 0.0), getattr(s, "arm_price_max", 0.0)
-    fixed = {str(x).upper() for x in getattr(s, "arm_exclude", None) or []}
-    return [p for p in found if price_ok(p.get("price"), lo, hi) and str(p.get("symbol") or "").upper() not in fixed]
+    return [p for p in found if price_ok(p.get("price"), lo, hi)]
 
 
 def forced(kind: str, s) -> bool:
@@ -300,8 +299,6 @@ class AutoArmRule:
     #: the replayed bot's own entry signal and every entry check agree (ReplayEngine's ready gate, asked every
     #: `every_min`); the day's `max_day` then counts the stocks really armed, in the order they became ready.
     ready_strong: bool = False
-    #: Fixed stocks (scalp_alerts arm_exclude): never picked, so a run of the extra stocks never trades them.
-    exclude: tuple = ()
     #: {IST day ISO: [(HH:MM, symbol, BUY/SELL, pct)]} from the saved Most active scans, filled before the run.
     active_hits: dict = field(default_factory=dict)
     kind: str = KIND
@@ -327,7 +324,6 @@ class AutoArmRule:
             "price_min": self.price_min, "price_max": self.price_max,
             "force_strong": self.force_strong, "force_pressure": self.force_pressure,
             "ready_strong": self.ready_strong,
-            "exclude": list(self.exclude),
             "until": self.until.strftime("%H:%M") if self.until else None,
             "active_days": sorted(self.active_hits),
         }
@@ -472,9 +468,6 @@ def _times(rule: AutoArmRule) -> list[dt.time]:
 
 def picks_for_day(frames: dict[str, pd.DataFrame], day: dt.date, rule: AutoArmRule) -> list[dict]:
     """Each stock the rule would have armed that day, with the minute (`at`, HH:MM), oldest first."""
-    if rule.exclude:
-        fixed = {str(x).upper() for x in rule.exclude}
-        frames = {s: f for s, f in frames.items() if str(s).upper() not in fixed}
     if rule.source == READY:
         return ready_candidates(frames, day, rule)
     found: dict[str, dict] = {}
