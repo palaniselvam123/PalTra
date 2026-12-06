@@ -2,7 +2,6 @@
 
 import { StopScan } from "@/components/Scalp/StopScan";
 import { ScanListPicker, cleanLists, resolveScanSymbols, type ScanList } from "@/components/Scalp/ScanLists";
-import { FixedAutoArm } from "@/components/Scalp/FixedAutoArm";
 import { Explain } from "@/components/ui/Explain";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
@@ -1009,7 +1008,6 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
         )}
       </FilterRow>
       {auto && !saved ? <AutoLine auto={auto} paused={paused} /> : null}
-      {!saved && <FixedAutoArm lists={lists} armed={Array.from(armed.keys())} minutes={minutes} />}
       {toast && (
         <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
           <span>🔔 Quiet runner — {toast}</span>

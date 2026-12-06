@@ -1279,6 +1279,8 @@ export type StockRankVerdict = "STRONG" | "GOOD" | "WEAK" | "AVOID" | "FEW";
 export type StockRankRow = {
   rank: number;
   symbol: string;
+  /** One of the fixed stocks of the run the ranking reproduces. */
+  fixed?: boolean;
   trades: number;
   wins: number;
   win_rate: number;
@@ -1308,10 +1310,23 @@ export type StockRankJob = {
   play_handoffs: boolean;
   lists: string[];
   universe: number;
-  runs: { time: string; symbols: string[]; run_id: number | null; status: string; note: string }[];
+  runs: { time: string; symbols: string[]; run_id: number | null; status: string; note: string; fixed?: boolean }[];
   note: string;
+  /** Batch 1 = these stocks of backtest `ref_run`, every batch on that run's saved settings. */
+  fixed?: string[];
+  ref_run?: number | null;
+};
+export type StockRankMatch = {
+  rows: { symbol: string; ref_trades: number; trades: number; ref_net: number; net: number; same: boolean; diff: string | null }[];
+  matched: number;
+  total: number;
+  ref_net: number;
+  net: number;
+  answer: string;
 };
 export type StockRankView = StockRankJob & {
+  /** Batch 1's trades of the fixed stocks against the reference run, once batch 1 has finished. */
+  match?: StockRankMatch;
   earlier_days: number;
   runs_used: number;
   rows: StockRankRow[];
@@ -3353,8 +3368,6 @@ export type AutoArmBody = {
   force_pressure?: boolean;
   /** Trend quality picks armed only once the replayed bot would trade them at once. */
   ready_strong?: boolean;
-  /** Fixed stocks never picked (they trade on their own bot); left out = the auto-arm's saved list. */
-  exclude?: string[];
   /** Where it was started (backend run_source.ORIGINS); display only. */
   origin?: string;
 };
@@ -3797,13 +3810,6 @@ export const smaApi = {
     request<HoldTestResult>("/api/hold-test", { method: "POST", body: JSON.stringify(body) }, 600000, false),
   /** The Scalp page's two Telegram alerts (scalp_alerts.py): strong trend, buyers / sellers in control. */
   scalpAlerts: () => request<ScalpAlerts>("/api/scalp-alerts", undefined, undefined, false),
-  /** Fixed stocks + auto-armed extra stocks: what to change so the fixed stocks' P&L stays exact (exact_arm.py). */
-  exactArmCheck: (fixedBot: number, extraBot: number, fixed: string[], runId?: number | null) =>
-    request<ExactArmCheck>(
-      `/api/auto-arm/exact-check?fixed_bot=${fixedBot}&extra_bot=${extraBot}&fixed=${encodeURIComponent(fixed.join(","))}` +
-        (runId ? `&run_id=${runId}` : ""),
-      undefined, 30000, false
-    ),
   saveScalpAlerts: (body: Partial<Omit<ScalpAlerts, "recent" | "max_names" | "auto_arm">> & { confirm_live?: boolean }) =>
     request<ScalpAlerts>("/api/scalp-alerts", { method: "PUT", body: JSON.stringify(body) }, undefined, false),
   trendAlerts: () => request<TrendAlerts>("/api/chop-scan/trend-alerts", undefined, undefined, false),
@@ -4042,6 +4048,8 @@ export const smaApi = {
     batch: number;
     play_handoffs: boolean;
     lists?: string[];
+    /** A finished backtest of fixed stocks: batch 1 = its stocks, every batch plays its saved settings and days. */
+    fixed_run?: number;
   }) => request<StockRankJob>("/api/stock-rank", { method: "POST", body: JSON.stringify(body) }, 20000, false),
   stockRanks: () => request<{ running: number | null; items: StockRankJob[] }>("/api/stock-rank", undefined, undefined, false),
   stockRank: (id: number, earlierDays = 0) =>
@@ -4591,18 +4599,6 @@ export type StockRegime = {
 };
 
 /** Settings and last alerts of the Scalp page's Telegram alerts (information only, never trades). */
-export type ExactArmCheck = {
-  fixed_bot: number;
-  extra_bot: number;
-  fixed: string[];
-  items: { key: string; ok: boolean; title: string; now: string; fix: string; live_only: boolean }[];
-  /** Nothing left that changes a backtest's fixed-stock P&L. */
-  ok: boolean;
-  /** Nothing left at all, live trading included. */
-  ok_live: boolean;
-  to_change: number;
-};
-
 export type ScalpAlerts = {
   strong_on: boolean;
   /** How many of the seven strong-trend checks must pass (6 or 7). */
@@ -4641,8 +4637,6 @@ export type ScalpAlerts = {
   /** Trend quality auto-arm: arm a strong stock only when the bot would trade it at once (its entry signal and every
    * entry check, backend StrategyEngine.ready_refusal); one that fails is asked again at the next pass. */
   arm_strong_ready?: boolean;
-  /** Fixed stocks the auto-arm never picks: they trade on their own bot (exact_arm.py). */
-  arm_exclude?: string[];
   /** Auto-arm a LIVE bot too (real Groww orders on its next signal); turning it on needs confirm_live. */
   arm_live: boolean;
   /** On a LIVE bot, at most this many stocks a day per scan (1-10). */
