@@ -346,6 +346,7 @@ export function pickRuleRows(run: { settings: Settings; days_total?: number; sta
     if (pick.min_value_cr != null) rows.push(["Money traded at least", `Rs ${pick.min_value_cr} cr`]);
     rows.push(["Needs a bias", pick.require_bias ? "yes" : "no"]);
   }
+  if (n("price_min") || n("price_max")) rows.push(["Price range", `${rupee(n("price_min"))} to ${rupee(n("price_max"))}`]);
   return rows;
 }
 

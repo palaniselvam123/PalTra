@@ -7,6 +7,7 @@ import { resolveScanSymbols, type ScanList } from "@/components/Scalp/ScanLists"
 import { replayActive, smaApi } from "@/lib/smaApi";
 import { lastClosedWeekdays } from "@/lib/tradingDays";
 import { PICK_TIMES } from "@/lib/pickWindow";
+import { PickPriceRange, priceRangeText, usePriceRange } from "./PickPriceRange";
 
 const DAYS = [1, 2, 3, 5, 10, 15, 20, 30];
 const STEPS = [1, 2, 3, 5, 10, 15, 30];
@@ -35,6 +36,8 @@ export function BotReadyBacktest({ bot, live, lists, side, armed }: Props) {
   const [last, setLast] = useState("14:30");
   const [every, setEvery] = useState(5);
   const [maxDay, setMaxDay] = useState(10);
+  // Sent every time (0 = no bound), so the Scalp alerts' own auto-arm price range never applies here by default.
+  const [price, setPrice] = usePriceRange("sma.botready.price");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -73,11 +76,13 @@ export function BotReadyBacktest({ bot, live, lists, side, armed }: Props) {
         side: side === "LONG" ? "UP" : side === "SHORT" ? "DOWN" : "BOTH",
         bot,
         speed: 300,
+        price_min: price[0],
+        price_max: price[1],
       });
       const extra = info.notes?.length ? ` Note: ${info.notes.join(" ")}` : "";
       setNote({
         ok: true,
-        text: `Started on Bot ${bot}: ${range[0]} → ${range[range.length - 1]}, ${universe.length} stocks. It first loads the old candles (a few minutes for a long list), then plays each day. The trades, and each day's stocks with the minute they became ready, land in the terminal's Backtests tab.${extra}`,
+        text: `Started on Bot ${bot}: ${range[0]} → ${range[range.length - 1]}, ${universe.length} stocks${priceRangeText(price) ? ` (${priceRangeText(price)})` : ""}. It first loads the old candles (a few minutes for a long list), then plays each day. The trades, and each day's stocks with the minute they became ready, land in the terminal's Backtests tab.${extra}`,
       });
     } catch (e: unknown) {
       setNote({ ok: false, text: e instanceof Error ? e.message : "Could not start the backtest" });
@@ -162,6 +167,7 @@ export function BotReadyBacktest({ bot, live, lists, side, armed }: Props) {
             className={`${select} w-20`}
           />
         </label>
+        <PickPriceRange value={price} onChange={setPrice} what="when the scan first asks that day" className={select} />
         <button
           type="button"
           onClick={() => void run()}

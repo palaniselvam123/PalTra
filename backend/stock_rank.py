@@ -262,6 +262,10 @@ def rank(trades: list[dict]) -> list[dict]:
             "best_side": best[2].get("side") if best else None,
             "best_entry": best[2].get("entry_time") if best else None,
             "best_run": best[2].get("run_id") if best else None,
+            # The entry price of the stock's latest trade: its price at the end of the tested days (the price range).
+            "last_price": round(float(last["entry_price"]), 2) if (last := max(
+                (t for t in ts if t.get("entry_price")), key=lambda t: (t["date"], t.get("entry_time") or ""),
+                default=None)) else None,
             # Each day's trades, wins, money won / lost, P&L before and after charges: the card adds up the stocks shown
             # into a day-wise P&L table.
             "by_day": {k: {f: (round(v, 2) if isinstance(v, float) else v) for f, v in d.items()} for k, d in sorted(by_day.items())},

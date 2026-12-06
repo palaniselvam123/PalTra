@@ -13,6 +13,7 @@ import {
 } from "@/lib/smaApi";
 import { lastClosedWeekdays } from "@/lib/tradingDays";
 import { GuideBar } from "./GuideBar";
+import { PickPriceRange, priceRangeText, usePriceRange } from "./PickPriceRange";
 
 const DAYS = [5, 10, 15, 20, 30, 45, 60];
 const BOTS = [1, 2, 3, 4];
@@ -68,6 +69,8 @@ export function StockRanking({
   const [days, setDays] = useState(10);
   const [bot, setBot] = useState(1);
   const [batch, setBatch] = useState(24);
+  // Test only stocks priced inside this range now (LTP); the fixed run's stocks are always kept.
+  const [startPrice, setStartPrice] = usePriceRange("sma.stockrank.startprice");
   const [playHandoffs, setPlayHandoffs] = useState(true);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
@@ -137,14 +140,17 @@ export function StockRanking({
         play_handoffs: playHandoffs,
         lists,
         ...(ref ? { fixed_run: ref.id } : {}),
+        price_min: startPrice[0],
+        price_max: startPrice[1],
       });
+      const priced = job.price_note ? ` ${priceRangeText(startPrice)}: ${job.price_note}.` : "";
       setOpenId(job.id);
       setRunning(job.id);
       setNote({
         ok: true,
         text: ref
-          ? `Started: batch 1 replays run #${ref.id}'s ${ref.symbols.length} fixed stocks, then ${job.universe - ref.symbols.length} other stocks in ${job.runs.length - 1} batch(es), all with run #${ref.id}'s own settings on ${job.start_date} → ${job.end_date} (Bot ${job.bot}). The match check shows once batch 1 has finished.`
-          : `Started: ${universe.length} stocks on Bot ${bot}'s settings, ${range[0]} → ${range[range.length - 1]}, in ${job.runs.length} batch(es) of up to ${batch}, one after another at full speed. The table fills in as each batch finishes.`,
+          ? `Started: batch 1 replays run #${ref.id}'s ${ref.symbols.length} fixed stocks, then ${job.universe - ref.symbols.length} other stocks in ${job.runs.length - 1} batch(es), all with run #${ref.id}'s own settings on ${job.start_date} → ${job.end_date} (Bot ${job.bot}). The match check shows once batch 1 has finished.${priced}`
+          : `Started: ${job.universe} stocks on Bot ${bot}'s settings, ${range[0]} → ${range[range.length - 1]}, in ${job.runs.length} batch(es) of up to ${batch}, one after another at full speed. The table fills in as each batch finishes.${priced}`,
       });
       void loadList();
     } catch (e: unknown) {
@@ -258,6 +264,12 @@ export function StockRanking({
           <input type="checkbox" checked={playHandoffs} onChange={(e) => setPlayHandoffs(e.target.checked)} className="accent-violet-400" />
           Play hand-offs (Bot 2 / Bot 3)
         </label>
+        <PickPriceRange
+          value={startPrice}
+          onChange={setStartPrice}
+          what={ref ? "now (your fixed stocks are always tested)" : "now"}
+          className={select}
+        />
         <button
           type="button"
           disabled={busy || running != null}
@@ -337,7 +349,9 @@ export function StockRanking({
         <>
           <p className="text-xs text-slate-500">
             Bot {view.bot}&apos;s settings{view.play_handoffs ? " with hand-offs to Bot 2 / Bot 3 played" : ""} · {view.start_date} →{" "}
-            {view.end_date} · {done} of {view.runs.length} batch(es) done · {view.runs_used} backtest run(s) counted · P&amp;L before
+            {view.end_date}
+            {view.price_note ? ` · ${priceRangeText([view.price_min ?? 0, view.price_max ?? 0])}: ${view.price_note}` : ""} · {done} of{" "}
+            {view.runs.length} batch(es) done · {view.runs_used} backtest run(s) counted · P&amp;L before
             charges unless marked.
             {unfinished.length > 0 && (
               <span className="text-amber-300">
@@ -447,6 +461,7 @@ function RankTable({
   const [group, setGroup] = useState<Group>("ALL");
   const [query, setQuery] = useState("");
   const [bestMin, setBestMin] = useState("");
+  const [price, setPrice] = usePriceRange("sma.stockrank.price");
   const ticks = useTicks();
   const bestFloor = bestMin.trim() === "" ? null : Number(bestMin);
   const hasFixed = rows.some((r) => r.fixed);
@@ -462,9 +477,11 @@ function RankTable({
           (show === "ALL" || (show === "KEEP" ? keep(r) : r.verdict === show)) &&
           (!query || r.symbol.includes(query.trim().toUpperCase())) &&
           (bestFloor == null || !Number.isFinite(bestFloor) || (r.best_pct ?? -Infinity) >= bestFloor) &&
+          (!price[0] || (r.last_price ?? 0) >= price[0]) &&
+          (!price[1] || (r.last_price != null && r.last_price <= price[1])) &&
           ticks.shows(r.symbol)
       ),
-    [rows, show, group, hasFixed, query, bestFloor, ticks]
+    [rows, show, group, hasFixed, query, bestFloor, price, ticks]
   );
   const { sorted, sort, onSort } = useSort<StockRankRow, Key>(shown, (r, k) =>
     k === "verdict" ? ORDER[r.verdict] : ((r[k] as number | string | null) ?? null)
@@ -518,6 +535,9 @@ function RankTable({
           />
           %
         </label>
+        <div className="flex items-end gap-2">
+          <PickPriceRange value={price} onChange={setPrice} what="(the entry price of its latest trade in the test)" className={select} />
+        </div>
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}

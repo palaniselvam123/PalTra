@@ -239,3 +239,10 @@ def test_each_stock_names_its_biggest_trade_in_percent():
     assert p["best_points"] == 4350 and p["best_rs"] == 435000 and p["best_pct"] == 12.0
     assert p["best_date"] == "2026-11-12" and p["best_side"] == "SHORT" and p["best_entry"] == "13:45"
     assert rows["CHEAP"]["best_pct"] == 12.0 and rows["CHEAP"]["best_points"] == 60
+
+
+def test_each_stock_carries_its_latest_entry_price():
+    trades = [{**_t("SBIN", "2026-11-03", 10, price=800.0), "entry_time": "10:00"},
+              {**_t("SBIN", "2026-11-05", 10, price=820.0), "entry_time": "09:40"},
+              {**_t("SBIN", "2026-11-05", 10, price=830.0), "entry_time": "13:10"}]
+    assert sr.rank(trades)[0]["last_price"] == 830.0

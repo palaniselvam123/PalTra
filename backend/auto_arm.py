@@ -543,10 +543,19 @@ def ready_candidates(frames: dict[str, pd.DataFrame], day: dt.date, rule) -> lis
     side = {"UP": "LONG", "DOWN": "SHORT"}.get(str(getattr(rule, "side", "BOTH")).upper())
     at = rule.first.strftime("%H:%M")
     out = []
+    lo, hi = float(getattr(rule, "price_min", 0.0) or 0.0), float(getattr(rule, "price_max", 0.0) or 0.0)
+    cut = int(dt.datetime.combine(day, rule.first, tzinfo=IST).timestamp())
     for symbol in sorted(frames):
         ts = frames[symbol]["ts"].astype("int64")
-        if not ((ts >= start) & (ts < start + 86400)).any():
+        today = (ts >= start) & (ts < start + 86400)
+        if not today.any():
             continue
+        if lo or hi:
+            # The last price before the first ask (the day's first open when nothing has closed yet).
+            before = frames[symbol][ts < cut]
+            price = float(before["close"].iloc[-1]) if not before.empty else float(frames[symbol][today]["open"].iloc[0])
+            if not price_ok(price, lo, hi):
+                continue
         out.append({"symbol": symbol, "at": at, "source": READY_SOURCE, "side": side, "why": "", "ready_check": True})
     return out
 

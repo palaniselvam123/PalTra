@@ -2963,6 +2963,9 @@ class ScalpPickStart(BaseModel):
     min_value_cr: float = Field(default=5.0, ge=0, le=100000)
     require_bias: bool = True
     speed: int = 300
+    #: Last price (LTP) range in ₹ at the pick time; 0 = no bound (typed the wrong way round = swapped).
+    price_min: float = Field(default=0.0, ge=0, le=trend_picks.PRICE_LIMIT)
+    price_max: float = Field(default=0.0, ge=0, le=trend_picks.PRICE_LIMIT)
 
 
 class ReplayControl(BaseModel):
@@ -3036,6 +3039,7 @@ async def replay_scalp_picks(body: ScalpPickStart):
         min_atr_pct=body.min_atr_pct,
         min_value_cr=body.min_value_cr,
         require_bias=body.require_bias,
+        **dict(zip(("price_min", "price_max"), trend_picks.price_range(body.price_min, body.price_max))),
     )
     await replay.begin(
         _history_broker(),
@@ -3071,13 +3075,16 @@ class TrendPickStart(BaseModel):
     play_handoffs: bool = True
     #: Where it was started (run_source.ORIGINS), saved on the run for the Backtests tab's source tag; display only.
     origin: str | None = Field(default=None, max_length=32)
+    #: Last price (LTP) range in ₹ at the pick time; 0 = no bound (typed the wrong way round = swapped).
+    price_min: float = Field(default=0.0, ge=0, le=trend_picks.PRICE_LIMIT)
+    price_max: float = Field(default=0.0, ge=0, le=trend_picks.PRICE_LIMIT)
 
 
 async def _start_trend_picks(
     bot: int, universe: list[str], day: dt.date, end_day: dt.date, pick_time: dt.time, top_n: int, direction: str,
     minutes: int, speed: int, play_handoffs: bool = True, active: dict | None = None, rule=None,
     candles: str = "NORMAL", until: dt.time | None = None, cap: int | None = None, skip_candles: int = 0,
-    origin: str | None = None,
+    origin: str | None = None, price_min: float = 0.0, price_max: float = 0.0,
 ) -> dict:
     """Start a strong-trend pick backtest on `bot`'s replay player, or with `active` (rank, bias, min_value_cr) a Most
     active pick backtest (active_picks.py). Raises HTTPException on a refusal."""
@@ -3100,18 +3107,19 @@ async def _start_trend_picks(
         engine.broker.adopt_saved_session()
     if not engine.broker.token:
         raise HTTPException(400, "Replay needs Groww candles. Log in to Groww on the Settings page first.")
+    lo, hi = trend_picks.price_range(price_min, price_max)
     if rule is not None:
         pass  # given by the caller (the auto-arm replay)
     elif active is not None:
         rule = active_picks.ActivePickRule(
             pick_time=pick_time, top_n=top_n, rank=active.get("rank", "rvol"), bias=active.get("bias", "BOTH"),
-            min_value_cr=float(active.get("min_value_cr", 5.0)), until=until,
+            min_value_cr=float(active.get("min_value_cr", 5.0)), until=until, price_min=lo, price_max=hi,
         )
     else:
         rule = trend_picks.TrendPickRule(
             pick_time=pick_time, top_n=top_n, direction=direction, minutes=minutes,
             sma_fast=int(cfg.sma_fast), sma_slow=int(cfg.sma_slow), candles=candles,
-            skip_candles=skip_candles, until=until,
+            skip_candles=skip_candles, until=until, price_min=lo, price_max=hi,
         )
     session = replays[bot]
     await session.begin(
@@ -3152,7 +3160,7 @@ async def replay_trend_picks(body: TrendPickStart):
     return await _start_trend_picks(
         body.bot, body.universe, day, end_day, pick_time, body.top_n, body.direction, body.minutes, body.speed,
         play_handoffs=body.play_handoffs, candles=body.candles, until=until, skip_candles=body.skip_candles,
-        origin=body.origin,
+        origin=body.origin, price_min=body.price_min, price_max=body.price_max,
     )
 
 
@@ -3611,6 +3619,9 @@ class ActivePickStart(BaseModel):
     play_handoffs: bool = True
     #: Where it was started (run_source.ORIGINS), saved on the run for the Backtests tab's source tag; display only.
     origin: str | None = Field(default=None, max_length=32)
+    #: Last price (LTP) range in ₹ at the pick time; 0 = no bound (typed the wrong way round = swapped).
+    price_min: float = Field(default=0.0, ge=0, le=trend_picks.PRICE_LIMIT)
+    price_max: float = Field(default=0.0, ge=0, le=trend_picks.PRICE_LIMIT)
 
 
 @app.post("/api/replay/active-picks")
@@ -3632,6 +3643,7 @@ async def replay_active_picks(body: ActivePickStart):
         body.bot, body.universe, day, end_day, pick_time, body.top_n, "BOTH", 5, body.speed,
         play_handoffs=body.play_handoffs, until=until, origin=body.origin,
         active={"rank": body.rank, "bias": body.bias, "min_value_cr": body.min_value_cr},
+        price_min=body.price_min, price_max=body.price_max,
     )
 
 
@@ -3648,6 +3660,8 @@ class TrendPicksAuto(BaseModel):
     bot: int | None = Field(default=None, ge=1, le=4)
     lists: list[Literal["armed", "fno", "nifty50", "nifty100", "niftybank"]] | None = Field(default=None, max_length=5)
     play_handoffs: bool | None = None
+    price_min: float | None = Field(default=None, ge=0, le=trend_picks.PRICE_LIMIT)
+    price_max: float | None = Field(default=None, ge=0, le=trend_picks.PRICE_LIMIT)
 
 
 @app.get("/api/trend-picks/auto")
@@ -3679,7 +3693,7 @@ async def _trend_picks_daily(s: trend_picks.AutoSettings, day: dt.date) -> tuple
         await _start_trend_picks(
             s.bot, names, day, day, start, s.top_n, s.direction, s.minutes, max(SPEEDS),
             play_handoffs=s.play_handoffs, candles=s.candles, until=until, skip_candles=s.skip_candles,
-            origin="daily",
+            origin="daily", price_min=s.price_min, price_max=s.price_max,
         )
     except HTTPException as exc:
         return None, f"not started: {exc.detail}"
@@ -3713,6 +3727,9 @@ class TrendCompareStart(BaseModel):
     min_value_cr: float = Field(default=5.0, ge=0, le=10000)
     #: Trade until this time each day ("HH:MM", 09:20-15:30; positions squared off there); None = 15:30.
     until: str | None = None
+    #: Last price (LTP) range in ₹ at the pick time; 0 = no bound (typed the wrong way round = swapped).
+    price_min: float = Field(default=0.0, ge=0, le=trend_picks.PRICE_LIMIT)
+    price_max: float = Field(default=0.0, ge=0, le=trend_picks.PRICE_LIMIT)
 
 
 @app.post("/api/trend-picks/compare")
@@ -3755,6 +3772,8 @@ async def trend_compare_start(body: TrendCompareStart):
     item["candles"] = body.candles
     item["skip_candles"] = body.skip_candles
     item["until"] = until.strftime("%H:%M") if until else None
+    lo, hi = trend_picks.price_range(body.price_min, body.price_max)
+    item["price_min"], item["price_max"] = lo, hi
     active = (
         {"rank": body.rank, "bias": body.bias, "min_value_cr": body.min_value_cr} if body.source == "ACTIVE" else None
     )
@@ -3769,7 +3788,7 @@ async def trend_compare_start(body: TrendCompareStart):
         await _start_trend_picks(
             body.bot, names, day, end_day, dt.time(int(h), int(m)), body.top_n, body.direction, body.minutes,
             max(SPEEDS), play_handoffs=body.play_handoffs, active=active, candles=body.candles,
-            until=until, skip_candles=body.skip_candles, origin="pick_compare",
+            until=until, skip_candles=body.skip_candles, origin="pick_compare", price_min=lo, price_max=hi,
         )
         # The run id is known once the candles are in; wait for it (or for the load to fail).
         while session.run_id is None and session.status == "LOADING":
@@ -3848,6 +3867,24 @@ class StockRankStart(BaseModel):
     #: A finished backtest of fixed stocks (at most stock_rank.MAX_BATCH): batch 1 is exactly its stocks, every batch
     #: plays that run's saved settings on its days, bot and start time, and batch 1's trades are matched against it.
     fixed_run: int | None = None
+    #: Test only stocks whose last price (LTP) now is inside this ₹ range; 0 = no bound. The fixed run's stocks are
+    #: always kept (batch 1 must replay them).
+    price_min: float = Field(default=0.0, ge=0, le=trend_picks.PRICE_LIMIT)
+    price_max: float = Field(default=0.0, ge=0, le=trend_picks.PRICE_LIMIT)
+
+
+async def _rank_prices(names: list[str]) -> dict[str, float]:
+    """Last prices now for the stock ranking's price range: the bots' own, the desk's feed, else Groww's batched LTP
+    (100 a call). Read-only."""
+    from app.services import news_lists
+
+    out: dict[str, float] = {}
+    for i in range(0, len(names), 100):
+        try:
+            out.update(await news_lists.prices(names[i : i + 100]))
+        except Exception:  # noqa: BLE001 - a stock without a price is left out and counted
+            logging.getLogger("sma.stock_rank").exception("stock ranking: price read failed")
+    return out
 
 
 def _rank_reference(run_id: int) -> dict:
@@ -3897,6 +3934,22 @@ async def stock_rank_start(body: StockRankStart):
     names = [n for n in dict.fromkeys((s or "").strip().upper() for s in body.universe) if is_nse_symbol(n)]
     if not names and ref is None:
         raise HTTPException(400, "Give at least one stock to test.")
+    lo, hi = trend_picks.price_range(body.price_min, body.price_max)
+    price_note = None
+    if lo or hi:
+        keep = set(ref["symbols"]) if ref else set()
+        others = [n for n in names if n not in keep]
+        got = await _rank_prices(others) if others else {}
+        if others and not got:
+            raise HTTPException(400, "Could not read the stocks' prices for the price range: log in to Groww on this "
+                                     "server's Settings page, or clear the range.")
+        inside = [n for n in others if trend_picks.price_ok(got.get(n), lo, hi)]
+        no_price = sum(1 for n in others if n not in got)
+        price_note = (f"{len(inside)} of {len(others)} stocks priced inside the range"
+                      + (f" ({no_price} without a price left out)" if no_price else ""))
+        names = [n for n in names if n in keep] + inside
+        if not names:
+            raise HTTPException(400, f"No stock is priced inside the range ({price_note}).")
     if ref is not None:
         names = ref["symbols"] + [n for n in names if n not in set(ref["symbols"])]
     names = names[: stock_rank.MAX_STOCKS]
@@ -3909,6 +3962,9 @@ async def stock_rank_start(body: StockRankStart):
         fixed=ref["symbols"] if ref else None, ref_run=ref["id"] if ref else None,
         start_time=ref["start_time"] if ref else "09:15",
     )
+    if lo or hi:
+        item.update(price_min=lo, price_max=hi, price_note=price_note)
+        stock_rank.put(item)
     _play_rank(item)
     return item
 
