@@ -225,6 +225,15 @@ def rank(trades: list[dict]) -> list[dict]:
             d["lost"] += g if g < 0 else 0.0
             d["gross"] += g
             d["net"] += n
+        # The stock's biggest single trade in % of the money in it (qty × entry price): what a strong one-way day gave,
+        # comparable between cheap and costly stocks.
+        best = None
+        for t, g in zip(ts, gross):
+            if not (t.get("entry_price") and t.get("qty")):
+                continue
+            pct = g / (float(t["entry_price"]) * abs(int(t["qty"]))) * 100
+            if best is None or pct > best[0]:
+                best = (pct, g, t)
         won = sum(g for g in gross if g > 0)
         lost = -sum(g for g in gross if g < 0)
         green = sum(1 for v in days.values() if v > 0)
@@ -246,6 +255,13 @@ def rank(trades: list[dict]) -> list[dict]:
             "worst_trade": round(min(gross), 2),
             "best_day": round(max(days.values()), 2),
             "worst_day": round(min(days.values()), 2),
+            "best_pct": round(best[0], 2) if best else None,
+            "best_points": round(best[1] / abs(int(best[2]["qty"])), 2) if best else None,
+            "best_rs": round(best[1], 2) if best else None,
+            "best_date": best[2]["date"] if best else None,
+            "best_side": best[2].get("side") if best else None,
+            "best_entry": best[2].get("entry_time") if best else None,
+            "best_run": best[2].get("run_id") if best else None,
             # Each day's trades, wins, money won / lost, P&L before and after charges: the card adds up the stocks shown
             # into a day-wise P&L table.
             "by_day": {k: {f: (round(v, 2) if isinstance(v, float) else v) for f, v in d.items()} for k, d in sorted(by_day.items())},
@@ -303,7 +319,8 @@ def trades_for_runs(run_ids: list[int]) -> list[dict]:
         )
         return [
             {"run_id": r.run_id, "symbol": (r.symbol or "").upper(), "date": r.date, "gross": r.gross_pnl,
-             "net": r.net_pnl, "entry_price": r.entry_price, "qty": r.qty}
+             "net": r.net_pnl, "entry_price": r.entry_price, "qty": r.qty, "side": r.direction,
+             "entry_time": r.entry_time.strftime("%H:%M") if r.entry_time else None}
             for r in rows
         ]
 

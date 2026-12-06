@@ -226,3 +226,16 @@ def test_each_stock_carries_its_day_by_day_figures():
     assert list(row["by_day"]) == ["2026-10-01", "2026-10-02"]
     assert row["by_day"]["2026-10-01"] == {"trades": 2, "wins": 1, "won": 250.0, "lost": -100.0, "gross": 150.0, "net": 140.0}
     assert row["by_day"]["2026-10-02"] == {"trades": 1, "wins": 1, "won": 300.0, "lost": 0.0, "gross": 300.0, "net": 295.0}
+
+
+def test_each_stock_names_its_biggest_trade_in_percent():
+    trades = [
+        {**_t("PAGEIND", "2026-11-12", 435000, price=36250.0, qty=100), "side": "SHORT", "entry_time": "13:45"},
+        {**_t("PAGEIND", "2026-11-09", -9500, price=36340.0, qty=100), "side": "LONG", "entry_time": "12:05"},
+        {**_t("CHEAP", "2026-11-12", 6000, price=500.0, qty=100), "side": "LONG", "entry_time": "10:00"},
+    ]
+    rows = {r["symbol"]: r for r in sr.rank(trades)}
+    p = rows["PAGEIND"]
+    assert p["best_points"] == 4350 and p["best_rs"] == 435000 and p["best_pct"] == 12.0
+    assert p["best_date"] == "2026-11-12" and p["best_side"] == "SHORT" and p["best_entry"] == "13:45"
+    assert rows["CHEAP"]["best_pct"] == 12.0 and rows["CHEAP"]["best_points"] == 60
