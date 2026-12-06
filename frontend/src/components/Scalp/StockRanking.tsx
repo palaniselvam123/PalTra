@@ -32,7 +32,7 @@ const VERDICT: Record<StockRankVerdict, { text: string; cls: string; help: strin
   FEW: { text: "Too few", cls: "bg-amber-500/15 text-amber-300", help: "under 5 trades or 3 days: not enough to judge" },
 };
 const ORDER: Record<StockRankVerdict, number> = { STRONG: 5, GOOD: 4, WEAK: 3, AVOID: 1, FEW: 0 };
-type Key = "rank" | "symbol" | "verdict" | "trades" | "win_rate" | "green_pct" | "gross" | "net" | "per_trade" | "avg_return_pct" | "profit_factor" | "worst_trade";
+type Key = "rank" | "symbol" | "verdict" | "trades" | "win_rate" | "green_pct" | "gross" | "net" | "per_trade" | "avg_return_pct" | "profit_factor" | "worst_trade" | "best_pct";
 type Show = "ALL" | "KEEP" | StockRankVerdict;
 /** Which stocks of a ranking with fixed stocks: all, only the new ones, only the fixed ones, or the fixed ones plus the
  * strong and good new ones. */
@@ -446,7 +446,9 @@ function RankTable({
   const [show, setShow] = useState<Show>("ALL");
   const [group, setGroup] = useState<Group>("ALL");
   const [query, setQuery] = useState("");
+  const [bestMin, setBestMin] = useState("");
   const ticks = useTicks();
+  const bestFloor = bestMin.trim() === "" ? null : Number(bestMin);
   const hasFixed = rows.some((r) => r.fixed);
   const shown = useMemo(
     () =>
@@ -459,9 +461,10 @@ function RankTable({
             (group === "FIXED_BEST" && (r.fixed || keep(r)))) &&
           (show === "ALL" || (show === "KEEP" ? keep(r) : r.verdict === show)) &&
           (!query || r.symbol.includes(query.trim().toUpperCase())) &&
+          (bestFloor == null || !Number.isFinite(bestFloor) || (r.best_pct ?? -Infinity) >= bestFloor) &&
           ticks.shows(r.symbol)
       ),
-    [rows, show, group, hasFixed, query, ticks]
+    [rows, show, group, hasFixed, query, bestFloor, ticks]
   );
   const { sorted, sort, onSort } = useSort<StockRankRow, Key>(shown, (r, k) =>
     k === "verdict" ? ORDER[r.verdict] : ((r[k] as number | string | null) ?? null)
@@ -496,6 +499,25 @@ function RankTable({
             ))}
           </select>
         </label>
+        <label
+          className="flex items-center gap-2"
+          title="Keep only stocks with at least one trade that made this % of the money in it (qty × entry price). 4-5% finds the strong one-way days, like a big trending move."
+        >
+          <span className="flex items-center gap-1.5">
+            Best trade at least <NewTag id="rank-best-trade" link={false} />
+          </span>
+          <input
+            type="number"
+            min={0}
+            step={0.5}
+            value={bestMin}
+            onChange={(e) => setBestMin(e.target.value)}
+            placeholder="any"
+            aria-label="Best trade at least, % of the money in it"
+            className="min-h-8 w-16 rounded border border-slate-700 bg-base px-2 text-right text-xs text-slate-200"
+          />
+          %
+        </label>
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -506,7 +528,7 @@ function RankTable({
       </div>
       {onArmMany ? <TickBar ticks={ticks} onArm={onArmMany} /> : null}
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[1000px] text-xs">
+        <table className="w-full min-w-[1150px] text-xs">
           <thead className="text-[10px] text-slate-400">
             <tr>
               {onArmMany ? <TickHead ticks={ticks} symbols={sorted.map((r) => r.symbol)} /> : null}
@@ -521,6 +543,7 @@ function RankTable({
               <SortTh label="Per trade" k="per_trade" sort={sort} onSort={onSort} num />
               <SortTh label="Avg return / trade" k="avg_return_pct" sort={sort} onSort={onSort} num title="P&L of each trade in % of the money in it (qty × entry price), averaged" />
               <SortTh label="Won ÷ lost" k="profit_factor" sort={sort} onSort={onSort} num title="Profit factor: money made on winning trades ÷ money lost on losing ones (above 1 = in profit)" />
+              <SortTh label="Best trade" k="best_pct" sort={sort} onSort={onSort} num title="The stock's biggest single trade: % of the money in it (qty × entry price), points, ₹ and when. Click the day to open that day's chart." />
               <SortTh label="Worst trade" k="worst_trade" sort={sort} onSort={onSort} num />
               {onArm ? <th className="px-2 text-right font-medium uppercase tracking-wider">Arm</th> : null}
             </tr>
@@ -557,6 +580,9 @@ function RankTable({
                     {r.avg_return_pct == null ? "—" : `${r.avg_return_pct > 0 ? "+" : ""}${r.avg_return_pct.toFixed(2)}%`}
                   </td>
                   <td className="px-2 py-1 text-right font-mono text-slate-300">{r.profit_factor == null ? "no losses" : r.profit_factor.toFixed(2)}</td>
+                  <td className="px-2 py-1 text-right">
+                    <BestTrade row={r} />
+                  </td>
                   <td className={clsx("px-2 py-1 text-right font-mono", tone(r.worst_trade))}>{money(r.worst_trade)}</td>
                   {onArm ? (
                     <td className="px-2 py-1 text-right">
@@ -582,6 +608,39 @@ function RankTable({
       </div>
       <DayPnl rows={sorted} />
     </div>
+  );
+}
+
+/** A stock's biggest trade: % of the money in it, points and ₹, the side and when, the day linked to its chart. */
+function BestTrade({ row }: { row: StockRankRow }) {
+  if (row.best_pct == null) return <span className="text-slate-500">—</span>;
+  const day = row.best_date
+    ? new Date(`${row.best_date}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short" })
+    : null;
+  const side = row.best_side === "SHORT" ? "sell" : row.best_side === "LONG" ? "buy" : "";
+  const href = row.best_date
+    ? `/terminal/chart/?symbol=${encodeURIComponent(row.symbol)}&date=${row.best_date}${row.best_run ? `&run=${row.best_run}` : ""}`
+    : null;
+  const pts = row.best_points ?? 0;
+  return (
+    <span className="inline-flex flex-col items-end whitespace-nowrap leading-tight">
+      <span className={clsx("font-mono font-semibold", tone(row.best_pct))}>
+        {row.best_pct > 0 ? "+" : ""}
+        {row.best_pct.toFixed(1)}% · {pts > 0 ? "+" : pts < 0 ? "−" : ""}
+        {Math.abs(pts).toLocaleString("en-IN", { maximumFractionDigits: 1 })} pts
+      </span>
+      <span className="text-[10px] text-slate-400">
+        {money(row.best_rs)}
+        {day ? " · " : ""}
+        {href && day ? (
+          <a href={href} target="_blank" rel="noreferrer" className="text-sky-300 underline-offset-2 hover:underline" title="Open that day's chart (new tab)">
+            {day}
+          </a>
+        ) : null}
+        {side ? ` ${side}` : ""}
+        {row.best_entry ? ` ${row.best_entry}` : ""}
+      </span>
+    </span>
   );
 }
 

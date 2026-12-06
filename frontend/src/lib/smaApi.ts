@@ -1300,6 +1300,14 @@ export type StockRankRow = {
   verdict: StockRankVerdict;
   /** Each day the stock traded (YYYY-MM-DD): trades, winning trades, ₹ won / lost and P&L before / after charges. */
   by_day?: Record<string, StockRankDay>;
+  /** The stock's biggest single trade by % of the money in it: %, points, ₹, day, side, entry time, its run. */
+  best_pct?: number | null;
+  best_points?: number | null;
+  best_rs?: number | null;
+  best_date?: string | null;
+  best_side?: string | null;
+  best_entry?: string | null;
+  best_run?: number | null;
 };
 export type StockRankDay = { trades: number; wins: number; won: number; lost: number; gross: number; net: number };
 export type StockRankJob = {
