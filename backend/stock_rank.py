@@ -215,8 +215,16 @@ def rank(trades: list[dict]) -> list[dict]:
             if t.get("entry_price") and t.get("qty")
         ]
         days: dict[str, float] = {}
-        for t in ts:
-            days[t["date"]] = days.get(t["date"], 0.0) + float(t["gross"] or 0)
+        by_day: dict[str, dict] = {}
+        for t, g, n in zip(ts, gross, net):
+            days[t["date"]] = days.get(t["date"], 0.0) + g
+            d = by_day.setdefault(t["date"], {"trades": 0, "wins": 0, "won": 0.0, "lost": 0.0, "gross": 0.0, "net": 0.0})
+            d["trades"] += 1
+            d["wins"] += 1 if g > 0 else 0
+            d["won"] += g if g > 0 else 0.0
+            d["lost"] += g if g < 0 else 0.0
+            d["gross"] += g
+            d["net"] += n
         won = sum(g for g in gross if g > 0)
         lost = -sum(g for g in gross if g < 0)
         green = sum(1 for v in days.values() if v > 0)
@@ -238,6 +246,9 @@ def rank(trades: list[dict]) -> list[dict]:
             "worst_trade": round(min(gross), 2),
             "best_day": round(max(days.values()), 2),
             "worst_day": round(min(days.values()), 2),
+            # Each day's trades, wins, money won / lost, P&L before and after charges: the card adds up the stocks shown
+            # into a day-wise P&L table.
+            "by_day": {k: {f: (round(v, 2) if isinstance(v, float) else v) for f, v in d.items()} for k, d in sorted(by_day.items())},
         }
         row["verdict"] = _verdict(row)
         rows.append(row)

@@ -9,7 +9,7 @@ import { SortTh, useSort } from "@/components/Terminal/sortable";
 import { GrowwLink } from "@/components/ui/growwLink";
 import { NewTag } from "@/components/ui/NewTag";
 import {
-  smaApi, type ReplayRun, type StockRankJob, type StockRankMatch, type StockRankRow, type StockRankVerdict, type StockRankView,
+  smaApi, type ReplayRun, type StockRankJob, type StockRankDay, type StockRankMatch, type StockRankRow, type StockRankVerdict, type StockRankView,
 } from "@/lib/smaApi";
 import { lastClosedWeekdays } from "@/lib/tradingDays";
 import { GuideBar } from "./GuideBar";
@@ -34,6 +34,16 @@ const VERDICT: Record<StockRankVerdict, { text: string; cls: string; help: strin
 const ORDER: Record<StockRankVerdict, number> = { STRONG: 5, GOOD: 4, WEAK: 3, AVOID: 1, FEW: 0 };
 type Key = "rank" | "symbol" | "verdict" | "trades" | "win_rate" | "green_pct" | "gross" | "net" | "per_trade" | "avg_return_pct" | "profit_factor" | "worst_trade";
 type Show = "ALL" | "KEEP" | StockRankVerdict;
+/** Which stocks of a ranking with fixed stocks: all, only the new ones, only the fixed ones, or the fixed ones plus the
+ * strong and good new ones. */
+type Group = "ALL" | "NEW" | "FIXED" | "FIXED_BEST";
+const GROUPS: { value: Group; label: string }[] = [
+  { value: "ALL", label: "All stocks" },
+  { value: "NEW", label: "New stocks only (not in your fixed run)" },
+  { value: "FIXED", label: "Your fixed stocks only" },
+  { value: "FIXED_BEST", label: "Your fixed stocks + strong and good new ones" },
+];
+const keep = (r: StockRankRow) => r.verdict === "STRONG" || r.verdict === "GOOD";
 
 const money = (v: number | null | undefined) =>
   v == null ? "—" : `${v > 0 ? "+" : v < 0 ? "−" : ""}₹${Math.abs(v).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
@@ -434,17 +444,24 @@ function RankTable({
   onArmMany?: (symbols: string[]) => void;
 }) {
   const [show, setShow] = useState<Show>("ALL");
+  const [group, setGroup] = useState<Group>("ALL");
   const [query, setQuery] = useState("");
   const ticks = useTicks();
+  const hasFixed = rows.some((r) => r.fixed);
   const shown = useMemo(
     () =>
       rows.filter(
         (r) =>
-          (show === "ALL" || (show === "KEEP" ? r.verdict === "STRONG" || r.verdict === "GOOD" : r.verdict === show)) &&
+          (!hasFixed ||
+            group === "ALL" ||
+            (group === "NEW" && !r.fixed) ||
+            (group === "FIXED" && r.fixed) ||
+            (group === "FIXED_BEST" && (r.fixed || keep(r)))) &&
+          (show === "ALL" || (show === "KEEP" ? keep(r) : r.verdict === show)) &&
           (!query || r.symbol.includes(query.trim().toUpperCase())) &&
           ticks.shows(r.symbol)
       ),
-    [rows, show, query, ticks]
+    [rows, show, group, hasFixed, query, ticks]
   );
   const { sorted, sort, onSort } = useSort<StockRankRow, Key>(shown, (r, k) =>
     k === "verdict" ? ORDER[r.verdict] : ((r[k] as number | string | null) ?? null)
@@ -453,6 +470,20 @@ function RankTable({
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
+        {hasFixed ? (
+          <label className="flex items-center gap-2">
+            <span className="flex items-center gap-1.5">
+              Stocks <NewTag id="rank-new-stocks" link={false} />
+            </span>
+            <select value={group} onChange={(e) => setGroup(e.target.value as Group)} className={select}>
+              {GROUPS.map((g) => (
+                <option key={g.value} value={g.value}>
+                  {g.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         <label className="flex items-center gap-2">
           Show
           <select value={show} onChange={(e) => setShow(e.target.value as Show)} className={select}>
@@ -549,6 +580,126 @@ function RankTable({
           </tbody>
         </table>
       </div>
+      <DayPnl rows={sorted} />
+    </div>
+  );
+}
+
+/** The stocks shown in the table (every filter, the search and the ticks apply) added up day by day, after charges,
+ * with a running total: what trading just those stocks would have made each day. */
+function DayPnl({ rows }: { rows: StockRankRow[] }) {
+  const [open, setOpen] = useState(true);
+  const days = useMemo(() => {
+    const by = new Map<string, StockRankDay & { stocks: number }>();
+    for (const r of rows) {
+      for (const [day, d] of Object.entries(r.by_day ?? {})) {
+        const a = by.get(day) ?? { trades: 0, wins: 0, won: 0, lost: 0, gross: 0, net: 0, stocks: 0 };
+        a.trades += d.trades;
+        a.wins += d.wins;
+        a.won += d.won;
+        a.lost += d.lost;
+        a.gross += d.gross;
+        a.net += d.net;
+        a.stocks += 1;
+        by.set(day, a);
+      }
+    }
+    let run = 0;
+    return Array.from(by.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([day, d]) => {
+        run += d.net;
+        return { day, ...d, running: run };
+      });
+  }, [rows]);
+  if (!rows.length) return null;
+  const total = days.reduce(
+    (t, d) => ({
+      trades: t.trades + d.trades, wins: t.wins + d.wins, won: t.won + d.won, lost: t.lost + d.lost,
+      gross: t.gross + d.gross, net: t.net + d.net,
+    }),
+    { trades: 0, wins: 0, won: 0, lost: 0, gross: 0, net: 0 }
+  );
+  const green = days.filter((d) => d.net > 0).length;
+  let peak = 0;
+  let drop = 0;
+  for (const d of days) {
+    peak = Math.max(peak, d.running);
+    drop = Math.min(drop, d.running - peak);
+  }
+  const label = (day: string) =>
+    new Date(`${day}T00:00:00`).toLocaleDateString("en-IN", { weekday: "short", day: "2-digit", month: "short", year: "numeric" });
+  const cell = "px-2 py-1 text-right font-mono";
+  return (
+    <div className="space-y-2 rounded-lg border border-slate-800 p-3">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="flex items-center gap-2 text-xs font-semibold text-slate-200"
+      >
+        <span aria-hidden>{open ? "▾" : "▸"}</span> Day-wise P&amp;L of the {rows.length} stock{rows.length === 1 ? "" : "s"} shown
+        <NewTag id="rank-new-stocks" link={false} />
+      </button>
+      <p className="text-xs text-slate-500">
+        {days.length} days, {green} green. After charges {money(total.net)} ({money(total.gross)} before charges)
+        {drop < 0 ? `, biggest drop of the running total ${money(drop)}` : ""}. Follows the filters above: pick &ldquo;New stocks
+        only&rdquo; and &ldquo;Strong and good&rdquo; to see what the new stocks alone would have made. Each stock&apos;s trades come
+        from its own batch, so the shared rules (wallet, daily loss limit, trade cap) were judged per batch, not on these stocks
+        together; a backtest of just these stocks can differ a little.
+      </p>
+      {open ? (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[900px] text-xs">
+            <thead className="text-[10px] uppercase tracking-wider text-slate-400">
+              <tr>
+                <th className="px-2 py-1 text-left font-medium">Day</th>
+                <th className="px-2 py-1 text-right font-medium">Stocks</th>
+                <th className="px-2 py-1 text-right font-medium">Trades</th>
+                <th className="px-2 py-1 text-right font-medium">W / L</th>
+                <th className="px-2 py-1 text-right font-medium">Profit</th>
+                <th className="px-2 py-1 text-right font-medium">Loss</th>
+                <th className="px-2 py-1 text-right font-medium">Gross</th>
+                <th className="px-2 py-1 text-right font-medium">Charges</th>
+                <th className="px-2 py-1 text-right font-medium">P&amp;L</th>
+                <th className="px-2 py-1 text-right font-medium">Running total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {days.map((d) => (
+                <tr key={d.day} className="border-t border-slate-800">
+                  <td className="px-2 py-1 text-slate-200">{label(d.day)}</td>
+                  <td className={clsx(cell, "text-slate-300")}>{d.stocks}</td>
+                  <td className={clsx(cell, "text-slate-300")}>{d.trades}</td>
+                  <td className={clsx(cell, "text-slate-300")}>
+                    {d.wins} / {d.trades - d.wins}
+                  </td>
+                  <td className={clsx(cell, tone(d.won))}>{money(d.won)}</td>
+                  <td className={clsx(cell, tone(d.lost))}>{money(d.lost)}</td>
+                  <td className={clsx(cell, tone(d.gross))}>{money(d.gross)}</td>
+                  <td className={clsx(cell, "text-amber-300")}>{money(d.gross - d.net).replace(/^[+−]/, "")}</td>
+                  <td className={clsx(cell, "font-semibold", tone(d.net))}>{money(d.net)}</td>
+                  <td className={clsx(cell, tone(d.running))}>{money(d.running)}</td>
+                </tr>
+              ))}
+              <tr className="border-t-2 border-slate-700 font-semibold">
+                <td className="px-2 py-1 text-slate-200">Total</td>
+                <td className={cell} />
+                <td className={clsx(cell, "text-slate-200")}>{total.trades}</td>
+                <td className={clsx(cell, "text-slate-200")}>
+                  {total.wins} / {total.trades - total.wins}
+                </td>
+                <td className={clsx(cell, tone(total.won))}>{money(total.won)}</td>
+                <td className={clsx(cell, tone(total.lost))}>{money(total.lost)}</td>
+                <td className={clsx(cell, tone(total.gross))}>{money(total.gross)}</td>
+                <td className={clsx(cell, "text-amber-300")}>{money(total.gross - total.net).replace(/^[+−]/, "")}</td>
+                <td className={clsx(cell, tone(total.net))}>{money(total.net)}</td>
+                <td className={cell} />
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      ) : null}
     </div>
   );
 }
