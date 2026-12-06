@@ -217,3 +217,12 @@ async def test_the_stop_button_still_reads_stopped(store):
     await asyncio.wait_for(comp.task, 5)
     saved = sr.get(item["id"])
     assert saved["status"] == "STOPPED" and sr.resumable(saved)
+
+
+def test_each_stock_carries_its_day_by_day_figures():
+    trades = [_t("SBIN", "2026-10-02", 300), _t("SBIN", "2026-10-01", -100), _t("SBIN", "2026-10-01", 250),
+              _t("SBIN", "2026-10-02", -50, run=0)]  # an older run's trade on a day the newer run played: left out
+    row = sr.rank(trades)[0]
+    assert list(row["by_day"]) == ["2026-10-01", "2026-10-02"]
+    assert row["by_day"]["2026-10-01"] == {"trades": 2, "wins": 1, "won": 250.0, "lost": -100.0, "gross": 150.0, "net": 140.0}
+    assert row["by_day"]["2026-10-02"] == {"trades": 1, "wins": 1, "won": 300.0, "lost": 0.0, "gross": 300.0, "net": 295.0}

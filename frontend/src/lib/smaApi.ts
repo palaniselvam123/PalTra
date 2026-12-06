@@ -1298,7 +1298,10 @@ export type StockRankRow = {
   best_day: number;
   worst_day: number;
   verdict: StockRankVerdict;
+  /** Each day the stock traded (YYYY-MM-DD): trades, winning trades, ₹ won / lost and P&L before / after charges. */
+  by_day?: Record<string, StockRankDay>;
 };
+export type StockRankDay = { trades: number; wins: number; won: number; lost: number; gross: number; net: number };
 export type StockRankJob = {
   id: number;
   created_at: string;
