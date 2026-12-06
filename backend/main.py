@@ -3845,6 +3845,28 @@ class StockRankStart(BaseModel):
     batch: Literal[10, 15, 20, 24, 25, 30, 40, 50] = 24
     play_handoffs: bool = True
     lists: list[str] = Field(default_factory=list, max_length=5)
+    #: A finished backtest of fixed stocks (at most stock_rank.MAX_BATCH): batch 1 is exactly its stocks, every batch
+    #: plays that run's saved settings on its days, bot and start time, and batch 1's trades are matched against it.
+    fixed_run: int | None = None
+
+
+def _rank_reference(run_id: int) -> dict:
+    """The fixed-stock backtest a ranking reproduces: its stocks, days, bot, start time and saved settings (blocking)."""
+    run, saved, _pnl = _run_and_trades(run_id)
+    if run is None:
+        raise HTTPException(404, f"No backtest run #{run_id}")
+    if isinstance(saved.get("scalp_pick"), dict):
+        raise HTTPException(400, f"Run #{run_id} picked its stocks each day (a pick / auto-arm run). Pick a run of fixed stocks.")
+    if (run.status or "").upper() != "FINISHED":
+        raise HTTPException(400, f"Run #{run_id} did not finish ({(run.status or '').lower()}). Pick a finished run.")
+    names = [x.upper() for x in (run.symbols or "").split(",") if x]
+    if not names:
+        raise HTTPException(400, f"Run #{run_id} has no stocks saved.")
+    if len(names) > stock_rank.MAX_BATCH:
+        raise HTTPException(400, f"Run #{run_id} has {len(names)} stocks; a batch holds at most {stock_rank.MAX_BATCH}.")
+    return {"id": run_id, "symbols": names, "start_date": run.start_date, "end_date": run.end_date,
+            "start_time": run.start_time or "09:15", "bot": int(saved.get("bot") or 1),
+            "play_handoffs": bool(saved.get("play_handoffs")), "settings": saved}
 
 
 @app.post("/api/stock-rank")
@@ -3857,6 +3879,11 @@ async def stock_rank_start(body: StockRankStart):
         raise HTTPException(409, "A stock ranking is already running. Stop it first.")
     if trend_compare.comparer().running:
         raise HTTPException(409, "A pick-time comparison is running on the replay player. Stop it first or wait for it.")
+    ref = await asyncio.to_thread(_rank_reference, body.fixed_run) if body.fixed_run else None
+    if ref is not None:
+        # The reference run decides the days, the bot and hand-offs, so batch 1 can play exactly what it played.
+        body = body.model_copy(update={"date": ref["start_date"], "end_date": ref["end_date"], "bot": ref["bot"],
+                                       "play_handoffs": ref["play_handoffs"]})
     try:
         day, end_day = parse_replay_range(body.date, body.end_date, allow_today=_replay_today_ok())
     except ValueError as exc:
@@ -3868,18 +3895,33 @@ async def stock_rank_start(body: StockRankStart):
     if (cfg.trading_mode or "PAPER").upper() == "LIVE":
         raise HTTPException(409, f"Switch {getattr(cfg, 'bot_name', None) or f'Bot {body.bot}'} to PAPER first.")
     names = [n for n in dict.fromkeys((s or "").strip().upper() for s in body.universe) if is_nse_symbol(n)]
-    if not names:
+    if not names and ref is None:
         raise HTTPException(400, "Give at least one stock to test.")
+    if ref is not None:
+        names = ref["symbols"] + [n for n in names if n not in set(ref["symbols"])]
     names = names[: stock_rank.MAX_STOCKS]
     if not engine.broker.token:
         engine.broker.adopt_saved_session()
     if not engine.broker.token:
         raise HTTPException(400, "Replay needs Groww candles. Log in to Groww on the Settings page first.")
     item = stock_rank.new(
-        day.isoformat(), end_day.isoformat(), names, body.bot, body.batch, body.play_handoffs, lists=body.lists
+        day.isoformat(), end_day.isoformat(), names, body.bot, body.batch, body.play_handoffs, lists=body.lists,
+        fixed=ref["symbols"] if ref else None, ref_run=ref["id"] if ref else None,
+        start_time=ref["start_time"] if ref else "09:15",
     )
     _play_rank(item)
     return item
+
+
+def _rank_batch_settings(item: dict, symbols: list[str], ref: dict) -> dict:
+    """A ranking batch's settings when it reproduces a fixed-stock run: that run's saved settings unchanged (played as
+    saved, like "Backtest these settings" with no change), tagged as the ranking's."""
+    settings = miss_tune.tuned_settings(ref["settings"], {}, int(ref["id"]))
+    settings["origin"] = "stock_rank"
+    mine = [s.upper() for s in symbols] == [s.upper() for s in item.get("fixed") or []]
+    settings["run_note"] = (f"Stock ranking #{item['id']}: " + ("your fixed stocks again" if mine else f"{len(symbols)} other stocks")
+                            + f" with run #{ref['id']}'s settings")
+    return settings
 
 
 def _play_rank(item: dict) -> None:
@@ -3890,13 +3932,25 @@ def _play_rank(item: dict) -> None:
     day, end_day = item["start_date"], item["end_date"]
     play_handoffs = bool(item.get("play_handoffs"))
 
+    ref_run = item.get("ref_run")
+
     async def start(symbols: list[str]) -> int | None:
-        await replay_start(
-            ReplayStart(
-                date=day, end_date=end_day, symbols=symbols, bot=bot,
-                speed=max(SPEEDS), play_handoffs=play_handoffs, origin="stock_rank",
+        if ref_run:
+            # Every batch plays the fixed-stock run's own saved settings (not the bot's row, which may have changed
+            # since), on its start time: batch 1 then reproduces that run, and every other stock meets the same strategy.
+            ref = await asyncio.to_thread(_rank_reference, int(ref_run))
+            settings = _rank_batch_settings(item, symbols, ref)
+            cfg = (engine if bot == 1 else bot_engines[bot]).load_config()
+            await session.begin(_history_broker(), symbols, dt.date.fromisoformat(day), parse_start(ref["start_time"]),
+                                max(SPEEDS), end_day=dt.date.fromisoformat(end_day), settings=settings, bot=bot,
+                                bot_name=getattr(cfg, "bot_name", None) or f"Bot {bot}")
+        else:
+            await replay_start(
+                ReplayStart(
+                    date=day, end_date=end_day, symbols=symbols, bot=bot,
+                    speed=max(SPEEDS), play_handoffs=play_handoffs, origin="stock_rank",
+                )
             )
-        )
         while session.run_id is None and session.status == "LOADING":
             await asyncio.sleep(1)
         if session.run_id is None:

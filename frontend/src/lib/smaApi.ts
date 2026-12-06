@@ -1279,6 +1279,8 @@ export type StockRankVerdict = "STRONG" | "GOOD" | "WEAK" | "AVOID" | "FEW";
 export type StockRankRow = {
   rank: number;
   symbol: string;
+  /** One of the fixed stocks of the run the ranking reproduces. */
+  fixed?: boolean;
   trades: number;
   wins: number;
   win_rate: number;
@@ -1308,10 +1310,23 @@ export type StockRankJob = {
   play_handoffs: boolean;
   lists: string[];
   universe: number;
-  runs: { time: string; symbols: string[]; run_id: number | null; status: string; note: string }[];
+  runs: { time: string; symbols: string[]; run_id: number | null; status: string; note: string; fixed?: boolean }[];
   note: string;
+  /** Batch 1 = these stocks of backtest `ref_run`, every batch on that run's saved settings. */
+  fixed?: string[];
+  ref_run?: number | null;
+};
+export type StockRankMatch = {
+  rows: { symbol: string; ref_trades: number; trades: number; ref_net: number; net: number; same: boolean; diff: string | null }[];
+  matched: number;
+  total: number;
+  ref_net: number;
+  net: number;
+  answer: string;
 };
 export type StockRankView = StockRankJob & {
+  /** Batch 1's trades of the fixed stocks against the reference run, once batch 1 has finished. */
+  match?: StockRankMatch;
   earlier_days: number;
   runs_used: number;
   rows: StockRankRow[];
@@ -4033,6 +4048,8 @@ export const smaApi = {
     batch: number;
     play_handoffs: boolean;
     lists?: string[];
+    /** A finished backtest of fixed stocks: batch 1 = its stocks, every batch plays its saved settings and days. */
+    fixed_run?: number;
   }) => request<StockRankJob>("/api/stock-rank", { method: "POST", body: JSON.stringify(body) }, 20000, false),
   stockRanks: () => request<{ running: number | null; items: StockRankJob[] }>("/api/stock-rank", undefined, undefined, false),
   stockRank: (id: number, earlierDays = 0) =>

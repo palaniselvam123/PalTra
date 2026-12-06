@@ -8,7 +8,9 @@ import { TickBar, TickCell, TickHead, useTicks } from "@/components/Scalp/TickAr
 import { SortTh, useSort } from "@/components/Terminal/sortable";
 import { GrowwLink } from "@/components/ui/growwLink";
 import { NewTag } from "@/components/ui/NewTag";
-import { smaApi, type StockRankJob, type StockRankRow, type StockRankVerdict, type StockRankView } from "@/lib/smaApi";
+import {
+  smaApi, type ReplayRun, type StockRankJob, type StockRankMatch, type StockRankRow, type StockRankVerdict, type StockRankView,
+} from "@/lib/smaApi";
 import { lastClosedWeekdays } from "@/lib/tradingDays";
 import { GuideBar } from "./GuideBar";
 
@@ -64,6 +66,16 @@ export function StockRanking({
   const [openId, setOpenId] = useState<number | null>(null);
   const [earlier, setEarlier] = useState(0);
   const [view, setView] = useState<StockRankView | null>(null);
+  // Your fixed stocks (a finished backtest): batch 1 replays exactly them on that run's settings and days.
+  const [fixedRun, setFixedRun] = useState<number | null>(null);
+  const [runs, setRuns] = useState<ReplayRun[]>([]);
+  useEffect(() => {
+    smaApi
+      .replayRuns(200)
+      .then((all) => setRuns(all.filter((r) => r.status === "FINISHED" && r.symbols.length > 0 && r.symbols.length <= 24 && !r.settings?.scalp_pick)))
+      .catch(() => setRuns([]));
+  }, []);
+  const ref = runs.find((r) => r.id === fixedRun) ?? null;
 
   const loadList = useCallback(async () => {
     try {
@@ -100,12 +112,12 @@ export function StockRanking({
   }, [running, openId, earlier, loadList, loadView]);
 
   const start = async () => {
-    const range = lastClosedWeekdays(days);
+    const range = ref ? [ref.start_date, ref.end_date] : lastClosedWeekdays(days);
     setBusy(true);
     setNote(null);
     try {
       const universe = (await resolveScanSymbols(lists as ScanList[], armed.keys())).slice(0, 250);
-      if (!universe.length) throw new Error("No stocks in the picked lists.");
+      if (!universe.length && !ref) throw new Error("No stocks in the picked lists.");
       const job = await smaApi.stockRankStart({
         date: range[0],
         end_date: range[range.length - 1],
@@ -114,12 +126,15 @@ export function StockRanking({
         batch,
         play_handoffs: playHandoffs,
         lists,
+        ...(ref ? { fixed_run: ref.id } : {}),
       });
       setOpenId(job.id);
       setRunning(job.id);
       setNote({
         ok: true,
-        text: `Started: ${universe.length} stocks on Bot ${bot}'s settings, ${range[0]} → ${range[range.length - 1]}, in ${job.runs.length} batch(es) of up to ${batch}, one after another at full speed. The table fills in as each batch finishes.`,
+        text: ref
+          ? `Started: batch 1 replays run #${ref.id}'s ${ref.symbols.length} fixed stocks, then ${job.universe - ref.symbols.length} other stocks in ${job.runs.length - 1} batch(es), all with run #${ref.id}'s own settings on ${job.start_date} → ${job.end_date} (Bot ${job.bot}). The match check shows once batch 1 has finished.`
+          : `Started: ${universe.length} stocks on Bot ${bot}'s settings, ${range[0]} → ${range[range.length - 1]}, in ${job.runs.length} batch(es) of up to ${batch}, one after another at full speed. The table fills in as each batch finishes.`,
       });
       void loadList();
     } catch (e: unknown) {
@@ -172,14 +187,33 @@ export function StockRanking({
 
       <div className="flex flex-wrap items-end gap-3 text-xs text-slate-400">
         <label className="flex flex-col gap-1">
-          Stocks
+          <span className="flex items-center gap-1.5">
+            Your fixed stocks <NewTag id="rank-fixed-batch" link={false} />
+          </span>
+          <select
+            value={fixedRun ?? ""}
+            onChange={(e) => setFixedRun(e.target.value ? Number(e.target.value) : null)}
+            className={clsx(select, "max-w-[20rem]")}
+            title="Batch 1 replays exactly this backtest's stocks with its own saved settings and days, and checks every trade matches; the other stocks are then tested with the same strategy"
+          >
+            <option value="">None (rank the lists only)</option>
+            {runs.map((r) => (
+              <option key={r.id} value={r.id}>
+                Run #{r.id} · Bot {String(r.settings?.bot ?? 1)} · {r.symbols.length} stocks · {r.start_date}
+                {r.end_date !== r.start_date ? ` → ${r.end_date}` : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1">
+          {ref ? "Other stocks to test" : "Stocks"}
           <ScanListPicker value={lists as ScanList[]} onChange={setLists} />
         </label>
         <label className="flex flex-col gap-1">
           <span className="flex items-center gap-1.5">
             Last <NewTag id="replay-90-days" link={false} />
           </span>
-          <select value={days} onChange={(e) => setDays(Number(e.target.value))} className={select}>
+          <select value={days} onChange={(e) => setDays(Number(e.target.value))} className={select} disabled={!!ref}>
             {DAYS.map((d) => (
               <option key={d} value={d}>
                 {d} trading days
@@ -189,7 +223,7 @@ export function StockRanking({
         </label>
         <label className="flex flex-col gap-1">
           Strategy of
-          <select value={bot} onChange={(e) => setBot(Number(e.target.value))} className={select}>
+          <select value={bot} onChange={(e) => setBot(Number(e.target.value))} className={select} disabled={!!ref}>
             {BOTS.map((b) => (
               <option key={b} value={b}>
                 Bot {b}
@@ -232,6 +266,16 @@ export function StockRanking({
           </button>
         )}
       </div>
+      {ref && (
+        <p className="max-w-4xl rounded-md border border-accentSky/30 bg-accentSky/5 px-3 py-2 text-xs text-slate-300">
+          Batch 1 replays run #{ref.id}&apos;s {ref.symbols.length} stocks ({ref.symbols.slice(0, 8).join(", ")}
+          {ref.symbols.length > 8 ? " …" : ""}). Every batch uses that run&apos;s own saved settings, its days ({ref.start_date} →{" "}
+          {ref.end_date}) and its bot, whatever the bot is set to now. So the fixed stocks should take the same trades at the
+          same times for the same P&amp;L, and every other stock is tested with exactly that strategy. The stocks in your
+          lists are tested after them; a stock in both is tested once, in batch 1. For an exact match the practice wallet
+          should be as it was for that run (unlocked if you can).
+        </p>
+      )}
       <p className="text-[11px] text-slate-500">
         The backtests use this server&apos;s copy of the bot settings: on the backtest server, press Sync from desk first if you
         changed them on the main desk. A full F&amp;O list over 10 days is about 10 runs and can take an hour or more.
@@ -306,6 +350,7 @@ export function StockRanking({
               <NewTag id="rank-resume" link={false} />
             </button>
           )}
+          {view.ref_run ? <MatchBox view={view} /> : null}
           <ul className="list-disc space-y-0.5 pl-5 text-sm text-slate-200">
             {view.answer.map((line) => (
               <li key={line}>{line}</li>
@@ -315,6 +360,63 @@ export function StockRanking({
         </>
       )}
     </section>
+  );
+}
+
+function MatchBox({ view }: { view: StockRankView }) {
+  const first = view.runs.find((r) => r.fixed);
+  const m: StockRankMatch | undefined = view.match;
+  if (!m) {
+    return (
+      <p className="text-xs text-slate-400">
+        Match check: run #{view.ref_run}&apos;s fixed stocks are compared trade by trade once batch 1 has finished
+        {first ? ` (batch 1 is ${first.status.toLowerCase()})` : ""}.
+      </p>
+    );
+  }
+  const exact = m.matched === m.total;
+  return (
+    <div className={clsx("rounded-lg border p-3 text-xs", exact ? "border-emerald-500/40 bg-emerald-500/5" : "border-amber-500/40 bg-amber-500/5")}>
+      <p className={clsx("font-semibold", exact ? "text-emerald-300" : "text-amber-300")}>
+        {exact ? "✓ " : ""}Match with run #{view.ref_run}: {m.matched} of {m.total} fixed stocks trade for trade
+      </p>
+      <p className="mt-1 text-slate-300">{m.answer}</p>
+      <details className="mt-2" open={!exact}>
+        <summary className="cursor-pointer text-slate-400">Each fixed stock</summary>
+        <div className="mt-2 overflow-x-auto">
+          <table className="w-full min-w-[640px]">
+            <thead className="text-[10px] text-slate-400">
+              <tr>
+                <th className="px-2 py-1 text-left font-medium">Stock</th>
+                <th className="px-2 py-1 text-right font-medium">Trades in run #{view.ref_run}</th>
+                <th className="px-2 py-1 text-right font-medium">Trades here</th>
+                <th className="px-2 py-1 text-right font-medium">P&amp;L in run #{view.ref_run}</th>
+                <th className="px-2 py-1 text-right font-medium">P&amp;L here</th>
+                <th className="px-2 py-1 text-left font-medium">Same?</th>
+              </tr>
+            </thead>
+            <tbody>
+              {m.rows.map((r) => (
+                <tr key={r.symbol} className="border-t border-slate-800">
+                  <td className="px-2 py-1 font-semibold text-slate-100">{r.symbol}</td>
+                  <td className="px-2 py-1 text-right font-mono">{r.ref_trades}</td>
+                  <td className="px-2 py-1 text-right font-mono">{r.trades}</td>
+                  <td className={clsx("px-2 py-1 text-right font-mono", tone(r.ref_net))}>{money(r.ref_net)}</td>
+                  <td className={clsx("px-2 py-1 text-right font-mono", tone(r.net))}>{money(r.net)}</td>
+                  <td className={clsx("px-2 py-1", r.same ? "text-emerald-300" : "text-amber-300")}>
+                    {r.same ? "same trades" : r.diff}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+      <p className="mt-2 text-[11px] text-slate-500">
+        P&amp;L after charges. A difference usually means a shared rule saw other money than in that run: the practice
+        wallet (locked, a different balance), or the bot&apos;s daily loss limit / trade cap reached by other trades.
+      </p>
+    </div>
   );
 }
 
@@ -401,6 +503,11 @@ function RankTable({
                   <td className="px-2 py-1 text-right font-mono text-slate-400">{r.rank}</td>
                   <td className="px-2 py-1 font-semibold text-slate-100">
                     <GrowwLink symbol={r.symbol} />
+                    {r.fixed ? (
+                      <span className="ml-1.5 rounded bg-accentSky/15 px-1 text-[10px] font-medium text-accentSky" title="One of your fixed stocks">
+                        fixed
+                      </span>
+                    ) : null}
                   </td>
                   <td className="px-2 py-1">
                     <span title={VERDICT[r.verdict].help} className={clsx("rounded px-1.5 py-0.5 text-[11px] font-semibold", VERDICT[r.verdict].cls)}>
