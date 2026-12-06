@@ -23,7 +23,7 @@ import datetime as dt
 import json
 import logging
 import os
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from groww_client import IST, market_is_open
@@ -112,6 +112,10 @@ class Settings:
     # Backtest server only: whose bots auto-arm fills, "here" (this server's own PAPER bots, the old way) or "desk"
     # (the main desk's bots over the link, like Scan & arm; needs SCANNER_LINK_TOKEN). The scanner always arms the desk.
     arm_on: str = "here"
+    # Fixed stocks (owner's request, 6 Dec: "my fixed stocks' P&L and the auto-armed run's must match exactly"): the
+    # stocks the owner keeps armed by hand on their own bot. The auto-arm never picks them, so they never land on the
+    # auto-arm's bot as well and their trades stay the fixed bot's alone. Upper-case NSE symbols, at most EXCLUDE_MAX.
+    arm_exclude: list = field(default_factory=list)
     # Settings saved before DEFAULTS_V 2 (owner's 2 Dec defaults) take all seven checks and the three-SMA stack once;
     # before 3, "only when the bot would trade it now" once.
     defaults_v: int = 4
@@ -185,8 +189,25 @@ def clean(raw: dict) -> Settings:
         s.arm_strong_third = third if 3 <= third <= 200 else s.arm_strong_third
     except (TypeError, ValueError):
         pass
+    s.arm_exclude = clean_symbols(raw.get("arm_exclude", s.arm_exclude))
     s.defaults_v = DEFAULTS_V
     return s
+
+
+#: The most fixed stocks the auto-arm keeps away from.
+EXCLUDE_MAX = 250
+
+
+def clean_symbols(raw) -> list[str]:
+    """Upper-case NSE symbols, no repeats, in order; a string is split on commas / spaces / new lines."""
+    if isinstance(raw, str):
+        raw = raw.replace(",", " ").split()
+    out: list[str] = []
+    for item in raw or []:
+        name = str(item or "").strip().upper()
+        if name and name.replace("-", "").replace("&", "").replace("_", "").isalnum() and name not in out:
+            out.append(name)
+    return out[:EXCLUDE_MAX]
 
 
 #: The most widening candles a condition can ask for (chop_scan.WIDEN_MAX counts no further).
