@@ -98,3 +98,36 @@ def test_the_api_passes_the_range_to_every_pick_backtest(tmp_path, monkeypatch):
     assert [(r.kind if hasattr(r, "kind") else "SCALP", r.price_min, r.price_max) for r in seen] == [
         ("TREND", 500.0, 4000.0), ("ACTIVE", 500.0, 4000.0), ("SCALP", 500.0, 4000.0)]
     database.reset_engine()
+
+
+def test_stock_ranking_tests_only_stocks_priced_inside_the_range(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMA_DATABASE_URL", f"sqlite:///{tmp_path}/r.db")
+    monkeypatch.setenv("STOCK_RANK_FILE", str(tmp_path / "rank.json"))
+    import database
+
+    database.reset_engine()
+    database.init_db()
+    from fastapi.testclient import TestClient
+
+    import main
+    import stock_rank
+
+    played = []
+    monkeypatch.setattr(main, "_play_rank", lambda item: played.append(item))
+    monkeypatch.setattr(main, "_refuse_desk_replay_in_market", lambda *a, **k: None)
+    monkeypatch.setattr(main.engine.broker, "token", "test-token", raising=False)
+
+    async def prices(names):
+        return {k: v for k, v in {"SBIN": 800.0, "BOSCHLTD": 51000.0, "TCS": 3200.0}.items() if k in names}
+
+    monkeypatch.setattr(main, "_rank_prices", prices)
+    body = {"date": "2026-11-02", "end_date": "2026-11-06", "universe": ["SBIN", "BOSCHLTD", "TCS", "NOPRICE"]}
+    with TestClient(main.app) as client:
+        got = client.post("/api/stock-rank", json={**body, "price_min": 1000, "price_max": 5000}).json()
+        assert [s for r in got["runs"] for s in r["symbols"]] == ["TCS"]
+        assert got["price_min"] == 1000 and "1 of 4 stocks" in got["price_note"] and "1 without a price" in got["price_note"]
+        r = client.post("/api/stock-rank", json={**body, "price_min": 90000})
+        assert r.status_code == 400 and "No stock is priced inside the range" in r.json()["detail"]
+        all_ = client.post("/api/stock-rank", json=body).json()
+        assert len([s for r in all_["runs"] for s in r["symbols"]]) == 4 and "price_note" not in all_
+    database.reset_engine()

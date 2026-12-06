@@ -1328,6 +1328,10 @@ export type StockRankJob = {
   /** Batch 1 = these stocks of backtest `ref_run`, every batch on that run's saved settings. */
   fixed?: string[];
   ref_run?: number | null;
+  /** The LTP range the stocks were picked by at the start, and how many were inside it. */
+  price_min?: number;
+  price_max?: number;
+  price_note?: string | null;
 };
 export type StockRankMatch = {
   rows: { symbol: string; ref_trades: number; trades: number; ref_net: number; net: number; same: boolean; diff: string | null }[];
@@ -4075,6 +4079,9 @@ export const smaApi = {
     lists?: string[];
     /** A finished backtest of fixed stocks: batch 1 = its stocks, every batch plays its saved settings and days. */
     fixed_run?: number;
+    /** Test only stocks whose last price now is inside this ₹ range (0 = no bound). */
+    price_min?: number;
+    price_max?: number;
   }) => request<StockRankJob>("/api/stock-rank", { method: "POST", body: JSON.stringify(body) }, 20000, false),
   stockRanks: () => request<{ running: number | null; items: StockRankJob[] }>("/api/stock-rank", undefined, undefined, false),
   stockRank: (id: number, earlierDays = 0) =>

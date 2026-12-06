@@ -3867,6 +3867,24 @@ class StockRankStart(BaseModel):
     #: A finished backtest of fixed stocks (at most stock_rank.MAX_BATCH): batch 1 is exactly its stocks, every batch
     #: plays that run's saved settings on its days, bot and start time, and batch 1's trades are matched against it.
     fixed_run: int | None = None
+    #: Test only stocks whose last price (LTP) now is inside this ₹ range; 0 = no bound. The fixed run's stocks are
+    #: always kept (batch 1 must replay them).
+    price_min: float = Field(default=0.0, ge=0, le=trend_picks.PRICE_LIMIT)
+    price_max: float = Field(default=0.0, ge=0, le=trend_picks.PRICE_LIMIT)
+
+
+async def _rank_prices(names: list[str]) -> dict[str, float]:
+    """Last prices now for the stock ranking's price range: the bots' own, the desk's feed, else Groww's batched LTP
+    (100 a call). Read-only."""
+    from app.services import news_lists
+
+    out: dict[str, float] = {}
+    for i in range(0, len(names), 100):
+        try:
+            out.update(await news_lists.prices(names[i : i + 100]))
+        except Exception:  # noqa: BLE001 - a stock without a price is left out and counted
+            logging.getLogger("sma.stock_rank").exception("stock ranking: price read failed")
+    return out
 
 
 def _rank_reference(run_id: int) -> dict:
@@ -3916,6 +3934,22 @@ async def stock_rank_start(body: StockRankStart):
     names = [n for n in dict.fromkeys((s or "").strip().upper() for s in body.universe) if is_nse_symbol(n)]
     if not names and ref is None:
         raise HTTPException(400, "Give at least one stock to test.")
+    lo, hi = trend_picks.price_range(body.price_min, body.price_max)
+    price_note = None
+    if lo or hi:
+        keep = set(ref["symbols"]) if ref else set()
+        others = [n for n in names if n not in keep]
+        got = await _rank_prices(others) if others else {}
+        if others and not got:
+            raise HTTPException(400, "Could not read the stocks' prices for the price range: log in to Groww on this "
+                                     "server's Settings page, or clear the range.")
+        inside = [n for n in others if trend_picks.price_ok(got.get(n), lo, hi)]
+        no_price = sum(1 for n in others if n not in got)
+        price_note = (f"{len(inside)} of {len(others)} stocks priced inside the range"
+                      + (f" ({no_price} without a price left out)" if no_price else ""))
+        names = [n for n in names if n in keep] + inside
+        if not names:
+            raise HTTPException(400, f"No stock is priced inside the range ({price_note}).")
     if ref is not None:
         names = ref["symbols"] + [n for n in names if n not in set(ref["symbols"])]
     names = names[: stock_rank.MAX_STOCKS]
@@ -3928,6 +3962,9 @@ async def stock_rank_start(body: StockRankStart):
         fixed=ref["symbols"] if ref else None, ref_run=ref["id"] if ref else None,
         start_time=ref["start_time"] if ref else "09:15",
     )
+    if lo or hi:
+        item.update(price_min=lo, price_max=hi, price_note=price_note)
+        stock_rank.put(item)
     _play_rank(item)
     return item
 
