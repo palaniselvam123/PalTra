@@ -13,6 +13,7 @@ import {
 } from "@/lib/smaApi";
 import { lastClosedWeekdays } from "@/lib/tradingDays";
 import { GuideBar } from "./GuideBar";
+import { PickPriceRange, usePriceRange } from "./PickPriceRange";
 
 const DAYS = [5, 10, 15, 20, 30, 45, 60];
 const BOTS = [1, 2, 3, 4];
@@ -447,6 +448,7 @@ function RankTable({
   const [group, setGroup] = useState<Group>("ALL");
   const [query, setQuery] = useState("");
   const [bestMin, setBestMin] = useState("");
+  const [price, setPrice] = usePriceRange("sma.stockrank.price");
   const ticks = useTicks();
   const bestFloor = bestMin.trim() === "" ? null : Number(bestMin);
   const hasFixed = rows.some((r) => r.fixed);
@@ -462,9 +464,11 @@ function RankTable({
           (show === "ALL" || (show === "KEEP" ? keep(r) : r.verdict === show)) &&
           (!query || r.symbol.includes(query.trim().toUpperCase())) &&
           (bestFloor == null || !Number.isFinite(bestFloor) || (r.best_pct ?? -Infinity) >= bestFloor) &&
+          (!price[0] || (r.last_price ?? 0) >= price[0]) &&
+          (!price[1] || (r.last_price != null && r.last_price <= price[1])) &&
           ticks.shows(r.symbol)
       ),
-    [rows, show, group, hasFixed, query, bestFloor, ticks]
+    [rows, show, group, hasFixed, query, bestFloor, price, ticks]
   );
   const { sorted, sort, onSort } = useSort<StockRankRow, Key>(shown, (r, k) =>
     k === "verdict" ? ORDER[r.verdict] : ((r[k] as number | string | null) ?? null)
@@ -518,6 +522,9 @@ function RankTable({
           />
           %
         </label>
+        <div className="flex items-end gap-2">
+          <PickPriceRange value={price} onChange={setPrice} what="(the entry price of its latest trade in the test)" className={select} />
+        </div>
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}

@@ -77,6 +77,9 @@ class TrendPickRule:
     skip_candles: int = 0
     #: Trading stops here each day (positions squared off, the day ends); None = the usual 15:30 close.
     until: dt.time | None = None
+    #: Last price (LTP) range in ₹ at the pick time, 0 = no bound: stocks outside it are never picked.
+    price_min: float = 0.0
+    price_max: float = 0.0
     kind: str = KIND
 
     def as_dict(self) -> dict:
@@ -85,6 +88,8 @@ class TrendPickRule:
             "pick_time": self.pick_time.strftime("%H:%M"),
             "top_n": self.top_n,
             "direction": self.direction,
+            "price_min": self.price_min,
+            "price_max": self.price_max,
             "minutes": self.minutes,
             "sma_fast": self.sma_fast,
             "sma_slow": self.sma_slow,
@@ -126,6 +131,30 @@ def _wanted(trend: str | None, direction: str) -> bool:
     return True
 
 
+#: The highest price a pick backtest's price range takes (₹).
+PRICE_LIMIT = 1_000_000.0
+
+
+def price_range(lo, hi) -> tuple[float, float]:
+    """A pick backtest's last price (LTP) range in ₹: 0 = no bound, typed the wrong way round = swapped, kept within
+    0 to PRICE_LIMIT."""
+    def one(v) -> float:
+        try:
+            return max(0.0, min(PRICE_LIMIT, float(v or 0.0)))
+        except (TypeError, ValueError):
+            return 0.0
+
+    lo, hi = one(lo), one(hi)
+    return (hi, lo) if lo and hi and lo > hi else (lo, hi)
+
+
+def price_ok(price, lo: float, hi: float) -> bool:
+    """Inside the range (0 = no bound). An unknown price passes only when no range is set."""
+    from auto_arm import price_ok as ok
+
+    return ok(price, lo, hi)
+
+
 def picks_for_day(frames: dict[str, pd.DataFrame], day: dt.date, rule: TrendPickRule) -> list[dict]:
     """The day's strong-trend picks at the pick time, best first."""
     rows = []
@@ -136,6 +165,8 @@ def picks_for_day(frames: dict[str, pd.DataFrame], day: dt.date, rule: TrendPick
             log.exception("trend pick read failed for %s", symbol)
             continue
         if row is None or not _wanted(row.get("trend"), rule.direction):
+            continue
+        if not price_ok(row.get("ltp"), rule.price_min, rule.price_max):
             continue
         rows.append(row)
 
@@ -176,6 +207,8 @@ class AutoSettings:
     lists: list = field(default_factory=lambda: ["fno"])
     #: Play the bot's hand-offs to Bot 2 / Bot 3 inside the run (handoff_chain.py), like the replay bar.
     play_handoffs: bool = True
+    price_min: float = 0.0  # last price (LTP) range in ₹ at the pick time, 0 = no bound
+    price_max: float = 0.0
     last_day: str | None = None
     last_run_id: int | None = None
     last_note: str | None = None
@@ -233,6 +266,7 @@ def load() -> AutoSettings:
     s.lists = [str(x) for x in (s.lists or ["fno"])] or ["fno"]
     s.on = bool(s.on)
     s.play_handoffs = bool(s.play_handoffs)
+    s.price_min, s.price_max = price_range(s.price_min, s.price_max)
     return s
 
 

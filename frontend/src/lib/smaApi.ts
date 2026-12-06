@@ -1308,6 +1308,8 @@ export type StockRankRow = {
   best_side?: string | null;
   best_entry?: string | null;
   best_run?: number | null;
+  /** Entry price of the stock's latest trade (its price at the end of the tested days). */
+  last_price?: number | null;
 };
 export type StockRankDay = { trades: number; wins: number; won: number; lost: number; gross: number; net: number };
 export type StockRankJob = {
@@ -1419,6 +1421,9 @@ export type TrendPicksAuto = {
   lists: ("armed" | "fno" | "nifty50" | "nifty100" | "niftybank")[];
   /** Play the bot's hand-offs to Bot 2 / Bot 3 inside the run. */
   play_handoffs: boolean;
+  /** Last price (LTP) range in ₹ at the pick time; 0 = no bound. */
+  price_min?: number;
+  price_max?: number;
   last_day: string | null;
   last_run_id: number | null;
   last_note: string | null;
@@ -3988,6 +3993,9 @@ export const smaApi = {
     min_value_cr: number;
     require_bias: boolean;
     speed?: number;
+    /** Last price (LTP) range in ₹ at the pick time; 0 = no bound. */
+    price_min?: number;
+    price_max?: number;
   }) =>
     request<ReplayInfo>("/api/replay/scalp-picks", { method: "POST", body: JSON.stringify({ speed: 300, ...body }) }, 20000),
   /** Backtest the strong-trend picks (backend trend_picks.py): each day, the top N strong trends at the pick time,
@@ -4010,6 +4018,9 @@ export const smaApi = {
     speed?: number;
     /** Play the bot's hand-offs to Bot 2 / Bot 3 inside the run (on by default, like the replay bar). */
     play_handoffs?: boolean;
+    /** Last price (LTP) range in ₹ at the pick time; 0 = no bound. */
+    price_min?: number;
+    price_max?: number;
   }) => request<ReplayInfo>("/api/replay/trend-picks", { method: "POST", body: JSON.stringify({ speed: 300, ...body }) }, 20000),
   /** Auto-arm replay (backend auto_arm.py): past days played like live ones, each stock armed at the minute the Scalp
    * auto-arm would have armed it, traded by `bot` from then on. Practice money; nothing is armed for real. */
@@ -4029,6 +4040,9 @@ export const smaApi = {
     bot: number;
     play_handoffs: boolean;
     speed?: number;
+    /** Last price (LTP) range in ₹ at the pick time; 0 = no bound. */
+    price_min?: number;
+    price_max?: number;
   }) => request<ReplayInfo>("/api/replay/active-picks", { method: "POST", body: JSON.stringify({ speed: 300, ...body }) }, 20000),
   /** Saved-scan backtest (backend saved_picks.py): each day's first saved Most active scan at or after `at`, the top N
    * by one or more columns (average place), traded by `bot` from the minute after the scan read them, at `qty` shares
@@ -4089,6 +4103,9 @@ export const smaApi = {
     rank?: ActivePickRank;
     bias?: ActivePickBias;
     min_value_cr?: number;
+    /** Last price (LTP) range in ₹ at the pick time; 0 = no bound. */
+    price_min?: number;
+    price_max?: number;
   }) => request<TrendCompare>("/api/trend-picks/compare", { method: "POST", body: JSON.stringify(body) }, 20000, false),
   trendCompares: () =>
     request<{ running: number | null; items: TrendCompare[] }>("/api/trend-picks/compare", undefined, undefined, false),

@@ -44,6 +44,9 @@ class ActivePickRule:
     min_value_cr: float = 5.0
     #: Trading stops here each day (positions squared off, the day ends); None = the usual 15:30 close.
     until: dt.time | None = None
+    #: Last price (LTP) range in ₹ at the pick time, 0 = no bound: stocks outside it are never picked.
+    price_min: float = 0.0
+    price_max: float = 0.0
     kind: str = KIND
 
     def as_dict(self) -> dict:
@@ -52,10 +55,18 @@ class ActivePickRule:
             "pick_time": self.pick_time.strftime("%H:%M"),
             "top_n": self.top_n,
             "rank": self.rank,
+            "price_min": self.price_min,
+            "price_max": self.price_max,
             "bias": self.bias,
             "min_value_cr": self.min_value_cr,
             "until": self.until.strftime("%H:%M") if self.until else None,
         }
+
+
+def trend_picks_price_ok(price, lo: float, hi: float) -> bool:
+    from trend_picks import price_ok
+
+    return price_ok(price, lo, hi)
 
 
 def _day_of(ts: pd.Series) -> pd.Series:
@@ -158,6 +169,8 @@ def picks_for_day(frames: dict[str, pd.DataFrame], day: dt.date, rule: ActivePic
             log.exception("most active pick read failed for %s", symbol)
             continue
         if row is None or row["value_cr"] < rule.min_value_cr or not _wanted(row["bias"], rule.bias):
+            continue
+        if not trend_picks_price_ok(row.get("ltp"), rule.price_min, rule.price_max):
             continue
         rows.append(row)
     key = RANK_KEY.get(rule.rank, RANK_KEY["rvol"])

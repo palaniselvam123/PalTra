@@ -12,6 +12,7 @@ import { ScanListPicker, resolveScanSymbols, useScanLists, type ScanList } from 
 import { replayActive, smaApi, type TrendPickDirection, type TrendPicksAuto } from "@/lib/smaApi";
 import { lastClosedWeekdays } from "@/lib/tradingDays";
 import { GuideBar } from "./GuideBar";
+import { PickPriceRange, priceRangeText, usePriceRange, type PriceRange } from "./PickPriceRange";
 import { ResumePickRuns } from "@/components/Scalp/ResumePickRuns";
 
 const DAYS = [1, 2, 3, 5, 10, 15, 20, 30];
@@ -42,6 +43,7 @@ export function TrendPickBacktest({ armed }: { armed: Map<string, string[]> }) {
   const [skipFirst, setSkipFirst] = useState(0);
   const [bot, setBot] = useState(1);
   const [playHandoffs, setPlayHandoffs] = useState(true);
+  const [price, setPrice] = usePriceRange("sma.trendpick.price");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [auto, setAuto] = useState<TrendPicksAuto | null>(null);
@@ -78,10 +80,12 @@ export function TrendPickBacktest({ armed }: { armed: Map<string, string[]> }) {
         skip_candles: skipFirst,
         bot,
         play_handoffs: playHandoffs,
+        price_min: price[0],
+        price_max: price[1],
       });
       setNote({
         ok: true,
-        text: `Started on Bot ${bot}: ${range[0]} → ${range[range.length - 1]}, each day the top ${topN} strong trends at ${pickTime} out of ${Math.min(universe.length, 250)} stocks, traded from ${pickTime} to ${fitUntil(until, pickTime)}${playHandoffs ? ", hand-offs to Bot 2 / Bot 3 played inside the run" : ""}. Downloading the candles takes a few minutes; the result builds up in the terminal's Backtests tab, with each day's picks.`,
+        text: `Started on Bot ${bot}: ${range[0]} → ${range[range.length - 1]}, each day the top ${topN} strong trends at ${pickTime} out of ${Math.min(universe.length, 250)} stocks${priceRangeText(price) ? ` (${priceRangeText(price)})` : ""}, traded from ${pickTime} to ${fitUntil(until, pickTime)}${playHandoffs ? ", hand-offs to Bot 2 / Bot 3 played inside the run" : ""}. Downloading the candles takes a few minutes; the result builds up in the terminal's Backtests tab, with each day's picks.`,
       });
     } catch (e: unknown) {
       setNote({ ok: false, text: e instanceof Error ? e.message : "Could not start the backtest" });
@@ -205,6 +209,7 @@ export function TrendPickBacktest({ armed }: { armed: Map<string, string[]> }) {
             ))}
           </select>
         </label>
+        <PickPriceRange value={price} onChange={setPrice} />
         <label className="flex flex-col gap-1">
           Trade them on
           <select value={bot} onChange={(e) => setBot(Number(e.target.value))} className={select}>
@@ -254,6 +259,7 @@ export function TrendPickBacktest({ armed }: { armed: Map<string, string[]> }) {
         until={fitUntil(until, pickTime)}
         bot={bot}
         playHandoffs={playHandoffs}
+        price={price}
       />
 
       <div className="rounded-lg border border-slate-800 bg-surface2/40 p-3">
@@ -364,6 +370,12 @@ export function TrendPickBacktest({ armed }: { armed: Map<string, string[]> }) {
                 ))}
               </select>
             </label>
+            <AutoPrice
+              key={`${auto.price_min ?? 0}-${auto.price_max ?? 0}`}
+              saved={[auto.price_min ?? 0, auto.price_max ?? 0]}
+              onSave={(r) => void saveAuto({ price_min: r[0], price_max: r[1] })}
+              className={select}
+            />
             <label className="flex flex-col gap-1">
               Stocks
               <ScanListPicker value={auto.lists as ScanList[]} onChange={(next) => void saveAuto({ lists: next as TrendPicksAuto["lists"] })} />
@@ -391,5 +403,20 @@ export function TrendPickBacktest({ armed }: { armed: Map<string, string[]> }) {
         {autoNote ? <p className="mt-1 text-xs text-amber-300">{autoNote}</p> : null}
       </div>
     </section>
+  );
+}
+
+/** The daily run's price range: typed freely, saved when the cursor leaves the boxes. */
+function AutoPrice({ saved, onSave, className }: { saved: PriceRange; onSave: (r: PriceRange) => void; className: string }) {
+  const [value, setValue] = useState<PriceRange>(saved);
+  return (
+    <div
+      className="contents"
+      onBlur={() => {
+        if (value[0] !== saved[0] || value[1] !== saved[1]) onSave(value);
+      }}
+    >
+      <PickPriceRange value={value} onChange={setValue} className={className} />
+    </div>
   );
 }
