@@ -4050,7 +4050,7 @@ class StrategyEngine:
         try:
             if self._focus:
                 self._why_refused[self._focus.upper()] = (
-                    now.timestamp(), "LONG" if signal == "BULLISH" else "SHORT", str(result)[:400])
+                    now.timestamp(), "LONG" if signal == "BULLISH" else "SHORT", str(result)[:400], str(why or ""))
             got = skip_log.refusal(signal, result)
             if got is None or not self._focus:
                 return

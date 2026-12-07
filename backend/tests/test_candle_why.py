@@ -73,6 +73,10 @@ async def test_a_refused_signal_quotes_the_checks(tmp_path, monkeypatch):
     notes = engine._why_log["TCS"]
     refused = [n for n in notes if n.get("refused")]
     assert refused, [n["head"] for n in notes][:20]
+    # each refusal on one note only: the last candle closed when it happened (owner's HEROMOTOCO 12:35 / 12:40 case)
+    ats = [n["refused_at"] for n in refused]
+    assert len(ats) == len(set(ats))
+    assert all(n["end"] <= n["refused_at"] < n["end"] + n["minutes"] * 60 for n in refused)
     n = refused[0]
     assert "density" in n["head"].lower() and n["head"].startswith("No order: the ")
     assert any(c["ok"] is False and "density" in c["text"].lower() for c in n["checks"])
@@ -107,3 +111,14 @@ async def test_held_notes_go_into_strict_json(tmp_path, monkeypatch):
     out = engine._candle_notes("TCS", [{"time": 0}])
     json.dumps(out, allow_nan=False)
     assert out[-1]["lines"][0]["ok"] is True and out[-1]["close"] is None
+
+
+def test_a_signal_that_cannot_open_a_trade_says_so():
+    """Owner's HEROMOTOCO case: with only the three-SMA stack opening trades, the SMA cross was refused by the checks;
+    the note must not read as if the stack had a signal."""
+    cfg = BotConfig(stack_entry=True, stack_only=True)
+    assert candle_why._asked_words("SMA_CROSS") == "the SMA cross"
+    assert candle_why._asked_words("SETUP_ORB") == "the orb setup"
+    assert "three-SMA" in candle_why._opens_nothing(cfg, "SMA_CROSS")
+    assert candle_why._opens_nothing(cfg, "STACK_WIDEN") == ""
+    assert candle_why._opens_nothing(BotConfig(stack_entry=False), "SMA_CROSS") == ""

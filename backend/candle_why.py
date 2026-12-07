@@ -252,6 +252,37 @@ def _exit_words(e: dict) -> str:
     return text + "."
 
 
+_ASKED = {
+    "SMA_CROSS": "the SMA cross", "STACK_WIDEN": "the three-SMA entry", "GAP_MODE": "SMA gap mode",
+    "JOIN_TREND": "join the morning trend", "LATE_ENTRY": "late entry", "EARLY_REVERSAL": "the early reversal entry",
+    "COUNTER_REENTRY": "the counter-candle re-entry", "SMA9_TURN": "the SMA 9 turn entry", "ALWAYS_IN": "always in a trade",
+    "CANDLE_COLOUR": "the candle colour", "CANDLE_PATTERN": "a candle pattern", "NTH_CANDLE": "the second candle",
+    "TREND_QUALITY": "the trend score entry", "AUTO_ARM_TREND": "the auto-arm entry", "EXECUTED_VOLUME": "executed volume",
+}
+
+
+def _asked_words(why: str) -> str:
+    base = str(why or "SMA_CROSS").split(":", 1)[0].split("@", 1)[0]
+    if base.startswith("SETUP_"):
+        return f"the {base[6:].replace('_', ' ').lower()} setup"
+    return _ASKED.get(base, base.replace("_", " ").lower() or "a signal")
+
+
+def _opens_nothing(cfg, why: str) -> str:
+    """Why this signal could not open a trade whatever the checks said ("only this opens trades"), or ""."""
+    try:
+        import setups
+        import stack_entry
+
+        if stack_entry.blocks(cfg, why or "SMA_CROSS"):
+            return "only the three-SMA stack opens trades on this bot"
+        if setups.blocks(cfg, why or "SMA_CROSS"):
+            return "only the technical setups open trades on this bot"
+    except Exception:  # noqa: BLE001
+        return ""
+    return ""
+
+
 def _side_word(side: str | None) -> str:
     return "buy" if side == "LONG" else "sell" if side == "SHORT" else "-"
 
@@ -671,10 +702,22 @@ def _build(engine, symbol: str, cfg, raw: pd.DataFrame, now_ts: float) -> dict |
     note.setdefault("state", "FLAT")
     lead = (note["head"] + " Then: ") if note.get("head") else ""
     refusal = getattr(engine, "_why_refused", {}).get(symbol)
-    if refusal is not None and start <= refusal[0] < end + EVENT_GRACE_SEC:
+    # A refusal belongs to the last candle closed when it happened: decided after this candle closed and before the
+    # next one did (it used to show on two notes: this one and the one before).
+    if refusal is not None and end <= refusal[0] < end + minutes * 60:
         why = str(refusal[2]).split(" — ", 1)[-1]
+        asked = refusal[3] if len(refusal) > 3 else ""
         note["refused"] = why
-        note["head"] = lead + f"No order: the {_side_word(refusal[1])} signal was refused — {why}."
+        note["refused_at"] = int(refusal[0])
+        what = _asked_words(asked)
+        blocked = _opens_nothing(cfg, asked)
+        if blocked and own:
+            # The rule that opens trades had no signal; another one asked and the entry checks said no first.
+            note["head"] = (lead + f"No order: {_lower(read)}. {what[:1].upper() + what[1:]} asked to "
+                            f"{'buy' if refusal[1] == 'LONG' else 'sell'} and the entry checks refused it — {why}. "
+                            f"It could not have opened a trade anyway: {blocked}.")
+        else:
+            note["head"] = lead + f"No order: the {_side_word(refusal[1])} signal ({what}) was refused — {why}."
     elif side is not None and timing:
         note["head"] = lead + f"No order: {_lower(read)}, but {timing}."
     elif side is not None:
