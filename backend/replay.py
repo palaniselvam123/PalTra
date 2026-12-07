@@ -56,6 +56,7 @@ import handoff_log
 import open_pnl_log
 import skip_log
 import trend_log
+import candle_why
 import recovery
 import server_role
 import strategy_lab
@@ -1056,6 +1057,7 @@ def _drop_unfinished_days(run_id: int, days: list[str]) -> int:
         db.commit()
     handoff_log.delete_run(run_id, days)
     trend_log.delete_run(run_id, days)
+    candle_why.delete_run(run_id, days)
     skip_log.delete_run(run_id, days)
     return int(n)
 
@@ -1456,6 +1458,7 @@ def delete_run(run_id: int) -> bool:
     _RUN_CACHE.pop(run_id, None)
     open_pnl_log.delete_replay(run_id)
     trend_log.delete_run(run_id)
+    candle_why.delete_run(run_id)
     skip_log.delete_run(run_id)
     return True
 
@@ -1933,6 +1936,8 @@ class ReplaySession:
                 engine.load_config()
                 # The trend reading at each candle close of Trend quality stocks, saved with the run (trend_log.py).
                 engine.trend_rows = [] if self.run_id is not None else None
+                # The bot's note on each closed candle (candle_why.py), saved with the run for the chart.
+                engine.why_rows = [] if self.run_id is not None else None
                 await engine.tick(clock)
                 engine.hold_for_next_cross(symbols)
                 engine.status = "PAUSED" if bot_paused else "RUNNING"
@@ -2164,6 +2169,9 @@ class ReplaySession:
         rows = getattr(eng, "trend_rows", None)
         if rows is not None and len(rows) >= self.TREND_BATCH:
             self._flush_trend(eng)
+        why = getattr(eng, "why_rows", None)
+        if why is not None and len(why) >= self.TREND_BATCH:
+            self._flush_why(eng)
 
     def _flush_pnl(self) -> None:
         log_ = getattr(self, "_pnl_log", None)
@@ -2171,6 +2179,7 @@ class ReplaySession:
             log_.flush()
         if self.engine is not None:
             self._flush_trend(self.engine)
+            self._flush_why(self.engine)
             self._flush_skips(self.engine)
 
     def _flush_skips(self, eng) -> None:
@@ -2194,6 +2203,25 @@ class ReplaySession:
         if tasks is None:
             tasks = self._trend_tasks = set()
         task = loop.create_task(asyncio.to_thread(skip_log.save, run_id, bot, rows))
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+
+    def _flush_why(self, eng) -> None:
+        """Save the engine's candle notes (candle_why.py) off the event loop."""
+        rows = getattr(eng, "why_rows", None)
+        if not rows or self.run_id is None:
+            return
+        eng.why_rows = []
+        run_id = self.run_id
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            candle_why.save(run_id, rows)
+            return
+        tasks = getattr(self, "_trend_tasks", None)
+        if tasks is None:
+            tasks = self._trend_tasks = set()
+        task = loop.create_task(asyncio.to_thread(candle_why.save, run_id, rows))
         tasks.add(task)
         task.add_done_callback(tasks.discard)
 

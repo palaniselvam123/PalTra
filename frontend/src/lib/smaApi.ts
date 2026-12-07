@@ -5,6 +5,7 @@ routes are mounted at `/sma` on this host, so the browser must not call
 127.0.0.1.
 */
 
+import type { CandleNote } from "@/lib/candleNotes";
 import { runOnBasis, tradeBeforeCharges } from "./pnlBasis";
 import { onSignedOut } from "./session";
 import type { TrendRead } from "./trendReads";
@@ -2417,6 +2418,9 @@ export type ChartPayload = {
   gate_notes?: { end: number; kind: "entry" | "exit"; text: string; exec?: number; wait?: number; side?: string; ok?: boolean }[];
   /** The trend reading of a Trend quality stock at each candle close and what the bot did (trend_log.py; display only). */
   trend_reads?: TrendRead[];
+  /** The bot's own note on each closed candle: why it did / did not order, or why no exit closed the trade
+   * (candle_why.py; display only). */
+  candle_notes?: CandleNote[];
 };
 
 export type TrendReadsResult = {

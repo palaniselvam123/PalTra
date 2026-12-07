@@ -116,6 +116,7 @@ class ResearchEngine(ReplayEngine):
 
     uses_wallet = False  # offline research never touches the practice wallet
     day_guard = False  # the all-bots target / stop / time is the desk's, not the research baseline's
+    notes_candles = False  # no chart: the per-candle notes (candle_why.py) are not written
 
     def __init__(self, feed: ReplayFeed, symbol: str, settings: dict, arm_windows: dict | None = None):
         self._settings = dict(settings)
