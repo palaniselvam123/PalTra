@@ -273,6 +273,9 @@ ENTRY_SOURCES: dict[str, str] = {
 #: The "each gap at least" levels (%) a STACK run is read at: each widening run gives one entry per level, at the first
 #: candle both gaps reached it, so the evaluate step can pick any of them without reading the days again.
 STACK_GAPS = (0.0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5)
+# "Both gaps have widened for N candles in a row" choices the lab reads (owner's request: the Settings card's number,
+# tried in the lab without reading the days again). A run read before these keeps only the bot's own count.
+STACK_WIDENS = (1, 2, 3, 4, 5)
 #: The exit candle the lab reads when the bot has none set: the next size up from the bot's candle.
 EXIT_CANDLE_DEFAULTS = (5, 15, 30, 60)
 #: The ATR target multiple the lab reads when the bot has none set.
@@ -457,6 +460,15 @@ def lab_settings(cfg) -> dict:
     }
 
 
+def _stack_match(t: dict, widen: int, gap: float, read_widen: int) -> bool:
+    """Is this three-SMA trade the entry for "widened `widen` candles, each gap at least `gap` %"?"""
+    steps = t.get("stack_steps")
+    if steps is not None:
+        return any(int(w) == widen and abs(float(g) - gap) < 1e-9 for w, g in steps)
+    # Read before the widening choice: only the bot's own count is known.
+    return widen == read_widen and any(abs(float(g) - gap) < 1e-9 for g in t.get("gap_steps") or [])
+
+
 def snap_gap(value) -> float:
     """The nearest STACK_GAPS level to `value` (a typed or saved "each gap at least" %)."""
     try:
@@ -466,11 +478,11 @@ def snap_gap(value) -> float:
     return min(STACK_GAPS, key=lambda g: abs(g - v))
 
 
-def _stack_signals(rich: pd.DataFrame, s: dict) -> list[tuple[int, str, list[float], int]]:
-    """The three-SMA entries on the bot's candles, as `stack_entry.call` takes them: (closed candle, side, the gap levels
-    it is the entry for). Lines in order shortest to longest; both gaps widening `stack_widen` closed candles in a row
-    (chop_scan.three_read's count); each widening run entered once per gap level, at the first candle its smaller gap
-    reached that level; a run widening `stack_entry.RUN_CAP` candles or more is too old to join. The last item is how many
+def _stack_signals(rich: pd.DataFrame, s: dict) -> list[tuple[int, str, list[list], int]]:
+    """The three-SMA entries on the bot's candles, as `stack_entry.call` takes them: (closed candle, side, the
+    [widening candles, gap level] pairs it is the entry for). Lines in order shortest to longest; both gaps widening
+    N closed candles in a row (chop_scan.three_read's count; N one of STACK_WIDENS); each widening run entered once per
+    pair, at the first candle that has widened N candles and whose smaller gap reached that level; a run widening `stack_entry.RUN_CAP` candles or more is too old to join. The last item is how many
     closed candles in a row the lines have been stacked that way (chop_scan.three_read's `stack3_candles`), for the
     "fresh line-up" check (`stack_entry.fresh_need`)."""
     lines = s.get("stack_lines")
@@ -482,12 +494,13 @@ def _stack_signals(rich: pd.DataFrame, s: dict) -> list[tuple[int, str, list[flo
     with np.errstate(divide="ignore", invalid="ignore"):
         g1 = (f - m) / m * 100.0
         g2 = (m - t) / t * 100.0
-    need = max(1, int(s.get("stack_widen") or 2))
-    out: list[tuple[int, str, list[float], int]] = []
+    # The choices plus the bot's own count, so its trades are always there (a bot set to 7 candles too).
+    widens = sorted(set(STACK_WIDENS) | {max(1, int(s.get("stack_widen") or 2))})
+    out: list[tuple[int, str, list[list], int]] = []
     widen = 0
     age = 0
     age_sign = 0.0
-    used: dict[tuple[str, int], set[float]] = {}
+    used: dict[tuple[str, int], set[tuple[int, float]]] = {}
     for i in range(1, len(close)):
         x1, x2, p1, p2 = g1[i], g2[i], g1[i - 1], g2[i - 1]
         if not (np.isfinite(x1) and np.isfinite(x2)) or not ((x1 > 0 and x2 > 0) or (x1 < 0 and x2 < 0)):
@@ -500,15 +513,15 @@ def _stack_signals(rich: pd.DataFrame, s: dict) -> list[tuple[int, str, list[flo
         grew = np.isfinite(p1) and np.isfinite(p2) and abs(x1) > abs(p1) and abs(x2) > abs(p2)
         same = np.isfinite(p1) and np.isfinite(p2) and p1 * sign > 0 and p2 * sign > 0
         widen = (widen + 1 if same else 1) if grew else 0
-        if widen < need or widen >= stack_entry.RUN_CAP:
+        if widen < 1 or widen >= stack_entry.RUN_CAP:
             continue
         side = "LONG" if sign > 0 else "SHORT"
         run = (side, i - widen + 1)
         floor = min(abs(x1), abs(x2))
         taken = used.setdefault(run, set())
-        steps = [g for g in STACK_GAPS if g not in taken and floor >= g]
+        steps = [[w, g] for w in widens if widen >= w for g in STACK_GAPS if (w, g) not in taken and floor >= g]
         if steps:
-            taken.update(steps)
+            taken.update((w, g) for w, g in steps)
             out.append((i, side, steps, age))
     return out
 
@@ -593,6 +606,7 @@ def choice_from_cfg(cfg) -> dict:
     source = "STACK" if stack_entry.enabled(cfg) and stack_entry.only(cfg) else "CROSS"
     return {"entries": entries, "exits": exits, "stop": stop, "targets": targets, "source": source,
             "stack_gap": snap_gap(stack_entry.min_gap(cfg)), "stack_fresh": stack_entry.fresh_need(cfg),
+            "stack_widen": _widen(stack_entry.widen_need(cfg)),
             "trade_loss_rs": trade_loss.limit(cfg)}
 
 
@@ -662,7 +676,10 @@ def settings_for_choice(choice: dict, base: dict | None = None) -> dict:
         out["stack_fresh"] = bool(fresh)
         if fresh:
             out["stack_fresh_candles"] = fresh
-        if base and base.get("stack_widen"):
+        widen = _widen(choice.get("stack_widen"))
+        if widen:
+            out["stack_widen"] = widen
+        elif base and base.get("stack_widen"):
             out["stack_widen"] = int(base["stack_widen"])
     # The loss limit per trade in ₹ (trade_loss.py); 0 = off.
     out["trade_loss_rs"] = _loss_rs(choice.get("trade_loss_rs"))
@@ -1511,7 +1528,11 @@ def analyze_stock(symbol: str, tape: pd.DataFrame | None, cfg, days: list[dt.dat
                 # What opened it: "cross" (SMA cross) or "stack" (three SMAs stacked, gaps widening; gap_steps = the
                 # "each gap at least" levels this is the entry for).
                 "source": source,
-                **({"gap_steps": gap_steps, "stack_age": ages.get(i, 0)} if gap_steps is not None else {}),
+                # stack_steps = the [widened N candles, each gap at least %] choices this is the entry for; gap_steps
+                # = the gap levels at the bot's own count (what a run read before the widening choice kept).
+                **({"stack_steps": gap_steps, "stack_age": ages.get(i, 0),
+                    "gap_steps": [g for w, g in gap_steps if w == int(s.get("stack_widen") or 2)]}
+                   if gap_steps is not None else {}),
                 "cross_ts": int(x.ts[i]),
                 "entry_ts": entry_ts,
                 "entry_price": entry,
@@ -1824,11 +1845,21 @@ def clean_choice(raw: dict | None) -> dict:
         "margin_pct": round(min(100.0, max(1.0, margin)), 2),
         "source": str(raw.get("source") or "CROSS").upper() if str(raw.get("source") or "CROSS").upper() in ENTRY_SOURCES else "CROSS",
         "stack_gap": snap_gap(raw.get("stack_gap", 0.05)),
+        # Both gaps widened this many candles in a row (one of STACK_WIDENS); None = the bot's own count when read.
+        "stack_widen": _widen(raw.get("stack_widen")),
         # Only a fresh line-up: the lines stacked no more than this many candles before the entry (0 = not checked).
         "stack_fresh": _fresh(raw.get("stack_fresh")),
         # Loss limit per trade in ₹ (trade_loss.py): the trade closes once its open loss reaches it; 0 = off.
         "trade_loss_rs": _loss_rs(raw.get("trade_loss_rs")),
     }
+
+
+def _widen(value) -> int | None:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return None
+    return n if n in STACK_WIDENS else None
 
 
 def _fresh(value) -> int:
@@ -1930,10 +1961,12 @@ def evaluate(trades: list[dict], choice: dict, settings: dict | None = None, wit
     excluded = 0
     source = choice["source"].lower()
     gap = choice["stack_gap"]
+    read_widen = int((settings or {}).get("stack_widen") or 2)
+    widen = choice.get("stack_widen") or read_widen
     for t in trades:
         if t.get("source", "cross") != source:
             continue
-        if source == "stack" and not any(abs(float(g) - gap) < 1e-9 for g in t.get("gap_steps") or []):
+        if source == "stack" and not _stack_match(t, widen, gap, read_widen):
             continue
         if source == "stack" and choice["stack_fresh"] and int(t.get("stack_age") or 0) > choice["stack_fresh"]:
             continue
@@ -2004,6 +2037,8 @@ def evaluate(trades: list[dict], choice: dict, settings: dict | None = None, wit
         out["stack_missing"] = bool(trades) and not any("source" in t for t in trades)
         out["stack_lines"] = (settings or {}).get("stack_lines")
         out["stack_widen"] = (settings or {}).get("stack_widen")
+        # Runs read before the widening choice know only the bot's own count (stack_widen).
+        out["stack_widens"] = list(STACK_WIDENS) if any("stack_steps" in t for t in trades) else None
         out["trades"] = kept[-MAX_TRADES_OUT:]
         out["trades_cut"] = max(0, len(kept) - MAX_TRADES_OUT)
     return out

@@ -50,8 +50,8 @@ const STACK_GAPS = [0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5];
 const NO_STOCK = "-";
 
 const sameChoice = (a: StrategyLabChoice, b: StrategyLabChoice) =>
-  JSON.stringify([a.entries, a.exits, a.stop, a.targets, a.entry_from, a.entry_to, a.qty, a.symbols ?? [], a.margin_pct ?? 20, a.source ?? "CROSS", a.stack_gap ?? 0.05, a.stack_fresh ?? 0, a.trade_loss_rs ?? 0]) ===
-  JSON.stringify([b.entries, b.exits, b.stop, b.targets, b.entry_from, b.entry_to, b.qty, b.symbols ?? [], b.margin_pct ?? 20, b.source ?? "CROSS", b.stack_gap ?? 0.05, b.stack_fresh ?? 0, b.trade_loss_rs ?? 0]);
+  JSON.stringify([a.entries, a.exits, a.stop, a.targets, a.entry_from, a.entry_to, a.qty, a.symbols ?? [], a.margin_pct ?? 20, a.source ?? "CROSS", a.stack_gap ?? 0.05, a.stack_fresh ?? 0, a.trade_loss_rs ?? 0, a.stack_widen ?? null]) ===
+  JSON.stringify([b.entries, b.exits, b.stop, b.targets, b.entry_from, b.entry_to, b.qty, b.symbols ?? [], b.margin_pct ?? 20, b.source ?? "CROSS", b.stack_gap ?? 0.05, b.stack_fresh ?? 0, b.trade_loss_rs ?? 0, b.stack_widen ?? null]);
 
 const hhmm = (ts: number) => new Date(ts * 1000).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" });
 
@@ -549,6 +549,7 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
             gaps={rules.stack_gaps ?? STACK_GAPS}
             lines={result?.stack_lines ?? null}
             widen={result?.stack_widen ?? null}
+            widens={result?.stack_widens ?? null}
             stale={Boolean(result?.stack_missing)}
             select={select}
             onChange={change}
@@ -923,6 +924,7 @@ function EntrySource({
   gaps,
   lines,
   widen,
+  widens,
   stale,
   select,
   onChange,
@@ -931,11 +933,13 @@ function EntrySource({
   gaps: number[];
   lines: number[] | null;
   widen: number | null;
+  widens: number[] | null;
   stale: boolean;
   select: string;
   onChange: (c: StrategyLabChoice) => void;
 }) {
   const source = choice.source ?? "CROSS";
+  const picked = choice.stack_widen ?? widen ?? 2;
   const names = lines && lines.length === 3 ? `SMA ${[...lines].sort((a, b) => a - b).join(" / ")}` : "the three SMAs";
   return (
     <div className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-800 bg-base/60 p-3 text-xs text-slate-300">
@@ -953,6 +957,28 @@ function EntrySource({
           <option value="STACK">3 SMAs stacked, gaps widening</option>
         </select>
       </div>
+      {source === "STACK" ? (
+        <div className="flex flex-col gap-1">
+          <span className="flex items-center gap-1 font-semibold text-slate-200">
+            Both gaps widened for <NewTag id="lab-stack-widen" />
+          </span>
+          <select
+            value={String(picked)}
+            disabled={!widens}
+            onChange={(e) => onChange({ ...choice, stack_widen: Number(e.target.value) })}
+            className={select}
+            aria-label="Both gaps widened for N candles in a row"
+            title={widens ? undefined : "This run was read before this choice: read the days again to try other counts"}
+          >
+            {(widens ?? [picked]).includes(picked) ? null : <option value={String(picked)}>{picked} candles in a row</option>}
+            {(widens ?? [picked]).map((n) => (
+              <option key={n} value={String(n)}>
+                {n} candle{n === 1 ? "" : "s"} in a row{n === widen ? " (the bot's)" : ""}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
       {source === "STACK" ? (
         <div className="flex flex-col gap-1">
           <span className="font-semibold text-slate-200">Each gap at least</span>
@@ -1000,9 +1026,9 @@ function EntrySource({
         {source === "STACK" ? (
           <>
             Buys when {names} are lined up shortest above middle above longest (sells the other way round) and both gaps
-            between them have widened {widen ?? 2} candle(s) in a row, with each gap at least the % picked. Each widening run
+            between them have widened {picked} candle(s) in a row, with each gap at least the % picked. Each widening run
             is entered once, at the first candle that meets the gap; no SMA cross is needed. Same candles as the bot&apos;s
-            &quot;Enter on three SMAs with widening gaps&quot;. The lines and candles in a row are the bot&apos;s own (Settings);
+            &quot;Enter on three SMAs with widening gaps&quot;. The lines are the bot&apos;s own (Settings); the candles in a row are picked here;
             &quot;Backtest this in the replay&quot; turns that entry on with &quot;Only this opens trades&quot;.
           </>
         ) : (

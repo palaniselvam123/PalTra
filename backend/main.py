@@ -7058,6 +7058,7 @@ def _lab_rules() -> dict:
         "numbers": strategy_lab.NUMBER_FIELDS,
         "sources": [{"name": k, "label": v} for k, v in strategy_lab.ENTRY_SOURCES.items()],
         "stack_gaps": list(strategy_lab.STACK_GAPS),
+        "stack_widens": list(strategy_lab.STACK_WIDENS),
     }
 
 
