@@ -7027,6 +7027,8 @@ class StrategyLabChoice(BaseModel):
     #: `stack_gap` %, one of strategy_lab.STACK_GAPS).
     source: Literal["CROSS", "STACK"] = "CROSS"
     stack_gap: float = Field(default=0.05, ge=0, le=5)
+    #: Both gaps widened this many candles in a row (one of strategy_lab.STACK_WIDENS); None = the bot's own count.
+    stack_widen: int | None = Field(default=None, ge=1, le=10)
     #: Only a fresh line-up: the lines stacked at most this many candles before the entry (0 = not checked).
     stack_fresh: int = Field(default=0, ge=0, le=stack_entry_mod.FRESH_MAX)
     #: Loss limit per trade in ₹ (trade_loss.py): that trade closes once its open loss reaches it; 0 = off.

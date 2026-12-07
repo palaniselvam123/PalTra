@@ -291,6 +291,10 @@ def test_api_starts_evaluates_recommends_and_deletes(tmp_path, monkeypatch):
         assert detail["result"]["totals"]["trades"] > 0 and detail["result"]["choice"]["exits"] == ["cross"]
         ev = client.post(f"/api/strategy-lab/{job_id}/evaluate", json={"entries": ["rsi"], "exits": ["cross", "supertrend"], "stop": "TSL"})
         assert ev.status_code == 200 and ev.json()["choice"]["stop"] == "TSL" and "per_stock" in ev.json()
+        # the widening count reaches evaluate (owner's case: the page's picker changed nothing, the API dropped it)
+        three = client.post(f"/api/strategy-lab/{job_id}/evaluate", json={"source": "STACK", "stack_widen": 3, "stack_gap": 0})
+        assert three.status_code == 200 and three.json()["choice"]["stack_widen"] == 3
+        assert three.json()["settings"]["stack_widen"] == 3
         rec = client.post(f"/api/strategy-lab/{job_id}/recommend", json={"entries": [], "exits": ["cross"], "stop": "ATR"})
         assert rec.status_code == 200 and rec.json()["rows"] and "best" in rec.json()
         assert client.get("/api/strategy-lab/nope").status_code == 404
