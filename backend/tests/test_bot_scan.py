@@ -131,6 +131,9 @@ def test_api_scans_with_the_bots_settings(tmp_path, monkeypatch):
         return _frame(RISE)
 
     monkeypatch.setattr(strategy_lab, "load_tape", tape)
+    # Read as after hours whatever the clock says: in market hours before 09:20 the scan stops at "before 09:20"
+    # without a side (CI ran at 09:19 IST once and this failed).
+    monkeypatch.setattr(main, "market_is_open", lambda *a, **k: False)
     with TestClient(main.app) as client:
         view = client.get("/api/bot-scan").json()
         assert view["settings"]["bot"] == 1 and view["rows"] == [] and view["bot_rules"]["signal"]
