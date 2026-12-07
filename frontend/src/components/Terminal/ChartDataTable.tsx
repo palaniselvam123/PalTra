@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, ChevronUp, Columns3, FileDown, Filter, RotateCcw, Search, X } from "lucide-react";
 import clsx from "clsx";
+import { NewTag } from "@/components/ui/NewTag";
 import {
   COLUMNS,
   COLUMN_BY_ID,
@@ -79,6 +80,8 @@ type Props = {
   source: string;
   /** Seconds in one candle of this view (60 on 1-minute candles). */
   barSeconds?: number;
+  /** The saved Most active reads of this stock (the chart payload's `pressure`), for the waiting % columns. */
+  pressure?: { time: number; buy_pct: number }[] | null;
 };
 
 type Seconds = { status: "loading" | "done" | "error"; ticks: [number, number][]; error?: string };
@@ -178,7 +181,7 @@ function SecondsRows({
   );
 }
 
-export function ChartDataTable({ candles, markers, trades, snap, symbol, barLabel, source, barSeconds = 60 }: Props) {
+export function ChartDataTable({ candles, markers, trades, snap, symbol, barLabel, source, barSeconds = 60, pressure }: Props) {
   const [opened, setOpened] = useState<Set<string>>(new Set());
   const [seconds, setSeconds] = useState<Record<number, Seconds>>({});
   useEffect(() => {
@@ -239,7 +242,7 @@ export function ChartDataTable({ candles, markers, trades, snap, symbol, barLabe
   const [busy, setBusy] = useState<"pdf" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const all = useMemo(() => buildTableRows(candles, markers, trades, snap), [candles, markers, trades, snap]);
+  const all = useMemo(() => buildTableRows(candles, markers, trades, snap, pressure), [candles, markers, trades, snap, pressure]);
   const cols = useMemo(
     () => layout.order.filter((id) => !layout.hidden.includes(id)).map((id) => COLUMN_BY_ID.get(id)!).filter(Boolean),
     [layout]
@@ -475,6 +478,7 @@ export function ChartDataTable({ candles, markers, trades, snap, symbol, barLabe
                       className={clsx("inline-flex min-h-7 items-center gap-1 hover:text-slate-100", on && "text-sky-200")}
                     >
                       {c.label}
+                      {c.id === "buyersWaiting" ? <NewTag id="table-waiting" link={false} /> : null}
                       {on ? sort!.dir === "asc" ? <ArrowUp size={11} aria-hidden /> : <ArrowDown size={11} aria-hidden /> : null}
                     </button>
                   </th>

@@ -3349,6 +3349,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
           symbol={(past?.symbol ?? state?.symbol ?? "").toUpperCase()}
           barLabel={barWords(bar)}
           barSeconds={bar * 60}
+          pressure={view?.pressure}
           source={past ? "Past view" : state?.mode === "REPLAY" ? "Replay" : state?.mode === "LIVE" ? "Live" : "Paper"}
         />
       ) : null}

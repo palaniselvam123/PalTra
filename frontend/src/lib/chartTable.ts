@@ -6,6 +6,7 @@
 import { candlePattern, type PatternBias } from "@/lib/candlePatterns";
 import { pdfText } from "@/lib/backtestPdf";
 import { parseClock } from "@/lib/format";
+import { pressureReads } from "@/lib/chartStyle";
 import type { Candle, ChartPayload, TradeRow } from "@/lib/smaApi";
 
 type Marker = ChartPayload["markers"][number];
@@ -29,6 +30,11 @@ export type TableRow = {
   vsVwapPct: number | null;
   rsi: number | null;
   atr: number | null;
+  /** Buyers' / sellers' share of the waiting orders from the latest Most active read before the candle closed (same
+   * IST day, as the chart's strip); null when the scan had not read the stock by then. `waitAt` = that read's epoch. */
+  buyersWaiting: number | null;
+  sellersWaiting: number | null;
+  waitAt: number | null;
   pattern: string;
   bias: PatternBias;
   cross: string;
@@ -108,9 +114,11 @@ export function buildTableRows(
   candles: Candle[],
   markers: Marker[],
   lookup: TradeRow[],
-  snap: (sec: number) => number
+  snap: (sec: number) => number,
+  pressure?: { time: number; buy_pct: number }[] | null
 ): TableRow[] {
   const trades = tradesFromMarkers(markers, lookup, snap);
+  const waiting = pressureReads(candles, pressure);
   const last = candles.length ? candles[candles.length - 1].time : 0;
   const best = new Map<string, { best: number; worst: number }>();
   const out: TableRow[] = [];
@@ -139,6 +147,9 @@ export function buildTableRows(
       vsVwapPct: c.vwap ? round(((c.close - c.vwap) / c.vwap) * 100, 3) : null,
       rsi: c.rsi14 ?? null,
       atr: c.atr14,
+      buyersWaiting: waiting[i] ? round(waiting[i]!.buy_pct, 1) : null,
+      sellersWaiting: waiting[i] ? round(100 - waiting[i]!.buy_pct, 1) : null,
+      waitAt: waiting[i]?.time ?? null,
       pattern: pattern.name,
       bias: pattern.bias,
       cross,
@@ -244,6 +255,9 @@ export const COLUMNS: Column[] = [
   { id: "vsVwapPct", label: "vs VWAP %", kind: "num", get: (r) => r.vsVwapPct, digits: 3, signed: true, visible: false, title: "Close against the session VWAP" },
   { id: "rsi", label: "RSI 14", kind: "num", get: (r) => r.rsi, digits: 1, visible: true },
   { id: "atr", label: "ATR 14", kind: "num", get: (r) => r.atr, digits: 2, visible: false },
+  { id: "buyersWaiting", label: "Buyers waiting %", kind: "num", get: (r) => r.buyersWaiting, digits: 1, visible: true, title: "Buyers' share of the waiting orders in the latest Most active scan read of this stock before the candle closed (same day). Blank = the scan had not read it by then." },
+  { id: "sellersWaiting", label: "Sellers waiting %", kind: "num", get: (r) => r.sellersWaiting, digits: 1, visible: true, title: "Sellers' share of the waiting orders (100 − buyers) in that same read." },
+  { id: "waitAt", label: "Waiting read at", kind: "text", get: (r) => (r.waitAt == null ? "" : new Date(r.waitAt * 1000).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false })), visible: true, title: "When the Most active scan read this stock's order book (the read behind the two columns before)." },
   { id: "pattern", label: "Candle", kind: "text", get: (r) => r.pattern, visible: true, title: "Candlestick pattern name of this candle" },
   { id: "tradeRef", label: "Trade ID", kind: "text", get: (r) => r.tradeRef, visible: true },
   { id: "side", label: "Side", kind: "text", get: (r) => r.side, visible: true },
