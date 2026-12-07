@@ -4399,6 +4399,8 @@ export type StrategyLabRules = {
   /** What can open trades (CROSS = SMA cross, STACK = 3 SMAs stacked, gaps widening) and the gap levels read. */
   sources?: StrategyLabRule[];
   stack_gaps?: number[];
+  /** "Both gaps have widened for N candles" choices. */
+  stack_widens?: number[];
   numbers?: StrategyLabNumber[];
 };
 export type StrategyLabStop = "NONE" | "ATR" | "TSL" | "SUPERTREND" | "VWAP" | "SMART" | "PLAN";
@@ -4418,6 +4420,8 @@ export type StrategyLabChoice = {
   source?: "CROSS" | "STACK";
   /** With STACK: each gap at least this % (one of the run's stack_gaps). */
   stack_gap?: number;
+  /** With STACK: both gaps widened this many candles in a row (null / unset = the bot's own count when read). */
+  stack_widen?: number | null;
   /** With STACK: only lines lined up at most this many candles before the entry (0 = not checked). */
   stack_fresh?: number;
   /** Loss limit per trade in ₹ (backend trade_loss.py); 0 = off. */
@@ -4532,6 +4536,8 @@ export type StrategyLabResult = {
   /** The three SMA lengths the STACK source read, and the widening candles it needed. */
   stack_lines?: number[] | null;
   stack_widen?: number | null;
+  /** The widening choices this run holds (null = read before the choice: only stack_widen). */
+  stack_widens?: number[] | null;
   totals: StrategyLabTotals;
   per_day: { day: string; trades: number; gross: number; net: number; cum_gross: number }[];
   per_stock: { symbol: string; trades: number; win_pct: number; gross: number; net: number; days: number; green_days: number; per_trade: number }[];
