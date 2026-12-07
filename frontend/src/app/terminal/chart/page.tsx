@@ -50,9 +50,14 @@ export default function StockChartPage() {
   const [replay, setReplay] = useState<ReplayInfo | null>(null);
   const [pin, setPin] = useState<Pin | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const params = useRef<{ symbol: string; date: string | null; runId: number | null; research: boolean; desk: Desk } | null>(
-    null
-  );
+  const params = useRef<{
+    symbol: string;
+    date: string | null;
+    runId: number | null;
+    research: boolean;
+    desk: Desk;
+    book: "LIVE" | "PAPER" | "RESEARCH" | null;
+  } | null>(null);
   const [desk, setDeskName] = useState<Desk>("live");
   useTitle(symbol ? `${symbol} · SMA chart · PalTra` : "SMA chart · PalTra");
   const following = useRef(false);
@@ -83,6 +88,7 @@ export default function StockChartPage() {
       runId: run && /^\d+$/.test(run) ? Number(run) : null,
       research: q.get("desk") === "research",
       desk: (DESKS as string[]).includes(q.get("desk") ?? "") ? (q.get("desk") as Desk) : "live",
+      book: (["LIVE", "PAPER", "RESEARCH"] as const).find((b) => b === (q.get("book") ?? "").toUpperCase()) ?? null,
     };
     params.current = p;
     setDesk(p.desk);
@@ -111,8 +117,8 @@ export default function StockChartPage() {
     const p = params.current;
     if (!p || !p.symbol) return;
     let follow = !p.date;
-    // Only the main desk follows a replay.
-    if (p.desk === "live") {
+    // Only the main desk follows a replay; a bot's own book on a day (`book`) never does.
+    if (p.desk === "live" && !p.book) {
       try {
         const info = await smaApi.replayInfo();
         setReplay(info);
@@ -178,7 +184,10 @@ export default function StockChartPage() {
         setNote(err instanceof Error ? err.message : "The chart did not load.");
       }
     }
-    if (n % 3 === 0) smaApi.trades().then(setTrades).catch(() => {});
+    if (p.book && p.date) {
+      // A past day of a bot's own book: its trades are read once (the whole book, filtered below).
+      if (n === 0) smaApi.tradeBook(p.book).then((b) => setTrades(b.rows)).catch(() => {});
+    } else if (n % 3 === 0) smaApi.trades().then(setTrades).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -201,6 +210,11 @@ export default function StockChartPage() {
   const replayRun = p?.date ? replay : null;
   const chartTrades = trades.filter((t) => {
     const mode = (t.mode ?? "PAPER").toUpperCase();
+    if (p?.date && p.book) {
+      if (mode !== p.book || !(t.entry_time ?? "").startsWith(p.date)) return false;
+      const own = deskBot(desk);
+      return p.book === "RESEARCH" || own == null || (t.bot ?? 1) === own;
+    }
     if (p?.date) return mode === "REPLAY" && (p.runId == null || t.run_id === p.runId);
     if (research) return mode === "RESEARCH";
     const bot = deskBot(desk);
@@ -225,7 +239,11 @@ export default function StockChartPage() {
           </a>
           <span className="text-base font-semibold text-amber-300">{symbol || "—"}</span>
           <span className="rounded px-2 py-0.5 text-xs font-semibold ring-1 ring-inset ring-white/15 text-slate-300">
-            {p?.date
+            {p?.date && p.book
+              ? `${p.book === "LIVE" ? "NSE live" : p.book === "RESEARCH" ? "Research" : "Simulation"}${
+                  desk !== "live" && desk !== "research" ? ` · ${desk.replace("bot", "Bot ")}` : ""
+                } · ${p.date}`
+              : p?.date
               ? following.current
                 ? `Replay · ${replayRun?.clock ? new Date(replayRun.clock).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : p.date}`
                 : `Replay ${p.date}${p.runId != null ? ` · run ${p.runId}` : ""} · ${otherDay ? `day done (run now on ${otherDay})` : "ended"}`
