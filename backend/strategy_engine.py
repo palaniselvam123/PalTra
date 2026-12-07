@@ -1447,6 +1447,8 @@ class StrategyEngine:
         self._why_rich: dict[str, pd.DataFrame] = {}
         # A replay sets a list here and saves it with the run (ReplaySession._flush_why); None = memory only.
         self.why_rows: list | None = None
+        # _confirmed_close: the candle boundary each stock's close was confirmed with Groww for.
+        self._close_confirmed: dict[str, int] = {}
         # symbol -> timestamp of the closed bar already on the tape when the
         # bot was started or the stock was armed. None means the first bar
         # we see is that bar. A cross on it must not trade.
@@ -2084,6 +2086,13 @@ class StrategyEngine:
                     self.last_error = str(exc)
                     self.data_source = "ERROR"
                 continue
+            held = await self._confirmed_close(symbol, cfg, now, frame)
+            if held is True:
+                # The candle just closed: wait a moment for Groww to record its last minute (see _confirmed_close).
+                self._ltps[symbol] = float(ltp)
+                continue
+            if held is not None:
+                frame = held
             if frame is not None and not frame.empty and len(frame) > keep_bars:
                 frame = frame.iloc[-keep_bars:].reset_index(drop=True)
             # The 1-minute tape is kept only for the human review's read-out.
@@ -4260,6 +4269,39 @@ class StrategyEngine:
             memo.pop(next(iter(memo)))
         memo[symbol] = (frame, tf, stamp, grouped)
         return grouped
+
+    async def _confirmed_close(self, symbol: str, cfg: BotConfig, now: dt.datetime, frame):
+        """Judge a closing candle on Groww's recorded close, not on the last price fetched (owner's request, TATAELXSI
+        case: judged green at 4,093.00, Groww closed it red at 4,090.00).
+
+        Between the 55-second history downloads the forming minute follows the once-a-second price, so when the bot's
+        candle (or the colour / pattern candle its exits read) closes, its last minute ends on the last price the bot
+        fetched. For `CONFIRM_DELAY_SEC` after the boundary the pass keeps the candles it had (returns True: only the
+        price is updated, so no candle is judged yet); then the quote client asks Groww once for the last minutes
+        (`confirm_close`, shared by every bot) and the tape with Groww's minutes is returned. None = use the tape as it
+        is (replays, research, market closed, Groww slow or without that minute, or after `CONFIRM_WINDOW_SEC`), so a
+        candle is never skipped. Candles only: no order is placed or changed here."""
+        confirm = getattr(self.broker, "confirm_close", None)
+        if confirm is None or frame is None or getattr(frame, "empty", True) or not market_is_open(now):
+            return None
+        try:
+            own = _cfg_for(cfg, symbol)
+            minutes = max(candle_minutes(own, stock_overrides(cfg, symbol)), self._exit_minutes(symbol, own))
+        except Exception:  # noqa: BLE001
+            return None
+        now_ts = int(now.timestamp())
+        boundary = bucket_start(now_ts, max(1, int(minutes)))
+        if self._close_confirmed.get(symbol) == boundary:
+            return None
+        if int(frame["ts"].iloc[-1]) < boundary or now_ts - boundary > CONFIRM_WINDOW_SEC:
+            return None
+        if now_ts - boundary < CONFIRM_DELAY_SEC and symbol in self._frames:
+            return True
+        self._close_confirmed[symbol] = boundary
+        try:
+            return await confirm(symbol, boundary)
+        except Exception:  # noqa: BLE001
+            return None
 
     def _exit_minutes(self, symbol: str, cfg: BotConfig) -> int:
         """The length of `_exit_frame`'s candles in minutes."""
@@ -9574,6 +9616,10 @@ STOP_DEAD = frozenset({"CANCELLED", "CANCELED", "REJECTED", "EXPIRED", "FAILED",
 STOP_DEAD_GRACE_SEC = 5
 #: No new entry before this time, by any path (cross, Force, news / hand-off orders, Reverse).
 OPENING_BUFFER_END = dt.time(9, 20)
+#: Confirmed close (_confirmed_close): seconds after a candle's close to wait for Groww's last minute, and the latest
+#: second after it a confirmation is still asked for.
+CONFIRM_DELAY_SEC = 2
+CONFIRM_WINDOW_SEC = 30
 STOP_SLIP_SEC = 5  # price past a LIVE stop's limit this long, stop not filled: cancel it and close at the market
 NAKED_RETRY_SEC = 5  # how often a LIVE position with no exchange stop is re-checked (`_mind_naked`)
 FLAT_CHECK_SEC = 10  # how often an unanswered stop status falls back to reading Groww's book
