@@ -496,6 +496,19 @@ class BotConfig(Base):
     room_levels: Mapped[str | None] = mapped_column(String, nullable=True, default="TODAY,SWING,PREV,PIVOT")
     room_swing_candles: Mapped[int | None] = mapped_column(Integer, nullable=True, default=6)
     room_wait_min: Mapped[int | None] = mapped_column(Integer, nullable=True, default=30)
+    # Fibonacci (fibonacci.py), on the last swing of fib_lookback closed candles (at least fib_min_swing_pct %):
+    # entry check (close inside fib_zone_from..fib_zone_to % pullback), a pullback order at fib_pull_level % for
+    # fib_pull_candles candles, and a target at the fib_target_ext % extension.
+    use_fib: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    fib_zone_from: Mapped[float | None] = mapped_column(Float, nullable=True, default=38.2)
+    fib_zone_to: Mapped[float | None] = mapped_column(Float, nullable=True, default=61.8)
+    fib_lookback: Mapped[int | None] = mapped_column(Integer, nullable=True, default=20)
+    fib_min_swing_pct: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.3)
+    fib_pull: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    fib_pull_level: Mapped[float | None] = mapped_column(Float, nullable=True, default=50.0)
+    fib_pull_candles: Mapped[int | None] = mapped_column(Integer, nullable=True, default=3)
+    fib_target: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    fib_target_ext: Mapped[float | None] = mapped_column(Float, nullable=True, default=161.8)
     # 52-week high entry check (high52.py): side LONG / SHORT / BOTH, and how far from the level still counts (%).
     use_high52: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     high52_side: Mapped[str | None] = mapped_column(String, nullable=True, default="LONG")

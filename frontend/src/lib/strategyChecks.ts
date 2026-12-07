@@ -51,6 +51,7 @@ export function noExitOn(cfg: Partial<SmaConfig> | null | undefined): boolean {
     !cfg.decel_exit &&
     !(cfg.pivot_target === "R1" || cfg.pivot_target === "R2") &&
     !cfg.day_target &&
+    !cfg.fib_target &&
     !cfg.target_net &&
     !(cfg.flow_exit && String(cfg.flow_exit_mode ?? "EXIT").toUpperCase() !== "CONFIRM") &&
     !cfg.og_exit_exec &&
@@ -251,6 +252,7 @@ export function exitOrder(cfg: Partial<SmaConfig> | null | undefined): ExitStep[
     });
   if (cfg.pivot_target === "R1" || cfg.pivot_target === "R2") out.push({ name: `Pivot target (${cfg.pivot_target})`, when: price, code: "PIVOT_TARGET" });
   if (cfg.day_target) out.push({ name: "Day high / low target (today's or yesterday's)", when: price, code: "DAY_LEVEL_TARGET" });
+  if (cfg.fib_target) out.push({ name: `Fibonacci target (${cfg.fib_target_ext ?? 161.8}% extension of the last swing)`, when: price, code: "FIB_TARGET" });
   if (Number(cfg.trade_loss_rs ?? 0) > 0)
     out.push({ name: `Loss limit per trade: the trade is down ₹${Number(cfg.trade_loss_rs).toLocaleString("en-IN")}`, when: price, code: "TRADE_LOSS_LIMIT" });
   if (cfg.target_net)

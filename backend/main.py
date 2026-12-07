@@ -81,6 +81,7 @@ import fast_move
 import fresh_entry
 import sideways_check
 import room_check
+import fibonacci
 import level_check
 import news_entry
 import arm_log
@@ -900,6 +901,17 @@ class ConfigUpdate(BaseModel):
     room_levels: str | None = Field(default=None, max_length=40)
     room_swing_candles: int | None = Field(default=None, ge=room_check.MIN_SWING, le=room_check.MAX_SWING)
     room_wait_min: int | None = Field(default=None, ge=0, le=room_check.MAX_WAIT)
+    # Fibonacci (fibonacci.py): the pullback-zone entry check, the wait-for-pullback order and the extension target.
+    use_fib: bool | None = None
+    fib_zone_from: float | None = Field(default=None, ge=0, le=100)
+    fib_zone_to: float | None = Field(default=None, ge=0, le=100)
+    fib_lookback: int | None = Field(default=None, ge=fibonacci.MIN_LOOKBACK, le=fibonacci.MAX_LOOKBACK)
+    fib_min_swing_pct: float | None = Field(default=None, ge=0, le=fibonacci.MAX_MIN_SWING)
+    fib_pull: bool | None = None
+    fib_pull_level: float | None = Field(default=None, ge=0, le=100)
+    fib_pull_candles: int | None = Field(default=None, ge=1, le=fibonacci.MAX_PULL_CANDLES)
+    fib_target: bool | None = None
+    fib_target_ext: float | None = Field(default=None, ge=fibonacci.MIN_TARGET_EXT, le=fibonacci.MAX_TARGET_EXT)
     level_line: str | None = Field(default=None, pattern="^(BB_MIDDLE|BB_UPPER|PIVOT_P|PIVOT_R1|CPR|PREV_DAY)$")
     # Nifty direction check (index_check.py): a buy only while Nifty is up, a sell only while it is down.
     use_index: bool | None = None
@@ -2160,6 +2172,16 @@ def _gap_dict(row) -> dict:
         "room_levels": room_check.clean_levels(getattr(row, "room_levels", None)),
         "room_swing_candles": room_check.swing_candles(row),
         "room_wait_min": int(getattr(row, "room_wait_min", room_check.DEFAULT_WAIT) or 0),
+        "use_fib": fibonacci.check_on(row),
+        "fib_zone_from": fibonacci.zone(row)[0],
+        "fib_zone_to": fibonacci.zone(row)[1],
+        "fib_lookback": fibonacci.lookback(row),
+        "fib_min_swing_pct": fibonacci.min_swing(row),
+        "fib_pull": fibonacci.pull_on(row),
+        "fib_pull_level": fibonacci.pull_level(row),
+        "fib_pull_candles": fibonacci.pull_candles(row),
+        "fib_target": fibonacci.target_on(row),
+        "fib_target_ext": fibonacci.target_ext(row),
         "use_high52": high52.on(row),
         "high52_side": high52.side_of(row),
         "high52_pct": high52.pct_of(row),

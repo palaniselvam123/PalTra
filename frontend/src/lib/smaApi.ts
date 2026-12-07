@@ -285,6 +285,17 @@ export type SmaConfig = {
   room_levels?: string;
   room_swing_candles?: number;
   room_wait_min?: number;
+  /** Fibonacci (fibonacci.py): pullback-zone entry check, wait-for-pullback order and extension target. */
+  use_fib?: boolean;
+  fib_zone_from?: number;
+  fib_zone_to?: number;
+  fib_lookback?: number;
+  fib_min_swing_pct?: number;
+  fib_pull?: boolean;
+  fib_pull_level?: number;
+  fib_pull_candles?: number;
+  fib_target?: boolean;
+  fib_target_ext?: number;
   level_line?: "BB_MIDDLE" | "BB_UPPER" | "PIVOT_P" | "PIVOT_R1" | "CPR" | "PREV_DAY";
   /** Nifty direction check (index_check.py): entries only while Nifty goes the trade's way. */
   use_index?: boolean;

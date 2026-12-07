@@ -58,6 +58,7 @@ _RULES: tuple[tuple[str, str, str, str], ...] = (
     ("fresh", "Fresh trend", "check", r"Fresh trend"),
     ("sideways", "Sideways candles", "check", r"Sideways"),
     ("room", "Room and reward", "check", r"Room"),
+    ("fib", "Fibonacci zone", "check", r"Fibonacci"),
     ("high52", "52-week high", "check", r"52-week"),
     ("opening", "Opening range", "check", r"opening "),
     ("small_candles", "Smaller candles' colour", "check", r"smaller candles"),

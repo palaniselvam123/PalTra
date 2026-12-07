@@ -1216,6 +1216,24 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   floor becomes the next one) or a retest from further away enters; dropped when the SMAs cross back or time is up.
   Settings → 2. Checks before entering, `StrategyConfigPanel.RoomCheckCard`, anchor `#sma-room-check`. Direct orders
   never read it; the Strategy lab does not know it; the stock research baseline keeps it off.
+- `backend/fibonacci.py` – **Fibonacci on the last swing** (owner's request; all off by default; per bot and per stock,
+  PAPER and LIVE, replays too). The swing = the lowest low and highest high of the last `fib_lookback` (20, 5-200) closed
+  bot candles (`read_swing`): an up leg (low first) for a buy, a down leg for a sell, at least `fib_min_swing_pct` (0.3) %;
+  retracement r: long high − r × range / short low + r × range; extension e: long low + e × range / short high − e × range.
+  **Entry check** (`use_fib`, `fib_zone_from` 38.2 / `fib_zone_to` 61.8; through `_entry_block`, check name `fib`, chart ✕
+  "Fib"): the closed signal candle's close must be inside that pullback zone of the swing on the signal's side; no swing
+  refuses; not read while a Fibonacci pullback order waits (`_entry_block(..., skip=("fib",))`, `_entry_checks(fib_waits=)`).
+  **Wait for a pullback** (`fib_pull`, `fib_pull_level` 50 %, `fib_pull_candles` 3, 1-10): `apply_signal` arms a
+  `PullbackOrder` (`note` "fibonacci") at that retracement on the real order's side (`pull_plan`), before the day-extreme
+  guard / entry-candle wait; `_watch_pullbacks` fills it on the first price at or past it (entry reason suffix
+  `:FIB_PULLBACK`), drops it when the price breaks the swing's start (`invalid_at`), the SMAs cross back or the candles
+  pass; no swing = the entry goes as usual. **Extension target** (`fib_target`, `fib_target_ext` 161.8, 100-500):
+  `StrategyEngine._watch_fib_target` (held-stock loop, after `_watch_day_target`) works it out once per trade
+  (`_fib_goal`) from the `_exit_frame` candles closed before the entry (`closed_before`, `target_for`: only beyond the
+  entry), closes at it (`FIB_TARGET` via `_exit_now`, LIVE stop cancelled first; a LIVE position restored without its stop
+  id is left to that stop). Counts as an exit for `strategyChecks.noExitOn`. Settings: `StrategyConfigPanel.FibonacciCard`
+  (`part` check / pull / target; anchors `#sma-fib-check` in 2, `#sma-fib-pull` in 1, `#sma-fib-target` in 5). The Strategy
+  lab does not know them; the stock research baseline keeps them off.
 - `backend/index_check.py` – **Nifty direction check** (`use_index`, off by default; `index_rule` `SMA` default | `DAY` |
   `BOTH`; per bot and per stock, PAPER and LIVE, replays too; entries only; owner's request: stop buying stocks into a
   falling market). The index is Nifty 50 (`INDEX` "NIFTY"), quotes only, never armed, held or ordered: while a watched

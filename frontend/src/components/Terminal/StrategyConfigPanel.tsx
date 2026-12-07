@@ -490,6 +490,16 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
     room_levels: roomLevelsOf(form.room_levels).join(","),
     room_swing_candles: Math.min(30, Math.max(2, Math.round(Number(form.room_swing_candles ?? 6) || 6))),
     room_wait_min: Math.min(180, Math.max(0, Math.round(Number(form.room_wait_min ?? 30) || 0))),
+    use_fib: Boolean(form.use_fib),
+    fib_zone_from: Math.min(100, Math.max(0, Number(form.fib_zone_from ?? 38.2) || 0)),
+    fib_zone_to: Math.min(100, Math.max(0, Number(form.fib_zone_to ?? 61.8) || 0)),
+    fib_lookback: Math.min(200, Math.max(5, Math.round(Number(form.fib_lookback ?? 20) || 20))),
+    fib_min_swing_pct: Math.min(10, Math.max(0, Number(form.fib_min_swing_pct ?? 0.3) || 0)),
+    fib_pull: Boolean(form.fib_pull),
+    fib_pull_level: Math.min(100, Math.max(0, Number(form.fib_pull_level ?? 50) || 0)),
+    fib_pull_candles: Math.min(10, Math.max(1, Math.round(Number(form.fib_pull_candles ?? 3) || 3))),
+    fib_target: Boolean(form.fib_target),
+    fib_target_ext: Math.min(500, Math.max(100, Number(form.fib_target_ext ?? 161.8) || 161.8)),
     use_high52: Boolean(form.use_high52),
     high52_side: ["LONG", "SHORT", "BOTH"].includes(String(form.high52_side)) ? (String(form.high52_side) as SmaConfig["high52_side"]) : "LONG",
     high52_pct: Math.min(20, Math.max(0, Number(form.high52_pct ?? 0) || 0)),
@@ -1881,6 +1891,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               </div>
             ) : null}
           </div>
+          <FibonacciCard part="pull" form={form} set={set} isOwn={isOwn} />
           <Only s="trend">
           <label id="sma-day-extreme" className="mt-4 flex scroll-mt-24 items-center gap-2 text-sm text-slate-300">
             <input
@@ -2261,6 +2272,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
           <IndexCheckCard form={form} set={set} isOwn={isOwn} />
           <SidewaysCheckCard form={form} set={set} isOwn={isOwn} />
           <RoomCheckCard form={form} set={set} isOwn={isOwn} />
+          <FibonacciCard part="check" form={form} set={set} isOwn={isOwn} />
           <Only s="ind colour">
           <PatternCheckCard form={form} set={set} isOwn={isOwn} />
           </Only>
@@ -3352,6 +3364,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               </div>
             ) : null}
           </div>
+          <FibonacciCard part="target" form={form} set={set} isOwn={isOwn} />
           <div id="sma-trade-loss" className="mt-3 scroll-mt-24 rounded-md p-2 ring-1 ring-inset ring-white/10">
             <div className="flex flex-wrap items-center gap-2 text-sm text-slate-300">
               Loss limit per trade (₹) <NewTag id="set-trade-loss" />
@@ -4285,6 +4298,7 @@ export function activeRules(f: SmaConfig): Rule[] {
   if (String(f.handoff_candle ?? "OFF").toUpperCase() === "FOLLOW") add({ group: "enter", key: "handoff_candle", text: "Hand-off orders follow the forming candle: green buys, red sells", off: { handoff_candle: "OFF" } });
   if (f.entry_candle_confirm) add({ group: "enter", key: "entry_candle_confirm", text: `Orders only while the entry candle goes the trade's way (${n(f.entry_candle_pct, 0.05)}% past its open, up to ${n(f.entry_candle_max, 2)} candles)`, off: { entry_candle_confirm: false } });
   if (f.live_sma_check) add({ group: "enter", key: "live_sma_check", text: `Re-checks SMA 9 vs SMA 21 on the live price when the order goes${Number(f.live_sma_min_gap ?? 0) > 0 ? ` (at least ${f.live_sma_min_gap}% apart)` : ""}`, off: { live_sma_check: false } });
+  if (f.fib_pull) add({ group: "enter", key: "fib_pull", text: `Waits to enter at the ${f.fib_pull_level ?? 50}% Fibonacci pullback of the last swing (up to ${f.fib_pull_candles ?? 3} candles); may miss the trade`, off: { fib_pull: false } });
   if (f.extreme_entry) add({ group: "enter", key: "extreme_entry", text: "Waits to enter at the signal candle's low (buy) / high (sell); may miss the trade", off: { extreme_entry: false } });
 
   // 2. Checks before entering
@@ -4334,6 +4348,11 @@ export function activeRules(f: SmaConfig): Rule[] {
     "use_room",
     f.use_room,
     `Room and reward: at least ${n(f.room_min_atr, 1)} ATR to the nearest ${roomLevelsOf(f.room_levels).map((l) => ROOM_LEVEL_WORDS[l]).join(" / ")} level${Number(f.room_min_rr ?? 1.5) > 0 ? ` and ${n(f.room_min_rr, 1.5)}× the stop` : ""}${Number(f.room_wait_min ?? 30) > 0 ? `; else wait up to ${n(f.room_wait_min, 30)} min for a break or a retest` : ""}`
+  );
+  check(
+    "use_fib",
+    f.use_fib,
+    `Fibonacci zone: the signal only while the price is a ${n(f.fib_zone_from, 38.2)}-${n(f.fib_zone_to, 61.8)}% pullback of the last ${n(f.fib_lookback, 20)} candles' swing`
   );
   check("use_fresh", f.use_fresh, `Fresh trend only: a new cross, beyond VWAP, the gap widening${Number(f.fresh_rvol ?? 1.5) > 0 ? `, volume ${n(f.fresh_rvol, 1.5)}× usual` : ""}`);
   if (f.flow_trigger && !flowOnly)
@@ -4499,6 +4518,8 @@ export function activeRules(f: SmaConfig): Rule[] {
   const netStart = netStartOf(f.target_net_start);
   if (f.target_net)
     add({ group: "stop", key: "target_net", text: `Profit safety net on every trade from ${netStart === "PCT" ? `${f.target_net_start_pct ?? 0.25}%` : netStart === "RS" ? `₹${f.target_net_start_rs ?? 500}` : `${f.target_net_start_atr ?? 1}× ATR`} profit, keeping ${f.target_net_keep ?? 70}% of the best profit${Number(f.target_net_at2 ?? 2) > 0 ? ` (${f.target_net_keep2 ?? 75}% from ${f.target_net_at2 ?? 2}× that distance)` : ""}`, off: { target_net: false } });
+  if (f.fib_target)
+    add({ group: "stop", key: "fib_target", text: `Target at the ${f.fib_target_ext ?? 161.8}% Fibonacci extension of the last swing before the entry`, off: { fib_target: false } });
   if (f.day_target)
     add({ group: "stop", key: "day_target", text: `Target at today's or yesterday's high / low, whichever comes first (at least ${f.day_target_min_pct ?? 0.2}% from the entry)${Number(f.day_target_skip_min ?? 0) > 0 ? `; today's levels from 09:15 + ${f.day_target_skip_min} min only` : ""}`, off: { day_target: false } });
 
@@ -7577,6 +7598,118 @@ function RoomCheckCard({
             1 ATR of room and 1.5× the stop is a careful start. The chart&apos;s why line shows the level, the room and the
             reward for each signal.
           </span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+const FIB_RETRACE = [23.6, 38.2, 50, 61.8, 78.6];
+const FIB_EXT = [127.2, 161.8, 200, 261.8];
+
+/** Fibonacci on the last swing (backend fibonacci.py): `part` picks the entry check (step 2), the wait-for-pullback order
+ * (step 1) or the extension target (step 5). The swing's two numbers are shared and shown with whichever part is ticked. */
+function FibonacciCard({
+  part,
+  form,
+  set,
+  isOwn,
+}: {
+  part: "check" | "pull" | "target";
+  form: SmaConfig;
+  set: (key: keyof SmaConfig, value: string | boolean | number) => void;
+  isOwn: (key: keyof SmaConfig) => boolean;
+}) {
+  const box = "min-h-9 w-24 rounded-md border border-white/15 bg-black/30 px-2 text-sm text-slate-100";
+  const key: keyof SmaConfig = part === "check" ? "use_fib" : part === "pull" ? "fib_pull" : "fib_target";
+  const ticked = Boolean(form[key]);
+  const title =
+    part === "check" ? "Fibonacci zone check" : part === "pull" ? "Wait for a Fibonacci pullback" : "Fibonacci extension target";
+  const label =
+    part === "check"
+      ? "Enter only while the price has pulled back into the Fibonacci zone of the last swing"
+      : part === "pull"
+        ? "On a signal, wait for the price to come back to a Fibonacci level, then enter"
+        : "Book the profit at a Fibonacci extension of the last swing";
+  const pick = (k: keyof SmaConfig, values: number[], fallback: number, suffix = "%") => (
+    <span className="flex flex-wrap gap-1">
+      {values.map((v) => (
+        <button
+          key={v}
+          type="button"
+          onClick={() => set(k, v)}
+          className={`rounded px-1.5 py-0.5 ring-1 ring-inset ${Number(form[k] ?? fallback) === v ? "bg-emerald-500/20 text-emerald-200 ring-emerald-400/40" : "ring-white/15 hover:bg-white/5"}`}
+        >
+          {v}
+          {suffix}
+        </button>
+      ))}
+    </span>
+  );
+  return (
+    <div id={`sma-fib-${part}`} className="mt-4 scroll-mt-24 rounded-md p-2 text-sm text-slate-300 ring-1 ring-inset ring-white/10">
+      <div className="flex items-center gap-1">
+        {title} <NewTag id="fibonacci" />
+        <InfoTip label={`About the ${title.toLowerCase()}`}>
+          The swing is the last move on the bot&apos;s own closed candles: the lowest low and the highest high of the last N
+          candles. A buy needs an up move (the low came first), a sell a down move (the high came first); a move smaller than
+          the smallest swing % is no swing. Fibonacci levels are fractions of that move: a 38.2 % pullback of a 100 → 110 rise
+          is 106.18, 50 % is 105, 61.8 % is 103.82; the 161.8 % extension is 116.18.
+          {part === "check"
+            ? " The check lets the bot's signal through only while the signal candle closed inside the zone (38.2 to 61.8 % by default): a buy at a fresh high (0 %) or below the swing's low is skipped, and so is a stock with no swing. It is not read while a Fibonacci pullback order waits."
+            : part === "pull"
+              ? " With this on, a signal does not buy at once: the order waits at the chosen level of the swing on the real order's side, fills on the first price at or past it (every entry rule, the stop and the caps still apply), and is dropped when the price breaks the swing's start, the SMAs cross back, or the candles below pass. No swing = the entry goes as usual. Nothing rests on Groww's book."
+              : " The target is worked out once at the entry from the candles before it, on the trade's side; a price at or past it closes the trade in profit. A level that is not beyond the entry, or no swing, means no Fibonacci target for that trade. The stop and the other exits stay on; whichever comes first closes."}
+        </InfoTip>
+      </div>
+      <label className="mt-2 flex items-center gap-2">
+        <input type="checkbox" checked={ticked} onChange={(e) => set(key, e.target.checked)} className="accent-[#10B981]" />
+        {isOwn(key) && <OwnTag />}
+        {label}
+      </label>
+      {ticked ? (
+        <div className="mt-2 flex flex-wrap items-end gap-3 text-xs text-slate-400">
+          {part === "check" ? (
+            <>
+              <label className="flex flex-col gap-1">
+                <span>{isOwn("fib_zone_from") && <OwnTag />}Pullback from (%)</span>
+                <input type="number" min={0} max={100} step={0.1} value={String(form.fib_zone_from ?? 38.2)} onChange={(e) => set("fib_zone_from", e.target.value)} className={box} />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span>{isOwn("fib_zone_to") && <OwnTag />}to (%)</span>
+                <input type="number" min={0} max={100} step={0.1} value={String(form.fib_zone_to ?? 61.8)} onChange={(e) => set("fib_zone_to", e.target.value)} className={box} />
+              </label>
+            </>
+          ) : part === "pull" ? (
+            <>
+              <label className="flex flex-col gap-1">
+                <span>{isOwn("fib_pull_level") && <OwnTag />}Wait for the pullback to (%)</span>
+                <input type="number" min={0} max={100} step={0.1} value={String(form.fib_pull_level ?? 50)} onChange={(e) => set("fib_pull_level", e.target.value)} className={box} />
+              </label>
+              {pick("fib_pull_level", FIB_RETRACE, 50)}
+              <label className="flex flex-col gap-1">
+                <span>{isOwn("fib_pull_candles") && <OwnTag />}Wait at most (candles)</span>
+                <input type="number" min={1} max={10} step={1} value={String(form.fib_pull_candles ?? 3)} onChange={(e) => set("fib_pull_candles", e.target.value)} className={box} />
+              </label>
+            </>
+          ) : (
+            <>
+              <label className="flex flex-col gap-1">
+                <span>{isOwn("fib_target_ext") && <OwnTag />}Extension (%)</span>
+                <input type="number" min={100} max={500} step={0.1} value={String(form.fib_target_ext ?? 161.8)} onChange={(e) => set("fib_target_ext", e.target.value)} className={box} />
+              </label>
+              {pick("fib_target_ext", FIB_EXT, 161.8)}
+            </>
+          )}
+          <label className="flex flex-col gap-1">
+            <span>{isOwn("fib_lookback") && <OwnTag />}Swing over the last (candles)</span>
+            <input type="number" min={5} max={200} step={1} value={String(form.fib_lookback ?? 20)} onChange={(e) => set("fib_lookback", e.target.value)} className={box} />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span>{isOwn("fib_min_swing_pct") && <OwnTag />}Smallest swing (%)</span>
+            <input type="number" min={0} max={10} step={0.1} value={String(form.fib_min_swing_pct ?? 0.3)} onChange={(e) => set("fib_min_swing_pct", e.target.value)} className={box} />
+          </label>
+          <span className="basis-full">The swing settings are shared by the zone check, the pullback order and the target.</span>
         </div>
       ) : null}
     </div>
