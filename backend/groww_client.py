@@ -44,6 +44,9 @@ _ORDER_TIMEOUT_SEC = 8
 # and letting the displayed price drift from Groww. History is refreshed once
 # a minute. The last trade is fetched on the normal quote interval.
 _CANDLE_REFRESH_SEC = 55.0
+# Confirmed close (confirm_close): the last minutes asked for at a bot candle's close, and how long to wait for them.
+_CONFIRM_MINUTES = 6
+_CONFIRM_TIMEOUT_SEC = 3.0
 # While the market is open the last trade of every watched stock comes from
 # one batched call per second (refresh_ltps), so the bot and the second-by-
 # second record see each move. Groww takes up to 50 symbols per call.
@@ -401,6 +404,10 @@ class GrowwClient:
         # When each stock's minute history was last asked for. A stock whose
         # download failed is asked again once a minute (see refresh()).
         self._history_tried: dict[str, float] = {}
+        # confirm_close: the candle boundary each stock was last confirmed for (one Groww call per boundary, shared by
+        # every bot that quotes through this client), and the closes it corrected (newest last).
+        self._confirmed: dict[str, int] = {}
+        self.close_fixes: list[dict] = []
         # When refresh_ltps last updated each stock's price, and last tried.
         self._batch_at: dict[str, float] = {}
         self._batch_tried = 0.0
@@ -592,6 +599,66 @@ class GrowwClient:
             self.data_source = "ERROR"
             raise RuntimeError(self.last_error or "NSE quote unavailable")
         return self._simulator_quote(symbol)
+
+    async def confirm_close(self, symbol: str, boundary: int) -> pd.DataFrame | None:
+        """The stock's 1-minute tape with the minutes before `boundary` (a bot candle's close, epoch seconds) as Groww
+        recorded them, or None (no Groww session, market closed, no history held, already asked for this boundary,
+        Groww slow or the closing minute not in its answer: the caller judges on the tape it has).
+
+        Between the 55-second history downloads the forming minute follows the once-a-second price, so at a candle's
+        close its last minute ends on the last price fetched, not on Groww's close (owner's TATAELXSI case: judged green
+        at 4,093.00, Groww closed it red at 4,090.00). Read-only: candles, no order."""
+        symbol = (symbol or "").upper()
+        boundary = int(boundary)
+        if not self.token or not market_is_open() or self._confirmed.get(symbol) == boundary:
+            return None
+        held = self._candle_frames.get(symbol)
+        if held is None or held.empty:
+            return None
+        self._confirmed[symbol] = boundary
+        try:
+            raw = await asyncio.wait_for(run_bot_call(self._load_recent, symbol, boundary), timeout=_CONFIRM_TIMEOUT_SEC)
+        except Exception:  # noqa: BLE001
+            return None
+        recent = _parse_candles(raw, limit=None)
+        if recent is None or recent.empty or "ts" not in recent:
+            return None
+        recent = recent[recent["ts"] < boundary]
+        last_minute = boundary - 60
+        if recent.empty or int(recent["ts"].iloc[-1]) != last_minute:
+            return None
+        current = self._candle_frames.get(symbol)
+        if current is None or current.empty:
+            return None
+        before = current[current["ts"] == last_minute]
+        merged = (
+            pd.concat([current[~current["ts"].isin(recent["ts"])], recent[list(current.columns.intersection(recent.columns))]])
+            .sort_values("ts").reset_index(drop=True)
+        )
+        if not before.empty:
+            old, new = float(before["close"].iloc[-1]), float(recent["close"].iloc[-1])
+            if abs(old - new) > 1e-9:
+                self.close_fixes.append({"symbol": symbol, "minute": last_minute, "was": old, "now": new})
+                del self.close_fixes[:-50]
+        self._candle_frames[symbol] = merged
+        cached = self._quotes.get(symbol)
+        if cached is not None:
+            self._quotes[symbol] = (cached[0], merged, cached[2])
+        return merged
+
+    def _load_recent(self, symbol: str, boundary: int):
+        sdk = self._require_sdk()
+        end = dt.datetime.now(IST).replace(tzinfo=None)
+        start = dt.datetime.fromtimestamp(int(boundary) - _CONFIRM_MINUTES * 60, IST).replace(tzinfo=None)
+        return sdk.get_historical_candle_data(
+            trading_symbol=symbol,
+            exchange="NSE",
+            segment="CASH",
+            start_time=start.strftime("%Y-%m-%d %H:%M:%S"),
+            end_time=end.strftime("%Y-%m-%d %H:%M:%S"),
+            interval_in_minutes=1,
+            timeout=_SDK_TIMEOUT_SEC,
+        )
 
     async def refresh_ltps(self, symbols) -> dict[str, float]:
         """One Groww call for the last trade of every watched stock, once a second.

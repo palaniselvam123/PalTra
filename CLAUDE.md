@@ -2799,6 +2799,15 @@ spinning top), body and range) / Matched / Call columns
   (`PUT /api/ticks/feed`, `BotConfig.second_ticks` on row 1, default on) turns
   the per-second fetch and record off for both desks; quotes then come on the
   normal few-second interval.
+  **Confirmed close** (`StrategyEngine._confirmed_close` → `GrowwClient.confirm_close`; owner's TATAELXSI case of
+  7 Dec: a candle judged green at 4,093.00, the bot's last fetched price, that Groww closed red at 4,090.00): when a
+  stock's bot candle (or the colour / pattern candle its exits read) closes in market hours, the pass keeps the candles
+  it had for `CONFIRM_DELAY_SEC` (2 s; only the price updates, so nothing is judged yet), then the quote client asks
+  Groww once for the last `_CONFIRM_MINUTES` (6) 1-minute candles (one call per stock and boundary, shared by every bot,
+  `_CONFIRM_TIMEOUT_SEC` 3 s) and puts Groww's closed minutes into the tape (the forming minute stays on the live price)
+  before the candle is judged. No answer, no closing minute in it, or past `CONFIRM_WINDOW_SEC` (30 s): judged on the
+  tape as before, so no candle is skipped. Corrections are kept in `close_fixes` (last 50). Replays and research have no
+  confirmation. Candles only: no order path.
 - P&L on the SMA screens is shown **before charges** (owner's choice; display
   only). `frontend/src/lib/pnlBasis.ts` turns loaded trade lists and backtest
   runs to that basis (a trade's `net_pnl` then holds its gross), and the server
