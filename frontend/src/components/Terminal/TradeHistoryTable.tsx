@@ -1409,17 +1409,23 @@ function EntryReasonBadge({ trade }: { trade: TradeRow }) {
   );
 }
 
-/** A replayed trade's chart for its day in a new tab, with that run's trades marked (same link as the Backtests tab). */
+/** The trade's chart for its day in a new tab: a replayed trade with that run's trades marked (same link as the
+ * Backtests tab), an NSE live / simulation / research trade with that bot's trades of the same book that day. */
 function TradeChartLink({ trade }: { trade: TradeRow }) {
   const date = (trade.entry_time ?? "").slice(0, 10);
-  if (trade.run_id == null || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
   const bot = Number(trade.bot ?? 1) || 1;
+  const mode = (trade.mode ?? "PAPER").toUpperCase();
+  const book = mode === "LIVE" || mode === "PAPER" || mode === "RESEARCH" ? mode : null;
+  if (trade.run_id == null && book == null) return null;
+  const desk = book === "RESEARCH" ? "research" : bot === 1 ? "live" : `bot${bot}`;
+  const what = trade.run_id != null ? "this run's trades" : `the ${book === "LIVE" ? "NSE live" : book === "RESEARCH" ? "research" : "simulation"} trades`;
   return (
     <a
-      href={chartHref(trade.symbol, { date, runId: trade.run_id, desk: bot === 1 ? "live" : `bot${bot}` })}
+      href={chartHref(trade.symbol, { date, runId: trade.run_id ?? null, desk, book: trade.run_id == null ? book ?? undefined : undefined })}
       target="_blank"
       rel="noreferrer"
-      title={`Chart of ${trade.symbol} on ${date} with this run's trades`}
+      title={`Chart of ${trade.symbol} on ${date} with ${what}`}
       aria-label={`Chart of ${trade.symbol} on ${date}`}
       className="ml-1.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-sky-300 ring-1 ring-inset ring-sky-400/40 hover:bg-sky-500/10"
     >
