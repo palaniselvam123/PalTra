@@ -187,7 +187,7 @@ def _entry_ts(pos) -> float:
 
 def line(ok: bool | None, text: str) -> dict:
     """One reading: ok True = lets it through / holds the trade, False = says no / would close, None = information."""
-    return {"ok": ok, "text": str(text)[:300]}
+    return {"ok": None if ok is None else bool(ok), "text": str(text)[:300]}
 
 
 def check_lines(texts: list[str]) -> list[dict]:
@@ -549,8 +549,33 @@ def _rich(engine, symbol: str, cfg, raw: pd.DataFrame) -> pd.DataFrame:
     return enrich(raw, cfg.sma_fast, cfg.sma_slow, cfg.atr_period, getattr(cfg, "sma_medium", None))
 
 
+def plain(value):
+    """`value` with numpy / pandas scalars turned into plain Python ones (NaN = None), so a note always goes into JSON:
+    a numpy bool in one reading made the chart answer 500 for every stock traded that day (owner's BOSCH case)."""
+    if isinstance(value, dict):
+        return {str(k): plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [plain(v) for v in value]
+    if value is None or isinstance(value, (str, bool)):
+        return value
+    if isinstance(value, (int, float)) and not hasattr(value, "dtype"):
+        return None if isinstance(value, float) and value != value else value
+    item = getattr(value, "item", None)
+    if callable(item):
+        try:
+            return plain(item())
+        except (TypeError, ValueError):
+            pass
+    return str(value)
+
+
 def build(engine, symbol: str, cfg, raw: pd.DataFrame, now_ts: float) -> dict | None:
     """The note for the candle that just closed in `raw` (last row = forming candle). None when it cannot be read."""
+    note = _build(engine, symbol, cfg, raw, now_ts)
+    return None if note is None else plain(note)
+
+
+def _build(engine, symbol: str, cfg, raw: pd.DataFrame, now_ts: float) -> dict | None:
     from strategy_engine import OPENING_BUFFER_END, _entry_cutoff, _finite, entry_checks, market_is_open
 
     if raw is None or len(raw) < 3:

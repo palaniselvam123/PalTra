@@ -8826,7 +8826,8 @@ class StrategyEngine:
         if not symbol or not candles:
             return []
         start = float(candles[0]["time"])
-        return [d for d in self._why_log.get(symbol, []) if d.get("end", 0) > start]
+        # plain(): notes kept before the fix may still hold numpy values (a 500 for the whole chart).
+        return candle_why.plain([d for d in self._why_log.get(symbol, []) if d.get("end", 0) > start])
 
     def _trend_reads(self, symbol: str, candles: list[dict]) -> list[dict]:
         if not symbol or not candles:
