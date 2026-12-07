@@ -29,6 +29,8 @@ import { ChartIndicators } from "./ChartIndicators";
 import { NewTag } from "@/components/ui/NewTag";
 import { type ColourBodyRead, bodyText, colourBodyRead, colourBodyTip } from "@/lib/colourBody";
 import { trendReadText, type TrendRead } from "@/lib/trendReads";
+import { latestNote, notesFor } from "@/lib/candleNotes";
+import { CandleWhy } from "./CandleWhy";
 import { PinToggle } from "@/components/ui/PinToggle";
 import { usePinned } from "@/lib/usePinned";
 import { StockNewsPanel } from "./StockNewsPanel";
@@ -2682,6 +2684,18 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
           trendReads: view?.trend_reads ?? null,
         })
       : "";
+  // The bot's own note for that candle (candle_why.py): read first; the guess above only when there is none.
+  const candleNotes = view?.candle_notes ?? null;
+  const shownForming = !past && shownIndex === rows.length - 1;
+  const notesHere =
+    shownIndex >= 0 && rows.length && candleNotes?.length
+      ? shownForming
+        ? (() => {
+            const n = latestNote(candleNotes, rows[shownIndex].time);
+            return n ? [n] : [];
+          })()
+        : notesFor(candleNotes, rows[shownIndex].time, bar)
+      : [];
   const ohlc = hoverOhlc ?? ohlcAt(rows, rows.length - 1);
   const sma9 = hover ? hover.sma9 : latest.sma9;
   const sma21 = hover ? hover.sma21 : latest.sma21;
@@ -3045,9 +3059,15 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
           flowSell: look.flowSell.color,
         }}
       />
-      {whyLine && ohlc ? (
+      {notesHere.length && ohlc ? (
+        <CandleWhy notes={notesHere} hovered={Boolean(hoverOhlc) && !shownForming} at={hoverOhlc ? Number(ohlc.time) : null} />
+      ) : whyLine && ohlc ? (
         <p className="px-3 pb-1.5 text-xs text-slate-300 sm:px-4" aria-live="off" title="Why the bot took no trade on this candle. Move the mouse over any candle to read it there.">
-          <span className="font-semibold text-slate-200">{hoverOhlc ? `At ${istClock(ohlc.time)}` : "Now"}:</span> {whyLine}
+          <span className="font-semibold text-slate-200">{hoverOhlc ? `At ${istClock(ohlc.time)}` : "Now"}:</span>{" "}
+          <span className="text-slate-500">
+            ({candleNotes?.length ? "no note from the bot for this candle" : "the bot kept no notes for these candles (an older backtest or an earlier day)"}, so this is worked out by the chart and may be incomplete)
+          </span>{" "}
+          {whyLine}
           {filters?.entry_mode === "FLOW" ? <> <NewTag id="chart-flow-decisions" link={false} /></> : null}
         </p>
       ) : null}

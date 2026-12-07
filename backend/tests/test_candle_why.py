@@ -1,0 +1,87 @@
+"""The bot's own note on each closed candle (candle_why.py): written while replaying, entered / held / refused say why."""
+from __future__ import annotations
+
+import datetime as dt
+
+import pytest
+
+import candle_why
+from models import BotConfig
+from tests.test_gap_mode import IST
+
+
+async def _replay(tmp_path, monkeypatch, **cfg):
+    from replay import ReplayEngine, ReplayFeed
+    from tests.test_replay import DAY, _frames, _run_day
+
+    monkeypatch.setenv("SMA_DATABASE_URL", f"sqlite:///{tmp_path}/replay.db")
+    monkeypatch.setenv("CANDLE_WHY_FILE", str(tmp_path / "why.db"))
+    monkeypatch.setattr("strategy_engine._schedule_whatsapp", lambda msg: None)
+    import database
+
+    database.reset_engine()
+    database.init_db()
+    with database.session_factory()() as s:
+        row = s.get(BotConfig, 1)
+        row.symbol = "TCS"
+        row.trade_symbols = "TCS"
+        row.qty = 10
+        for k, v in cfg.items():
+            setattr(row, k, v)
+        s.commit()
+    clock = dt.datetime.combine(DAY, dt.time(9, 15), tzinfo=IST)
+    engine = ReplayEngine(ReplayFeed(_frames(), clock), ["TCS"])
+    engine.why_rows = []
+    await engine.tick(clock)
+    engine.hold_for_next_cross(["TCS"])
+    engine.status = "RUNNING"
+    await _run_day(engine, dt.time(15, 20))
+    database.reset_engine()
+    return engine
+
+
+@pytest.mark.asyncio
+async def test_every_closed_candle_gets_one_note_saying_why(tmp_path, monkeypatch):
+    engine = await _replay(tmp_path, monkeypatch)
+    notes = engine._why_log["TCS"]
+    starts = [n["start"] for n in notes]
+    assert len(starts) == len(set(starts)) and len(notes) > 100, "one note per closed candle"
+    states = {n["state"] for n in notes}
+    assert {"ENTERED", "HELD"} <= states, states
+    entered = next(n for n in notes if n["state"] == "ENTERED")
+    assert "crossed" in entered["head"] and ("bought" in entered["head"] or "sold short" in entered["head"])
+    held = next(n for n in notes if n["state"] == "HELD")
+    texts = " ".join(x["text"] for x in held["lines"])
+    assert held["head"].startswith("In a ") and "Nothing closed the trade" in held["head"]
+    assert "Stop at" in texts and "SMA cross exit" in texts, texts
+    flat = [n for n in notes if n["state"] == "FLAT"]
+    assert flat and all(n["head"].startswith("No order") for n in flat)
+    # every trade's entry and exit shows up as an event of some note
+    assert any(e["kind"] == "exit" for n in notes for e in n["events"])
+    # the replay keeps them for the run's chart
+    assert len(engine.why_rows) == len(notes)
+    candle_why.save(7, engine.why_rows)
+    back = candle_why.for_run(7, "TCS", notes[0]["start"], notes[-1]["start"])
+    assert [b["start"] for b in back] == starts
+    assert candle_why.delete_run(7) == len(notes)
+
+
+@pytest.mark.asyncio
+async def test_a_refused_signal_quotes_the_checks(tmp_path, monkeypatch):
+    # Density 100 % can never pass: every cross is refused, and the note says by what.
+    engine = await _replay(tmp_path, monkeypatch, use_density=True, density_min_pct=100.0)
+    notes = engine._why_log["TCS"]
+    refused = [n for n in notes if n.get("refused")]
+    assert refused, [n["head"] for n in notes][:20]
+    n = refused[0]
+    assert "density" in n["head"].lower() and n["head"].startswith("No order: the ")
+    assert any(c["ok"] is False and "density" in c["text"].lower() for c in n["checks"])
+    assert not any(n["state"] in ("ENTERED", "HELD") for n in notes)
+
+
+def test_signal_lines_remember_when_they_changed():
+    now = dt.datetime(2026, 11, 3, 10, 0, tzinfo=IST)
+    lines = candle_why.SignalLines(lambda: now)
+    lines["TCS"] = "TCS waits"
+    assert lines["TCS"] == "TCS waits" and lines.at["TCS"] == now.timestamp()
+

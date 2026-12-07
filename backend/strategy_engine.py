@@ -77,6 +77,7 @@ import loss_guard
 import setups
 import skip_log
 import stack_entry
+import candle_why
 import arm_entry
 import triple_exit
 import cum_delta
@@ -1421,7 +1422,17 @@ class StrategyEngine:
         self._judged_bar: dict[str, int] = {}
         # Last closed candle each moving stop/target was recalculated on.
         self._trail_bar: dict[str, int] = {}
-        self._signals: dict[str, str] = {}
+        # The signal line per stock, noting when each changed (candle_why.SignalLines; the candle notes quote it).
+        self._signals: dict[str, str] = candle_why.SignalLines(self._now)
+        # What the bot read on each closed candle per stock (candle_why.py; display only): the notes, the last candle
+        # noted, the trades opened / closed (the notes' events) and the last refused signal (apply_signal's words).
+        self._why_log: dict[str, list[dict]] = {}
+        self._why_seen: dict[str, int] = {}
+        self._why_events: dict[str, list[dict]] = {}
+        self._why_refused: dict[str, tuple[float, str, str]] = {}
+        self._why_rich: dict[str, pd.DataFrame] = {}
+        # A replay sets a list here and saves it with the run (ReplaySession._flush_why); None = memory only.
+        self.why_rows: list | None = None
         # symbol -> timestamp of the closed bar already on the tape when the
         # bot was started or the stock was armed. None means the first bar
         # we see is that bar. A cross on it must not trade.
@@ -1940,7 +1951,62 @@ class StrategyEngine:
 
     @_own_view(mirror=True)
     async def tick(self, now: dt.datetime) -> None:
+        await self._tick_pass(now)
+        if self.notes_candles:
+            try:
+                self._note_candles(now)
+            except Exception:  # noqa: BLE001 - the notes are display only and must never hurt a pass
+                logger.exception("candle notes failed")
+
+    # Write a note per closed candle of each armed / held stock (candle_why.py). Off for the offline stock research.
+    notes_candles = True
+
+    def _why_event(self, symbol: str, kind: str, now: dt.datetime, side: str, price, reason: str, gross=None) -> None:
+        """A trade opened / closed, for the candle notes (candle_why.py; display only)."""
+        if not symbol:
+            return
+        try:
+            item = {"t": int(now.timestamp()), "kind": kind, "side": side, "price": _finite(price), "reason": reason}
+            if gross is not None:
+                item["gross"] = _finite(gross)
+            # The exit watcher's own words (still on the signal line until the close below replaces it).
+            detail = str(self._signals.get(symbol) or "")
+            if kind == "exit" and detail and not detail.endswith(" holding") and "flat —" not in detail:
+                item["detail"] = detail[:300]
+            events = self._why_events.setdefault(symbol, [])
+            events.append(item)
+            del events[:-40]
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _note_candles(self, now: dt.datetime) -> None:
+        """After the pass: one note per newly closed candle of each armed or held stock, saying what the bot read and
+        why it did / did not trade (candle_why.build). Display only."""
+        cfg = getattr(self, "_pass_cfg", None)
+        if cfg is None:
+            return
+        for symbol in list(dict.fromkeys([*self.positions.keys(), *trade_names(cfg)])):
+            frame = self._frames.get(symbol)
+            closed_ts = _closed_bar_ts(frame)
+            if closed_ts is None or self._why_seen.get(symbol) == closed_ts:
+                continue
+            symbol_cfg = self._trade_cfg(cfg, symbol) if symbol in self.positions else _cfg_for(cfg, symbol)
+            if _candle_is_behind(closed_ts, now, candle_minutes(symbol_cfg, stock_overrides(symbol_cfg, symbol))):
+                continue
+            self._why_seen[symbol] = closed_ts
+            raw = frame.iloc[-candle_why.TAIL_BARS:].reset_index(drop=True) if len(frame) > candle_why.TAIL_BARS else frame
+            note = candle_why.build(self, symbol, symbol_cfg, raw, now.timestamp())
+            if note is None:
+                continue
+            log_ = self._why_log.setdefault(symbol, [])
+            log_.append(note)
+            del log_[:-candle_why.KEEP]
+            if self.why_rows is not None:
+                self.why_rows.append((symbol, note))
+
+    async def _tick_pass(self, now: dt.datetime) -> None:
         cfg = self.load_config()
+        self._pass_cfg = cfg
         self._roll_session(now)
         if getattr(self, "_realized_mode", None) != (cfg.trading_mode or "PAPER").upper():
             self._refresh_realized((cfg.trading_mode or "PAPER").upper())
@@ -2149,6 +2215,8 @@ class StrategyEngine:
                 enriched = view_fresh[2].copy()
             else:
                 enriched = enrich(frame, *args)
+            # The candle note (candle_why.py) reads this same reading instead of working the averages out again.
+            self._why_rich[symbol] = enriched
             self._focus = symbol
             self.ltp = self._ltps.get(symbol, self.ltp)
             if seen_before and await self._watch_fade(symbol, symbol_cfg):
@@ -3928,6 +3996,9 @@ class StrategyEngine:
     def _note_skip(self, signal: str, frame: pd.DataFrame, now: dt.datetime, result: str, why: str, cfg=None) -> None:
         """Keep an entry that was not taken, with its reasons (skip_log.py; display only, never changes a decision)."""
         try:
+            if self._focus:
+                self._why_refused[self._focus.upper()] = (
+                    now.timestamp(), "LONG" if signal == "BULLISH" else "SHORT", str(result)[:400])
             got = skip_log.refusal(signal, result)
             if got is None or not self._focus:
                 return
@@ -5470,6 +5541,7 @@ class StrategyEngine:
             # The plan needs the plain ATR stop at entry; R is the distance to it.
             plan_r=stop_plan.risk(fill, sl) if (stop_active and stop_plan.on(cfg) and not trailing and not tsl_step and not st_stop and not vw_stop and not sm_stop) else None,
         )
+        self._why_event((cfg.symbol or "").upper(), "entry", now, direction, fill, why or "")
         if trailing:
             closed_ts = _closed_bar_ts(self._frames.get((cfg.symbol or "").upper()))
             if closed_ts is not None:
@@ -7417,6 +7489,7 @@ class StrategyEngine:
         name = (symbol or "").upper()
         if name:
             self._last_exit[name] = now  # every exit starts the re-entry wait (reentry_wait.py)
+            self._why_event(name, "exit", now, direction, exit_price, reason or "", gross=costs.get("gross_pnl"))
         if loss_guard.counts(reason):
             # Pause after losses in a row (loss_guard.py): a loss before charges adds one, a win starts again.
             run = loss_guard.next_run(self._loss_run, costs.get("gross_pnl"))
@@ -8745,7 +8818,15 @@ class StrategyEngine:
             "gate_notes": self._gate_notes(view, candles),
             # The trend reading at each candle close and what the bot did (trend_log.py; display only, the why line).
             "trend_reads": self._trend_reads(view, candles),
+            # The bot's own note on each closed candle (candle_why.py): the chart's hover line reads these first.
+            "candle_notes": self._candle_notes(view, candles),
         }
+
+    def _candle_notes(self, symbol: str, candles: list[dict]) -> list[dict]:
+        if not symbol or not candles:
+            return []
+        start = float(candles[0]["time"])
+        return [d for d in self._why_log.get(symbol, []) if d.get("end", 0) > start]
 
     def _trend_reads(self, symbol: str, candles: list[dict]) -> list[dict]:
         if not symbol or not candles:

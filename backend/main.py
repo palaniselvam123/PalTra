@@ -67,6 +67,7 @@ import wait_agree
 import strategy_lab
 import skip_log
 import trend_log
+import candle_why
 import morning_study
 import trend_picks
 import backtest_queue
@@ -1338,9 +1339,15 @@ async def _history(eng: StrategyEngine, symbol: str, start: str, end: str, inter
         # marks only its own trades on them.
         book = "RESEARCH" if isinstance(eng, ResearchEngine) else None
         bot = None if isinstance(eng, ResearchEngine) else eng.bot_id
-        return await load_history(_history_broker(), symbol, start, end, eng.load_config(), interval, run_id, book, bot)
+        out = await load_history(_history_broker(), symbol, start, end, eng.load_config(), interval, run_id, book, bot)
     except HistoryError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # A backtest's own note on each closed candle (candle_why.py), saved with the run: the chart's hover line.
+    candles = out.get("candles") if isinstance(out, dict) else None
+    if run_id is not None and candles:
+        first, last = int(candles[0]["time"]) - 86_400, int(candles[-1]["time"]) + 86_400
+        out["candle_notes"] = await asyncio.to_thread(candle_why.for_run, run_id, symbol, first, last)
+    return out
 
 
 @app.get("/api/history")
