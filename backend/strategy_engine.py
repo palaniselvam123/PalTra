@@ -117,6 +117,7 @@ import high52
 import fresh_entry
 import sideways_check
 import room_check
+import fibonacci
 import level_check
 import day_extreme
 import colour_pull
@@ -449,6 +450,8 @@ SNAPSHOT_FIELDS = (
     "reverse_on_exit", "reverse_colour_exit", "reverse_settings",
     "exit_join", "exit_group", "exit_need", "exit_within",
     "use_supertrend", "st_exit", "st_period", "st_mult", "use_level", "level_line", "use_fresh", "fresh_rvol", "use_sideways", "sideways_candles", "sideways_eff", "sideways_atr", "use_room", "room_min_atr", "room_min_rr", "room_levels", "room_swing_candles", "room_wait_min",
+    "use_fib", "fib_zone_from", "fib_zone_to", "fib_lookback", "fib_min_swing_pct", "fib_pull", "fib_pull_level", "fib_pull_candles",
+    "fib_target", "fib_target_ext",
     "use_high52", "high52_side", "high52_pct",
     "use_or_volume", "use_or_vwap", "use_or_spread", "use_or_break", "or_volume_ratio", "or_spread_pct",
     "tall_pullback", "tall_atr_mult", "tall_expiry_candles",
@@ -763,15 +766,17 @@ def _entry_block(
     cfg: BotConfig,
     price: float | None = None,
     only: str | None = None,
+    skip: tuple[str, ...] = (),
 ) -> str | None:
-    """Checked entry filters only. An unchecked box is not read.
+    """Checked entry filters only. An unchecked box is not read. `skip` names checks not read this time (the
+    Fibonacci zone while a Fibonacci pullback order waits: that order enters on a level of its own).
 
     `only` ("vwap", "volume", "density", "rsi", "bollinger", "gap" or "candle_dir") reads that one filter, so a
     message can say which of several checked filters agrees and which does not.
     """
 
     def on(name: str) -> bool:
-        return bool(getattr(cfg, f"use_{name}", False)) and (only is None or only == name)
+        return bool(getattr(cfg, f"use_{name}", False)) and (only is None or only == name) and name not in skip
 
     reason = _base_entry_reason(frame, direction, cfg, on, only, price)
     if on("ema"):
@@ -810,6 +815,10 @@ def _entry_block(
         rm = room_check.entry_reason(frame, direction, cfg)
         if rm:
             reason = f"{reason}; {rm}" if reason else rm
+    if on("fib"):
+        fb = fibonacci.entry_reason(frame, direction, cfg)
+        if fb:
+            reason = f"{reason}; {fb}" if reason else fb
     if on("high52"):
         h52 = high52.entry_reason(frame, direction, cfg)
         if h52:
@@ -931,6 +940,8 @@ def _short_block_label(reason: str) -> str:
             parts.append("Sideways")
         elif low.startswith("room"):
             parts.append("Room")
+        elif low.startswith("fibonacci"):
+            parts.append("Fib")
         elif low.startswith("adx"):
             parts.append(part.split(" is")[0])
         elif part:
@@ -951,7 +962,7 @@ def filter_blocks(frame: pd.DataFrame, cfg) -> list[dict]:
     use_adx = bool(getattr(cfg, "use_adx_filter", False))
     if not (use_adx or any(bool(getattr(cfg, k, False)) for k in (
         "use_vwap", "use_volume", "use_density", "use_rsi", "use_bollinger", "use_gap_long", "use_gap_short",
-        "use_candle_dir", "use_room",
+        "use_candle_dir", "use_room", "use_fib",
     ))):
         return []
     fast = frame["sma_9"].to_numpy(dtype=float)
@@ -992,7 +1003,7 @@ def filter_blocks(frame: pd.DataFrame, cfg) -> list[dict]:
 
 _CHECK_NAMES = (
     ("vwap", "VWAP"), ("volume", "Volume"), ("density", "Density"), ("rsi", "RSI"), ("bollinger", "Bollinger"),
-    ("gap", "SMA gap"), ("candle_dir", "Candle direction"), ("ema", "EMA"), ("macd", "MACD"), ("macd_grow", "MACD histogram"), ("cvd", "Cumulative delta"), ("supertrend", "Supertrend"), ("level", "Price level"), ("fresh", "Fresh trend"), ("sideways", "Sideways"), ("room", "Room"),
+    ("gap", "SMA gap"), ("candle_dir", "Candle direction"), ("ema", "EMA"), ("macd", "MACD"), ("macd_grow", "MACD histogram"), ("cvd", "Cumulative delta"), ("supertrend", "Supertrend"), ("level", "Price level"), ("fresh", "Fresh trend"), ("sideways", "Sideways"), ("room", "Room"), ("fib", "Fibonacci"),
     ("high52", "52w high"),
     ("or_volume", "Opening volume"), ("or_vwap", "Opening VWAP"), ("or_spread", "Opening SMA spread"), ("or_break", "Opening break"),
 )
@@ -1057,6 +1068,8 @@ def _check_passed(name: str, frame: pd.DataFrame, direction: str, cfg) -> str:
             return sideways_check.passed_text(frame, direction, cfg)
         if name == "room":
             return room_check.passed_text(frame, direction, cfg)
+        if name == "fib":
+            return fibonacci.passed_text(frame, direction, cfg)
         if name == "high52":
             return high52.passed_text(frame, direction, cfg)
         if name in opening_range.CHECKS:
@@ -1233,6 +1246,7 @@ _FILTER_KEYS = (
     "pc_entry", "pc_exit", "pc_minutes", "pc_set", "pc_within", "triple_exit", "use_index", "index_rule",
     "use_cvd", "cvd_lookback", "cvd_div_exit", "cvd_div_lookback",
     "use_supertrend", "st_exit", "st_period", "st_mult", "use_level", "level_line", "use_fresh", "fresh_rvol", "use_sideways", "sideways_candles", "sideways_eff", "sideways_atr", "use_room", "room_min_atr", "room_min_rr", "room_levels", "room_swing_candles", "room_wait_min",
+    "use_fib", "fib_zone_from", "fib_zone_to", "fib_lookback", "fib_min_swing_pct",
     "use_or_volume", "use_or_vwap", "use_or_spread", "use_or_break", "or_volume_ratio", "or_spread_pct",
 )
 
@@ -1555,6 +1569,8 @@ class StrategyEngine:
         self._pivot_cache: dict[tuple[str, dt.date], dict] = {}
         # Day high / low target per open trade (day_target.py): (symbol, trade id) -> (name, level, trigger) or None.
         self._day_goal: dict[tuple[str, int], tuple[str, float, float] | None] = {}
+        # Fibonacci extension target per trade (fibonacci.py): (symbol, trade id) → (target, swing) or None.
+        self._fib_goal: dict[tuple[str, int], tuple[float, object] | None] = {}
         # Last note of the buyers / sellers fade exit per stock (pressure_exit.py), so the signal line is written once.
         self._pressure_note: dict[str, str] = {}
         # Executed volume exit (flow_exit.py): the last window judged per stock (entry time, window end) and its reading.
@@ -2349,6 +2365,7 @@ class StrategyEngine:
         await self._watch_gap_fade(symbol_cfg)
         await self._watch_pivot_target(symbol_cfg)
         await self._watch_day_target(symbol_cfg)
+        await self._watch_fib_target(symbol_cfg)
         await self._watch_profit_net(symbol_cfg)
         await self._watch_pressure_fade(symbol_cfg)
         await self._watch_trend_exit(symbol_cfg)
@@ -3622,17 +3639,20 @@ class StrategyEngine:
 
     def _entry_checks(
         self, signal: str, frame: pd.DataFrame, cfg, *, focus: str, tape, waits: bool, price: float | None,
-        record: bool = True,
+        record: bool = True, fib_waits: bool = False,
     ) -> tuple[bool, str | None]:
         """The ADX gate and every ticked entry check for `signal` on this stock: (ADX blocks, why the checks refuse or
         None). Shared by apply_signal and the auto-arm's "would the bot trade it now?" (ready_refusal). `waits` =
         the entry waits as a pullback / candle order (the live SMA re-check is then judged on each price instead);
-        `record` keeps the order-flow reading for the chart (off for a dry check)."""
+        `record` keeps the order-flow reading for the chart (off for a dry check); `fib_waits` = a Fibonacci pullback
+        order waits, so the Fibonacci zone check is not read (fibonacci.py)."""
         want = "LONG" if signal == "BULLISH" else "SHORT"
         curr = frame.iloc[-2]
         adx = _finite(curr.get("adx_14"))
         adx_blocks_entry = bool(cfg.use_adx_filter) and (adx is None or adx < float(cfg.adx_threshold))
-        entry_block = _entry_block(frame, "LONG" if signal == "BULLISH" else "SHORT", cfg)
+        entry_block = _entry_block(
+            frame, "LONG" if signal == "BULLISH" else "SHORT", cfg, skip=("fib",) if fib_waits else ()
+        )
         if small_colour.entry_on(cfg):
             # Smaller-candle colours (small_colour.py): the last N smaller candles must be the trade's colour.
             small = small_colour.entry_reason(
@@ -3903,6 +3923,28 @@ class StrategyEngine:
                     candles=tall_pullback.expiry(cfg),
                     why=why,
                 )
+        if pullback is None and fibonacci.pull_on(cfg) and not per_candle(cfg):
+            # Wait for a Fibonacci pullback (fibonacci.py): the entry waits at a retracement of the last swing on the
+            # real order's side; dropped once the price breaks the swing's start. No swing = it goes as usual.
+            real = _opposite(want) if flips_orders(cfg) else want
+            plan = fibonacci.pull_plan(frame, real, cfg)
+            if plan is not None:
+                span = int(frame.iloc[-1]["ts"]) - int(curr["ts"]) if len(frame) >= 2 else 0
+                pullback = PullbackOrder(
+                    direction=want,
+                    limit=round_price(cfg.symbol, plan[0]),
+                    cross_price=cross_price,
+                    atr=atr,
+                    signal_ts=int(curr["ts"]),
+                    span_sec=span if span > 0 else 60,
+                    candles=fibonacci.pull_candles(cfg),
+                    side=real,
+                    invalid_at=plan[1],
+                    sma_side=extreme_entry.sma_side(curr),
+                    cancel_on_cross=True,
+                    note=fibonacci.NOTE,
+                    why=why,
+                )
         if pullback is None and day_extreme.on(cfg) and not per_candle(cfg):
             # Day-extreme guard (day_extreme.py): a buy at today's high / a sell at today's low waits for a pullback.
             real = _opposite(want) if flips_orders(cfg) else want
@@ -3948,6 +3990,7 @@ class StrategyEngine:
         adx_blocks_entry, entry_block = self._entry_checks(
             signal, frame, cfg, focus=self._focus, tape=self._tapes.get(self._focus), waits=pullback is not None,
             price=self._market_price(self._focus, cross_price),
+            fib_waits=pullback is not None and pullback.note == fibonacci.NOTE,
         )
         async with self.lock:
             if self.inflight in IN_FLIGHT or self.inflight in ("PENDING", "TRANSIT"):
@@ -4692,7 +4735,10 @@ class StrategyEngine:
             elif now.time() >= _entry_cutoff(symbol_cfg):
                 why = f"no new entries after {_entry_cutoff(symbol_cfg).strftime('%H:%M')} IST"
             elif order.invalid_at is not None and extreme_entry.broken(real, price, order.invalid_at):
-                beyond = "under the signal candle's low" if real == "LONG" else "over the signal candle's high"
+                if order.note == fibonacci.NOTE:
+                    beyond = "under the swing's low" if real == "LONG" else "over the swing's high"
+                else:
+                    beyond = "under the signal candle's low" if real == "LONG" else "over the signal candle's high"
                 why = f"{extreme_entry.OPPOSITE_BREAK}: {float(price):.2f} broke {beyond} ({order.invalid_at:.2f})"
             elif (
                 order.cancel_on_cross
@@ -4725,7 +4771,12 @@ class StrategyEngine:
                 why = resting
             if why:
                 self._pullback.pop(symbol, None)
-                label = "entry-candle" if order.confirm else "limit" if order.invalid_at is not None else "pullback"
+                label = (
+                    "entry-candle" if order.confirm
+                    else "Fibonacci pullback" if order.note == fibonacci.NOTE
+                    else "limit" if order.invalid_at is not None
+                    else "pullback"
+                )
                 self._signals[symbol] = f"{label} {side} {symbol} cancelled — {why}"
                 continue
             at_market = bool(expired and order.market_after)
@@ -4751,6 +4802,7 @@ class StrategyEngine:
                     how = (
                         colour_pull.MARKET_TAG if at_market
                         else "CANDLE_CONFIRM" if order.confirm
+                        else "FIB_PULLBACK" if order.note == fibonacci.NOTE
                         else "EXTREME_LIMIT" if order.invalid_at is not None
                         else "PULLBACK"
                     )
@@ -6845,6 +6897,33 @@ class StrategyEngine:
         self._signals[symbol] = f"{symbol} day target — {goal[0]} {goal[1]:.2f} reached"
         await self._exit_now(cfg, self.ltp, day_target.EXIT_REASON)
 
+    async def _watch_fib_target(self, cfg: BotConfig) -> None:
+        """Every price: close in profit at the Fibonacci extension of the swing before the entry (fibonacci.py)."""
+        pos = self.position
+        if pos is None or not fibonacci.target_on(cfg) or self.status != "RUNNING" or self.ltp <= 0:
+            return
+        if (pos.mode or "PAPER").upper() == "LIVE" and pos.stop_active and not pos.sl_order_id:
+            # Restored after a restart without its stop id: left to that stop (as the other exits).
+            return
+        symbol = (cfg.symbol or self._focus or "").upper()
+        key = (symbol, int(pos.trade_id))
+        if key not in self._fib_goal:
+            frame = self._exit_frame(symbol, cfg)
+            if frame is None or getattr(frame, "empty", True):
+                return  # candles not loaded yet: try again on the next price
+            opened = pos.entry_time if pos.entry_time.tzinfo else pos.entry_time.replace(tzinfo=IST)
+            closed = fibonacci.closed_before(frame, opened.timestamp(), self._exit_minutes(symbol, cfg) * 60)
+            if len(self._fib_goal) > 500:
+                self._fib_goal.clear()
+            self._fib_goal[key] = fibonacci.target_for(closed, pos.direction, float(pos.entry_price), cfg)
+        goal = self._fib_goal.get(key)
+        if goal is None or not fibonacci.reached(pos.direction, self.ltp, goal[0]):
+            return
+        self._signals[symbol] = (
+            f"{symbol} Fibonacci target — {fibonacci.target_ext(cfg):g}% extension {goal[0]:.2f} reached"
+        )
+        await self._exit_now(cfg, self.ltp, fibonacci.EXIT_REASON)
+
     async def _watch_trade_loss(self, cfg: BotConfig) -> None:
         """Every price: the loss limit per trade in ₹ (trade_loss.py). Closes only this trade once its open loss before
         charges reaches the limit; a trade in profit is never touched."""
@@ -7164,6 +7243,7 @@ class StrategyEngine:
                     "COLOUR_TURN": "candle turned the other colour — flat",
                     "PIVOT_TARGET": "pivot target reached — flat",
                     day_target.EXIT_REASON: "day high / low target reached — flat",
+                    fibonacci.EXIT_REASON: "Fibonacci extension target reached — flat",
                     target_net.EXIT_REASON: "profit safety net — flat",
                     trade_loss.EXIT_REASON: "loss limit per trade — flat",
                     pressure_exit.EXIT_REASON: "buyers / sellers faded — flat",
@@ -9035,6 +9115,7 @@ _ALERT_REASON = {
     "COLOUR_TURN": "candle turned the other colour",
     "PIVOT_TARGET": "pivot target (R1 / S1)",
     day_target.EXIT_REASON: "day high / low target",
+    fibonacci.EXIT_REASON: "Fibonacci extension target",
     target_net.EXIT_REASON: "profit safety net",
     trade_loss.EXIT_REASON: "loss limit per trade",
     "REPLAY_STOPPED": "replay stopped",
@@ -9522,7 +9603,7 @@ _TAKEN_EXITS = (
     "TARGET_HIT", "BB_TARGET", "BB_MIDDLE", "GAP_FADE", "CANDLE_END", "COLOUR_TURN", "COUNTER_CANDLES", "EMA_CROSS", "MACD_CROSS", "MACD_SHRINK", pattern_check.REASON, triple_exit.REASON, cum_delta.EXIT_REASON, "SUPERTREND",
     "SMA9_BEND", "SMA9_TURN", "SMA9_VTURN", "SMA9_TURN_AGAINST", "SMA9_DECEL",
     "SLOW_SMA_BREACH", "RECOVERY_TARGET_HIT", "EMERGENCY_RECOVERY_ABORT", "SQUARE_OFF_CUTOFF",
-    "BREAKOUT_STOP", "PIVOT_TARGET", day_target.EXIT_REASON, target_net.EXIT_REASON, stop_plan.EXIT_REASON, small_candles.REASON,
+    "BREAKOUT_STOP", "PIVOT_TARGET", day_target.EXIT_REASON, fibonacci.EXIT_REASON, target_net.EXIT_REASON, stop_plan.EXIT_REASON, small_candles.REASON,
 )
 
 
@@ -9561,6 +9642,8 @@ def _filter_note(cfg: BotConfig) -> str:
         checked.append("sideways candles")
     if room_check.on(cfg):
         checked.append("room and reward")
+    if fibonacci.check_on(cfg):
+        checked.append("Fibonacci zone")
     if high52.on(cfg):
         checked.append("52-week high")
     if opening_range.any_on(cfg):

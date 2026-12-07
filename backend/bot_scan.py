@@ -132,6 +132,7 @@ _CHECKS = (
     ("use_fresh", lambda c: "fresh trend"),
     ("use_sideways", lambda c: "not sideways"),
     ("use_room", lambda c: "room and reward"),
+    ("use_fib", lambda c: "Fibonacci zone"),
     ("use_index", lambda c: "Nifty direction"),
     ("use_or_volume", lambda c: "opening-range volume"),
     ("use_or_vwap", lambda c: "opening-range VWAP"),

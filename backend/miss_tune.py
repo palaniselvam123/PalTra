@@ -74,6 +74,7 @@ KNOBS: tuple[Knob, ...] = (
     Knob("fresh", "fresh", "Fresh trend", {"use_fresh": False}, kind="off"),
     Knob("sideways", "sideways", "Sideways candles", {"use_sideways": False}, kind="off"),
     Knob("room", "room", "Room and reward", {"use_room": False}, kind="off"),
+    Knob("fib", "fib", "Fibonacci zone", {"use_fib": False}, kind="off"),
     Knob("high52", "high52", "52-week high", {"use_high52": False}, kind="off"),
     Knob("opening", "opening", "Opening range",
          {"use_or_volume": False, "use_or_vwap": False, "use_or_spread": False, "use_or_break": False}, kind="off"),

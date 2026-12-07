@@ -565,6 +565,9 @@ export function strategyLabel(s: Settings): string {
     if (s.reverse_on_exit) parts.push(`Reverse on ${String(s.reverse_on_exit).toLowerCase().replace(/,/g, " / ")} exit`);
     if (s.ha_colours) parts.push(s.ha_scope === "ENTRY" ? "Heikin Ashi entries" : s.ha_scope === "EXIT" ? "Heikin Ashi exits" : "Heikin Ashi colours");
     if (s.use_sideways) parts.push(`skip sideways ${s.sideways_candles ?? 6} candles`);
+    if (s.use_fib) parts.push(`Fibonacci ${s.fib_zone_from ?? 38.2}-${s.fib_zone_to ?? 61.8}%`);
+    if (s.fib_pull) parts.push(`Fibonacci ${s.fib_pull_level ?? 50}% pullback entry`);
+    if (s.fib_target) parts.push(`Fibonacci ${s.fib_target_ext ?? 161.8}% target`);
     if (s.use_room) parts.push(`room ${s.room_min_atr ?? 1} ATR${Number(s.room_min_rr ?? 1.5) > 0 ? ` / ${s.room_min_rr ?? 1.5}× stop` : ""}`);
     if (s.use_fresh) parts.push(`fresh trend${Number(s.fresh_rvol ?? 1.5) > 0 ? ` vol ${s.fresh_rvol ?? 1.5}×` : ""}`);
     if (s.use_level) parts.push(`level ${s.level_line ?? "BB_MIDDLE"}`);
@@ -976,6 +979,14 @@ export const SETTING_ROWS: [string, (s: Settings) => string][] = [
   ["Tall-candle pullback", (s) => (s.tall_pullback ? `On (${s.tall_atr_mult ?? 1.5}× ATR, wait ${s.tall_expiry_candles ?? 2} candles)` : "Off")],
   ["Day high/low guard", (s) => (s.day_extreme_guard ? `On (within ${s.day_extreme_pct ?? 0.15}%, wait ${s.day_extreme_pull_pct ?? 0.15}% back or the fast SMA, ${s.day_extreme_candles ?? 3} candles)` : "Off")],
   ["Entry candle must go the trade's way", (s) => (s.entry_candle_confirm ? `On (${s.entry_candle_pct ?? 0.05}% past its open, wait ${s.entry_candle_max ?? 2} candles)` : "Off")],
+  ["Fibonacci", (s) => {
+    const on = [
+      s.use_fib ? `zone check ${s.fib_zone_from ?? 38.2}-${s.fib_zone_to ?? 61.8}%` : "",
+      s.fib_pull ? `wait for the ${s.fib_pull_level ?? 50}% pullback (${s.fib_pull_candles ?? 3} candles)` : "",
+      s.fib_target ? `target at the ${s.fib_target_ext ?? 161.8}% extension` : "",
+    ].filter(Boolean);
+    return on.length ? `On (${on.join("; ")}; swing over ${s.fib_lookback ?? 20} candles, at least ${s.fib_min_swing_pct ?? 0.3}%)` : "Off";
+  }],
   ["Day high / low target", (s) => (s.day_target ? `On (today's or yesterday's, whichever first; at least ${s.day_target_min_pct ?? 0.2}% from the entry${Number(s.day_target_skip_min ?? 0) > 0 ? `, today's from 09:15 + ${s.day_target_skip_min} min` : ""}${Number(s.day_target_early_pct ?? 0) > 0 ? `, ${s.day_target_early_pct}% early` : ""})` : "Off")],
   ["Loss limit per trade", (s) => (Number(s.trade_loss_rs ?? 0) > 0 ? `₹${Number(s.trade_loss_rs).toLocaleString("en-IN")} (that trade closes)` : "Off")],
   ["Safety net starts", (s) => (!s.target_net ? "Off" : s.target_net_start === "RS" ? `Any trade at ₹${s.target_net_start_rs ?? 500} profit` : s.target_net_start === "ATR" ? `Any trade at ${s.target_net_start_atr ?? 1}× ATR profit` : s.target_net_start === "PCT" || !s.target_net_start ? `Any trade at ${s.target_net_start_pct ?? 0.25}% profit` : "At the pivot / day target (old runs)")],
