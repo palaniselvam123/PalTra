@@ -85,3 +85,25 @@ def test_signal_lines_remember_when_they_changed():
     lines["TCS"] = "TCS waits"
     assert lines["TCS"] == "TCS waits" and lines.at["TCS"] == now.timestamp()
 
+
+
+@pytest.mark.asyncio
+async def test_held_notes_go_into_strict_json(tmp_path, monkeypatch):
+    """Owner's BOSCH case: a reading built from pandas numbers held a numpy bool, and the chart of every stock traded that
+    day answered 500. Notes must be plain JSON whatever exits are on."""
+    import json
+
+    import numpy as np
+
+    engine = await _replay(tmp_path, monkeypatch, st_exit=True, slope_exit=True,
+                           vturn_exit=True, counter_exit_count=3)
+    notes = engine._why_log["TCS"]
+    assert any(n["state"] == "HELD" for n in notes)
+    json.dumps(notes, allow_nan=False)
+    assert all(isinstance(x["ok"], (bool, type(None))) for n in notes for x in n["lines"] + n["checks"])
+    # notes kept in memory before the fix are cleaned on the way out
+    engine._why_log["TCS"].append({"start": 10**10, "end": 10**10, "lines": [{"ok": np.bool_(True), "text": "x"}],
+                                   "close": np.float64("nan")})
+    out = engine._candle_notes("TCS", [{"time": 0}])
+    json.dumps(out, allow_nan=False)
+    assert out[-1]["lines"][0]["ok"] is True and out[-1]["close"] is None
