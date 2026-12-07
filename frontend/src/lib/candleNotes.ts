@@ -25,6 +25,8 @@ export type CandleNote = {
   side?: "LONG" | "SHORT";
   read?: string;
   refused?: string;
+  /** When the refused entry was asked for (epoch seconds). */
+  refused_at?: number;
   /** The bot's signal line, when this candle changed it. */
   signal?: string;
   events: CandleNoteEvent[];
