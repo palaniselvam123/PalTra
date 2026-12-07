@@ -173,7 +173,8 @@ def judge(
     return False, f"{who} {now_share:g}% (exit at {level:g}% or below)"
 
 
-MAX_SERIES_DAYS = 3
+#: The longest range (calendar days, ending at the chart's last candle) whose saved reads are drawn.
+MAX_SERIES_DAYS = 62
 
 
 def _int(value) -> int | None:
@@ -204,18 +205,28 @@ def series(symbol: str, start_ts: float, end_ts: float) -> list[dict]:
     found: dict[int, tuple[float, float | None, float | None]] = {}
     qtys: dict[int, tuple[int | None, int | None]] = {}
     last = dt.datetime.fromtimestamp(end_ts, IST).date()
-    # A long range reads only its last few days of saved scans.
-    day = max(dt.datetime.fromtimestamp(start_ts, IST).date(), last - dt.timedelta(days=MAX_SERIES_DAYS - 1))
-    days = 0
+    first = max(dt.datetime.fromtimestamp(start_ts, IST).date(), last - dt.timedelta(days=MAX_SERIES_DAYS - 1))
+    today = dt.datetime.now(IST).date()
     try:
         import scan_history
 
-        while day <= last and days < MAX_SERIES_DAYS:
+        # Finished days from the per-stock index (scan_history.symbol_reads: written once per day, then one query), so a
+        # 30-day chart shows every day's reads; owner's PAGEIND case: a range ending on a weekend read only the empty
+        # last three days and blanked the whole strip.
+        past, day = [], first
+        while day <= last and day < today:
+            past.append(day.isoformat())
+            day += dt.timedelta(days=1)
+        for at, share, rvol, value, bq, sq in scan_history.symbol_reads(symbol, past):
+            found[int(at)] = (share, rvol, value)
+            qtys[int(at)] = (bq, sq)
+        # Today: the day's cached reads, which pick up each new scan within ACTIVE_RECHECK_SEC.
+        day = max(first, today)
+        while day <= last:
             for at, share, rvol, value in scan_history.active_reads(day.isoformat()).get(symbol, ()):
                 found[int(at)] = (share, rvol, value)
             qtys.update(scan_history.active_qty(day.isoformat()).get(symbol, {}))
             day += dt.timedelta(days=1)
-            days += 1
     except Exception:  # noqa: BLE001
         pass
     extra = _EXTRA.get(symbol, {})
