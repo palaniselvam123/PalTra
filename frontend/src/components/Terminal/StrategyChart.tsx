@@ -3018,7 +3018,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
         </ul>
       {detailsHidden ? null : (
       <div className="-mx-3 sm:-mx-4">
-      <SteadyHeight active={hoverOhlc != null}>
+      <SteadyHeight resetKey={`${shownSymbol}|${bar}|${past ? "past" : "live"}`}>
       <OhlcLine
         ohlc={ohlc}
         hovering={hoverOhlc != null}
