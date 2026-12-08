@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import time
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
@@ -70,7 +71,7 @@ def test_the_bots_own_switches_become_the_starting_choice():
     assert choice["stop"] == "TSL" and set(choice["targets"]) == {"tsl", "pivot_r1"}
     assert lab.choice_from_cfg(_cfg(cross_exit=False, use_stop=False)) == {
         "entries": [], "exits": [], "stop": "NONE", "targets": [], "source": "CROSS", "stack_gap": 0.05, "stack_fresh": 0,
-        "stack_widen": 2, "trade_loss_rs": 0.0}
+        "stack_widen": 2, "fib_pull": False, "trade_loss_rs": 0.0}
     fields = lab.settings_for_choice(choice, {"counter_count": 3, "slope_bend_pct": 60.0})
     assert fields["use_vwap"] and fields["use_rsi"] and fields["use_gap_long"] and fields["use_gap_short"] and not fields["use_macd"]
     assert fields["bb_exit"] == "BOTH" and fields["st_exit"] and fields["counter_exit_count"] == 3 and fields["use_stop"] and fields["stop_type"] == "TSL"
@@ -137,7 +138,7 @@ def test_the_combiner_applies_checks_exits_stops_and_the_in_position_rule():
     assert lab.clean_choice({"entries": ["nope", "rsi"], "exits": ["x"], "stop": "weird"}) == {
         "entries": ["rsi"], "exits": [], "stop": "NONE", "targets": [], "entry_from": "09:20", "entry_to": "15:30", "qty": 0,
         "symbols": [], "margin_pct": 20.0, "source": "CROSS", "stack_gap": 0.05,
-        "stack_widen": None, "stack_fresh": 0, "trade_loss_rs": 0.0,
+        "stack_widen": None, "stack_fresh": 0, "trade_loss_rs": 0.0, "fib_pull": False,
     }
     # the settings the replay needs for this choice ride along
     assert stop["settings"]["use_stop"] and stop["settings"]["stop_type"] == "ATR" and stop["settings"]["cross_exit"]
@@ -346,7 +347,10 @@ def test_api_starts_evaluates_recommends_and_deletes(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_the_lab_matches_the_replay_engine_on_the_base_strategy(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "extra", [{}, {"use_fib": True, "fib_zone_from": 0, "fib_zone_to": 100, "fib_lookback": 5, "fib_min_swing_pct": 0}]
+)
+async def test_the_lab_matches_the_replay_engine_on_the_base_strategy(tmp_path, monkeypatch, extra):
     """The lab's base trades (SMA cross in and out, ATR stop) land on the same minutes and sides as the bot
     replaying the same day; the fills differ only by the price walk inside the entry minute."""
     from tests.test_replay import DAY, _frames, _run_day
@@ -363,6 +367,8 @@ async def test_the_lab_matches_the_replay_engine_on_the_base_strategy(tmp_path, 
         row.symbol = "TCS"
         row.trade_symbols = "TCS"
         row.qty = 10
+        for key, value in extra.items():  # the Fibonacci zone check too (its answer is read like the other checks)
+            setattr(row, key, value)
         s.commit()
     clock = dt.datetime.combine(DAY, dt.time(9, 15), tzinfo=IST)
     engine = ReplayEngine(ReplayFeed(_frames(), clock), ["TCS"])
@@ -802,3 +808,89 @@ async def test_an_empty_download_is_not_saved_as_a_day_without_candles(tmp_path,
     old = weekday - dt.timedelta(days=lab.RECHECK_EMPTY_DAYS + 7)
     lab._write_day(lab._cache_file("TEST", old), tape.iloc[0:0])
     assert lab._read_cached_days("TEST", [old], today)[1] == []  # an old empty day (a holiday) stays cached
+
+
+def _fib_tape() -> pd.DataFrame:
+    """1-minute candles: two quiet days, then a day that rises 1000 → 1010 over 09:15-09:45, dips to 1006 by 09:55,
+    rises to 1020 by 10:15 and stays."""
+    def path(i: int, p: float) -> float:
+        if i < 30:
+            return 1000.0 + i / 3
+        if i < 40:
+            return 1010.0 - (i - 30) * 0.4
+        if i < 60:
+            return 1006.0 + (i - 40) * 0.7
+        return 1020.0
+
+    flat = lambda i, p: 1000.0 + (0.02 if i % 2 else -0.02)  # noqa: E731
+    return pd.DataFrame(_day(D0, flat) + _day(D1, flat) + _day(D2, path))
+
+
+def test_fibonacci_zone_target_and_pullback_are_answered():
+    import fibonacci
+
+    cfg = _cfg(candle_minutes=1, fib_lookback=15, fib_min_swing_pct=0.2, fib_pull_level=23.6, fib_pull_candles=10,
+               fib_target_ext=127.2)
+    trades, settings = lab.analyze_stock("TEST", _fib_tape(), cfg, [D2])
+    assert trades and all("fib" in t["checks"] and "fib" in t["targets"] and "fib_role" in t for t in trades)
+    # every pullback entry sits next to its at-once entry, at the level (or the open of a minute already past it)
+    pulls = [t for t in trades if t["fib_role"] == "pull"]
+    assert pulls, "the dip gives a pullback entry"
+    for p in pulls:
+        plain = next(t for t in trades if t["fib_role"] == "plain" and t["cross_ts"] == p["cross_ts"] and t["side"] == p["side"])
+        assert p["entry_ts"] >= plain["entry_ts"]
+        better = p["entry_price"] <= plain["entry_price"] if p["side"] == "LONG" else p["entry_price"] >= plain["entry_price"]
+        assert better
+    # the target is the extension of the swing before the entry, never at a loss
+    for t in trades:
+        hit = t["targets"]["fib"]
+        if hit:
+            assert (hit[1] > t["entry_price"]) if t["side"] == "LONG" else (hit[1] < t["entry_price"])
+    # evaluate: with the pullback on, a signal with a swing trades only at its level (or not at all)
+    off = lab.evaluate(trades, {"exits": ["cross"], "stop": "NONE"}, settings)
+    on = lab.evaluate(trades, {"exits": ["cross"], "stop": "NONE", "fib_pull": True}, settings)
+    roles_off = {(k["entry_ts"], k["side"]) for k in off["trades"]}
+    assert all((p["entry_ts"], p["side"]) not in roles_off or p["entry_ts"] in {t["entry_ts"] for t in trades if t["fib_role"] != "pull"} for p in pulls)
+    assert on["totals"]["trades"] <= off["totals"]["trades"] + len(pulls)
+    # the zone check is not read for a pullback entry (the bot does not read it while that order waits)
+    zoned = lab.evaluate(trades, {"entries": ["fib"], "exits": ["cross"], "stop": "NONE", "fib_pull": True}, settings)
+    assert zoned["totals"]["trades"] >= len([k for k in on["trades"] if k.get("entry_ts") in {p["entry_ts"] for p in pulls}])
+    # the bot's switches round-trip
+    bot = _cfg(use_fib=True, fib_target=True, fib_pull=True)
+    choice = lab.choice_from_cfg(bot)
+    assert "fib" in choice["entries"] and "fib" in choice["targets"] and choice["fib_pull"] is True
+    fields = lab.settings_for_choice(choice)
+    assert fields["use_fib"] and fields["fib_target"] and fields["fib_pull"]
+    assert lab.EXIT_REASONS["target:fib"] == fibonacci.EXIT_REASON
+    assert {"use_fib", "fib_target", "fib_pull"} <= lab.played_fields() and "fib_pull_level".startswith(lab._READ_PREFIXES)
+    # what each rule adds lists the three
+    rows = lab.recommend(trades, {"exits": ["cross"], "stop": "NONE"}, settings)["rows"]
+    names = {(r["kind"], r["name"]) for r in rows}
+    assert {("entry", "fib"), ("target", "fib"), ("pull", "fib")} <= names
+
+
+def test_fib_fill_waits_for_the_level_and_drops_a_broken_swing():
+    import numpy as np
+
+    # bot candles of 1 minute: the signal candle 0, the order waits from candle 1
+    x = SimpleNamespace(ts=np.array([0, 60, 120, 180, 240, 300], dtype="int64"))
+    diff = np.array([1.0, 1.0, 1.0, 1.0, 1.0, 1.0])
+    ts = x.ts
+    cfg = SimpleNamespace(fib_pull_candles=3)
+    # a buy waiting at 100, cancelled under 95: minute 2 dips to 99.5 → filled at 100
+    o = np.array([0, 102, 101, 100.5, 101, 101.0])
+    h = np.array([0, 103, 102, 101, 102, 102.0])
+    lo = np.array([0, 101, 101, 99.5, 100, 100.0])
+    got = lab._fib_fill((100.0, 95.0), x, diff, 1, "LONG", "TEST", ts, o, h, lo, 1, 6, 60, 15 * 60, cfg)
+    assert got == (180, 100.0, 3)
+    # the same minute breaking the swing's start first: dropped
+    lo2 = lo.copy()
+    lo2[3] = 94.0
+    assert lab._fib_fill((100.0, 95.0), x, diff, 1, "LONG", "TEST", ts, o, h, lo2, 1, 6, 60, 15 * 60, cfg) is None
+    # never back while the order waits (the signal candle plus 3 more): dropped
+    lo3 = np.array([0, 101, 101, 101, 101, 99.0])
+    assert lab._fib_fill((100.0, 95.0), x, diff, 1, "LONG", "TEST", ts, o, h, lo3, 1, 6, 60, 15 * 60, cfg) is None
+    # the SMAs crossed against the buy on a candle closed after the signal: dropped
+    diff2 = diff.copy()
+    diff2[1] = -0.5
+    assert lab._fib_fill((100.0, 95.0), x, diff2, 1, "LONG", "TEST", ts, o, h, lo, 1, 6, 60, 15 * 60, cfg) is None

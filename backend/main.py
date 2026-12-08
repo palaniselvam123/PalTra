@@ -7033,6 +7033,8 @@ class StrategyLabChoice(BaseModel):
     stack_fresh: int = Field(default=0, ge=0, le=stack_entry_mod.FRESH_MAX)
     #: Loss limit per trade in ₹ (trade_loss.py): that trade closes once its open loss reaches it; 0 = off.
     trade_loss_rs: float = Field(default=0, ge=0, le=trade_loss_mod.MAX_RS)
+    #: Wait for a Fibonacci pullback (fibonacci.py): trades enter at the level instead of the next open.
+    fib_pull: bool = False
 
 
 def _lab_job_or_404(job_id: str) -> tuple[dict, list[dict]]:
@@ -7057,6 +7059,7 @@ def _lab_rules() -> dict:
         "exits": [{"name": k, "label": v} for k, v in strategy_lab.EXIT_RULES.items()],
         "stops": [{"name": k, "label": strategy_lab.STOP_LABELS[k]} for k in strategy_lab.STOPS],
         "targets": [{"name": k, "label": v} for k, v in strategy_lab.TARGETS.items()],
+        "pulls": [{"name": k, "label": v} for k, v in strategy_lab.PULLS.items()],
         "numbers": strategy_lab.NUMBER_FIELDS,
         "sources": [{"name": k, "label": v} for k, v in strategy_lab.ENTRY_SOURCES.items()],
         "stack_gaps": list(strategy_lab.STACK_GAPS),
