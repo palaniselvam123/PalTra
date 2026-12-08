@@ -50,6 +50,39 @@ def test_no_call_when_not_widening_enough_or_gaps_too_small():
     assert stack_entry.call(_frame(RISE[:13]), _cfg())[0] is None  # too early: not stacked / not widening yet
 
 
+def test_fast_pair_only_reads_the_fast_middle_gap(monkeypatch):
+    """stack_pairs FAST: the SMA fast / middle gap alone must widen and clear the floor; the lines must still be in order."""
+    read = {"stack3": "BEARISH", "gap_fast_slow_pct": -0.12, "gap_slow_third_pct": -0.04,
+            "widen_candles": 0, "widen_fast_candles": 3, "stack3_candles": 5}
+    monkeypatch.setattr(stack_entry, "read", lambda frame, cfg: dict(read))
+    frame = _frame(FALL)
+    side, _, note = stack_entry.call(frame, _cfg(stack_min_gap=0.1))
+    assert side is None and "both gaps widening 0 of 2" in note  # BOTH (default): the 21 / 50 pair holds it back
+    read["widen_candles"] = 3
+    side, _, note = stack_entry.call(frame, _cfg(stack_min_gap=0.1))
+    assert side is None and "a gap is under 0.1%" in note  # PAGEIND 16 Nov: -0.04% under the floor
+    side, run, note = stack_entry.call(frame, _cfg(stack_min_gap=0.1, stack_pairs="FAST"))
+    assert side == "SHORT" and run is not None and "the SMA 3 / 6 gap widening 3" in note
+    side, _, note = stack_entry.call(frame, _cfg(stack_min_gap=0.2, stack_pairs="FAST"))
+    assert side is None and "SMA 3 / 6 gap is under 0.2%" in note
+    read.update(widen_fast_candles=1)
+    assert stack_entry.call(frame, _cfg(stack_pairs="FAST"))[0] is None
+    read.update(stack3=None, widen_fast_candles=5)
+    assert stack_entry.call(frame, _cfg(stack_pairs="FAST"))[0] is None  # not stacked: never
+    assert stack_entry.pairs(NS()) == "BOTH" and stack_entry.pairs(NS(stack_pairs="fast")) == "FAST"
+    assert stack_entry.pairs(NS(stack_pairs="junk")) == "BOTH"
+
+
+def test_three_read_counts_the_fast_gap_widening_on_its_own():
+    from chop_scan import three_read
+
+    bars = _frame(RISE).iloc[:-1]
+    got = three_read(bars, 3, 6, 12)
+    assert got["widen_fast_candles"] >= got["widen_candles"] > 0
+    flat = _frame(RISE + [RISE[-1]] * 4).iloc[:-1]
+    assert three_read(flat, 3, 6, 12)["widen_fast_candles"] == 0
+
+
 def test_periods_bounds_and_the_bots_own_three_lines():
     assert stack_entry.periods(_cfg()) == (3, 6, 12)
     assert stack_entry.periods(_cfg(stack_third=6)) is None  # not longer than the slow SMA

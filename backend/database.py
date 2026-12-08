@@ -406,6 +406,7 @@ def _ensure_bot_config_columns(engine) -> None:
             "stack_only": "BOOLEAN DEFAULT 0",
             "stack_fresh": "BOOLEAN DEFAULT 0",
             "stack_fresh_candles": "INTEGER DEFAULT 6",
+            "stack_pairs": "VARCHAR(8) DEFAULT 'BOTH'",
             "arm_entry": "BOOLEAN DEFAULT 0",
             "arm_entry_wait_min": "INTEGER DEFAULT 30",
             "setup_entry": "VARCHAR(80) DEFAULT ''",

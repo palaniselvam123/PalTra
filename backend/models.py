@@ -764,6 +764,8 @@ class BotConfig(Base):
     # Only a fresh line-up: the three lines stacked no more than stack_fresh_candles closed candles ago (stack_entry).
     stack_fresh: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     stack_fresh_candles: Mapped[int | None] = mapped_column(Integer, nullable=True, default=6)
+    # Which gaps the three-SMA entry's widening and smallest-gap checks read: BOTH | FAST (fast / middle only).
+    stack_pairs: Mapped[str | None] = mapped_column(String(8), nullable=True, default="BOTH")
     # Enter when the Trend quality auto-arm arms a stock (arm_entry.py): the arm is the signal; asked each closed
     # candle for arm_entry_wait_min minutes (0 = until the cut-off), every entry check applies.
     arm_entry: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)

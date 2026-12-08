@@ -641,6 +641,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
     stack_only: Boolean(form.stack_only),
     stack_fresh: Boolean(form.stack_fresh),
     stack_fresh_candles: Math.min(30, Math.max(1, Math.round(Number(form.stack_fresh_candles ?? 6)) || 6)),
+    stack_pairs: form.stack_pairs === "FAST" ? "FAST" : "BOTH",
     arm_entry: Boolean(form.arm_entry),
     arm_entry_wait_min: Math.min(330, Math.max(0, Math.round(Number(form.arm_entry_wait_min ?? 30)) || 0)),
     setup_entry: setupKeys(form.setup_entry).join(","),
@@ -4573,7 +4574,7 @@ export function activeRules(f: SmaConfig): Rule[] {
     add({
       group: "enter",
       key: "stack_entry",
-      text: `Three SMAs (${stackLines(f)}): a flat stock is entered once they are stacked and both gaps have widened ${f.stack_widen ?? 2} candle(s) in a row${Number(f.stack_min_gap ?? 0.05) > 0 ? `, each gap at least ${f.stack_min_gap ?? 0.05}%` : ""}${f.stack_fresh ? `, lined up within the last ${f.stack_fresh_candles ?? 6} candle(s)` : ""}${f.stack_only ? " (only this opens trades)" : ""}`,
+      text: `Three SMAs (${stackLines(f)}): a flat stock is entered once they are stacked and ${f.stack_pairs === "FAST" ? "the fast / middle gap has" : "both gaps have"} widened ${f.stack_widen ?? 2} candle(s) in a row${Number(f.stack_min_gap ?? 0.05) > 0 ? `, each gap at least ${f.stack_min_gap ?? 0.05}%` : ""}${f.stack_fresh ? `, lined up within the last ${f.stack_fresh_candles ?? 6} candle(s)` : ""}${f.stack_only ? " (only this opens trades)" : ""}`,
       off: { stack_entry: false },
     });
   if (f.tq_entry)
@@ -6997,6 +6998,12 @@ function FlattenExit({
 }
 
 /** The three lines the stack entry reads: the bot's own fast / medium / slow, else fast / slow / the third SMA. */
+/** "SMA 9 vs 21": the fast / middle pair of the three-SMA entry. */
+function fastPairLabel(f: Partial<SmaConfig>): string {
+  const parts = stackLines(f).split(" / ");
+  return parts.length >= 2 ? `SMA ${parts[0]} vs ${parts[1]}` : "fast vs middle";
+}
+
 function stackLines(f: Partial<SmaConfig>): string {
   const fast = Number(f.sma_fast ?? 9);
   const slow = Number(f.sma_slow ?? 21);
@@ -7167,7 +7174,7 @@ function StackEntry({
   set: (key: keyof SmaConfig, value: string | boolean) => void;
   isOwn: (key: keyof SmaConfig) => boolean;
 }) {
-  const own = (["stack_entry", "stack_widen", "stack_third", "stack_min_gap", "stack_only", "stack_fresh", "stack_fresh_candles"] as const).some((k) => isOwn(k));
+  const own = (["stack_entry", "stack_widen", "stack_third", "stack_min_gap", "stack_only", "stack_fresh", "stack_fresh_candles", "stack_pairs"] as const).some((k) => isOwn(k));
   const box = "min-h-11 w-20 rounded-md border border-white/15 bg-black/30 px-2 text-sm text-slate-100 disabled:opacity-50 sm:min-h-9";
   const on = Boolean(form.stack_entry);
   const fast = Number(form.sma_fast ?? 9);
@@ -7216,6 +7223,23 @@ function StackEntry({
           <input type="number" min={0} max={5} step={0.01} disabled={!on} value={Number(form.stack_min_gap ?? 0.05)}
             onChange={(e) => set("stack_min_gap", e.target.value)} className={box} aria-label="Smallest gap in percent" />
           % (0 = any)
+        </label>
+        <label className="flex items-center gap-2">
+          Check the gaps on
+          <select disabled={!on} value={form.stack_pairs === "FAST" ? "FAST" : "BOTH"}
+            onChange={(e) => set("stack_pairs", e.target.value)} className={box.replace("w-20", "w-auto")}
+            aria-label="Which gaps the widening and smallest-gap checks read">
+            <option value="BOTH">both pairs</option>
+            <option value="FAST">{fastPairLabel(form)} only</option>
+          </select>
+          <NewTag id="set-stack-pairs" />
+          <InfoTip label="About which gaps are checked">
+            Both pairs (the default): the gap between the fast and middle line and the gap between the middle and longest
+            line must both widen and both be at least the % above, so the short push and the bigger trend agree. Fast and
+            middle only: just the first gap is read for the widening and the %; the three lines must still be in order.
+            It enters earlier and more often, also on dips while the longer lines are still flat, so expect more false
+            starts. Backtest both on the same days to compare.
+          </InfoTip>
         </label>
       </div>
       {badThird ? (

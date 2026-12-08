@@ -1083,6 +1083,7 @@ class ConfigUpdate(BaseModel):
     stack_only: bool | None = None
     stack_fresh: bool | None = None
     stack_fresh_candles: int | None = Field(default=None, ge=1, le=stack_entry_mod.FRESH_MAX)
+    stack_pairs: Literal["BOTH", "FAST"] | None = None
     # Enter when the Trend quality auto-arm arms a stock (arm_entry.py).
     arm_entry: bool | None = None
     arm_entry_wait_min: int | None = Field(default=None, ge=0, le=arm_entry_mod.WAIT_MAX)
@@ -2331,6 +2332,7 @@ def _gap_dict(row) -> dict:
         "stack_only": bool(getattr(row, "stack_only", False)),
         "stack_fresh": bool(getattr(row, "stack_fresh", False)),
         "stack_fresh_candles": int(getattr(row, "stack_fresh_candles", None) or stack_entry_mod.FRESH_DEFAULT),
+        "stack_pairs": stack_entry_mod.pairs(row),
         "arm_entry": arm_entry_mod.enabled(row),
         "arm_entry_wait_min": arm_entry_mod.wait_min(row),
         "setup_entry": setups_mod.clean(getattr(row, "setup_entry", "") or ""),
