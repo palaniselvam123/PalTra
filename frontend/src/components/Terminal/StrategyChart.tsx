@@ -30,6 +30,7 @@ import { NewTag } from "@/components/ui/NewTag";
 import { type ColourBodyRead, bodyText, colourBodyRead, colourBodyTip } from "@/lib/colourBody";
 import { trendReadText, type TrendRead } from "@/lib/trendReads";
 import { latestNote, notesFor } from "@/lib/candleNotes";
+import { SteadyHeight } from "./SteadyHeight";
 import { CandleWhy } from "./CandleWhy";
 import { PinToggle } from "@/components/ui/PinToggle";
 import { usePinned } from "@/lib/usePinned";
@@ -3016,6 +3017,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
         </ul>
       {detailsHidden ? null : (
       <div className="-mx-3 sm:-mx-4">
+      <SteadyHeight active={hoverOhlc != null}>
       <OhlcLine
         ohlc={ohlc}
         hovering={hoverOhlc != null}
@@ -3079,6 +3081,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
           {lastBlocked.reason}
         </p>
       ) : null}
+      </SteadyHeight>
       </div>
       )}
       </div>
