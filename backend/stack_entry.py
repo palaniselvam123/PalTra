@@ -7,6 +7,9 @@ card's "3 SMAs" read as a bot strategy). A flat armed stock is entered when, on 
 * **both gaps** (fast vs slow, slow vs third) have **widened** on each of the last `stack_widen` (1-10, default 2)
   closed candles in a row, so the trend is still opening up;
 * each gap is at least `stack_min_gap` % wide (0-5, default 0.05; 0 = any), so lines that barely differ do not count;
+* `stack_pairs` (`BOTH` default | `FAST`; owner's request, PAGEIND 16 Nov: SMA 9 / 21 opened up while SMA 21 / 50 were
+  still nearly flat): with `FAST` only the fast / middle gap has to widen and be at least `stack_min_gap`; the three
+  lines must still be stacked in order. Earlier entries and more of them, with more false starts;
 * with `stack_fresh` (off by default) the three lines lined up no more than `stack_fresh_candles` (1-30, default 6)
   closed candles ago (owner's request: only fresh trends, not a stack that has stood since yesterday and widens again).
 
@@ -76,6 +79,15 @@ def min_gap(cfg) -> float:
     return max(0.0, min(5.0, value))
 
 
+PAIRS = ("BOTH", "FAST")
+
+
+def pairs(cfg) -> str:
+    """Which gaps the widening and smallest-gap checks read: BOTH (default) or FAST (fast / middle only)."""
+    value = str(getattr(cfg, "stack_pairs", "BOTH") or "BOTH").upper()
+    return value if value in PAIRS else "BOTH"
+
+
 def periods(cfg) -> tuple[int, int, int] | None:
     """(fast, middle, longest) the entry reads, or None when the third line is not longer than the slow one."""
     fast, slow = int(getattr(cfg, "sma_fast", 9) or 9), int(getattr(cfg, "sma_slow", 21) or 21)
@@ -123,10 +135,14 @@ def call(frame: pd.DataFrame | None, cfg) -> tuple[str | None, int | None, str]:
     side = "LONG" if got["stack3"] == "BULLISH" else "SHORT"
     word = "up" if side == "LONG" else "down"
     need, floor = widen_need(cfg), min_gap(cfg)
-    widened = int(got.get("widen_candles") or 0)
+    fast_only = pairs(cfg) == "FAST"
+    widened = int(got.get("widen_fast_candles" if fast_only else "widen_candles") or 0)
+    which = f"the SMA {found[0]} / {found[1]} gap" if fast_only else "both gaps"
     if widened < need:
-        return None, None, f"{names} stacked {word}, widening {widened} of {need} candle(s) ({gaps})"
-    if floor > 0 and min(abs(a), abs(b)) < floor:
+        return None, None, f"{names} stacked {word}, {which} widening {widened} of {need} candle(s) ({gaps})"
+    if fast_only and floor > 0 and abs(a) < floor:
+        return None, None, f"{names} stacked {word} and widening, but the SMA {found[0]} / {found[1]} gap is under {floor:g}% ({gaps})"
+    if not fast_only and floor > 0 and min(abs(a), abs(b)) < floor:
         return None, None, f"{names} stacked {word} and widening, but a gap is under {floor:g}% ({gaps})"
     fresh = fresh_need(cfg)
     stacked = int(got.get("stack3_candles") or 0)
@@ -138,7 +154,7 @@ def call(frame: pd.DataFrame | None, cfg) -> tuple[str | None, int | None, str]:
         return None, None, f"{names} stacked {word}, widening for {RUN_CAP}+ candles: too late to join ({gaps})"
     closed = frame.iloc[:-1]
     start = int(closed["ts"].iloc[-min(widened, len(closed))])
-    return side, start, f"{names} stacked {word}, both gaps widening {widened} candle(s) ({gaps})"
+    return side, start, f"{names} stacked {word}, {which} widening {widened} candle(s) ({gaps})"
 
 
 def blocks(cfg, why: str | None) -> str | None:

@@ -765,6 +765,7 @@ _QUIET_KEYS = frozenset({"turn_alert"})
 #: A number or choice that only matters while its own switch is on: prefix → the switch field(s), any of them on.
 _SWITCH_OF: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("flow_trigger_", ("flow_trigger",)),
+    ("stack_pairs", ("stack_entry",)),
     ("pressure_exit_", ("pressure_exit",)),
     ("pressure_over_counter", ("pressure_exit",)),
     ("pressure_entry_", ("pressure_entry",)),

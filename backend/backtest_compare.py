@@ -316,6 +316,7 @@ _PREFIX_RULES: tuple[tuple[str, object], ...] = (
 )
 _KEY_RULES: dict[str, object] = {
     "stop_type": lambda s: _on(s, "use_stop"),
+    "stack_pairs": lambda s: _on(s, "stack_entry"),
     "vwap_stop_atr": lambda s: _stop(s, "VWAP"),
     "gap_sl_mult": lambda s: _stop(s, "SMA_GAP"),
     "gap_tp_mult": lambda s: _stop(s, "SMA_GAP"),
