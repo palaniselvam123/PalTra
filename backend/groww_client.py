@@ -957,7 +957,18 @@ class GrowwClient:
                 if isinstance(data, dict):
                     if _remark(data):
                         self.order_remarks[order_id] = _remark(data)
-                    return _status_and_price(data)
+                    status, price = _status_and_price(data)
+                    if price is None and status.upper() in TERMINAL_FILLED and hasattr(sdk, "get_order_detail"):
+                        # Groww's status answer carries no fill price: a filled order's average comes from its detail
+                        # (owner's ADANIENSOL / SYRMA case of 8 Dec: stop fills were booked from the positions book).
+                        try:
+                            detail = sdk.get_order_detail(groww_order_id=order_id, segment="CASH", timeout=_ORDER_TIMEOUT_SEC)
+                            body = detail.get("payload", detail) if isinstance(detail, dict) else detail
+                            if isinstance(body, dict):
+                                price = _status_and_price(body)[1]
+                        except Exception:  # noqa: BLE001
+                            pass
+                    return status, price
             raw = sdk.get_order_list(segment="CASH", timeout=_ORDER_TIMEOUT_SEC)
             orders = raw.get("payload", raw) if isinstance(raw, dict) else raw
             for o in orders or []:
@@ -1032,7 +1043,10 @@ class GrowwClient:
     async def closed_price(self, symbol: str, direction: str) -> float | None:
         """Groww's average closing price today for a `direction` MIS position (read-only).
 
-        A long is closed by sells (Groww's `credit_price`), a short by buys (`debit_price`).
+        A long is closed by sells, a short by buys. In Groww's positions book `debit_*` is the sold side and
+        `credit_*` the bought side (shares debited from / credited to the account; owner's ADANIENSOL case of 8 Dec:
+        `debit_price` 1,324.90 was the short's own sell while the price stood at 1,331-1,339, so the stop's buy
+        was booked at the entry's price and a loss showed as +0.10). The plain buy / sell names are read first.
         Used to book an exit someone else made (Groww's own square-off, a sell in the app)
         at its real price. None when the book cannot be read or has no such leg.
         """
@@ -1044,8 +1058,8 @@ class GrowwClient:
             self.last_error = str(exc)[:200]
             return None
         want = (symbol or "").upper()
-        keys = ("credit_price", "sell_price", "sell_average_price") if direction == "LONG" else (
-            "debit_price", "buy_price", "buy_average_price")
+        keys = ("sell_price", "sell_average_price", "debit_price") if direction == "LONG" else (
+            "buy_price", "buy_average_price", "credit_price")
         for row in rows if isinstance(rows, list) else []:
             if not isinstance(row, dict):
                 continue
