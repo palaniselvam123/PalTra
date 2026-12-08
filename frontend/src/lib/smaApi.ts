@@ -4396,6 +4396,8 @@ export type StrategyLabRules = {
   exits: StrategyLabRule[];
   stops: StrategyLabRule[];
   targets: StrategyLabRule[];
+  /** Entry waits (fib = wait for a Fibonacci pullback). */
+  pulls?: StrategyLabRule[];
   /** What can open trades (CROSS = SMA cross, STACK = 3 SMAs stacked, gaps widening) and the gap levels read. */
   sources?: StrategyLabRule[];
   stack_gaps?: number[];
@@ -4426,6 +4428,8 @@ export type StrategyLabChoice = {
   stack_fresh?: number;
   /** Loss limit per trade in ₹ (backend trade_loss.py); 0 = off. */
   trade_loss_rs?: number;
+  /** Wait for a Fibonacci pullback (backend fibonacci.py): the entry waits at the level instead of the next open. */
+  fib_pull?: boolean;
 };
 /** The money the kept trades needed (strategy_lab.capital). */
 export type StrategyLabCapital = {

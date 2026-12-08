@@ -45,6 +45,8 @@ export function LabNumbers({
     rules.exits.forEach((r) => out.set(`exit:${r.name}`, `Exit · ${r.label}`));
     rules.stops.forEach((r) => out.set(`stop:${r.name}`, `Stop · ${r.label}`));
     rules.targets.forEach((r) => out.set(`target:${r.name}`, `Target · ${r.label}`));
+    (rules.pulls ?? []).forEach((r) => out.set(`pull:${r.name}`, `Entry · ${r.label}`));
+    out.set("entry:fib", "Fibonacci swing and zone");
     return out;
   }, [rules]);
   const ticked = useMemo(
@@ -55,6 +57,9 @@ export function LabNumbers({
         ...choice.exits.map((n) => `exit:${n}`),
         `stop:${choice.stop}`,
         ...choice.targets.map((n) => `target:${n}`),
+        ...(choice.fib_pull ? ["pull:fib"] : []),
+        // the swing numbers serve the Fibonacci pullback and target too
+        ...(choice.fib_pull || choice.targets.includes("fib") ? ["entry:fib"] : []),
       ]),
     [choice]
   );

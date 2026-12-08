@@ -62,6 +62,7 @@ import cum_delta
 import day_target
 import ema_filter
 import exit_candle
+import fibonacci
 import flow_exit
 import fresh_entry
 import indicators
@@ -127,6 +128,7 @@ ENTRY_CHECKS: dict[str, str] = {
     "or_break": "Opening range: breakout",
     "flow": "Executed volume (order's side)",
     "small_colour": "Colours on smaller candles",
+    "fib": "Fibonacci zone",
 }
 #: Exit rules (key → label).
 EXIT_RULES: dict[str, str] = {
@@ -155,6 +157,11 @@ TARGETS: dict[str, str] = {
     "atr": "ATR target",
     "day_level": "Day high / low target",
     "net": "Profit safety net",
+    "fib": "Fibonacci extension",
+}
+#: Entry waits the lab answers (key → label): the order waits for a level instead of going at the next open.
+PULLS: dict[str, str] = {
+    "fib": "Wait for a Fibonacci pullback",
 }
 def _n(field: str, label: str, rule: str, kind: str = "num", **extra) -> dict:
     return {"field": field, "label": label, "rule": rule, "kind": kind, **extra}
@@ -234,6 +241,13 @@ NUMBER_FIELDS: list[dict] = [
     _n("target_net_keep", "Keep % of the best profit", "target:net"),
     _n("target_net_at2", "Second step at × start distance (0 = none)", "target:net"),
     _n("target_net_keep2", "Then keep %", "target:net"),
+    _n("fib_lookback", "Swing over the last candles", "entry:fib", "int"),
+    _n("fib_min_swing_pct", "Swing at least %", "entry:fib"),
+    _n("fib_zone_from", "Pullback zone from %", "entry:fib"),
+    _n("fib_zone_to", "Pullback zone to %", "entry:fib"),
+    _n("fib_target_ext", "Extension %", "target:fib"),
+    _n("fib_pull_level", "Wait at the % pullback", "pull:fib"),
+    _n("fib_pull_candles", "Wait at most candles", "pull:fib", "int"),
 ]
 NUMBER_NAMES = frozenset(n["field"] for n in NUMBER_FIELDS)
 
@@ -303,6 +317,7 @@ EXIT_REASONS = {
     "target:atr": "TARGET_HIT",
     "target:day_level": "DAY_LEVEL_TARGET",
     "target:net": "TARGET_NET",
+    "target:fib": fibonacci.EXIT_REASON,
     "stop:ATR": "ATR_SL_HIT",
     "stop:TSL": "TSL_HIT",
     "stop:SUPERTREND": "ST_SL_HIT",
@@ -596,6 +611,8 @@ def choice_from_cfg(cfg) -> dict:
         targets.append("day_level")
     if target_net.on(cfg):
         targets.append("net")
+    if fibonacci.target_on(cfg):
+        targets.append("fib")
     if stop == "TSL" and tsl_mod.tsl_settings(cfg)[2] > 0:
         targets.append("tsl")
     mode = pivots.target_mode(cfg)
@@ -607,6 +624,7 @@ def choice_from_cfg(cfg) -> dict:
     return {"entries": entries, "exits": exits, "stop": stop, "targets": targets, "source": source,
             "stack_gap": snap_gap(stack_entry.min_gap(cfg)), "stack_fresh": stack_entry.fresh_need(cfg),
             "stack_widen": _widen(stack_entry.widen_need(cfg)),
+            "fib_pull": fibonacci.pull_on(cfg),
             "trade_loss_rs": trade_loss.limit(cfg)}
 
 
@@ -664,6 +682,8 @@ def settings_for_choice(choice: dict, base: dict | None = None) -> dict:
     out["atr_target_mult"] = float((base or {}).get("atr_target_mult") or DEFAULT_ATR_TARGET) if "atr" in targets else 0.0
     out["day_target"] = "day_level" in targets
     out["target_net"] = "net" in targets
+    out["fib_target"] = "fib" in targets
+    out["fib_pull"] = bool(choice.get("fib_pull"))
     if base and base.get("candle_minutes"):
         out["candle_minutes"] = int(base["candle_minutes"])
     # What opens trades: the three-SMA entry alone (STACK) or the SMA cross (the three-SMA entry off).
@@ -738,7 +758,7 @@ def numbers_for_bot(settings: dict | None, choice: dict) -> dict:
 # ----------------------------------------------------------------------------------------------------------------
 
 #: Numbers the lab reads through the bot's own modules (not listed by `numbers_for_bot`).
-_READ_PREFIXES = ("day_target_", "target_net_")
+_READ_PREFIXES = ("day_target_", "target_net_", "fib_")
 _READ_KEYS = frozenset({"sc_count", "sc_join", "sc_need", "sma_medium"})
 #: Settings that never change a backtest's trades.
 _QUIET_KEYS = frozenset({"turn_alert"})
@@ -795,7 +815,7 @@ def played_fields() -> frozenset[str]:
 
         base = {**lab_settings(SimpleNamespace()), "sma_medium": 21, "sc_minutes": "1"}
         every = {"entries": list(ENTRY_CHECKS), "exits": list(EXIT_RULES), "stop": "PLAN", "targets": list(TARGETS),
-                 "source": "STACK", "stack_gap": 0.1, "stack_fresh": 3}
+                 "source": "STACK", "stack_gap": 0.1, "stack_fresh": 3, "fib_pull": True}
         _PLAYED = frozenset(set(settings_for_choice(every, base)) | set(numbers_for_bot(base, every)) | _READ_KEYS)
     return _PLAYED
 
@@ -1459,96 +1479,169 @@ def analyze_stock(symbol: str, tape: pd.DataFrame | None, cfg, days: list[dt.dat
         lv = pivot_cache[day_key]
         # 1-minute walk bounds: the entry minute up to the square-off minute of that day.
         m0 = int(np.searchsorted(t_ts, entry_ts, side="left"))
-        m_sq = m0
-        while m_sq < len(t_ts) and t_day[m_sq] == day_key and _minute_of_day(int(t_ts[m_sq])) < square:
-            m_sq += 1
-        if m_sq < len(t_ts) and t_day[m_sq] == day_key:
-            square_ts, square_price = int(t_ts[m_sq]), float(t_open[m_sq])
-        else:
-            m_last = m_sq - 1
-            square_ts, square_price = int(t_ts[m_last]) + 60, float(t_close[m_last])
+        m_sq = _square_minute(t_ts, t_day, m0, day_key, square)
         if m0 >= m_sq:
             continue
-        sign = 1.0 if side == "LONG" else -1.0
         checks = _entry_checks(x, rich, i, side, s, lv)
         checks.update(_extra_checks(symbol, cfg, s, tape, rich, e, side, entry_ts, minutes, or_cache, m0))
-        exits = _exit_candidates(x, e, side, s, square_ts, rich)
-        exits["exit_candle"] = _exit_candle_hit(cfg, s, tape, rich, xc_cache, day_key, side, entry_ts, square_ts, t_ts, t_open, minutes)
-        flow_pts = trade_flow.minutes(symbol, tape, flow_exit.first_minute(entry_ts), square_ts)
-        exits["flow_exit"] = _flow_exit_hit(flow_pts, s, side, entry_ts, square_ts, t_ts, t_open, minutes)
-        # Stops on the 1-minute candles.
-        atr_stop = round_price(symbol, entry - sign * s["atr_multiplier"] * atr)
-        stops: dict[str, list | None] = {}
-        hit = _stop_walk(t_ts, t_high, t_low, m0, m_sq, side, lambda m: atr_stop)
-        stops["ATR"] = list(hit) if hit else None
-        sl_pts, step, target_pts = tsl_mod.tsl_settings(cfg, entry_price=entry, atr=float(atr))
-        best = [entry]
-
-        def tsl_level(m: int) -> float:
-            # the stop in force at the start of minute m: the best price up to the minute before
-            level = tsl_mod.tsl_stop(side, entry, sl_pts, step, best[0])
-            best[0] = max(best[0], t_high[m]) if side == "LONG" else min(best[0], t_low[m])
-            return round_price(symbol, level)
-
-        hit = _stop_walk(t_ts, t_high, t_low, m0, m_sq, side, tsl_level)
-        stops["TSL"] = list(hit) if hit else None
-        span = minutes * 60
-        stops["SUPERTREND"] = _line_stop(x, t_ts, t_high, t_low, m0, m_sq, side, entry, atr_stop, i, span, symbol, lambda j: _st_guard(x, j, side))
-        stops["VWAP"] = _line_stop(x, t_ts, t_high, t_low, m0, m_sq, side, entry, atr_stop, i, span, symbol, lambda j: _vwap_guard(x, j, side, s["vwap_stop_atr"]))
-        breakeven = stop_plan.breakeven(side, entry, s["qty"])
-        # the smart stop reads only its own sessions before the entry (smart_days), not the whole range
-        first_day = day_list[max(0, int(np.searchsorted(day_list, day_key)) - int(s["smart"]["days"]))]
-        smart_tape = tape.iloc[int(np.searchsorted(t_day, first_day, side="left")) : m0 + 1]
-        stops["SMART"] = _smart_stop(cfg, smart_tape, t_ts, t_high, t_low, m0, m_sq, side, entry, entry_ts, atr, s, symbol, minutes, breakeven)
-        stops["PLAN"] = _plan_stop(cfg, x, t_ts, t_high, t_low, m0, m_sq, side, entry, atr_stop, i, span, symbol, breakeven)
-        targets: dict[str, list | None] = {"tsl": None, "pivot_r1": None, "pivot_r2": None}
-        if target_pts > 0:
-            goal = entry + sign * target_pts
-            hit = _target_walk(t_ts, t_high, t_low, m0, m_sq, side, round_price(symbol, goal))
-            targets["tsl"] = list(hit) if hit else None
-        for mode, key in (("R1", "pivot_r1"), ("R2", "pivot_r2")):
-            goal = pivots.target_for(side, entry, lv, mode)
-            if goal is not None:
-                hit = _target_walk(t_ts, t_high, t_low, m0, m_sq, side, float(goal[1]))
-                targets[key] = list(hit) if hit else None
-        goal = entry + sign * s["atr_target_mult"] * float(atr)
-        hit = _target_walk(t_ts, t_high, t_low, m0, m_sq, side, round_price(symbol, goal))
-        targets["atr"] = list(hit) if hit else None
-        day_goal = day_target.target_for(side, entry, _day_levels(day_hl, t_ts, t_high, t_low, t_day, day_key, entry_ts, day_target.skip_min(cfg)), cfg)
-        hit = _target_walk(t_ts, t_high, t_low, m0, m_sq, side, round_price(symbol, day_goal[2])) if day_goal else None
-        targets["day_level"] = list(hit) if hit else None
-        targets["net"] = _net_target(cfg, t_ts, t_high, t_low, m0, m_sq, side, entry, float(atr), s["qty"], symbol)
-        held = t_high[m0:m_sq] if side == "LONG" else t_low[m0:m_sq]
-        worst = t_low[m0:m_sq] if side == "LONG" else t_high[m0:m_sq]
-        trades.append(
-            {
-                "symbol": symbol,
-                "day": day_date.isoformat(),
-                "side": side,
-                # What opened it: "cross" (SMA cross) or "stack" (three SMAs stacked, gaps widening; gap_steps = the
-                # "each gap at least" levels this is the entry for).
-                "source": source,
-                # stack_steps = the [widened N candles, each gap at least %] choices this is the entry for; gap_steps
-                # = the gap levels at the bot's own count (what a run read before the widening choice kept).
-                **({"stack_steps": gap_steps, "stack_age": ages.get(i, 0),
-                    "gap_steps": [g for w, g in gap_steps if w == int(s.get("stack_widen") or 2)]}
-                   if gap_steps is not None else {}),
-                "cross_ts": int(x.ts[i]),
-                "entry_ts": entry_ts,
-                "entry_price": entry,
-                "atr": float(atr),
-                "qty": s["qty"],
-                "checks": checks,
-                "exits": exits,
-                "stops": stops,
-                "targets": targets,
-                "loss_steps": _loss_steps(t_ts, t_open, t_high, t_low, m0, m_sq, side, entry),
-                "square": [square_ts, square_price],
-                "best": float(sign * (float(held.max() if side == "LONG" else held.min()) - entry)) if len(held) else 0.0,
-                "worst": float(sign * (float(worst.min() if side == "LONG" else worst.max()) - entry)) if len(worst) else 0.0,
-            }
-        )
+        checks["fib"] = fibonacci.entry_reason(rich.iloc[: e + 1], side, cfg) is None
+        # Wait for a Fibonacci pullback: with a swing the bot waits at the level instead of entering now; the lab keeps
+        # both entries ("plain" now, "pull" at the level, when it filled) and evaluate picks one by the choice.
+        plan = fibonacci.pull_plan(rich.iloc[: e + 1], side, cfg)
+        pulled = _fib_fill(plan, x, diff, e, side, symbol, t_ts, t_open, t_high, t_low, m0, m_sq, minutes * 60, cutoff, cfg) if plan else None
+        entries = [(entry_ts, entry, e, "plain" if plan else "both")]
+        if pulled is not None:
+            entries.append((*pulled, "pull"))
+        for entry_ts, entry, e_at, fib_role in entries:
+            got = _base_trade(
+                symbol, cfg, s, tape, rich, x, i, e_at, side, source, gap_steps, ages, entry_ts, entry, atr, day_key,
+                day_date, lv, checks, t_ts, t_open, t_high, t_low, t_close, t_day, day_hl, day_list, xc_cache, square, minutes,
+            )
+            if got is not None:
+                got["fib_role"] = fib_role
+                trades.append(got)
     return trades, s
+
+
+def _square_minute(t_ts, t_day, m0: int, day_key: int, square: int) -> int:
+    """The index of the day's square-off minute (or one past the day's last minute), walking from `m0`."""
+    m_sq = m0
+    while m_sq < len(t_ts) and t_day[m_sq] == day_key and _minute_of_day(int(t_ts[m_sq])) < square:
+        m_sq += 1
+    return m_sq
+
+
+def _fib_fill(plan, x, diff, e: int, side: str, symbol: str, t_ts, t_open, t_high, t_low, m0: int, m_sq: int,
+              span: int, cutoff: int, cfg) -> tuple[int, float, int] | None:
+    """The Fibonacci pullback order's fill (fibonacci.py, as `StrategyEngine._watch_pullbacks` plays it on each minute):
+    (fill ts, fill price, index of the bot candle it filled in), or None when it was dropped: the price broke the
+    swing's start, the SMAs crossed against the signal on a candle closed after it, `fib_pull_candles` more candles
+    closed, or the entry cut-off came. A minute that opens past the level fills at its open."""
+    limit = round_price(symbol, plan[0])
+    invalid = float(plan[1])
+    long = side == "LONG"
+    signal_ts = int(x.ts[e - 1])
+    # tall_pullback.expired: dropped once the candle `fib_pull_candles` after the signal candle has closed
+    expire_ts = signal_ts + (fibonacci.pull_candles(cfg) + 1) * span
+    for m in range(m0, m_sq):
+        ts = int(t_ts[m])
+        if ts >= expire_ts or _minute_of_day(ts) >= cutoff:
+            return None
+        k = int(np.searchsorted(x.ts, ts, side="right")) - 1  # the bot candle this minute is in
+        # a candle closed after the signal on which the SMAs are against it cancels the order
+        for j in range(e, k):
+            if np.isfinite(diff[j]) and ((diff[j] < 0) if long else (diff[j] > 0)):
+                return None
+        o, hi, lo = float(t_open[m]), float(t_high[m]), float(t_low[m])
+        if (long and o < invalid) or (not long and o > invalid):
+            return None
+        if (long and o <= limit) or (not long and o >= limit):
+            return ts, o, k
+        if (long and lo <= limit) or (not long and hi >= limit):
+            # the level, unless the same minute broke the swing's start first (the cautious order: dropped)
+            if (long and lo < invalid) or (not long and hi > invalid):
+                return None
+            return ts, float(limit), k
+        if (long and lo < invalid) or (not long and hi > invalid):
+            return None
+    return None
+
+
+def _base_trade(symbol, cfg, s, tape, rich, x, i, e, side, source, gap_steps, ages, entry_ts, entry, atr, day_key,
+                day_date, lv, checks, t_ts, t_open, t_high, t_low, t_close, t_day, day_hl, day_list, xc_cache, square,
+                minutes) -> dict | None:
+    """One base trade entered at `entry` / `entry_ts` inside bot candle `e` (the signal on candle `i`), with every exit,
+    stop and target answered from there."""
+    m0 = int(np.searchsorted(t_ts, entry_ts, side="left"))
+    m_sq = _square_minute(t_ts, t_day, m0, day_key, square)
+    if m0 >= m_sq:
+        return None
+    if m_sq < len(t_ts) and t_day[m_sq] == day_key:
+        square_ts, square_price = int(t_ts[m_sq]), float(t_open[m_sq])
+    else:
+        m_last = m_sq - 1
+        square_ts, square_price = int(t_ts[m_last]) + 60, float(t_close[m_last])
+    sign = 1.0 if side == "LONG" else -1.0
+    line_i = e - 1  # the last bot candle closed before the entry
+    exits = _exit_candidates(x, e, side, s, square_ts, rich)
+    exits["exit_candle"] = _exit_candle_hit(cfg, s, tape, rich, xc_cache, day_key, side, entry_ts, square_ts, t_ts, t_open, minutes)
+    flow_pts = trade_flow.minutes(symbol, tape, flow_exit.first_minute(entry_ts), square_ts)
+    exits["flow_exit"] = _flow_exit_hit(flow_pts, s, side, entry_ts, square_ts, t_ts, t_open, minutes)
+    # Stops on the 1-minute candles.
+    atr_stop = round_price(symbol, entry - sign * s["atr_multiplier"] * atr)
+    stops: dict[str, list | None] = {}
+    hit = _stop_walk(t_ts, t_high, t_low, m0, m_sq, side, lambda m: atr_stop)
+    stops["ATR"] = list(hit) if hit else None
+    sl_pts, step, target_pts = tsl_mod.tsl_settings(cfg, entry_price=entry, atr=float(atr))
+    best = [entry]
+
+    def tsl_level(m: int) -> float:
+        # the stop in force at the start of minute m: the best price up to the minute before
+        level = tsl_mod.tsl_stop(side, entry, sl_pts, step, best[0])
+        best[0] = max(best[0], t_high[m]) if side == "LONG" else min(best[0], t_low[m])
+        return round_price(symbol, level)
+
+    hit = _stop_walk(t_ts, t_high, t_low, m0, m_sq, side, tsl_level)
+    stops["TSL"] = list(hit) if hit else None
+    span = minutes * 60
+    stops["SUPERTREND"] = _line_stop(x, t_ts, t_high, t_low, m0, m_sq, side, entry, atr_stop, line_i, span, symbol, lambda j: _st_guard(x, j, side))
+    stops["VWAP"] = _line_stop(x, t_ts, t_high, t_low, m0, m_sq, side, entry, atr_stop, line_i, span, symbol, lambda j: _vwap_guard(x, j, side, s["vwap_stop_atr"]))
+    breakeven = stop_plan.breakeven(side, entry, s["qty"])
+    # the smart stop reads only its own sessions before the entry (smart_days), not the whole range
+    first_day = day_list[max(0, int(np.searchsorted(day_list, day_key)) - int(s["smart"]["days"]))]
+    smart_tape = tape.iloc[int(np.searchsorted(t_day, first_day, side="left")) : m0 + 1]
+    stops["SMART"] = _smart_stop(cfg, smart_tape, t_ts, t_high, t_low, m0, m_sq, side, entry, entry_ts, atr, s, symbol, minutes, breakeven)
+    stops["PLAN"] = _plan_stop(cfg, x, t_ts, t_high, t_low, m0, m_sq, side, entry, atr_stop, line_i, span, symbol, breakeven)
+    targets: dict[str, list | None] = {"tsl": None, "pivot_r1": None, "pivot_r2": None}
+    if target_pts > 0:
+        goal = entry + sign * target_pts
+        hit = _target_walk(t_ts, t_high, t_low, m0, m_sq, side, round_price(symbol, goal))
+        targets["tsl"] = list(hit) if hit else None
+    for mode, key in (("R1", "pivot_r1"), ("R2", "pivot_r2")):
+        goal = pivots.target_for(side, entry, lv, mode)
+        if goal is not None:
+            hit = _target_walk(t_ts, t_high, t_low, m0, m_sq, side, float(goal[1]))
+            targets[key] = list(hit) if hit else None
+    goal = entry + sign * s["atr_target_mult"] * float(atr)
+    hit = _target_walk(t_ts, t_high, t_low, m0, m_sq, side, round_price(symbol, goal))
+    targets["atr"] = list(hit) if hit else None
+    day_goal = day_target.target_for(side, entry, _day_levels(day_hl, t_ts, t_high, t_low, t_day, day_key, entry_ts, day_target.skip_min(cfg)), cfg)
+    hit = _target_walk(t_ts, t_high, t_low, m0, m_sq, side, round_price(symbol, day_goal[2])) if day_goal else None
+    targets["day_level"] = list(hit) if hit else None
+    goal = fibonacci.target_for(rich.iloc[:e], side, entry, cfg)
+    hit = _target_walk(t_ts, t_high, t_low, m0, m_sq, side, round_price(symbol, goal[0])) if goal else None
+    targets["fib"] = list(hit) if hit else None
+    targets["net"] = _net_target(cfg, t_ts, t_high, t_low, m0, m_sq, side, entry, float(atr), s["qty"], symbol)
+    held = t_high[m0:m_sq] if side == "LONG" else t_low[m0:m_sq]
+    worst = t_low[m0:m_sq] if side == "LONG" else t_high[m0:m_sq]
+    return (
+        {
+            "symbol": symbol,
+            "day": day_date.isoformat(),
+            "side": side,
+            # What opened it: "cross" (SMA cross) or "stack" (three SMAs stacked, gaps widening; gap_steps = the
+            # "each gap at least" levels this is the entry for).
+            "source": source,
+            # stack_steps = the [widened N candles, each gap at least %] choices this is the entry for; gap_steps
+            # = the gap levels at the bot's own count (what a run read before the widening choice kept).
+            **({"stack_steps": gap_steps, "stack_age": ages.get(i, 0),
+                "gap_steps": [g for w, g in gap_steps if w == int(s.get("stack_widen") or 2)]}
+               if gap_steps is not None else {}),
+            "cross_ts": int(x.ts[i]),
+            "entry_ts": entry_ts,
+            "entry_price": entry,
+            "atr": float(atr),
+            "qty": s["qty"],
+            "checks": checks,
+            "exits": exits,
+            "stops": stops,
+            "targets": targets,
+            "loss_steps": _loss_steps(t_ts, t_open, t_high, t_low, m0, m_sq, side, entry),
+            "square": [square_ts, square_price],
+            "best": float(sign * (float(held.max() if side == "LONG" else held.min()) - entry)) if len(held) else 0.0,
+            "worst": float(sign * (float(worst.min() if side == "LONG" else worst.max()) - entry)) if len(worst) else 0.0,
+        }
+    )
 
 
 def _day_highs_lows(t_ts, t_high, t_low, t_day) -> dict[int, tuple[float, float]]:
@@ -1851,6 +1944,8 @@ def clean_choice(raw: dict | None) -> dict:
         "stack_fresh": _fresh(raw.get("stack_fresh")),
         # Loss limit per trade in ₹ (trade_loss.py): the trade closes once its open loss reaches it; 0 = off.
         "trade_loss_rs": _loss_rs(raw.get("trade_loss_rs")),
+        # Wait for a Fibonacci pullback (fibonacci.py): trades enter at the level instead of the next open.
+        "fib_pull": bool(raw.get("fib_pull")),
     }
 
 
@@ -1918,7 +2013,10 @@ def capital(kept: list[dict], margin_pct: float = DEFAULT_MARGIN_PCT) -> dict:
 def _trade_result(t: dict, choice: dict, qty: int = 0) -> dict | None:
     """The kept trade's exit under `choice`, or None when a chosen entry check refused it."""
     checks = t.get("checks") or {}
+    waited = t.get("fib_role") == "pull"
     for name in choice["entries"]:
+        if name == "fib" and waited:
+            continue  # the bot does not read the Fibonacci zone while its Fibonacci pullback order waits
         if not checks.get(name, False):
             return None
     best: tuple[int, float, str] = (int(t["square"][0]), float(t["square"][1]), "square")
@@ -1969,6 +2067,11 @@ def evaluate(trades: list[dict], choice: dict, settings: dict | None = None, wit
         if source == "stack" and not _stack_match(t, widen, gap, read_widen):
             continue
         if source == "stack" and choice["stack_fresh"] and int(t.get("stack_age") or 0) > choice["stack_fresh"]:
+            continue
+        # Fibonacci pullback: "plain" = the at-once entry of a signal that had a swing (the bot waits instead),
+        # "pull" = that signal's entry at the level; a signal with no swing ("both", or a run read before) goes as usual.
+        role = t.get("fib_role", "both")
+        if (choice["fib_pull"] and role == "plain") or (not choice["fib_pull"] and role == "pull"):
             continue
         universe[t["symbol"]] = universe.get(t["symbol"], 0) + 1
         if wanted and t["symbol"] not in wanted:
@@ -2154,6 +2257,8 @@ def rule_label(kind: str, name: str) -> str:
         return EXIT_RULES.get(name, name)
     if kind == "target":
         return TARGETS.get(name, name)
+    if kind == "pull":
+        return PULLS.get(name, name)
     return STOP_LABELS.get(name, name)
 
 
@@ -2175,6 +2280,8 @@ def missing_rules(trades: list[dict]) -> list[str]:
     out += [f"target:{n}" for n in TARGETS if n not in have["target"]]
     if "loss_steps" not in t:
         out.append("loss_limit")
+    if not any("fib_role" in r for r in trades[:50]):
+        out.append("pull:fib")
     return out
 
 
@@ -2202,6 +2309,8 @@ def _toggles(choice: dict, skip: set[str] | frozenset = frozenset()) -> list[tup
         targets = set(choice["targets"])
         targets.symmetric_difference_update({name})
         out.append(("target", name, {**choice, "targets": sorted(targets)}))
+    if "pull:fib" not in skip:
+        out.append(("pull", "fib", {**choice, "fib_pull": not choice.get("fib_pull")}))
     return out
 
 
@@ -2239,7 +2348,7 @@ def recommend(trades: list[dict], choice: dict, settings: dict | None = None, ju
     for kind, name, changed in _toggles(choice, skip):
         got = _brief(evaluate(trades, changed, settings, with_trades=False))
         on_now = (
-            name in choice["entries"] if kind == "entry" else name in choice["exits"] if kind == "exit" else name in choice["targets"] if kind == "target" else False
+            name in choice["entries"] if kind == "entry" else name in choice["exits"] if kind == "exit" else name in choice["targets"] if kind == "target" else bool(choice.get("fib_pull")) if kind == "pull" else False
         )
         label = rule_label(kind, name)
         rows.append(

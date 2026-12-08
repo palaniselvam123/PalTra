@@ -44,14 +44,14 @@ const TIMES = [
   ...Array.from({ length: 15 }, (_, k) => 9 * 60 + 20 + k * 5),
   ...Array.from({ length: 20 }, (_, k) => 10 * 60 + 45 + k * 15),
 ].map((m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`);
-const EMPTY: StrategyLabChoice = { entries: [], exits: ["cross"], stop: "ATR", targets: [], entry_from: "09:20", entry_to: "15:30", qty: 0, symbols: [], margin_pct: 20, source: "CROSS", stack_gap: 0.05, stack_fresh: 0, trade_loss_rs: 0 };
+const EMPTY: StrategyLabChoice = { entries: [], exits: ["cross"], stop: "ATR", targets: [], entry_from: "09:20", entry_to: "15:30", qty: 0, symbols: [], margin_pct: 20, source: "CROSS", stack_gap: 0.05, stack_fresh: 0, trade_loss_rs: 0, fib_pull: false };
 const STACK_GAPS = [0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5];
 /** Sent as the stock list when every stock is unticked: matches no stock, so nothing is traded. */
 const NO_STOCK = "-";
 
 const sameChoice = (a: StrategyLabChoice, b: StrategyLabChoice) =>
-  JSON.stringify([a.entries, a.exits, a.stop, a.targets, a.entry_from, a.entry_to, a.qty, a.symbols ?? [], a.margin_pct ?? 20, a.source ?? "CROSS", a.stack_gap ?? 0.05, a.stack_fresh ?? 0, a.trade_loss_rs ?? 0, a.stack_widen ?? null]) ===
-  JSON.stringify([b.entries, b.exits, b.stop, b.targets, b.entry_from, b.entry_to, b.qty, b.symbols ?? [], b.margin_pct ?? 20, b.source ?? "CROSS", b.stack_gap ?? 0.05, b.stack_fresh ?? 0, b.trade_loss_rs ?? 0, b.stack_widen ?? null]);
+  JSON.stringify([a.entries, a.exits, a.stop, a.targets, a.entry_from, a.entry_to, a.qty, a.symbols ?? [], a.margin_pct ?? 20, a.source ?? "CROSS", a.stack_gap ?? 0.05, a.stack_fresh ?? 0, a.trade_loss_rs ?? 0, a.stack_widen ?? null, Boolean(a.fib_pull)]) ===
+  JSON.stringify([b.entries, b.exits, b.stop, b.targets, b.entry_from, b.entry_to, b.qty, b.symbols ?? [], b.margin_pct ?? 20, b.source ?? "CROSS", b.stack_gap ?? 0.05, b.stack_fresh ?? 0, b.trade_loss_rs ?? 0, b.stack_widen ?? null, Boolean(b.fib_pull)]);
 
 const hhmm = (ts: number) => new Date(ts * 1000).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" });
 
@@ -603,8 +603,26 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
                       onChange={() => toggle("targets", r.name)}
                     />
                     <RuleLabel id={`target:${r.name}`} label={r.label} missing={missingRules} />
+                    {r.name === "fib" ? <NewTag id="lab-fibonacci" /> : null}
                   </label>
                 ))}
+                {(rules.pulls ?? []).length ? (
+                  <>
+                    <div className="mb-1 mt-3 font-semibold text-slate-200">How the entry is placed</div>
+                    {(rules.pulls ?? []).map((r) => (
+                      <label key={r.name} className="flex items-center gap-2 py-0.5 text-slate-300" title="The order waits at the Fibonacci level of the last swing instead of going at the next open; dropped if the price breaks the swing's start, the SMAs cross back or the wait runs out.">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(choice.fib_pull)}
+                          disabled={missingRules.has(`pull:${r.name}`) && !choice.fib_pull}
+                          onChange={() => change({ ...choice, fib_pull: !choice.fib_pull })}
+                        />
+                        <RuleLabel id={`pull:${r.name}`} label={r.label} missing={missingRules} />
+                        <NewTag id="lab-fibonacci" />
+                      </label>
+                    ))}
+                  </>
+                ) : null}
               </div>
               <div className="space-y-1">
                 <div className="font-semibold text-slate-200">Enter between</div>
@@ -831,7 +849,8 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
 }
 
 function ruleLabel(rules: StrategyLabRules, kind: string, name: string): string {
-  const list = kind === "entry" ? rules.entries : kind === "exit" ? rules.exits : kind === "target" ? rules.targets : rules.stops;
+  const list =
+    kind === "entry" ? rules.entries : kind === "exit" ? rules.exits : kind === "target" ? rules.targets : kind === "pull" ? (rules.pulls ?? []) : rules.stops;
   return list.find((r) => r.name === name)?.label ?? name;
 }
 
