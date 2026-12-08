@@ -32,6 +32,7 @@ import { trendReadText, type TrendRead } from "@/lib/trendReads";
 import { latestNote, notesFor } from "@/lib/candleNotes";
 import { SteadyHeight } from "./SteadyHeight";
 import { CandleWhy } from "./CandleWhy";
+import { ChartDelivery, istDay as istDateKey } from "./ChartDelivery";
 import { PinToggle } from "@/components/ui/PinToggle";
 import { usePinned } from "@/lib/usePinned";
 import { StockNewsPanel } from "./StockNewsPanel";
@@ -3061,6 +3062,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
           flowSell: look.flowSell.color,
         }}
       />
+      <ChartDelivery symbol={shownSymbol} hoverDay={istDateKey(ohlc ? Number(ohlc.time) : null)} />
       {notesHere.length && ohlc ? (
         <CandleWhy notes={notesHere} hovered={Boolean(hoverOhlc) && !shownForming} at={hoverOhlc ? Number(ohlc.time) : null} />
       ) : whyLine && ohlc ? (

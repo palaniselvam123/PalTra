@@ -246,6 +246,7 @@ class ChopRow:
     gap_slow_third_pct: float | None = None
     stack3_candles: int = 0
     widen_candles: int = 0
+    widen_fast_candles: int = 0  # the same count on the fast / middle gap alone (stack_entry stack_pairs FAST)
     # When a scan first read this stock as a quiet runner today, and when its Telegram went (IST).
     first_quiet_at: str | None = None
     alerted_at: str | None = None
@@ -403,7 +404,7 @@ def three_read(bars: pd.DataFrame, fast: int, slow: int, third: int) -> dict:
     a row, ending at the last one, on which BOTH gaps were wider than on the candle before while stacked (0 = one of
     them is flat or narrowing now). Both are counted up to WIDEN_MAX. Never raises on short data."""
     out = {"sma_third": int(third or 0), "stack3": None, "gap_fast_slow_pct": None, "gap_slow_third_pct": None,
-           "stack3_candles": 0, "widen_candles": 0}
+           "stack3_candles": 0, "widen_candles": 0, "widen_fast_candles": 0}
     lengths = sorted({int(fast or 0), int(slow or 0), int(third or 0)} - {0})
     if not third or len(lengths) < 3 or bars is None or len(bars) < lengths[-1] or "close" not in bars:
         return out
@@ -439,6 +440,13 @@ def three_read(bars: pd.DataFrame, fast: int, slow: int, third: int) -> dict:
             break
         w += 1
     out["widen_candles"] = w
+    # The same count on the fast / middle gap alone (stack_entry with stack_pairs = FAST).
+    w = 0
+    for i in range(len(g1) - 1, 0, -1):
+        if not (stacked(i) and not pd.isna(g1[i - 1]) and abs(g1[i]) > abs(g1[i - 1])):
+            break
+        w += 1
+    out["widen_fast_candles"] = w
     return out
 
 

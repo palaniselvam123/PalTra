@@ -357,6 +357,7 @@ export const SETTING_LABELS: Record<string, string> = {
   stack_only: "only the three-SMA stack opens trades",
   stack_fresh: "three-SMA entry: only a fresh line-up",
   stack_fresh_candles: "three-SMA entry: lined up within N candles",
+  stack_pairs: "three-SMA entry: gaps checked on",
   arm_entry: "enter when the Trend quality auto-arm arms a stock",
   arm_entry_wait_min: "entry on the Trend quality arm: minutes it is asked",
   tq_only: "only the trend opens trades on these stocks",
