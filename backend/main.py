@@ -1324,11 +1324,43 @@ def _chart_symbol(symbol: str | None) -> str | None:
     return name
 
 
+NOTE_LOOKBACK_SEC = 4 * 3600  # a saved note whose candle began this long before the chart's first candle is not read
+
+
+def _with_saved_notes(eng, out) -> None:
+    """The live chart's candles from before a deploy or restart keep the bot's notes: the desk's saved notes
+    (candle_why.save_live) under the ones in memory, for the candles shown. Replays keep their own. Display only."""
+    if getattr(eng, "is_backtest", False) or not isinstance(out, dict):
+        return
+    candles = out.get("candles")
+    view = str(out.get("symbol") or "").upper()
+    if not candles or not view:
+        return
+    first, last = int(candles[0]["time"]), int(candles[-1]["time"])
+    memory = out.get("candle_notes") or []
+    earliest = min((int(n.get("start") or 0) for n in memory), default=None)
+    if earliest is not None and earliest <= first:
+        return  # memory already covers every candle on the chart (no restart since then)
+    research = isinstance(eng, ResearchEngine)
+    key = candle_why.live_key(1 if research else eng.bot_id, research)
+    saved = [n for n in candle_why.for_run(key, view, first - NOTE_LOOKBACK_SEC, last + 86_400) if (n.get("end") or 0) > first]
+    if saved:
+        out["candle_notes"] = candle_why.plain(candle_why.merged(saved, memory, first - NOTE_LOOKBACK_SEC, last + 86_400))
+
+
 async def _chart(eng: StrategyEngine, limit: int = 240, symbol: str | None = None, interval: int | None = None):
     # The 5/15/30/60-minute views build their bars from more 1-minute candles.
     # `interval` draws the 1-minute tape in candles of that size (finer than the bot's own).
     # Off the event loop: building the chart must not hold up /api/state.
-    return await asyncio.to_thread(eng.chart_payload, max(30, min(int(limit), 2500)), _chart_symbol(symbol), interval)
+    def build():
+        out = eng.chart_payload(max(30, min(int(limit), 2500)), _chart_symbol(symbol), interval)
+        try:
+            _with_saved_notes(eng, out)
+        except Exception:  # noqa: BLE001 - display only
+            logging.getLogger("sma.candlewhy").exception("reading the saved candle notes failed")
+        return out
+
+    return await asyncio.to_thread(build)
 
 
 @app.get("/api/chart")
