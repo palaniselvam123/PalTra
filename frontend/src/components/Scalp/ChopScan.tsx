@@ -1068,12 +1068,16 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
                   ),
                   age: (
                     <SortTh
-                      label="Trend age"
+                      label={
+                        <>
+                          Trend age <NewTag id="tq-age-today" link={false} />
+                        </>
+                      }
                       k="age"
                       sort={sort}
                       onSort={onSort}
                       num
-                      title={haRead ? "Market minutes the current colour run has lasted (closed candles x size), and since when. On the Trend on sizes (the shortest), or on this scan's candle when none is ticked" : "Market minutes the SMAs have pointed this way (closed candles x size), and since when. On the Trend on sizes (the shortest), or on this scan's candle when none is ticked"}
+                      title={haRead ? "Market minutes the current colour run has lasted today (closed candles x size), and since when. Today only: a run that began on an earlier day counts from today's open (shown as \"from open\"). On the Trend on sizes (the shortest), or on this scan's candle when none is ticked" : "Market minutes the SMAs have pointed this way today (closed candles x size), and since when. Today only: a cross from an earlier day is not shown, the trend counts from today's open (\"from open\"). On the Trend on sizes (the shortest), or on this scan's candle when none is ticked"}
                       drag={cols.dragProps("age")}
                     />
                   ),
@@ -1309,10 +1313,17 @@ function Row({
         age: (
           <td className="py-1.5 text-right tabular-nums text-xs">
             {rank ? (
-              <span title={`All ticked sizes this way since ${sinceText(rank.sinceTs)} IST`}>
+              <span
+                title={
+                  rank.carried
+                    ? `Already this way at today's open: the cross was on an earlier day, so the trend is counted from today's open (${sinceText(rank.sinceTs)} IST) only`
+                    : `All ticked sizes this way since ${sinceText(rank.sinceTs)} IST`
+                }
+              >
                 <span className={rank.side === "BULLISH" ? "text-profit" : "text-loss"}>{rank.side === "BULLISH" ? "▲" : "▼"}</span>{" "}
                 <span className="text-slate-200">{ageText(rank.ageMin)}</span>
                 <span className="ml-1 text-slate-500">{sinceText(rank.sinceTs)}</span>
+                {rank.carried ? <span className="ml-1 text-slate-500">· from open</span> : null}
               </span>
             ) : (
               <span className="text-slate-600">—</span>

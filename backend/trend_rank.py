@@ -3,8 +3,9 @@
 The card's "Trend on" filter keeps stocks whose SMAs point the same way on every ticked candle size. A trend
 that began hours ago may be nearly over by the time it is seen, so each such stock also gets:
 
-* **age**: how long all ticked sizes have pointed that way, in market minutes: the shortest of
-  `run_candles x size` over the sizes (`chop_scan._run_read`; a run can only be as long as the download);
+* **age**: how long all ticked sizes have pointed that way today, in market minutes: the shortest of
+  `run_candles x size` over the sizes (`chop_scan._run_read`, today's candles only: a side already on at the open
+  counts from 09:15, `carried`; owner's request, the age used to show yesterday's cross);
 * **gap**: the average |SMA fast - slow| / slow % over the sizes, now;
 * **fading**: on any size the gap is under `FADE_SHARE` of the widest it has been in this run;
 * **rank**: the stocks are placed once by age (youngest first) and once by gap (widest first); the rank is the
@@ -57,7 +58,8 @@ def _side_on(row: dict, m: int, kind: str) -> str | None:
 
 
 def read(row: dict, sizes: list[int], direction: str = "SAME", kind: str = "SIDE") -> dict | None:
-    """The stock's aligned trend on these sizes ({side, age_min, since_ts, gap_pct, fading}), or None."""
+    """The stock's aligned trend on these sizes ({side, age_min, since_ts, gap_pct, fading, carried}), or None.
+    `carried`: every size's side was already on at today's open (the cross was on an earlier day)."""
     if not sizes:
         return None
     sides = [_side_on(row, m, kind) for m in sizes]
@@ -66,7 +68,7 @@ def read(row: dict, sizes: list[int], direction: str = "SAME", kind: str = "SIDE
     side = sides[0]
     if (direction == "UP" and side != "BULLISH") or (direction == "DOWN" and side != "BEARISH"):
         return None
-    ages, starts, gaps, fading = [], [], [], False
+    ages, starts, gaps, fading, carried = [], [], [], False, True
     for m in sizes:
         candles = _at(row.get("run_candles_by_minutes"), m)
         since = _at(row.get("run_since_ts_by_minutes"), m)
@@ -79,12 +81,15 @@ def read(row: dict, sizes: list[int], direction: str = "SAME", kind: str = "SIDE
         gaps.append(abs(float(gap)))
         if peak and abs(float(gap)) < FADE_SHARE * float(peak):
             fading = True
+        if not _at(row.get("run_carried_by_minutes"), m):
+            carried = False
     return {
         "side": side,
         "age_min": min(ages),
         "since_ts": max(starts),
         "gap_pct": round(sum(gaps) / len(gaps), 4),
         "fading": fading,
+        "carried": carried,
     }
 
 
@@ -199,7 +204,8 @@ def text(picks: list[dict], s: AlertSettings) -> str:
     for r in picks:
         arrow = "▲" if r["side"] == "BULLISH" else "▼"
         price = f" ₹{r['ltp']:.2f}" if r.get("ltp") else ""
-        lines.append(f"#{r['rank']} {r['symbol']} {arrow}{price} · {_age(r['age_min'])} old · gap {r['gap_pct']:.2f}%")
+        since = " (since the open, from an earlier day)" if r.get("carried") else ""
+        lines.append(f"#{r['rank']} {r['symbol']} {arrow}{price} · {_age(r['age_min'])} old{since} · gap {r['gap_pct']:.2f}%")
     lines.append("Information only: nothing is traded.")
     return "\n".join(lines)
 
