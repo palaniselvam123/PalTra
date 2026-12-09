@@ -364,6 +364,8 @@ def _ensure_bot_config_columns(engine) -> None:
             "all_bots_stop_pct": "FLOAT DEFAULT 0",
             "all_bots_trail_start_pct": "FLOAT DEFAULT 0",
             "all_bots_trail_start2_pct": "FLOAT DEFAULT 0",
+            "all_bots_trail_mode": "VARCHAR(5) DEFAULT 'STEPS'",
+            "all_bots_auto_loss": "BOOLEAN DEFAULT 1",
             "pnl_alert_profit": "FLOAT DEFAULT 0",
             "pnl_alert_loss": "FLOAT DEFAULT 0",
             "pnl_alert_telegram": "BOOLEAN DEFAULT 1",

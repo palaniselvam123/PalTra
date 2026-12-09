@@ -2855,7 +2855,22 @@ spinning top), body and range) / Matched / Call columns
   Arm levels are that % of the practice wallet's money loaded (`all_bots_guard.capital`, `PaperWallet.funds`; none = off),
   live and in backtests (`level`, `limits(cfg, cap)`, `trail_rule(cfg, cap)`); the ₹ fields are kept. `GET /api/bots/guard`
   carries `capital`, `unit`, the `*_pct` fields and `effective` (the ₹ in force); both cards have a "₹ amount / % of capital"
-  switch and show the other unit under each box (`components/Settings/CapitalLevel.tsx`). The Backtests runs list's
+  switch and show the other unit under each box (`components/Settings/CapitalLevel.tsx`).
+  **Automatic numbers** (`all_bots_trail_mode` `STEPS` default = the typed steps | `AUTO`; `all_bots_auto_loss` on; row 1,
+  `COPY_SKIP`; owner's request: let a good day run, close before it turns into a loss, no numbers to pick): a usual good day
+  (`usual_day`) = the median best P&L of the last `AUTO_DAYS` (10) days with any P&L that were up at some point (under
+  `AUTO_MIN_DAYS` 3 = not known, the net waits); `auto_rule` = from `AUTO_START_X` (2) × it the net sits at ₹0 (the day may
+  not end in a loss), from `AUTO_BIG_X` (8) × it `AUTO_BIG_KEEP` (50) % of the best is kept (the same two-step
+  `trail_floor`); `auto_loss` adds a loss quit at `AUTO_LOSS_X` (4) × it, the tighter of it and the ₹ stop wins (`limits(...,
+  usual)`). Live: `live_usual` (open P&L log, Bots 1-4 added per minute like the P&L dashboard, only days that kept the closed
+  P&L, `open_pnl_log.closed_days`; once per IST day); backtests: `ReplaySession.day_bests` (each finished day's best from its
+  `ReplayRecorder`, a resume reads them back with `replay.finished_day_bests`) → `ReplayEngine.guard_usual`. Sized on the
+  owner's backtests (Dec 2026, 16 runs, ~300 days): 7 days closed early, 6 for more, 1 for a little less; tighter nets cost
+  lakhs against holding. **Try it on past days** (`GET /api/bots/guard/try?source=market|replay&run=&mode=AUTO|STEPS&start=
+  &keep=&start2=&keep2=&stop=&auto_loss=`, `all_bots_guard.try_days`; read-only): the net played minute by minute on a
+  backtest run's or the bots' market days' P&L curves against holding to the close. The card
+  (`components/Settings/ProfitSafetyNet.tsx`): Safety net on, Automatic (recommended) / My own numbers, the numbers in plain
+  words, the box below. The Backtests runs list's
   last-but-one column is **Capital** (the run's `capital.peak_value` × the wallet's margin %, with its P&L in %) in place of
   Max DD (still in its tooltip).
 - `backend/pnl_alerts.py` – all-bots P&L alerts (off by default; alerts only, never trades): `pnl_alert_profit` /

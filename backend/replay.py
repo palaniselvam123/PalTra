@@ -337,6 +337,9 @@ class ReplayEngine(StrategyEngine):
     # replayed day's own P&L and clock, so a backtest shows what the rule would have done.
     day_guard = True
     _guard_minute: dt.datetime | None = None
+    # The automatic profit safety net's usual good day for this replayed day (all_bots_guard.usual_day of the run's
+    # own earlier days), set by ReplaySession; None = not known yet (the automatic net waits).
+    guard_usual: float | None = None
     uses_wallet = True  # a replay takes margin from the bots' practice wallet (owner's choice)
 
     def __init__(
@@ -524,9 +527,11 @@ class ReplayEngine(StrategyEngine):
             row = db.get(BotConfig, 1)
             if row is None:
                 return
-            target, stop = all_bots_guard.limits(row)
+            usual = self.guard_usual
+            target, stop = all_bots_guard.limits(row, usual=usual)
             at = all_bots_guard.squareoff_at(row)
-            rule = all_bots_guard.trail_rule(row)
+            rule = all_bots_guard.trail_rule(row, usual=usual)
+            notes = {kind: all_bots_guard.auto_note(row, kind, stop, usual) for kind in ("trail", "stop")}
         if not (target or stop or at or rule):
             return
         # The closed part is a DB read: off the event loop (it froze the backtest server's pages on every replayed
@@ -539,7 +544,7 @@ class ReplayEngine(StrategyEngine):
         floor = all_bots_guard.trail_floor(self._day_peak, rule)
         kind = all_bots_guard.verdict(amount, target, stop, now, at, floor)
         if kind:
-            await all_bots_guard.trip([self], kind, amount, target, stop, at, floor, self._day_peak)
+            await all_bots_guard.trip([self], kind, amount, target, stop, at, floor, self._day_peak, notes.get(kind, ""))
 
     async def _fast_replay(self, now: dt.datetime) -> None:
         """The fast-mover hand-off on a replayed day (fast_bot.py): a held stock moving fast its way is cut
@@ -1062,6 +1067,18 @@ def _drop_unfinished_days(run_id: int, days: list[str]) -> int:
     return int(n)
 
 
+def finished_day_bests(run_id: int, days: list[str]) -> list[tuple[str, float]]:
+    """A resumed run's finished days' best P&L, from its P&L log, [(day, ₹)] in day order, days with any P&L only
+    (the automatic profit safety net's history; ReplaySession.day_bests)."""
+    swings = open_pnl_log.replay_swings(run_id)
+    out = []
+    for day in days:
+        row = swings.get(day)
+        if row and (abs(row["high"]) > 1e-9 or abs(row["low"]) > 1e-9):
+            out.append((day, round(max(0.0, float(row["high"])), 2)))
+    return out
+
+
 def _day_rows(trades: list[TradeLog]) -> list[dict]:
     days: dict[str, dict] = {}
     for row in trades:
@@ -1524,6 +1541,9 @@ class ReplaySession:
     #: (unless stocks go back at the end of the day), and each hand-off of the run.
     chain_on: dict[str, int] = field(default_factory=dict)
     chain_log: list[dict] = field(default_factory=list)
+    #: Each finished day's best P&L [(day, ₹)], days with any P&L: the automatic profit safety net sizes the next
+    #: day from them (all_bots_guard.usual_day), as the live guard does from the market days before today.
+    day_bests: list[tuple[str, float]] = field(default_factory=list)
     _settings: dict = field(default_factory=dict)
     engine: ReplayEngine | None = None
     _task: asyncio.Task | None = None
@@ -1609,6 +1629,7 @@ class ReplaySession:
         self.day, self.end_day, self.start, self.speed = day, end_day or day, start, speed
         self.symbols, self.skipped, self.loaded, self.error = [], [], 0, ""
         self.days, self.day_index, self.run_id = [], 0, None
+        self.day_bests = []
         self._want = len(symbols)
         self.engine = None
         self._stop = False
@@ -1787,6 +1808,8 @@ class ReplaySession:
         if resume is not None:
             self.run_id = resume[0]
             self._mark_run(status="RUNNING")
+            # The automatic safety net sizes each day from the run's earlier days: the finished ones, from its log.
+            self.day_bests = finished_day_bests(self.run_id, [d.isoformat() for d in days[: resume[2]]])
         else:
             with session_factory()() as db:
                 run = ReplayRun(
@@ -1930,6 +1953,7 @@ class ReplaySession:
                         day, name, at, engine.ready_info.get(name))
                 engine.handoff = engine._hand_off
                 engine.on_handoff = lambda name: self.handed_off.append(name)
+                engine.guard_usual = all_bots_guard.usual_day(b for _, b in self.day_bests)
                 # A 1-minute review pauses the replay so it can be answered as it
                 # would have been live. Play again without answering = no answer.
                 engine.on_review = lambda _item: self.control("pause")
@@ -1963,6 +1987,9 @@ class ReplaySession:
                 break
             if ready_gate is not None:
                 self._ready_day_end(day, engine)
+            recorder = getattr(self, "_pnl_log", None)
+            if recorder is not None and recorder.active:
+                self.day_bests = [*self.day_bests, (day.isoformat(), round(max(0.0, recorder.best), 2))][-60:]
             if chain_snap:
                 self.chain_on = dict(engine._on_bot)  # noqa: SLF001
                 self.handed_off = unarm_at_day_end(self.chain_on, self.bot, eod, self.handed_off)
