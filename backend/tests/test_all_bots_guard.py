@@ -169,8 +169,9 @@ def test_api_saves_and_checks_the_squareoff_time(tmp_path, monkeypatch):
     database.reset_engine()
 
 
-async def _replay_day(database, **row1):
-    """Play a test day the way a backtest does, with the all-bots settings on bot 1's row."""
+async def _replay_day(database, guard_usual=None, **row1):
+    """Play a test day the way a backtest does, with the all-bots settings on bot 1's row (`guard_usual`: the automatic
+    safety net's usual good day the session would hand this day)."""
     import math
 
     import pandas as pd
@@ -192,6 +193,7 @@ async def _replay_day(database, **row1):
     feed = ReplayFeed({"SIMG": frame}, dt.datetime.combine(day, SESSION_OPEN, tzinfo=IST))
     eng = ResearchEngine(feed, "SIMG", _settings(database))
     eng.day_guard = True  # the research baseline turns it off; a desk backtest has it on
+    eng.guard_usual = guard_usual
     first = eng._min_trade_id
     eng.load_config()
     await eng.tick(feed.clock)
@@ -347,4 +349,244 @@ def test_api_saves_percent_levels(tmp_path, monkeypatch):
         assert got["unit"] == "PCT" and got["capital"] == 500_000
         assert (got["effective"]["target"], got["effective"]["stop"]) == (10_000, 4_000)
         assert got["effective"]["stop"] == 4_000 and got["stop_pct"] == 0.8
+    database.reset_engine()
+
+
+# ---- automatic numbers (all_bots_trail_mode "AUTO")
+
+def _auto_cfg(**extra):
+    base = {"all_bots_target": 0, "all_bots_stop": 0, "all_bots_trail": True, "all_bots_trail_mode": "AUTO",
+            "all_bots_auto_loss": None, "all_bots_trail_start": 5000, "all_bots_trail_keep": 70,
+            "all_bots_trail_start2": 10000, "all_bots_trail_keep2": 75}
+    return type("C", (), {**base, **extra})()
+
+
+def test_usual_day_is_the_median_of_the_up_days_among_the_last_ten():
+    assert guard.usual_day([1000, 0, 2000]) is None  # two up days: not known yet
+    assert guard.usual_day([1000, 0, 3000, 2000]) == 2000
+    assert guard.usual_day([0, 0, 900, 1000, 1100]) == 1000  # days that never went up are left out
+    assert guard.usual_day([99_999] * 5 + [100] * 10) == 100  # only the last ten days
+    assert guard.auto_rule(None) is None
+    assert guard.auto_rule(1000) == (2000, 0.0, 8000, 50.0)
+    rule = guard.auto_rule(1000)
+    assert guard.trail_floor(1999, rule) is None  # up to 2 x a usual good day: nothing
+    assert guard.trail_floor(2000, rule) == 0 and guard.trail_floor(7000, rule) == 0  # may not end in a loss
+    assert guard.trail_floor(10_000, rule) == 5000  # from 8 x: half the best kept
+
+
+def test_auto_mode_rule_and_loss_quit():
+    cfg = _auto_cfg()
+    assert guard.trail_rule(cfg) is None  # no usual day yet: the net waits
+    assert guard.trail_rule(cfg, usual=1000) == (2000, 0.0, 8000, 50.0)
+    assert guard.limits(cfg, usual=1000) == (0, 4000)  # the automatic loss quit, on by default
+    assert guard.limits(cfg, usual=None) == (0, 0)
+    assert guard.limits(_auto_cfg(all_bots_stop=3000), usual=1000) == (0, 3000)  # the tighter ₹ stop wins
+    assert guard.limits(_auto_cfg(all_bots_stop=6000), usual=1000) == (0, 4000)
+    assert guard.limits(_auto_cfg(all_bots_auto_loss=False), usual=1000) == (0, 0)
+    assert guard.limits(_auto_cfg(all_bots_trail=False), usual=1000) == (0, 0)  # net off: no automatic loss quit
+    steps = _auto_cfg(all_bots_trail_mode="STEPS")
+    assert guard.trail_rule(steps, usual=1000) == (5000, 70, 10000, 75)  # typed numbers, as before
+    assert guard.limits(steps, usual=1000) == (0, 0)
+
+
+@pytest.mark.asyncio
+async def test_the_automatic_net_closes_a_good_day_that_falls_back_to_zero(monkeypatch):
+    now = dt.datetime(2026, 12, 9, 11, 0, tzinfo=dt.timezone(dt.timedelta(hours=5, minutes=30)))
+    monkeypatch.setattr(guard, "_PEAK", {"day": None, "peak": None})
+    monkeypatch.setattr(guard, "seed_peak", lambda day: None)
+    monkeypatch.setattr(guard, "_USUAL", {"day": now.date(), "info": {"usual": 1000.0, "days": []}})
+    bot = FakeEngine(1, 0.0, opened=1500)
+    cfg = _auto_cfg()
+    task = asyncio.create_task(guard.run(lambda: [bot], lambda: cfg, lambda: True, poll=0.01, now_fn=lambda: now))
+    await asyncio.sleep(0.05)
+    bot.opened = -1500  # up 1,500 then down: under 2 x a usual day, a dip is left alone
+    await asyncio.sleep(0.05)
+    assert not bot.killed
+    bot.opened = 2600
+    await asyncio.sleep(0.05)
+    bot.opened = 50  # up 2,600 (over 2 x 1,000), back near 0: still above the net
+    await asyncio.sleep(0.05)
+    assert not bot.killed
+    bot.opened = 0
+    await asyncio.sleep(0.05)
+    task.cancel()
+    assert len(bot.killed) == 1 and "safety net" in bot.halt_reason and "automatic net" in bot.halt_reason
+
+
+@pytest.mark.asyncio
+async def test_the_automatic_loss_quit_trips_at_four_usual_days(monkeypatch):
+    now = dt.datetime(2026, 12, 9, 11, 0, tzinfo=dt.timezone(dt.timedelta(hours=5, minutes=30)))
+    monkeypatch.setattr(guard, "_PEAK", {"day": None, "peak": None})
+    monkeypatch.setattr(guard, "seed_peak", lambda day: None)
+    monkeypatch.setattr(guard, "_USUAL", {"day": now.date(), "info": {"usual": 1000.0, "days": []}})
+    bot = FakeEngine(1, -3999.0)
+    task = asyncio.create_task(guard.run(lambda: [bot], lambda: _auto_cfg(), lambda: True, poll=0.01, now_fn=lambda: now))
+    await asyncio.sleep(0.05)
+    assert not bot.killed
+    bot.closed = -4000.0
+    await asyncio.sleep(0.05)
+    task.cancel()
+    assert len(bot.killed) == 1 and "stop loss" in bot.halt_reason and "automatic loss quit" in bot.halt_reason
+
+
+def test_try_days_sizes_each_day_from_the_days_before():
+    good = [0, 400, 1000, 800, 1000]  # three ordinary days, best ₹1,000
+    bad = [0, 1200, 2500, 900, 0, -1200, -3000]  # up 2.5 x, then a loss
+    days = [{"day": f"2026-12-0{i + 1}", "curve": c, "times": [f"09:{15 + j}" for j in range(len(c))]}
+            for i, c in enumerate([good, [0, 0, 0], good, good, bad])]
+    out = guard.try_days(days, auto=True)
+    assert [r["day"] for r in out["rows"]] == ["2026-12-01", "2026-12-03", "2026-12-04", "2026-12-05"]  # no-trade day skipped
+    last = out["rows"][-1]
+    assert last["usual"] == 1000 and last["kind"] == "net" and last["result"] == 0 and last["closed_at"] == "09:19"
+    t = out["totals"]
+    assert (t["judged"], t["waiting"], t["closed_early"], t["better"], t["worse"]) == (1, 3, 1, 1, 0)
+    assert t["hold"] == -3000 and t["with_net"] == 0 and t["diff"] == 3000
+    typed = guard.try_days(days, auto=False, steps=(5000, 70, 0, 75), stop=2000)
+    assert typed["rows"][-1]["kind"] == "loss" and typed["rows"][-1]["result"] == -3000  # the loss quit at -2,000
+    assert typed["totals"]["judged"] == 4
+
+
+def test_live_usual_reads_bots_1_to_4_and_only_days_with_closed_pnl(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPEN_PNL_FILE", str(tmp_path / "pnl.db"))
+    monkeypatch.setattr(guard, "_USUAL", {"day": None, "info": None})
+    import open_pnl_log
+
+    ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+
+    def point(gross, closed):
+        return {"gross": gross, "net": gross, "held": 1, "stocks": [], "closed_gross": closed, "closed_net": closed}
+
+    for day, best in (("2026-12-01", 600.0), ("2026-12-02", 1000.0), ("2026-12-03", 1400.0)):
+        d = dt.date.fromisoformat(day)
+        open_pnl_log.save(dt.datetime.combine(d, dt.time(9, 30), ist), [("1", "PAPER", point(best / 2, 0.0)),
+                                                                        ("2", "PAPER", point(best / 2, 0.0))])
+        open_pnl_log.save(dt.datetime.combine(d, dt.time(15, 0), ist), [("1", "PAPER", point(0.0, 100.0))])
+    info = guard.live_usual(dt.date(2026, 12, 4))
+    assert info["usual"] == 1000.0  # the two desks added up minute by minute
+    assert [d["day"] for d in info["days"]] == ["2026-12-01", "2026-12-02", "2026-12-03"]
+    assert guard.usual_today(dt.date(2026, 12, 4)) == 1000.0
+    assert guard.live_usual(dt.date(2026, 12, 3))["usual"] is None  # another day is worked out again: two earlier days
+    assert guard.usual_today(dt.date(2026, 12, 4)) is None and guard.usual_today(dt.date(2026, 12, 3)) is None
+
+
+def test_a_resumed_run_reads_its_finished_days_bests(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPEN_PNL_FILE", str(tmp_path / "pnl.db"))
+    import open_pnl_log
+    from replay import finished_day_bests
+
+    ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+
+    def point(gross):
+        return {"gross": gross, "net": gross, "held": 1, "stocks": [], "closed_gross": 0.0, "closed_net": 0.0}
+
+    rows = []
+    for day, values in (("2026-12-01", [300.0, -50.0]), ("2026-12-02", [0.0, 0.0]), ("2026-12-03", [-80.0, -20.0])):
+        d = dt.date.fromisoformat(day)
+        rows += [(dt.datetime.combine(d, dt.time(10, i), ist), point(v)) for i, v in enumerate(values)]
+    open_pnl_log.save_replay(7, 1, rows)
+    assert finished_day_bests(7, ["2026-12-01", "2026-12-02", "2026-12-03"]) == [("2026-12-01", 300.0), ("2026-12-03", 0.0)]
+
+
+@pytest.mark.asyncio
+async def test_a_backtest_reads_the_automatic_net_from_its_usual_day(db):  # noqa: F811
+    _, plain = await _replay_day(db)
+    waiting, rows = await _replay_day(db, guard_usual=None, all_bots_trail=True, all_bots_trail_mode="AUTO")
+    assert waiting.status != "HALTED" and len(rows) == len(plain)  # no usual day yet: the net waits
+    eng, rows = await _replay_day(db, guard_usual=0.5, all_bots_trail=True, all_bots_trail_mode="AUTO",
+                                  all_bots_auto_loss=False)
+    assert eng.status == "HALTED" and "safety net" in eng.halt_reason and "automatic net" in eng.halt_reason
+    assert len(rows) < len(plain)
+
+
+@pytest.mark.asyncio
+async def test_each_replayed_day_is_sized_from_the_days_before_it(monkeypatch, tmp_path):
+    import pandas as pd
+
+    import database
+    import replay as replay_mod
+    from models import BotConfig
+    from replay import ReplaySession
+    from tests.test_gap_mode import _day
+
+    monkeypatch.setenv("SMA_DATABASE_URL", f"sqlite:///{tmp_path}/r.db")
+    monkeypatch.setenv("OPEN_PNL_FILE", str(tmp_path / "pnl.db"))
+    database.reset_engine()
+    database.init_db()
+    with database.session_factory()() as s:
+        row = s.get(BotConfig, 1) or BotConfig(id=1)
+        row.all_bots_squareoff = "10:30"  # short days keep the test quick
+        row.all_bots_trail, row.all_bots_trail_mode = True, "AUTO"
+        s.add(row)
+        s.commit()
+    days = (dt.date(2026, 9, 23), dt.date(2026, 9, 24), dt.date(2026, 9, 25), dt.date(2026, 9, 28), dt.date(2026, 9, 29))
+    wave = lambda i, p: 1000.0 + 3.0 * ((i // 12) % 2)  # noqa: E731
+
+    async def fake_fetch(broker, symbol, start, end):  # noqa: ARG001
+        return pd.DataFrame([bar for d in days for bar in _day(d, wave)])
+
+    monkeypatch.setattr(replay_mod, "fetch_frame", fake_fetch)
+    monkeypatch.setattr(replay_mod, "STEP_SECONDS", 60)
+    monkeypatch.setattr(replay_mod, "CPU_SHARE", 1000.0)
+    monkeypatch.setattr(replay_mod, "LOOP_SECONDS", 0.01)
+    seen: list[tuple[float | None, list]] = []
+    finish = ReplaySession._finish_day
+
+    async def note_day(self):
+        seen.append((self.engine.guard_usual, list(self.day_bests)))
+        await finish(self)
+
+    monkeypatch.setattr(ReplaySession, "_finish_day", note_day)
+    session = ReplaySession()
+    await session.begin(object(), ["AAA"], days[1], dt.time(9, 15), 1_000_000, end_day=days[4], settings={"qty": 10})
+    for _ in range(800):
+        await asyncio.sleep(0.05)
+        if session.status in ("FINISHED", "ERROR"):
+            break
+    assert session.status == "FINISHED", session.error
+    assert len(seen) == 4
+    for usual, before in seen:  # each day gets the usual good day of the days finished before it, never its own
+        assert usual == guard.usual_day(b for _, b in before)
+    assert len(session.day_bests) == 4 and seen[-1][1] == session.day_bests[:3]  # every played day kept, in order
+    assert [d for d, _ in session.day_bests] == sorted(d for d, _ in session.day_bests)
+    database.reset_engine()
+
+
+def test_api_saves_the_automatic_mode_and_tries_it_on_a_backtest(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMA_DATABASE_URL", f"sqlite:///{tmp_path}/auto.db")
+    monkeypatch.setenv("OPEN_PNL_FILE", str(tmp_path / "pnl.db"))
+    monkeypatch.setattr(guard, "_USUAL", {"day": None, "info": None})
+    import database
+
+    database.reset_engine()
+    database.init_db()
+    import open_pnl_log
+    from fastapi.testclient import TestClient
+    from main import app
+
+    ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+
+    def point(gross):
+        return {"gross": gross, "net": gross, "held": 1, "stocks": [], "closed_gross": 0.0, "closed_net": 0.0}
+
+    rows = []
+    for n, curve in enumerate(([0, 500, 1000, 900], [0, 800, 1000], [0, 1000, 700], [0, 1500, 2600, 400, -100, -900])):
+        d = dt.date(2026, 11, 2 + n)
+        rows += [(dt.datetime.combine(d, dt.time(10, i), ist), point(v)) for i, v in enumerate(curve)]
+    open_pnl_log.save_replay(42, 1, rows)
+    with TestClient(app) as client:
+        got = client.put("/api/bots/guard", json={"target": 0, "stop": 0, "trail": True, "trail_mode": "AUTO",
+                                                  "auto_loss": False, "trail_only": True}).json()
+        assert got["trail"] and got["trail_mode"] == "AUTO" and got["auto_loss"] is False
+        assert got["auto"]["ready"] is False and got["auto"]["need_days"] == 3  # no market days logged here
+        assert got["effective"]["auto_loss"] == 0
+        tried = client.get("/api/bots/guard/try", params={"source": "replay", "run": 42, "mode": "AUTO"}).json()
+        last = tried["rows"][-1]
+        # Up 2,600 (over 2 x a usual day of 1,000), then the first minute at or under ₹0 closes the day.
+        assert last["usual"] == 1000 and last["kind"] == "net" and last["result"] == -100 and last["closed_at"] == "10:04"
+        assert tried["totals"]["diff"] == 800 and tried["totals"]["better"] == 1
+        typed = client.get("/api/bots/guard/try", params={"source": "replay", "run": 42, "mode": "STEPS", "start": 2000,
+                                                          "keep": 50}).json()
+        assert typed["rows"][-1]["kind"] == "net" and typed["rows"][-1]["result"] == 400  # 50 % of 2,600 = 1,300
+        assert client.get("/api/bots/guard/try", params={"source": "replay"}).status_code == 400
+        assert client.get("/api/bots/guard/try", params={"source": "market"}).json()["rows"] == []
     database.reset_engine()

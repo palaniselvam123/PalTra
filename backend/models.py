@@ -707,6 +707,10 @@ class BotConfig(Base):
     all_bots_stop_pct: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
     all_bots_trail_start_pct: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
     all_bots_trail_start2_pct: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
+    # The safety net's numbers: "STEPS" = the ones typed above (default) | "AUTO" = worked out from the bots' own
+    # recent days (all_bots_guard.auto_rule); `all_bots_auto_loss` adds the automatic loss quit (AUTO only).
+    all_bots_trail_mode: Mapped[str | None] = mapped_column(String(5), nullable=True, default="STEPS")
+    all_bots_auto_loss: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=True)
     # All-bots P&L alerts (pnl_alerts.py), read from row 1 only: ₹ levels (0 = off), how, which P&L.
     pnl_alert_profit: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
     pnl_alert_loss: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
