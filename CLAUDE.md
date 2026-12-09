@@ -2904,7 +2904,7 @@ spinning top), body and range) / Matched / Call columns
   on the same desk replaced in place. **History**: `main._put_config` keeps every Save's strategy fields per desk
   (`remember`, last 30, an unchanged save not repeated). `GET /api/config/presets?desk=1-5|research` (every preset and
   that desk's history, newest first), `POST /api/config/presets` (`name`, `desk`, `settings`), `DELETE
-  /api/config/presets/{id}`. Settings → Strategy, "Saved strategies & history" (`components/Settings/StrategyPresets.tsx`,
+  /api/config/presets/{id}`. Settings → Strategy, "Saved strategies & history" inside the "Export / import settings" card (`components/Settings/StrategyPresets.tsx`, portalled by `StrategyPresetsInSlot` into `SettingsTransfer`'s `PRESETS_SLOT`,
   shared settings only): Save as…, each entry's fields that differ from the form now (old → new), Load (into the form;
   the usual Save then applies it with every check), Delete. **Reset to defaults** (`POST /api/config/reset`, the
   research and `/api/bots/{n}/config/reset` forms; `main.strategy_defaults` = every `ConfigUpdate` field minus

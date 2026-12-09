@@ -2,7 +2,9 @@
 
 import clsx from "clsx";
 import { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { BookmarkPlus, History, RotateCcw, Trash2 } from "lucide-react";
+import { PRESETS_SLOT } from "@/components/Settings/SettingsTransfer";
 import { smaApi, type SmaConfig, type StrategyPreset, type StrategyPresets as Listing, type StrategySnapshot } from "@/lib/smaApi";
 
 /**
@@ -26,6 +28,17 @@ function showObj(v: unknown): string {
   return Object.entries(o as Record<string, unknown>)
     .map(([k, x]) => `${k}=${String(x)}`)
     .join(", ");
+}
+
+/** Renders the card inside the Export / import settings card (PRESETS_SLOT) when that card is on the page, else in
+ *  place. The slot is looked up after mount, so the form keeps its state either way. */
+export function StrategyPresetsInSlot(props: Parameters<typeof StrategyPresets>[0]) {
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    setSlot(document.getElementById(PRESETS_SLOT));
+  }, []);
+  const card = <StrategyPresets {...props} />;
+  return slot ? createPortal(card, slot) : card;
 }
 
 export function StrategyPresets({
