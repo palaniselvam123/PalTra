@@ -1360,6 +1360,14 @@ async def _history(eng: StrategyEngine, symbol: str, start: str, end: str, inter
     if run_id is not None and candles:
         first, last = int(candles[0]["time"]) - 86_400, int(candles[-1]["time"]) + 86_400
         out["candle_notes"] = await asyncio.to_thread(candle_why.for_run, run_id, symbol, first, last)
+    elif candles:
+        # A live desk's own notes for those days: saved ones (candle_why.save_live) and the ones still in memory.
+        first, last = int(candles[0]["time"]), int(candles[-1]["time"])
+        research = isinstance(eng, ResearchEngine)
+        key = candle_why.live_key(1 if research else eng.bot_id, research)
+        saved = await asyncio.to_thread(candle_why.for_run, key, symbol, first - 86_400, last + 86_400)
+        memory = eng._candle_notes(symbol.upper(), candles)  # noqa: SLF001
+        out["candle_notes"] = candle_why.merged(saved, memory, first - 86_400, last + 86_400)
     return out
 
 
@@ -6086,7 +6094,19 @@ def _skip_desk_bot(desk: str, eng) -> int:
     return 1 if desk == "research" else int(desk)
 
 
+def _save_live_why() -> None:
+    """Every live desk's candle notes since the last save go to candle_why.db (the chart of a past live day reads them)."""
+    for desk, eng in _open_pnl_desks():
+        rows, eng.why_live = list(getattr(eng, "why_live", []) or []), []
+        if rows:
+            candle_why.save_live(candle_why.live_key(_skip_desk_bot(desk, eng), desk == "research"), rows)
+
+
 def _save_live_skips() -> None:
+    try:
+        _save_live_why()
+    except Exception:  # noqa: BLE001 - bookkeeping only
+        logging.getLogger("sma.candlewhy").exception("saving the live candle notes failed")
     for desk, eng in _open_pnl_desks():
         book = getattr(eng, "skips", None)
         if book is not None and book.rows:

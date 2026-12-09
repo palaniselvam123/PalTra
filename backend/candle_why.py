@@ -17,7 +17,9 @@ Each note also carries the trades opened / closed inside the candle (`events`) a
 candle changed it. Kept in memory per stock (`StrategyEngine._why_log`, last `KEEP` notes; the chart payload's
 `candle_notes`) and, in a replay, saved per run in its own SQLite file next to the SMA DB (`candle_why.db`,
 `CANDLE_WHY_FILE`; a run's notes go with the run, an unfinished day's with a resume / rewind), so a finished backtest's
-chart (`/api/history?run_id=`) shows them. Nothing in the strategy reads this; no order path.
+chart (`/api/history?run_id=`) shows them. A live desk's notes are saved too (every few minutes and at shutdown,
+`main._save_live_why` → `save_live`, key `live_key`: -(bot × 10), research -13, kept `LIVE_KEEP_DAYS`), so the chart of
+an earlier live day (`/api/history` without a run, e.g. the blotter's chart button) shows them after a restart. Nothing in the strategy reads this; no order path.
 """
 from __future__ import annotations
 
@@ -120,6 +122,46 @@ def delete_run(run_id: int, days: list[str] | None = None) -> int:
     except Exception:  # noqa: BLE001
         log.exception("could not drop run %s's candle notes", run_id)
         return 0
+
+
+LIVE_KEEP_DAYS = 30  # a live desk's notes are kept this many days
+LIVE_KEEP_ROWS = 5000  # notes a live engine holds for the next save at most
+_pruned_day: str | None = None
+
+
+def live_key(bot: int, research: bool = False) -> int:
+    """The key a live desk's notes are saved under (negative, never a replay run's id): -(bot × 10), research -13."""
+    return -13 if research else -(int(bot) * 10)
+
+
+def save_live(key: int, rows: list[tuple[str, dict]]) -> int:
+    """Store a live desk's notes since the last save (owner's request: the chart of an earlier live day said "the bot
+    kept no notes"), and once a day drop live notes older than LIVE_KEEP_DAYS. Never raises."""
+    global _pruned_day
+    saved = save(key, rows)
+    today = dt.date.today().isoformat()
+    if _pruned_day != today:
+        _pruned_day = today
+        cut = (dt.date.today() - dt.timedelta(days=LIVE_KEEP_DAYS)).isoformat()
+        try:
+            with _lock, _connect() as con:
+                con.execute("DELETE FROM candle_why WHERE run_id < 0 AND day < ?", (cut,))
+        except Exception:  # noqa: BLE001
+            log.exception("could not prune the live candle notes")
+    return saved
+
+
+def merged(saved: list[dict], memory: list[dict], start: int, end: int) -> list[dict]:
+    """Saved and in-memory notes of one stock, one per candle (memory wins), in [start, end], oldest first."""
+    by_start: dict[int, dict] = {}
+    for note in [*saved, *memory]:
+        try:
+            ts = int(note.get("start"))
+        except (TypeError, ValueError):
+            continue
+        if start <= ts <= end:
+            by_start[ts] = note
+    return [by_start[k] for k in sorted(by_start)]
 
 
 def for_run(run_id: int, symbol: str, start: int, end: int) -> list[dict]:
