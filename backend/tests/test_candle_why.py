@@ -143,3 +143,36 @@ def test_live_desks_notes_are_saved_and_merged_with_memory(monkeypatch, tmp_path
     got = cw.merged(saved, memory, t0, t0 + 3600)
     assert [n["text"] for n in got] == ["saved 0", "saved 1", "memory 2", "memory 3"]
     assert cw.merged(saved, memory, t0 + 300, t0 + 600) == got[1:3]
+
+
+def test_the_live_chart_reads_the_saved_notes_after_a_restart(monkeypatch, tmp_path):
+    """Owner's case: after a deploy the live chart's earlier candles had no checklist (memory starts empty)."""
+    import datetime as dt
+    import types
+
+    import candle_why as cw
+    import main
+
+    monkeypatch.setenv("CANDLE_WHY_FILE", str(tmp_path / "why.db"))
+    t0 = int(dt.datetime(2026, 12, 9, 3, 45, tzinfo=dt.timezone.utc).timestamp())  # 09:15 IST
+    cw.save_live(cw.live_key(3), [("SBIN", {"start": t0 + 300 * i, "end": t0 + 300 * (i + 1), "text": f"saved {i}"})
+                                  for i in range(4)])
+    candles = [{"time": t0 + 300 * i} for i in range(6)]
+    live = types.SimpleNamespace(is_backtest=False, bot_id=3)
+
+    def chart(notes):
+        return {"symbol": "SBIN", "candles": candles, "candle_notes": list(notes)}
+
+    after_restart = chart([{"start": t0 + 900, "end": t0 + 1200, "text": "memory 3"},
+                           {"start": t0 + 1200, "end": t0 + 1500, "text": "memory 4"}])
+    main._with_saved_notes(live, after_restart)
+    assert [n["text"] for n in after_restart["candle_notes"]] == ["saved 0", "saved 1", "saved 2", "memory 3", "memory 4"]
+    covered = chart([{"start": t0, "end": t0 + 300, "text": "memory 0"}])  # no restart: memory is left as it is
+    main._with_saved_notes(live, covered)
+    assert [n["text"] for n in covered["candle_notes"]] == ["memory 0"]
+    replay = chart([])
+    main._with_saved_notes(types.SimpleNamespace(is_backtest=True, bot_id=3), replay)
+    assert replay["candle_notes"] == []  # a replay never reads a live desk's notes
+    other_bot = chart([])
+    main._with_saved_notes(types.SimpleNamespace(is_backtest=False, bot_id=2), other_bot)
+    assert other_bot["candle_notes"] == []
