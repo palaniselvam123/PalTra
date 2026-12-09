@@ -60,6 +60,7 @@ async def test_every_closed_candle_gets_one_note_saying_why(tmp_path, monkeypatc
     assert any(e["kind"] == "exit" for n in notes for e in n["events"])
     # the replay keeps them for the run's chart
     assert len(engine.why_rows) == len(notes)
+    assert engine.why_live == []  # a replay never fills the live desk's save list
     candle_why.save(7, engine.why_rows)
     back = candle_why.for_run(7, "TCS", notes[0]["start"], notes[-1]["start"])
     assert [b["start"] for b in back] == starts
@@ -122,3 +123,23 @@ def test_a_signal_that_cannot_open_a_trade_says_so():
     assert "three-SMA" in candle_why._opens_nothing(cfg, "SMA_CROSS")
     assert candle_why._opens_nothing(cfg, "STACK_WIDEN") == ""
     assert candle_why._opens_nothing(BotConfig(stack_entry=False), "SMA_CROSS") == ""
+
+
+def test_live_desks_notes_are_saved_and_merged_with_memory(monkeypatch, tmp_path):
+    """A past live day's chart reads the bot's saved notes (owner's case: 'the bot kept no notes' on an NSE live day)."""
+    import datetime as dt
+
+    import candle_why as cw
+
+    monkeypatch.setenv("CANDLE_WHY_FILE", str(tmp_path / "why.db"))
+    assert cw.live_key(1) == -10 and cw.live_key(4) == -40 and cw.live_key(1, research=True) == -13
+    t0 = int(dt.datetime(2026, 12, 9, 4, 5, tzinfo=dt.timezone.utc).timestamp())  # 09:35 IST
+    notes = [{"start": t0 + 300 * i, "end": t0 + 300 * (i + 1), "text": f"saved {i}"} for i in range(3)]
+    assert cw.save_live(cw.live_key(1), [("POWERINDIA", n) for n in notes]) == 3
+    saved = cw.for_run(cw.live_key(1), "POWERINDIA", t0, t0 + 3600)
+    assert [n["text"] for n in saved] == ["saved 0", "saved 1", "saved 2"]
+    assert cw.for_run(cw.live_key(2), "POWERINDIA", t0, t0 + 3600) == []  # each bot its own
+    memory = [{"start": t0 + 600, "end": t0 + 900, "text": "memory 2"}, {"start": t0 + 900, "end": t0 + 1200, "text": "memory 3"}]
+    got = cw.merged(saved, memory, t0, t0 + 3600)
+    assert [n["text"] for n in got] == ["saved 0", "saved 1", "memory 2", "memory 3"]
+    assert cw.merged(saved, memory, t0 + 300, t0 + 600) == got[1:3]
