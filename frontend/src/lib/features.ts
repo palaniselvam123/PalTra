@@ -42,6 +42,8 @@ const TERM = "/terminal/";
 const S = (anchor: string) => `/settings/#${anchor}`;
 
 export const FEATURES: Feature[] = [
+  { id: "tq-age-today", area: "trend", added: "2026-12-09", pr: 654, href: "/scalp/#trend", where: "Scalp → Trend quality → Trend age column (and Rank, the Trend age filter, the trend rank alert and Scan & arm)", title: "Trend age counts today only",
+    purpose: "The Trend age no longer shows yesterday's SMA cross on today's row. A trend that started with a cross today shows that cross's time; one whose SMAs were already that way at the open is counted from 09:15 and marked \"from open\". The SMA gap's \"fading\" compares with today's widest gap, and Rank, the \"Trend age at most\" filter, the trend rank alert and Scan & arm use the same today-only age." },
   { id: "chart-delivery", area: "terminal", added: "2026-12-08", pr: 648, href: "/terminal/", where: "Terminal chart → Delivery % row under the readings", title: "Chart: day-wise delivery % of the stock",
     purpose: "Each chart shows the stock's delivery % for the last 10 sessions (the share of each day's traded shares that were taken for delivery, from NSE's end-of-day file): a small bar per day, blue when well above the stock's usual, amber when well below, the hovered candle's day ringed, plus the latest day's delivered and traded shares. Today's figure comes about 6 pm. Click \"Delivery %\" to hide or show it." },
   { id: "lab-fibonacci", area: "trend", added: "2026-12-08", pr: 645, href: "/scalp/#lab", where: "Scalp → Strategy lab → Checks before entering: Fibonacci zone; Targets: Fibonacci extension; How the entry is placed: Wait for a Fibonacci pullback", title: "Strategy lab: test the Fibonacci settings",

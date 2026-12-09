@@ -215,13 +215,16 @@ class ChopRow:
     # The strong-trend read (`trend_strength.read`) on every candle size: STRONG_BULLISH /
     # STRONG_BEARISH, or None (no strong trend, or too few candles). The "Trend on" filter.
     trend_by_minutes: dict = field(default_factory=dict)
-    # How long the current SMA side has run on every size (`_run_read`, all days in the download): the
-    # start of its first candle (epoch seconds), how many closed candles, the signed SMA gap % now and the
-    # widest |gap| % in that run (a gap well under its widest = the trend is fading). None = too few candles.
+    # How long the current SMA side has run on every size (`_run_read`), counted on today's candles only (owner's
+    # request: the Trend age showed yesterday's cross): the start of its first candle today (epoch seconds), how many
+    # of today's closed candles, the signed SMA gap % now and the widest |gap| % today in that run (a gap well under
+    # its widest = the trend is fading), and `run_carried` True when the side was already on at today's open (the
+    # cross was on an earlier day, so the run is counted from the open). None = too few candles.
     run_since_ts_by_minutes: dict = field(default_factory=dict)
     run_candles_by_minutes: dict = field(default_factory=dict)
     gap_pct_by_minutes: dict = field(default_factory=dict)
     gap_peak_pct_by_minutes: dict = field(default_factory=dict)
+    run_carried_by_minutes: dict = field(default_factory=dict)
     # Three SMAs (`three_read`, only when the scan was given a third, longer SMA): `stack3` BULLISH (fast above slow
     # above third) / BEARISH (the mirror) / None (not lined up, or the third SMA not formed), the signed gaps in %
     # (fast vs slow, slow vs third), for how many closed candles the lines have been stacked, and for how many candles
@@ -556,7 +559,7 @@ def analyze(frame_1m: pd.DataFrame, sma_fast: int, sma_slow: int, minutes: int, 
         days = window_days(m, sma_slow)
         return frame_1m if wide is None or days <= own_days else cut_window(wide, now, days)
 
-    by_size = {m: (*_cross_read(hits, enriched, by_colour), trend["trend"]) if m == minutes
+    by_size = {m: (*_cross_read(hits, enriched, by_colour, today), trend["trend"]) if m == minutes
                else _crosses_on(tape_for(m), m, now, sma_fast, sma_slow, today, vwap, ha, by_colour, skip_from if skip else None)
                for m in SCAN_MINUTES}
     three: dict = {}
@@ -584,7 +587,8 @@ def analyze(frame_1m: pd.DataFrame, sma_fast: int, sma_slow: int, minutes: int, 
         run_candles_by_minutes={m: r[5] for m, r in by_size.items()},
         gap_pct_by_minutes={m: r[6] for m, r in by_size.items()},
         gap_peak_pct_by_minutes={m: r[7] for m, r in by_size.items()},
-        trend_by_minutes={m: r[8] for m, r in by_size.items()},
+        run_carried_by_minutes={m: r[8] for m, r in by_size.items()},
+        trend_by_minutes={m: r[9] for m, r in by_size.items()},
     )
 
 
@@ -610,11 +614,11 @@ def _side(enriched: pd.DataFrame) -> str | None:
 def _crosses_on(frame_1m: pd.DataFrame, minutes: int, now: dt.datetime, sma_fast: int, sma_slow: int, today: int,
                 vwap: float | None = None, ha: bool = False, colour: bool = False, skip_from: int | None = None):
     """(crosses today, side, last cross ts, last cross side, run since ts, run candles, gap %, widest gap %,
-    strong trend) on `minutes`-long candles; Nones when too short. `colour`: read by colour (Heikin Ashi always is).
-    `today` is the session the main read used (the last closed candle's day)."""
+    run carried from an earlier day, strong trend) on `minutes`-long candles; Nones when too short. `colour`: read by
+    colour (Heikin Ashi always is). `today` is the session the main read used (the last closed candle's day)."""
     bars = closed_bars(frame_1m, minutes, now)
     if len(bars) < max(int(sma_slow), 2) + 1:
-        return (None,) * 9
+        return (None,) * 10
     if ha:
         bars = ha_bars(bars)
     enriched = enrich(bars.drop(columns=["volume"], errors="ignore"), sma_fast, sma_slow)
@@ -632,11 +636,11 @@ def _crosses_on(frame_1m: pd.DataFrame, minutes: int, now: dt.datetime, sma_fast
         strong = ha_trend.checks(view, vwap, price)["trend"]
         if skip_from is not None:
             strong = _moved_since_skip(enriched, today * 86_400 - 19_800 + SESSION_OPEN_SEC, skip_from, strong)[0]
-        return (*_cross_read(after(ha_trend.flips(enriched, today)), enriched, True), strong)
+        return (*_cross_read(after(ha_trend.flips(enriched, today)), enriched, True, today), strong)
     strong = trend_strength.read(view, vwap, now=now, tape=frame_1m)["trend"]
     if skip_from is not None:
         strong = _moved_since_skip(enriched, today * 86_400 - 19_800 + SESSION_OPEN_SEC, skip_from, strong)[0]
-    return (*_cross_read(after(_crosses(enriched, today)), enriched), strong)
+    return (*_cross_read(after(_crosses(enriched, today)), enriched, False, today), strong)
 
 
 SKIP_MOVE_ATR = 1.0  # with the skip on, a strong trend must have moved this many ATRs its way since the skipped candles
@@ -670,35 +674,51 @@ def _skipped(enriched: pd.DataFrame, today_start: int, skip_from: int) -> pd.Dat
     return enriched[(ts < today_start) | (ts >= skip_from)].reset_index(drop=True)
 
 
-def _cross_read(hits: list[dict], enriched: pd.DataFrame, ha: bool = False):
-    """Heikin Ashi (`ha`): the side is the run's colour and the run / gap are its candles and move (ha_trend.run_read)."""
+def _cross_read(hits: list[dict], enriched: pd.DataFrame, ha: bool = False, today: int | None = None):
+    """Heikin Ashi (`ha`): the side is the run's colour and the run / gap are its candles and move (ha_trend.run_read).
+    `today` (IST day number): the run is counted on that day's candles only (`_first_today`)."""
     last = hits[-1] if hits else None
     return (len(hits), ha_trend.side(enriched) if ha else _side(enriched), (last["ts"] if last else None),
-            (last["side"] if last else None), *(ha_trend.run_read(enriched) if ha else _run_read(enriched)))
+            (last["side"] if last else None),
+            *(ha_trend.run_read(enriched, today) if ha else _run_read(enriched, today)))
 
 
-def _run_read(enriched: pd.DataFrame):
-    """(start ts, closed candles, signed gap % now, widest |gap| % in the run) of the current SMA side.
+def _first_today(ts: pd.Series, today: int | None) -> int | None:
+    """The position of `today`'s first candle in `ts` (epoch seconds, oldest first), or None (no `today`, no candle)."""
+    if today is None or ts is None or len(ts) == 0:
+        return None
+    hit = (pd.Series(ts).astype("int64").to_numpy() >= int(today) * 86_400 - 19_800).nonzero()[0]
+    return int(hit[0]) if len(hit) else None
+
+
+def _run_read(enriched: pd.DataFrame, today: int | None = None):
+    """(start ts, closed candles, signed gap % now, widest |gap| % in the run, carried) of the current SMA side.
 
     The run is the unbroken stretch of closed candles whose signed gap `(fast - slow) / slow x 100` has the
-    same sign as the last one, across days (the download's earlier sessions too, so a trend from yesterday
-    counts; it can only be as long as the download). Candles without a gap or with a zero gap are skipped.
+    same sign as the last one. Candles without a gap or with a zero gap are skipped. With `today` (IST day number;
+    owner's request: the Trend age showed yesterday's cross on today's row) a run that began on an earlier day is
+    counted from today's first candle: start, candles and the widest gap are today's, and `carried` is True (the side
+    was already on at the open). Without `today` the run goes back across the download's days, as before.
     """
     if enriched is None or len(enriched) == 0 or "sma_9" not in enriched or "sma_21" not in enriched:
-        return None, None, None, None
+        return None, None, None, None, None
     fast = pd.to_numeric(enriched["sma_9"], errors="coerce")
     slow = pd.to_numeric(enriched["sma_21"], errors="coerce")
     gap = ((fast - slow) / slow * 100.0).where(slow != 0)
     keep = gap.notna() & (gap != 0)
     g = gap[keep].reset_index(drop=True)
     if g.empty:
-        return None, None, None, None
+        return None, None, None, None, None
     ts = enriched["ts"][keep].astype("int64").reset_index(drop=True)
     up = g > 0
     other = (up != up.iloc[-1]).to_numpy().nonzero()[0]
     first = int(other[-1]) + 1 if len(other) else 0
+    carried = False
+    day0 = _first_today(ts, today)
+    if day0 is not None and day0 > first:
+        first, carried = day0, True
     run = g.iloc[first:]
-    return int(ts.iloc[first]), int(len(run)), round(float(g.iloc[-1]), 4), round(float(run.abs().max()), 4)
+    return int(ts.iloc[first]), int(len(run)), round(float(g.iloc[-1]), 4), round(float(run.abs().max()), 4), carried
 
 
 def _today_1m(frame_1m: pd.DataFrame) -> pd.DataFrame:

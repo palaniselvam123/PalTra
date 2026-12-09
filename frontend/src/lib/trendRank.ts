@@ -4,7 +4,9 @@ import type { ChopScanRow } from "@/lib/smaApi";
  * Trend age, SMA gap and rank for the Trend quality card's "Trend on" filter. The same arithmetic as the
  * server's `backend/trend_rank.py` (which sends the alerts), so the table and the alerts agree.
  *
- * age: market minutes all ticked sizes have pointed the same way (the shortest `run candles x size`);
+ * age: market minutes all ticked sizes have pointed the same way today (the shortest `run candles x size`, today's
+ * candles only: a side already on at the open counts from 09:15, `carried`; owner's request, it used to show
+ * yesterday's cross);
  * gap: average |SMA fast − slow| / slow % over the sizes; fading: a size's gap is under half its widest in
  * this run; rank: average of the stock's place by age (youngest first) and by gap (widest first).
  */
@@ -18,6 +20,8 @@ export type TrendRead = {
   sinceTs: number;
   gapPct: number;
   fading: boolean;
+  /** Every size's side was already on at today's open (the cross was on an earlier day): counted from the open. */
+  carried: boolean;
 };
 export type RankedTrend = TrendRead & { rank: number; of: number };
 
@@ -39,6 +43,7 @@ export function trendRead(r: ChopScanRow, sizes: number[], dir: TrendDir, kind: 
   const starts: number[] = [];
   const gaps: number[] = [];
   let fading = false;
+  let carried = true;
   for (const m of sizes) {
     const k = String(m);
     const candles = r.run_candles_by_minutes?.[k];
@@ -50,6 +55,7 @@ export function trendRead(r: ChopScanRow, sizes: number[], dir: TrendDir, kind: 
     starts.push(since);
     gaps.push(Math.abs(gap));
     if (peak && Math.abs(gap) < FADE_SHARE * peak) fading = true;
+    if (!r.run_carried_by_minutes?.[k]) carried = false;
   }
   return {
     side,
@@ -57,6 +63,7 @@ export function trendRead(r: ChopScanRow, sizes: number[], dir: TrendDir, kind: 
     sinceTs: Math.max(...starts),
     gapPct: gaps.reduce((a, b) => a + b, 0) / gaps.length,
     fading,
+    carried,
   };
 }
 

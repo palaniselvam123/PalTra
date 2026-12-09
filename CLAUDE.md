@@ -1807,7 +1807,8 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   `analyze(..., ha=True)` and `auto_arm.strong_read(..., ha=True)`): each HA candle is green / red / doji (body under
   `DOJI_SHARE` 10 % of its range); a colour change between non-doji candles is a **flip** (`flips`: `crosses_today`,
   `last_cross_*`); Score `ha_trend.score` (TRENDING 0-2 flips with a long run since, CHOPPY 5+ flips or runs under 3
-  candles); the side and Trend age are the current colour run across days (`side`, `run_read`), and the gap columns carry
+  candles); the side is the current colour run across days (`side`) and Trend age its part today (`run_read(..., today)`,
+  "from open" when it began earlier), and the gap columns carry
   the run's move % and its widest (`gap_pct_by_minutes` / `gap_peak_pct_by_minutes`, so "fading" still works); Strong trend
   = `checks` (trend_mode `HEIKIN_ASHI`): `streak` (3+ candles of one colour), `nowick` (no wick against the trend on 2 of
   the last 3), `body` (last body ≥ 0.8 × the run's average), `structure` (higher lows / lower highs), `vwap` (real price),
@@ -1882,9 +1883,12 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   last Trend quality scan's Trend / **Trend score** / Crosses / Phase columns by itself in the Live view (`smaApi.chopScan()`,
   no new scan, refreshed with each Most active scan; "Clear trend columns" hides them until Read trend quality is pressed).
   **Trend age, SMA gap and rank** (`backend/trend_rank.py`, `frontend/src/lib/trendRank.ts`, same arithmetic): each row
-  also carries, per size, how long the current SMA side has run (`chop_scan._run_read`, across the download's days:
-  `run_since_ts_by_minutes`, `run_candles_by_minutes`) and the signed SMA gap % now and its widest in that run
-  (`gap_pct_by_minutes`, `gap_peak_pct_by_minutes`). With Trend on ticked, the card shows Rank, Trend age (market minutes
+  also carries, per size, how long the current SMA side has run **today** (`chop_scan._run_read(..., today)`; owner's
+  request: the age showed yesterday's cross on today's row): a run that began on an earlier day is counted from today's
+  first candle and marked `run_carried_by_minutes` (the card shows "09:15 · from open"; `trend_rank.read` /
+  `trendRank.trendRead` carry `carried`); `run_since_ts_by_minutes`, `run_candles_by_minutes`, and the signed SMA gap %
+  now and its widest today in that run (`gap_pct_by_minutes`, `gap_peak_pct_by_minutes`). Rows saved before keep the
+  old across-days run. With Trend on ticked, the card shows Rank, Trend age (market minutes
   all ticked sizes have pointed that way: the shortest `candles x size`, and since when) and SMA gap % (average |gap| over
   the sizes; ⚠ fading when a size's gap is under `FADE_SHARE` 0.5 of its widest), filters "Trend age at most", "SMA gap
   at least" and "Hide fading". Rank = average of the stock's place by age (youngest first) and by gap (widest first).

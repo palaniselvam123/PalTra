@@ -791,12 +791,15 @@ export type ChopScanRow = {
   last_cross_side_by_minutes?: Record<string, "BULLISH" | "BEARISH" | null>;
   /** Strong-trend read on every candle size (6 of 7 checks): STRONG_BULLISH / STRONG_BEARISH, or null. */
   trend_by_minutes?: Record<string, "STRONG_BULLISH" | "STRONG_BEARISH" | null>;
-  /** How long the current SMA side has run per size (older servers leave them out): start of its first candle
-   * (epoch seconds), closed candles in the run, the signed SMA gap % now and the widest |gap| % in the run. */
+  /** How long the current SMA side has run per size, on today's candles only (older servers leave them out): start
+   * of its first candle today (epoch seconds), today's closed candles in the run, the signed SMA gap % now and the
+   * widest |gap| % today, and `run_carried` true when the side was already on at the open (the cross was on an
+   * earlier day; rows saved before carry the run back across days and no `run_carried`). */
   run_since_ts_by_minutes?: Record<string, number | null>;
   run_candles_by_minutes?: Record<string, number | null>;
   gap_pct_by_minutes?: Record<string, number | null>;
   gap_peak_pct_by_minutes?: Record<string, number | null>;
+  run_carried_by_minutes?: Record<string, boolean | null>;
   /** Today's trend phases on the scan's candle (older servers leave them out): the phase now and every phase, oldest first. */
   phase?: ChopPhaseSide | null;
   phase_since_ts?: number | null;
