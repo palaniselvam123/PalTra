@@ -4,6 +4,7 @@ import { NewTag } from "@/components/ui/NewTag";
 import { useEffect, useState, type FormEvent } from "react";
 import { ChevronsLeft, ChevronsRight, History, Loader2, Pause, Play, RotateCcw, Square } from "lucide-react";
 import clsx from "clsx";
+import { money } from "@/lib/format";
 import { smaApi, replayActive, type ReplayInfo, type ResumableRun } from "@/lib/smaApi";
 
 const HIDE_KEY = "replay.resumeHidden";
@@ -238,14 +239,62 @@ type Props = {
   botName?: string;
   /** The replayed engine's per-stock lines (state.books[].note): why an armed stock has no order yet. */
   notes?: Record<string, string>;
+  /** Auto-arm replay: each stock's P&L on the day being played (closed + open, before charges) and its open part. */
+  pnl?: Record<string, StockPnl>;
 };
+
+type StockPnl = { day: number; open: number };
+
+/** A signed rupee amount, green when up and red when down. */
+function Pnl({ value }: { value: number }) {
+  const cls = value > 0 ? "text-emerald-300" : value < 0 ? "text-rose-300" : "text-violet-200/70";
+  return <span className={clsx("font-mono", cls)}>{money(value, true)}</span>;
+}
+
+/**
+ * The run's closed P&L per stock on the days played before the one on screen (before charges), from the run detail.
+ * Read once per replayed day (and once when the replay pauses or ends), never on a timer: the run detail is a heavy
+ * call and every request on the backtest server shares the replay's event loop. Today's part comes from the live
+ * books (`pnl[].day`), so the run figure follows the screen without polling.
+ */
+function useEarlierDays(info: ReplayInfo | null): { closed: Record<string, number>; live: boolean } | null {
+  const [earlier, setEarlier] = useState<Record<string, number> | null>(null);
+  const runId = info?.run_id ?? null;
+  const date = info?.date ?? null;
+  const playing = info?.status === "PLAYING";
+  // Once the run has ended the books no longer stand for "this day", so the run detail gives every day, this one too.
+  const live = info?.status === "PLAYING" || info?.status === "PAUSED";
+  useEffect(() => {
+    if (runId == null || !date) {
+      setEarlier(null);
+      return;
+    }
+    let gone = false;
+    smaApi
+      .replayRun(runId)
+      .then((run) => {
+        if (gone) return;
+        setEarlier(
+          Object.fromEntries(
+            (run.stocks ?? []).map((s) => [s.symbol, (s.days ?? []).filter((d) => (live ? d.date < date : d.date <= date)).reduce((sum, d) => sum + d.gross, 0)]),
+          ),
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      gone = true;
+    };
+  }, [runId, date, playing, live]);
+  return earlier == null ? null : { closed: earlier, live };
+}
 
 /** Practise on a past day's real Groww candles. Never sends an order. */
 /**
  * Auto-arm replay (backend auto_arm.py): a stock is armed only at the minute the auto-arm would have armed it, so the
  * bar lists the stocks armed by the replay clock (with that minute and why) and counts the ones still to come.
  */
-function AutoArmLine({ info, notes }: { info: ReplayInfo | null; notes?: Record<string, string> }) {
+function AutoArmLine({ info, notes, pnl }: { info: ReplayInfo | null; notes?: Record<string, string>; pnl?: Record<string, StockPnl> }) {
+  const earlier = useEarlierDays(info);
   if (!info || info.status === "LOADING") {
     return <span>Stocks are armed one by one at their own minute as the day plays · practice only — no orders reach Groww</span>;
   }
@@ -260,6 +309,13 @@ function AutoArmLine({ info, notes }: { info: ReplayInfo | null; notes?: Record<
   };
   const armed = picks.filter((p) => minute(p.at) <= now);
   const waiting = picks.filter((p) => minute(p.at) > now).sort((a, b) => minute(a.at) - minute(b.at));
+  // Run so far = closed trades of the days played before this one (run detail) + this day's closed and open (books).
+  const today = (symbol: string) => (earlier?.live ? (pnl?.[symbol]?.day ?? 0) : 0);
+  const runOf = (symbol: string) => (earlier?.closed[symbol] ?? 0) + today(symbol);
+  const dayTotal = armed.reduce((sum, p) => sum + (pnl?.[p.symbol]?.day ?? 0), 0);
+  const todayTotal = earlier?.live ? Object.values(pnl ?? {}).reduce((sum, p) => sum + (p.day ?? 0), 0) : 0;
+  const runTotal = earlier ? Object.values(earlier.closed).reduce((sum, v) => sum + v, 0) + todayTotal : null;
+  const multi = (info.days?.length ?? 0) > 1;
   return (
     <div className="w-full">
       <p>
@@ -267,11 +323,39 @@ function AutoArmLine({ info, notes }: { info: ReplayInfo | null; notes?: Record<
         {waiting.length ? ` · ${waiting.length} more later today (next ${waiting[0].symbol} at ${waiting[0].at})` : picks.length ? "" : " · no stock met the rule this day"}
         {" · "}practice only — no orders reach Groww
       </p>
+      {pnl || runTotal != null ? (
+        <p className="mt-0.5 font-semibold text-violet-50" title="Before charges, like the rest of the screens. Day = closed + open trades on the day being played; run = every day played so far.">
+          {pnl ? (
+            <>
+              <NewTag id="autoarm-pnl" /> P&amp;L this day: <Pnl value={dayTotal} />
+            </>
+          ) : null}
+          {runTotal != null && multi ? (
+            <>
+              {pnl ? " · " : ""}whole run so far: <Pnl value={runTotal} />
+            </>
+          ) : null}
+          <span className="font-normal text-violet-200/70"> · before charges</span>
+        </p>
+      ) : null}
       {armed.length ? (
         <ul className="mt-0.5 max-h-28 space-y-0.5 overflow-y-auto">
           {armed.map((p) => (
             <li key={p.symbol} className="truncate" title={notes?.[p.symbol] ?? ""}>
-              <b className="text-violet-50">{p.symbol}</b> armed {p.at}
+              <b className="text-violet-50">{p.symbol}</b>
+              {pnl?.[p.symbol] ? (
+                <>
+                  {" "}
+                  <Pnl value={pnl[p.symbol].day} />
+                </>
+              ) : null}
+              {multi && earlier ? (
+                <span className="text-violet-200/70">
+                  {" "}
+                  (run <Pnl value={runOf(p.symbol)} />)
+                </span>
+              ) : null}{" "}
+              armed {p.at}
               {p.why ? ` (${p.why})` : ""}
               {notes?.[p.symbol] ? <span className="text-violet-200/70"> · {notes[p.symbol]}</span> : null}
             </li>
@@ -282,7 +366,7 @@ function AutoArmLine({ info, notes }: { info: ReplayInfo | null; notes?: Record<
   );
 }
 
-export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName, notes }: Props) {
+export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName, notes, pnl }: Props) {
   const [day, setDay] = useState(lastTradingDay);
   const [endDay, setEndDay] = useState(lastTradingDay);
   const [start, setStart] = useState("09:15");
@@ -614,7 +698,7 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
       ) : null}
       <div className={clsx("mt-1 flex-wrap justify-between gap-x-3 text-xs text-violet-200/80", compact && !autoArm ? "hidden" : "flex")}>
         {autoArm ? (
-          <AutoArmLine info={info} notes={notes} />
+          <AutoArmLine info={info} notes={notes} pnl={pnl} />
         ) : (
           <span>
             {info?.symbols.length ? `${info.symbols.join(", ")} · ` : ""}practice only — no orders reach Groww
