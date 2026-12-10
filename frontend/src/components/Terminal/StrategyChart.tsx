@@ -63,6 +63,10 @@ type Props = {
   pin?: { seq: number; date: string | null; runId: number | null; symbol: string | null } | null;
   /** Told when "Hold view" turns on or off, with the stock on screen, so the page can keep that stock. */
   onHoldChange?: (held: boolean, symbol: string) => void;
+  /** Open in the full-window layout (the chart page's "full screen" view): the chart fills the screen, no page scroll. */
+  startFull?: boolean;
+  /** Where "exit full screen" goes when the chart was opened full (a page link); none = back to the normal layout. */
+  exitHref?: string;
 };
 
 export const BAR_MINUTES = [1, 3, 5, 15, 30, 60, 240] as const;
@@ -1170,7 +1174,7 @@ function livePnl(state: SmaState | null): { gross: number; pct: number; points: 
   };
 }
 
-export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO_TRADES, allTrades: liveAllTrades, closing, onClose, onReverse, onLiveBars, pin, onHoldChange }: Props) {
+export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO_TRADES, allTrades: liveAllTrades, closing, onClose, onReverse, onLiveBars, pin, onHoldChange, startFull = false, exitHref }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const apiRef = useRef<IChartApi | null>(null);
   const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -1338,7 +1342,9 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
       return pos;
     });
   };
-  const [full, setFull] = useState(false);
+  const [full, setFull] = useState(startFull);
+  // Phones: the toolbar folds to one row in full screen; "Tools" opens the rest.
+  const [toolsOpen, setToolsOpen] = useState(false);
   // 0 = nothing picked yet: the chart opens on the bot's own candle.
   const [pickedBar, setBar] = useState<number>(0);
   // The size of the candles in the payload, and the bot's own candle. Live candles
@@ -1658,6 +1664,11 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
   };
 
   const toggleFull = () => {
+    if (full && exitHref) {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      window.location.href = exitHref;
+      return;
+    }
     if (full) {
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
       setFull(false);
@@ -1669,19 +1680,37 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
   };
   useEffect(() => {
     if (!full) return;
+    // The page behind a full-window chart must not scroll (iOS scrolls the body under a fixed layer).
+    const root = document.documentElement;
+    const before = root.style.overflow;
+    root.style.overflow = "hidden";
     const onChange = () => {
-      if (!document.fullscreenElement) setFull(false);
+      if (!document.fullscreenElement && !startFull) setFull(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setFull(false);
+      if (e.key === "Escape" && !startFull) setFull(false);
     };
     document.addEventListener("fullscreenchange", onChange);
     document.addEventListener("keydown", onKey);
     return () => {
+      root.style.overflow = before;
       document.removeEventListener("fullscreenchange", onChange);
       document.removeEventListener("keydown", onKey);
     };
-  }, [full]);
+  }, [full, startFull]);
+  // The chart redraws to its new box when the layout switches (the ResizeObserver catches most cases; this covers
+  // a phone rotating while the box keeps its CSS size for a frame).
+  useEffect(() => {
+    const fit = () => {
+      if (rootRef.current) apiRef.current?.applyOptions({ width: rootRef.current.clientWidth, height: rootRef.current.clientHeight });
+    };
+    const id = requestAnimationFrame(fit);
+    window.addEventListener("orientationchange", fit);
+    return () => {
+      cancelAnimationFrame(id);
+      window.removeEventListener("orientationchange", fit);
+    };
+  }, [full, toolsOpen]);
 
   const backToLive = () => {
     pastSeq.current += 1;
@@ -2725,14 +2754,23 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
       aria-label="Price chart"
       className={clsx(
         "min-w-0 max-w-full overflow-hidden border-white/5 bg-[#151921]",
-        full ? "fixed inset-0 z-[60] flex flex-col overflow-y-auto" : "rounded-xl border"
+        full ? "chart-full fixed inset-0 z-[60] flex h-[100dvh] flex-col overflow-hidden" : "rounded-xl border"
       )}
+      data-tools={full ? (toolsOpen ? "open" : "closed") : undefined}
     >
-      <div className={clsx("flex flex-col gap-1.5 px-3 py-2 sm:px-4", headPinned && !full && "sticky top-0 z-20 bg-[#151921]")}>
-        <h2 className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm font-semibold text-slate-100">
-          <PinToggle pinned={headPinned} onChange={setHeadPinned} what="the chart's toolbar and readings" />
+      <div
+        className={clsx(
+          "flex flex-col gap-1.5 px-3 py-2 sm:px-4",
+          headPinned && !full && "sticky top-0 z-20 bg-[#151921]",
+          full && "chart-full-head max-h-[45dvh] shrink-0 overflow-y-auto"
+        )}
+      >
+        <h2 className="chart-toolbar flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm font-semibold text-slate-100">
+          <span className="chart-full-spare contents">
+            <PinToggle pinned={headPinned} onChange={setHeadPinned} what="the chart's toolbar and readings" />
+          </span>
           {shownSymbol ? <span className="text-amber-300">{shownSymbol}</span> : null}
-          <span className="font-normal text-slate-300">{barWords(bar)}</span>
+          <span className="chart-full-spare font-normal text-slate-300">{barWords(bar)}</span>
           <select
             aria-label="Candle size"
             title="Candle size. The bot still trades on its own candle."
@@ -2757,6 +2795,17 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
           >
             {full ? <Minimize2 size={15} aria-hidden /> : <Maximize2 size={15} aria-hidden />}
           </button>
+          {full ? (
+            <button
+              type="button"
+              onClick={() => setToolsOpen((on) => !on)}
+              aria-expanded={toolsOpen}
+              className="chart-tools-toggle min-h-10 items-center gap-1 rounded-md px-2.5 text-xs font-medium text-slate-300 ring-1 ring-inset ring-white/10 hover:bg-white/5"
+            >
+              {toolsOpen ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+              {toolsOpen ? "Less" : "Tools"}
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={toggleHold}
@@ -3099,7 +3148,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
           floating={false}
         />
       ) : null}
-      <div id="sma-chart-body" className={clsx(chartHidden && "hidden", full && !chartHidden && "flex flex-1 flex-col")}>
+      <div id="sma-chart-body" className={clsx(chartHidden && "hidden", full && !chartHidden && "flex min-h-0 flex-1 flex-col")}>
       {measuring ? (
         <MeasureBar
           measure={measure}
@@ -3111,7 +3160,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
           onClose={toggleMeasure}
         />
       ) : null}
-      <div ref={plotRef} className={clsx("relative", full && "min-h-[240px] flex-1")}>
+      <div ref={plotRef} className={clsx("relative", full && "min-h-[200px] flex-1")}>
         {showLook && !chartHidden ? (
           // Floats over the candles (a bottom sheet on phones), so the chart and its dates never move.
           <ChartIndicators
@@ -3126,7 +3175,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
           ref={rootRef}
           // On a movable board the chart panel's bottom edge sets this height (see Layout/Board).
           data-panel-sized={full ? undefined : ""}
-          className={clsx("w-full", full ? "absolute inset-0" : "h-[320px] sm:h-[460px] lg:h-[520px]", measuring && "cursor-crosshair")}
+          className={clsx("w-full", full ? "absolute inset-0" : "h-[62svh] max-h-[560px] min-h-[300px] sm:h-[460px] sm:max-h-none lg:h-[520px]", measuring && "cursor-crosshair")}
         />
         {drillAsk ? (
           <DrillAsk
@@ -3346,6 +3395,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
       />
       </div>
       {showTable ? (
+        <div className={clsx(full && "max-h-[40dvh] shrink-0 overflow-auto")}>
         <ChartDataTable
           candles={rows}
           markers={view?.markers ?? NO_MARKERS}
@@ -3357,6 +3407,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
           pressure={view?.pressure}
           source={past ? "Past view" : state?.mode === "REPLAY" ? "Replay" : state?.mode === "LIVE" ? "Live" : "Paper"}
         />
+        </div>
       ) : null}
     </section>
   );

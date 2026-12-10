@@ -4,8 +4,9 @@ import { usePinned } from "@/lib/usePinned";
 import { useTitle } from "@/lib/useTitle";
 import { ReplayScrub } from "@/components/Terminal/ReplayBar";
 import { PinToggle } from "@/components/ui/PinToggle";
+import { NewTag } from "@/components/ui/NewTag";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Maximize2 } from "lucide-react";
 import { StrategyChart } from "@/components/Terminal/StrategyChart";
 import { ThemeToggle } from "@/components/Terminal/Header";
 import {
@@ -59,6 +60,9 @@ export default function StockChartPage() {
     book: "LIVE" | "PAPER" | "RESEARCH" | null;
   } | null>(null);
   const [desk, setDeskName] = useState<Desk>("live");
+  // `?full=1`: the chart alone, filling the whole screen (phones: no scrolling up or down).
+  const [fullView, setFullView] = useState(false);
+  const [pageUrl, setPageUrl] = useState({ full: "", normal: "" });
   useTitle(symbol ? `${symbol} · SMA chart · PalTra` : "SMA chart · PalTra");
   const following = useRef(false);
   // A past replay run's own candle size (its saved settings, that stock's own setting first): the live state on
@@ -91,6 +95,13 @@ export default function StockChartPage() {
       book: (["LIVE", "PAPER", "RESEARCH"] as const).find((b) => b === (q.get("book") ?? "").toUpperCase()) ?? null,
     };
     params.current = p;
+    const wantFull = q.get("full") === "1";
+    setFullView(wantFull);
+    const other = new URLSearchParams(q);
+    other.delete("full");
+    const normal = `${window.location.pathname}?${other.toString()}`;
+    other.set("full", "1");
+    setPageUrl({ full: `${window.location.pathname}?${other.toString()}`, normal });
     setDesk(p.desk);
     setDeskName(p.desk);
     setSymbol(name);
@@ -259,7 +270,18 @@ export default function StockChartPage() {
             <ReplayScrub info={replayRun} onChanged={setReplay} />
           </div>
         ) : null}
-        <ThemeToggle />
+        <div className="flex items-center gap-2">
+          {symbol && pageUrl.full ? (
+            <a
+              href={pageUrl.full}
+              title="Open the chart alone, filling the whole screen"
+              className="flex min-h-9 items-center gap-1 rounded-md px-2 text-xs text-slate-300 ring-1 ring-inset ring-white/10 hover:bg-white/5"
+            >
+              <Maximize2 size={14} aria-hidden /> Full-screen chart <NewTag id="chart-full-phone" link={false} />
+            </a>
+          ) : null}
+          <ThemeToggle />
+        </div>
       </header>
       <main className="mx-auto w-full min-w-0 space-y-3 px-3 py-3 sm:px-4">
         <h1 className="sr-only">{symbol ? `${symbol} chart` : "Stock chart"}</h1>
@@ -281,6 +303,9 @@ export default function StockChartPage() {
             trades={chartTrades}
             allTrades={trades}
             pin={pin}
+            key={fullView ? "full" : "page"}
+            startFull={fullView}
+            exitHref={fullView ? pageUrl.normal : undefined}
             closing={false}
             onLiveBars={(count, interval) => {
               bars.current = count;

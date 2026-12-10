@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { ChatWidget } from "@/components/Chat/ChatWidget";
 import { NotificationProvider } from "@/components/Notifications/NotificationProvider";
@@ -13,6 +13,18 @@ export const metadata: Metadata = {
   // Header and the stock chart page refine it in the browser (desk name, stock).
   title: { default: "PalTra", template: "%s · PalTra" },
   description: "NSE intraday trading desk — paper trading by default.",
+};
+
+/** Phones: the page is laid out at the device's width, may draw under a notch (the full-screen chart keeps its
+ *  controls clear with env(safe-area-inset-*)), and the browser bar matches the theme. Zoom stays allowed. */
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: dark)", color: "#090C1E" },
+    { media: "(prefers-color-scheme: light)", color: "#FFFFFF" },
+  ],
 };
 
 /** Applies the stored theme before first paint.

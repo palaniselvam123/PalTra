@@ -42,6 +42,8 @@ const TERM = "/terminal/";
 const S = (anchor: string) => `/settings/#${anchor}`;
 
 export const FEATURES: Feature[] = [
+  { id: "chart-full-phone", area: "terminal", added: "2026-12-10", pr: 658, href: TERM, where: "Terminal chart → the full-screen button (⤢) next to the candle size; a stock's chart page → Full-screen chart (or add &full=1 to its address)", title: "Chart: full screen that fits the phone",
+    purpose: "Full screen now fills exactly the screen on a phone, upright or sideways, with no scrolling up or down: the toolbar folds to one row (swipe it sideways) and Tools opens the rest, the readings included. A stock's chart page has a Full-screen chart link that opens the chart alone on the whole screen. On a phone the normal chart is taller too." },
   { id: "sr-guide", area: "settings", added: "2026-12-10", pr: 657, href: "/learn/?lesson=support-resistance", where: "Learn → Support and resistance; also the Guide (PDF) links on Settings → Strategy → 2. Checks before entering → Room and reward check and Enter only beyond a price level", title: "Guide: support and resistance for intraday trading",
     purpose: "A PDF guide to support and resistance: why prices stop at the same levels, where intraday levels come from (yesterday's high / low, pivot points and the CPR, the opening range, round numbers, VWAP), the bounce, breakout and retest, the room-before-the-next-level rule, and which PalTra settings do each, with a worked example." },
   { id: "blotter-pnl-path", area: "terminal", added: "2026-12-10", pr: 656, href: TERM, where: "Terminal → Blotter → every book (Replay too) → the P&L path column after P&L, and on each phone card", title: "Blotter: a small P&L line for every trade",
