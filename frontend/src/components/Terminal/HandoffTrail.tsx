@@ -4,9 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import clsx from "clsx";
 import { ArrowRightLeft, ChevronDown, ChevronRight, Loader2, RefreshCw, X } from "lucide-react";
-import { smaApi, type HandoffRow, type HandoffTrade, type TrendGroupRow } from "@/lib/smaApi";
+import { smaApi, type GapGroupRow, type HandoffRow, type HandoffTrade, type TrendGroupRow } from "@/lib/smaApi";
 import { NewTag } from "@/components/ui/NewTag";
-import { trendColor, trendText, type TrendGroup } from "@/lib/trendAtEntry";
+import { gapColor, trendColor, trendText, type TrendGroup } from "@/lib/trendAtEntry";
 import { Badge, pnlTone } from "./ui";
 
 const todayIst = () => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
@@ -211,11 +211,36 @@ export function HandoffTable({ rows, showDay = false, basis }: { rows: HandoffRo
 
 /** A backtest run's closed trades split by the trend when each opened. */
 export function ByTrend({ groups }: { groups: TrendGroupRow[] }) {
-  if (!groups.length) return null;
+  return (
+    <GroupTotals
+      title="By trend at entry"
+      hint="Choppy or trending on the bot's own candle when each trade opened"
+      rows={groups.map((g) => ({ ...g, color: trendColor(g.group) }))}
+    />
+  );
+}
+
+/** Closed trades by trending / fading at entry (the Trend quality card's SMA gap rule); hidden on runs saved before it. */
+export function ByGap({ groups }: { groups: GapGroupRow[] }) {
+  if (!groups.some((g) => g.group !== "UNKNOWN")) return null;
+  return (
+    <GroupTotals
+      title="By trending / fading at entry"
+      hint="The SMA gap when each trade opened, on the bot's own candle: fading = the gap between SMA fast and slow had shrunk under half its widest since the SMAs went that way (the Trend quality card's ⚠ fading)"
+      newId="blotter-trend-fading"
+      rows={groups.map((g) => ({ ...g, color: gapColor(g.group) }))}
+    />
+  );
+}
+
+type GroupRow = Omit<TrendGroupRow, "group"> & { group: string; color: Parameters<typeof Badge>[0]["color"] };
+
+function GroupTotals({ title, hint, rows, newId }: { title: string; hint: string; rows: GroupRow[]; newId?: string }) {
+  if (!rows.length) return null;
   return (
     <div className="mb-4">
-      <div className="mb-1 px-2 text-xs uppercase tracking-wider text-slate-400" title="Choppy or trending on the bot's own candle when each trade opened">
-        By trend at entry
+      <div className="mb-1 px-2 text-xs uppercase tracking-wider text-slate-400" title={hint}>
+        {title} {newId ? <NewTag id={newId} link={false} /> : null}
       </div>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[520px] whitespace-nowrap text-left text-xs">
@@ -229,10 +254,10 @@ export function ByTrend({ groups }: { groups: TrendGroupRow[] }) {
             </tr>
           </thead>
           <tbody className="divide-y divide-white/5 font-mono">
-            {groups.map((g) => (
+            {rows.map((g) => (
               <tr key={g.group} className="[&_td]:px-2 [&_td]:py-1.5">
                 <td className="font-sans">
-                  <Badge color={trendColor(g.group)}>{g.label}</Badge>
+                  <Badge color={g.color}>{g.label}</Badge>
                 </td>
                 <td className="text-right text-slate-200">{g.trades}</td>
                 <td className="text-right text-slate-300">{g.win_pct == null ? "—" : `${g.win_pct.toFixed(0)}%`}</td>

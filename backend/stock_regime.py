@@ -11,6 +11,10 @@ Cached per stock until a new candle closes. The trend trade rule (trend_trade.py
 no order path.
 
 * `trend_side` / `trend_score` / `trend`: the card's strong-trend read (`trend_strength.read`, 7 checks).
+* `sma_side` / `gap_pct` / `gap_peak_pct` / `run_candles` / `run_since_ts` / `fading`: the card's SMA gap read
+  (`chop_scan._run_read`): which side SMA fast is on, the signed gap % now, the widest |gap| % since the SMAs went
+  that way (across days in the tape), how many candles and since when, and fading = the gap is under half that
+  widest (`trend_rank.is_fading`, the card's "⚠ fading"). Saved on each trade at entry (`handoff_log.regime_json`).
 """
 from __future__ import annotations
 
@@ -21,6 +25,7 @@ import pandas as pd
 import chop_scan
 import trend_phases
 import trend_strength
+from trend_rank import is_fading
 from cross_scan import closed_bars
 from indicators import enrich
 
@@ -52,7 +57,14 @@ def read(frame_1m: pd.DataFrame | None, sma_fast: int, sma_slow: int, minutes: i
         strong = trend_strength.read(enriched, chop_scan._vwap_today(frame_1m, now), now=now, tape=frame_1m)
     except Exception:  # noqa: BLE001 - a read that fails is no trend
         strong = {}
+    since_ts, run_candles, gap, peak = chop_scan._run_read(enriched)
     return {
+        "sma_side": None if gap is None else ("BULLISH" if gap > 0 else "BEARISH"),
+        "gap_pct": gap,
+        "gap_peak_pct": peak,
+        "run_candles": run_candles,
+        "run_since_ts": since_ts,
+        "fading": None if gap is None else is_fading(gap, peak),
         "trend_side": strong.get("trend_side"),
         "trend_score": strong.get("trend_score"),
         "trend": strong.get("trend"),

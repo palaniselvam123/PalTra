@@ -33,6 +33,9 @@ async def test_a_breakout_hand_off_is_kept_with_the_trend_and_trades_carry_their
     assert saved and all(saved)
     first = json.loads(saved[0])
     assert first["score"] in ("TRENDING", "MIXED", "CHOPPY") and first["minutes"] == 1
+    # The SMA gap read (trending / fading) is kept with it.
+    assert first["sma_side"] in ("BULLISH", "BEARISH") and isinstance(first["fading"], bool)
+    assert first["gap_peak_pct"] >= abs(first["gap_pct"])
 
 
 def test_run_rows_are_dropped_with_the_run(db):  # noqa: F811
@@ -61,6 +64,23 @@ def test_trend_groups_and_text():
     text = handoff_log.trend_text(json.loads(up), "LONG")
     assert text.startswith("Up since 12:10 (+0.80%), with it") and "1 cross" in text
     assert handoff_log.trend_text(None, "LONG") == ""
+
+
+def test_the_sma_gap_at_entry_is_kept_and_grouped_trending_or_fading():
+    read = {"phase": "BEAR", "score": "TRENDING", "crosses": 0, "minutes": 5, "phases": [{"side": "BEAR"}],
+            "sma_side": "BEARISH", "gap_pct": -0.25, "gap_peak_pct": 0.6, "run_candles": 16, "run_since_ts": 1, "fading": True}
+    kept = json.loads(handoff_log.regime_json(read))
+    assert "phases" not in kept and kept["fading"] is True and kept["gap_peak_pct"] == 0.6 and kept["sma_side"] == "BEARISH"
+    strong = dict(kept, gap_pct=-0.5, fading=False)
+    assert handoff_log.gap_label(kept, "SHORT") == "FADING_WITH"
+    assert handoff_log.gap_label(strong, "SHORT") == "TRENDING_WITH"
+    assert handoff_log.gap_label(strong, "LONG") == "TRENDING_AGAINST"
+    assert handoff_log.gap_label({"phase": "BEAR"}, "SHORT") == "UNKNOWN"  # saved before the gap was kept
+    t = lambda d, reg, g: SimpleNamespace(direction=d, entry_regime=json.dumps(reg) if reg else None, exit_price=1.0, gross_pnl=g, net_pnl=g - 1)  # noqa: E731
+    groups = {g["group"]: g for g in handoff_log.by_gap([t("SHORT", kept, -30), t("SHORT", kept, 10), t("SHORT", strong, 50), t("LONG", None, 5)])}
+    assert groups["FADING_WITH"]["trades"] == 2 and groups["FADING_WITH"]["gross"] == -20 and groups["FADING_WITH"]["win_pct"] == 50.0
+    assert groups["TRENDING_WITH"]["gross"] == 50 and groups["UNKNOWN"]["trades"] == 1
+    assert [g["group"] for g in handoff_log.by_gap([t("SHORT", strong, 1), t("SHORT", kept, 1)])] == ["TRENDING_WITH", "FADING_WITH"]
 
 
 def test_with_pnl_pairs_each_fast_move_with_the_cut_and_the_bot5_trade():
