@@ -4,6 +4,9 @@ import { useRef, useState } from "react";
 import { Download, Upload } from "lucide-react";
 import { smaApi, type BotSummary, type SettingsFile } from "@/lib/smaApi";
 
+/** Where StrategyConfigPanel portals the saved strategies card. */
+export const PRESETS_SLOT = "settings-transfer-presets";
+
 const DESK_KEYS = ["1", "2", "3", "4", "5", "research"] as const;
 
 function label(desk: string, bots: BotSummary[]): string {
@@ -129,6 +132,7 @@ export function SettingsTransfer({ bots, onImported }: { bots: BotSummary[]; onI
       <button type="button" onClick={() => setOpen((v) => !v)} className="font-semibold text-sky-300 hover:underline">
         {open ? "▾" : "▸"} Export / import settings
       </button>
+      <span className="ml-1 text-slate-500">· saved strategies &amp; history</span>
       {open ? (
         <div className="mt-2 space-y-3">
           <section className="space-y-2">
@@ -222,6 +226,9 @@ export function SettingsTransfer({ bots, onImported }: { bots: BotSummary[]; onI
           {note ? <p className="text-slate-300">{note}</p> : null}
         </div>
       ) : null}
+      {/* The strategy form puts its "Saved strategies & history" here (StrategyPresets, portalled by
+          StrategyConfigPanel), so it opens and closes with this card. Empty in one-stock scope. */}
+      <div id={PRESETS_SLOT} hidden={!open} className="mt-3 border-t border-white/10 pt-1 empty:hidden" />
     </div>
   );
 }

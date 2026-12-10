@@ -1807,7 +1807,8 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   `analyze(..., ha=True)` and `auto_arm.strong_read(..., ha=True)`): each HA candle is green / red / doji (body under
   `DOJI_SHARE` 10 % of its range); a colour change between non-doji candles is a **flip** (`flips`: `crosses_today`,
   `last_cross_*`); Score `ha_trend.score` (TRENDING 0-2 flips with a long run since, CHOPPY 5+ flips or runs under 3
-  candles); the side and Trend age are the current colour run across days (`side`, `run_read`), and the gap columns carry
+  candles); the side is the current colour run across days (`side`) and Trend age its part today (`run_read(..., today)`,
+  "from open" when it began earlier), and the gap columns carry
   the run's move % and its widest (`gap_pct_by_minutes` / `gap_peak_pct_by_minutes`, so "fading" still works); Strong trend
   = `checks` (trend_mode `HEIKIN_ASHI`): `streak` (3+ candles of one colour), `nowick` (no wick against the trend on 2 of
   the last 3), `body` (last body ≥ 0.8 × the run's average), `structure` (higher lows / lower highs), `vwap` (real price),
@@ -1882,9 +1883,12 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   last Trend quality scan's Trend / **Trend score** / Crosses / Phase columns by itself in the Live view (`smaApi.chopScan()`,
   no new scan, refreshed with each Most active scan; "Clear trend columns" hides them until Read trend quality is pressed).
   **Trend age, SMA gap and rank** (`backend/trend_rank.py`, `frontend/src/lib/trendRank.ts`, same arithmetic): each row
-  also carries, per size, how long the current SMA side has run (`chop_scan._run_read`, across the download's days:
-  `run_since_ts_by_minutes`, `run_candles_by_minutes`) and the signed SMA gap % now and its widest in that run
-  (`gap_pct_by_minutes`, `gap_peak_pct_by_minutes`). With Trend on ticked, the card shows Rank, Trend age (market minutes
+  also carries, per size, how long the current SMA side has run **today** (`chop_scan._run_read(..., today)`; owner's
+  request: the age showed yesterday's cross on today's row): a run that began on an earlier day is counted from today's
+  first candle and marked `run_carried_by_minutes` (the card shows "09:15 · from open"; `trend_rank.read` /
+  `trendRank.trendRead` carry `carried`); `run_since_ts_by_minutes`, `run_candles_by_minutes`, and the signed SMA gap %
+  now and its widest today in that run (`gap_pct_by_minutes`, `gap_peak_pct_by_minutes`). Rows saved before keep the
+  old across-days run. With Trend on ticked, the card shows Rank, Trend age (market minutes
   all ticked sizes have pointed that way: the shortest `candles x size`, and since when) and SMA gap % (average |gap| over
   the sizes; ⚠ fading when a size's gap is under `FADE_SHARE` 0.5 of its widest), filters "Trend age at most", "SMA gap
   at least" and "Hide fading". Rank = average of the stock's place by age (youngest first) and by gap (widest first).
@@ -2014,8 +2018,9 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   `lib/trendAtEntry.ts`), the CSVs (`trend_at_entry`), the backtest PDF (trade column and "By trend at entry",
   `lib/backtestPdf.ts`) and the run detail's **By trend at entry** table (`replay.get_run` → `by_regime`,
   `components/Terminal/HandoffTrail.ByTrend`). **Trending / fading at entry** (owner's request): the same read carries the
-  Trend quality card's SMA gap (`stock_regime`: `sma_side`, signed `gap_pct`, `gap_peak_pct` = the widest |gap| since
-  the SMAs went that way, `run_candles`, `run_since_ts`, `fading` = `trend_rank.is_fading`, under half the widest),
+  Trend quality card's SMA gap (`stock_regime`, `chop_scan._run_read` on today's candles like the card: `sma_side`,
+  signed `gap_pct`, `gap_peak_pct` = the widest |gap| today since the SMAs went that way, `run_candles`, `run_since_ts`,
+  `run_carried` (already that way at the open), `fading` = `trend_rank.is_fading`, under half the widest),
   kept on the trade (`handoff_log.GAP_KEYS`); `gap_label` TRENDING / FADING, WITH / AGAINST the trade. The blotter's
   Trend at entry cell adds a Trending (blue) / Fading (amber) / against (violet) chip with "gap … · widest …"
   (`lib/trendAtEntry.ts` `gapShort` / `gapText`), the "Trending / fading" filter, the CSV's
@@ -2862,7 +2867,22 @@ spinning top), body and range) / Matched / Call columns
   Arm levels are that % of the practice wallet's money loaded (`all_bots_guard.capital`, `PaperWallet.funds`; none = off),
   live and in backtests (`level`, `limits(cfg, cap)`, `trail_rule(cfg, cap)`); the ₹ fields are kept. `GET /api/bots/guard`
   carries `capital`, `unit`, the `*_pct` fields and `effective` (the ₹ in force); both cards have a "₹ amount / % of capital"
-  switch and show the other unit under each box (`components/Settings/CapitalLevel.tsx`). The Backtests runs list's
+  switch and show the other unit under each box (`components/Settings/CapitalLevel.tsx`).
+  **Automatic numbers** (`all_bots_trail_mode` `STEPS` default = the typed steps | `AUTO`; `all_bots_auto_loss` on; row 1,
+  `COPY_SKIP`; owner's request: let a good day run, close before it turns into a loss, no numbers to pick): a usual good day
+  (`usual_day`) = the median best P&L of the last `AUTO_DAYS` (10) days with any P&L that were up at some point (under
+  `AUTO_MIN_DAYS` 3 = not known, the net waits); `auto_rule` = from `AUTO_START_X` (2) × it the net sits at ₹0 (the day may
+  not end in a loss), from `AUTO_BIG_X` (8) × it `AUTO_BIG_KEEP` (50) % of the best is kept (the same two-step
+  `trail_floor`); `auto_loss` adds a loss quit at `AUTO_LOSS_X` (4) × it, the tighter of it and the ₹ stop wins (`limits(...,
+  usual)`). Live: `live_usual` (open P&L log, Bots 1-4 added per minute like the P&L dashboard, only days that kept the closed
+  P&L, `open_pnl_log.closed_days`; once per IST day); backtests: `ReplaySession.day_bests` (each finished day's best from its
+  `ReplayRecorder`, a resume reads them back with `replay.finished_day_bests`) → `ReplayEngine.guard_usual`. Sized on the
+  owner's backtests (Dec 2026, 16 runs, ~300 days): 7 days closed early, 6 for more, 1 for a little less; tighter nets cost
+  lakhs against holding. **Try it on past days** (`GET /api/bots/guard/try?source=market|replay&run=&mode=AUTO|STEPS&start=
+  &keep=&start2=&keep2=&stop=&auto_loss=`, `all_bots_guard.try_days`; read-only): the net played minute by minute on a
+  backtest run's or the bots' market days' P&L curves against holding to the close. The card
+  (`components/Settings/ProfitSafetyNet.tsx`): Safety net on, Automatic (recommended) / My own numbers, the numbers in plain
+  words, the box below. The Backtests runs list's
   last-but-one column is **Capital** (the run's `capital.peak_value` × the wallet's margin %, with its P&L in %) in place of
   Max DD (still in its tooltip).
 - `backend/pnl_alerts.py` – all-bots P&L alerts (off by default; alerts only, never trades): `pnl_alert_profit` /
@@ -2896,7 +2916,7 @@ spinning top), body and range) / Matched / Call columns
   on the same desk replaced in place. **History**: `main._put_config` keeps every Save's strategy fields per desk
   (`remember`, last 30, an unchanged save not repeated). `GET /api/config/presets?desk=1-5|research` (every preset and
   that desk's history, newest first), `POST /api/config/presets` (`name`, `desk`, `settings`), `DELETE
-  /api/config/presets/{id}`. Settings → Strategy, "Saved strategies & history" (`components/Settings/StrategyPresets.tsx`,
+  /api/config/presets/{id}`. Settings → Strategy, "Saved strategies & history" inside the "Export / import settings" card (`components/Settings/StrategyPresets.tsx`, portalled by `StrategyPresetsInSlot` into `SettingsTransfer`'s `PRESETS_SLOT`,
   shared settings only): Save as…, each entry's fields that differ from the form now (old → new), Load (into the form;
   the usual Save then applies it with every check), Delete. **Reset to defaults** (`POST /api/config/reset`, the
   research and `/api/bots/{n}/config/reset` forms; `main.strategy_defaults` = every `ConfigUpdate` field minus

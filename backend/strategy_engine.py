@@ -1447,6 +1447,8 @@ class StrategyEngine:
         self._why_rich: dict[str, pd.DataFrame] = {}
         # A replay sets a list here and saves it with the run (ReplaySession._flush_why); None = memory only.
         self.why_rows: list | None = None
+        # A live desk's notes since the last save (main._save_live_why → candle_why.save_live); replays use why_rows.
+        self.why_live: list[tuple[str, dict]] = []
         # _confirmed_close: the candle boundary each stock's close was confirmed with Groww for.
         self._close_confirmed: dict[str, int] = {}
         # symbol -> timestamp of the closed bar already on the tape when the
@@ -2021,6 +2023,9 @@ class StrategyEngine:
             del log_[:-candle_why.KEEP]
             if self.why_rows is not None:
                 self.why_rows.append((symbol, note))
+            elif not self.is_backtest:
+                self.why_live.append((symbol, note))
+                del self.why_live[:-candle_why.LIVE_KEEP_ROWS]
 
     async def _tick_pass(self, now: dt.datetime) -> None:
         cfg = self.load_config()

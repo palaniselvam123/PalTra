@@ -791,12 +791,15 @@ export type ChopScanRow = {
   last_cross_side_by_minutes?: Record<string, "BULLISH" | "BEARISH" | null>;
   /** Strong-trend read on every candle size (6 of 7 checks): STRONG_BULLISH / STRONG_BEARISH, or null. */
   trend_by_minutes?: Record<string, "STRONG_BULLISH" | "STRONG_BEARISH" | null>;
-  /** How long the current SMA side has run per size (older servers leave them out): start of its first candle
-   * (epoch seconds), closed candles in the run, the signed SMA gap % now and the widest |gap| % in the run. */
+  /** How long the current SMA side has run per size, on today's candles only (older servers leave them out): start
+   * of its first candle today (epoch seconds), today's closed candles in the run, the signed SMA gap % now and the
+   * widest |gap| % today, and `run_carried` true when the side was already on at the open (the cross was on an
+   * earlier day; rows saved before carry the run back across days and no `run_carried`). */
   run_since_ts_by_minutes?: Record<string, number | null>;
   run_candles_by_minutes?: Record<string, number | null>;
   gap_pct_by_minutes?: Record<string, number | null>;
   gap_peak_pct_by_minutes?: Record<string, number | null>;
+  run_carried_by_minutes?: Record<string, boolean | null>;
   /** Today's trend phases on the scan's candle (older servers leave them out): the phase now and every phase, oldest first. */
   phase?: ChopPhaseSide | null;
   phase_since_ts?: number | null;
@@ -2310,14 +2313,57 @@ export interface AllBotsGuard {
   stop_pct: number;
   trail_start_pct: number;
   trail_start2_pct: number;
-  /** The levels in force now, in ₹. */
-  effective: { target: number; stop: number; trail_start: number; trail_start2: number };
+  /** The levels in force now, in ₹ (`auto_loss`: the automatic loss quit, 0 = off). */
+  effective: { target: number; stop: number; auto_loss?: number; trail_start: number; trail_start2: number };
+  /** "AUTO" = the net's numbers worked out from the bots' own recent days, "STEPS" = the numbers typed. */
+  trail_mode?: "STEPS" | "AUTO";
+  /** The automatic loss quit (4 × a usual good day) is switched on. */
+  auto_loss?: boolean;
+  /** The automatic numbers now (all_bots_guard.auto_rule), whichever mode is saved. */
+  auto?: SafetyNetAuto;
   peak: number;
   floor: number | null;
   total: number;
   hit: "target" | "stop" | "time" | "trail" | null;
   halted_bots: number[];
   reason: string;
+}
+
+/** The automatic profit safety net's numbers: a usual good day (median best P&L of the last days) and its multiples. */
+export interface SafetyNetAuto {
+  usual: number | null;
+  ready: boolean;
+  days: { day: string; best: number }[];
+  start: number | null;
+  start2: number | null;
+  keep2: number;
+  loss: number | null;
+  start_x: number;
+  big_x: number;
+  loss_x: number;
+  window: number;
+  need_days: number;
+  up_days: number;
+}
+
+/** The safety net played on past days (all_bots_guard.try_days). */
+export interface SafetyNetTry {
+  source: "market" | "replay";
+  run: number | null;
+  mode: "AUTO" | "STEPS";
+  rows: {
+    day: string;
+    usual: number | null;
+    best: number;
+    low: number;
+    close: number;
+    result: number;
+    closed_at: string | null;
+    kind: "net" | "loss" | null;
+    net: number | null;
+    loss: number | null;
+  }[];
+  totals: { days: number; judged: number; waiting: number; hold: number; with_net: number; diff: number; closed_early: number; better: number; worse: number };
 }
 
 /** All-bots P&L alert levels (pnl_alerts.py): a message / call only, never a trade. */
@@ -3926,8 +3972,26 @@ export const smaApi = {
     stop_pct?: number;
     trail_start_pct?: number;
     trail_start2_pct?: number;
+    trail_mode?: "STEPS" | "AUTO";
+    auto_loss?: boolean;
   }) =>
     request<AllBotsGuard>("/api/bots/guard", { method: "PUT", body: JSON.stringify({ ...body, target: 0, trail_only: true }) }),
+  /** The safety net played on past days: the bots' market days or one backtest run (read-only). */
+  tryProfitNet: (q: {
+    source: "market" | "replay";
+    run?: number;
+    mode: "AUTO" | "STEPS";
+    start?: number;
+    keep?: number;
+    start2?: number;
+    keep2?: number;
+    stop?: number;
+    auto_loss?: boolean;
+  }) => {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null) params.set(k, String(v));
+    return request<SafetyNetTry>(`/api/bots/guard/try?${params}`, undefined, 30000);
+  },
   killAllBots: () => request<{ bot: number; bot_status: string }[]>("/api/bots/kill-all", { method: "POST" }),
   setMode: (mode: "PAPER" | "LIVE", confirmLive = false) =>
     request<{ trading_mode: string }>("/api/mode", {

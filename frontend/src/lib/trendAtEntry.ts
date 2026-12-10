@@ -12,10 +12,12 @@ export type TradeRegime = {
   sma_side?: "BULLISH" | "BEARISH" | null;
   /** Signed (SMA fast − slow) / slow % now. */
   gap_pct?: number | null;
-  /** The widest |gap| % since the SMAs went that way. */
+  /** The widest |gap| % today since the SMAs went that way (the Trend quality card's today-only run). */
   gap_peak_pct?: number | null;
+  /** Today's candles in the run, and its start (09:15 when `run_carried`: the side was already on at the open). */
   run_candles?: number | null;
   run_since_ts?: number | null;
+  run_carried?: boolean | null;
   /** The gap is under half its widest (the card's "⚠ fading"). */
   fading?: boolean | null;
 };
@@ -81,7 +83,7 @@ export function trendColor(group: TrendGroup): "sky" | "violet" | "amber" | "sla
 
 /**
  * Trending or fading at entry: the Trend quality card's SMA gap rule (backend handoff_log.gap_label). Fading = the gap
- * between SMA fast and slow had shrunk under half its widest since the SMAs went that way; WITH / AGAINST = whether
+ * between SMA fast and slow had shrunk under half its widest today since the SMAs went that way; WITH / AGAINST = whether
  * SMA fast was on the trade's side. UNKNOWN for trades saved before this was kept.
  */
 export type GapGroup = "TRENDING_WITH" | "FADING_WITH" | "TRENDING_AGAINST" | "FADING_AGAINST" | "UNKNOWN";
@@ -149,10 +151,9 @@ export function gapText(regime: TradeRegime | null | undefined, direction: strin
   const verdict = regime.fading
     ? `fading: the gap ${gap}% was under half its widest ${peak}% (${half}%)`
     : `trending: the gap ${gap}% was at least half its widest ${peak}%${half ? ` (${half}%)` : ""}`;
+  const since = regime.run_carried ? " since the open (already that way at 09:15)" : sinceText(regime.run_since_ts, entryTime);
   const run =
-    regime.run_candles && regime.minutes
-      ? `, ${regime.run_candles} candle${regime.run_candles === 1 ? "" : "s"}${sinceText(regime.run_since_ts, entryTime)}`
-      : "";
+    regime.run_candles && regime.minutes ? `, ${regime.run_candles} candle${regime.run_candles === 1 ? "" : "s"} today${since}` : "";
   const candle = regime.minutes ? ` on ${regime.minutes}-min candles` : "";
   return `${side}${run}${candle} · ${verdict} · ${g.endsWith("_WITH") ? "with the trade" : "against the trade"}`;
 }

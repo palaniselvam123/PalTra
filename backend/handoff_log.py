@@ -178,11 +178,11 @@ GROUP_WORDS = {
 
 
 # The SMA gap read kept with the trend (stock_regime: the Trend quality card's gap and "⚠ fading").
-GAP_KEYS = ("sma_side", "gap_pct", "gap_peak_pct", "run_candles", "run_since_ts", "fading")
+GAP_KEYS = ("sma_side", "gap_pct", "gap_peak_pct", "run_candles", "run_since_ts", "run_carried", "fading")
 
 
 def gap_label(regime: dict | None, direction: str | None) -> str:
-    """TRENDING / FADING for the SMA gap at entry (fading = under half its widest since the SMAs went that way),
+    """TRENDING / FADING for the SMA gap at entry (fading = under half its widest today since the SMAs went that way),
     plus WITH / AGAINST: whether SMA fast was on the trade's side. UNKNOWN for trades saved before it was kept."""
     if not regime or regime.get("sma_side") not in ("BULLISH", "BEARISH") or regime.get("fading") is None:
         return "UNKNOWN"

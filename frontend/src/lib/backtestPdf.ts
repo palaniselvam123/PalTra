@@ -384,7 +384,7 @@ export async function downloadBacktestPdf({
     });
     doc.setFont("helvetica", "normal");
     doc.setFontSize(8);
-    doc.text("Fading = the gap between SMA fast and slow had shrunk under half its widest since the SMAs went that way.", margin, after() + 12);
+    doc.text("Fading = the gap between SMA fast and slow had shrunk under half its widest today since the SMAs went that way.", margin, after() + 12);
     y = after() + 30;
   }
 

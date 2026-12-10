@@ -226,7 +226,7 @@ export function ByGap({ groups }: { groups: GapGroupRow[] }) {
   return (
     <GroupTotals
       title="By trending / fading at entry"
-      hint="The SMA gap when each trade opened, on the bot's own candle: fading = the gap between SMA fast and slow had shrunk under half its widest since the SMAs went that way (the Trend quality card's ⚠ fading)"
+      hint="The SMA gap when each trade opened, on the bot's own candle: fading = the gap between SMA fast and slow had shrunk under half its widest today since the SMAs went that way (the Trend quality card's ⚠ fading)"
       newId="blotter-trend-fading"
       rows={groups.map((g) => ({ ...g, color: gapColor(g.group) }))}
     />

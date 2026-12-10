@@ -5,7 +5,7 @@ import { PinToggle } from "@/components/ui/PinToggle";
 import { InfoTip } from "@/components/ui/InfoTip";
 import { SlopeEditor } from "@/components/Settings/SlopeEditor";
 import { AdxPicture, AtrPicture, CandleRulesPicture, CandleSizePicture, GapModePicture } from "@/components/Settings/StrategyPictures";
-import { StrategyPresets } from "@/components/Settings/StrategyPresets";
+import { StrategyPresetsInSlot } from "@/components/Settings/StrategyPresets";
 import { TierTag } from "@/components/Settings/SettingsCard";
 import { FreshSetup, Only, SidewaysGuard, StyleCtx, StylePicker, useStyleView } from "@/components/Settings/StylePicker";
 import { NewCountChip, NewTag } from "@/components/ui/NewTag";
@@ -981,7 +981,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
       <SidewaysGuard form={form} onFill={turnOff} />
       <FreshSetup form={form} onFill={turnOff} />
       <ActiveRules form={form} scope={scope} onOff={turnOff} notes={gapNotes} />
-      {!stockScope ? <StrategyPresets current={strategyBody()} labels={LABELS} refreshKey={savedCount} onLoad={loadPreset} /> : null}
+      {!stockScope ? <StrategyPresetsInSlot current={strategyBody()} labels={LABELS} refreshKey={savedCount} onLoad={loadPreset} /> : null}
       <div className="mt-4 flex flex-wrap items-center gap-2" role="group" aria-label="Settings groups">
         {GROUP_CHIPS.map((g) => {
           const on = g.id === "risk" ? 0 : onCount(g.id as RuleGroup);

@@ -959,7 +959,7 @@ export function TradeHistoryTable({
         </label>
         <label
           className="flex min-w-[8.5rem] flex-col gap-1 text-xs uppercase tracking-wider text-slate-400"
-          title="The Trend quality card's SMA gap rule when the trade opened (on the bot's own candle): fading = the gap between SMA fast and slow had shrunk under half its widest since the SMAs went that way. Saved for trades opened after this was added."
+          title="The Trend quality card's SMA gap rule when the trade opened (on the bot's own candle): fading = the gap between SMA fast and slow had shrunk under half its widest today since the SMAs went that way. Saved for trades opened after this was added."
         >
           <span>
             Trending / fading <NewTag id="blotter-trend-fading" link={false} />

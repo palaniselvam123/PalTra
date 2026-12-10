@@ -1324,11 +1324,43 @@ def _chart_symbol(symbol: str | None) -> str | None:
     return name
 
 
+NOTE_LOOKBACK_SEC = 4 * 3600  # a saved note whose candle began this long before the chart's first candle is not read
+
+
+def _with_saved_notes(eng, out) -> None:
+    """The live chart's candles from before a deploy or restart keep the bot's notes: the desk's saved notes
+    (candle_why.save_live) under the ones in memory, for the candles shown. Replays keep their own. Display only."""
+    if getattr(eng, "is_backtest", False) or not isinstance(out, dict):
+        return
+    candles = out.get("candles")
+    view = str(out.get("symbol") or "").upper()
+    if not candles or not view:
+        return
+    first, last = int(candles[0]["time"]), int(candles[-1]["time"])
+    memory = out.get("candle_notes") or []
+    earliest = min((int(n.get("start") or 0) for n in memory), default=None)
+    if earliest is not None and earliest <= first:
+        return  # memory already covers every candle on the chart (no restart since then)
+    research = isinstance(eng, ResearchEngine)
+    key = candle_why.live_key(1 if research else eng.bot_id, research)
+    saved = [n for n in candle_why.for_run(key, view, first - NOTE_LOOKBACK_SEC, last + 86_400) if (n.get("end") or 0) > first]
+    if saved:
+        out["candle_notes"] = candle_why.plain(candle_why.merged(saved, memory, first - NOTE_LOOKBACK_SEC, last + 86_400))
+
+
 async def _chart(eng: StrategyEngine, limit: int = 240, symbol: str | None = None, interval: int | None = None):
     # The 5/15/30/60-minute views build their bars from more 1-minute candles.
     # `interval` draws the 1-minute tape in candles of that size (finer than the bot's own).
     # Off the event loop: building the chart must not hold up /api/state.
-    return await asyncio.to_thread(eng.chart_payload, max(30, min(int(limit), 2500)), _chart_symbol(symbol), interval)
+    def build():
+        out = eng.chart_payload(max(30, min(int(limit), 2500)), _chart_symbol(symbol), interval)
+        try:
+            _with_saved_notes(eng, out)
+        except Exception:  # noqa: BLE001 - display only
+            logging.getLogger("sma.candlewhy").exception("reading the saved candle notes failed")
+        return out
+
+    return await asyncio.to_thread(build)
 
 
 @app.get("/api/chart")
@@ -1360,6 +1392,14 @@ async def _history(eng: StrategyEngine, symbol: str, start: str, end: str, inter
     if run_id is not None and candles:
         first, last = int(candles[0]["time"]) - 86_400, int(candles[-1]["time"]) + 86_400
         out["candle_notes"] = await asyncio.to_thread(candle_why.for_run, run_id, symbol, first, last)
+    elif candles:
+        # A live desk's own notes for those days: saved ones (candle_why.save_live) and the ones still in memory.
+        first, last = int(candles[0]["time"]), int(candles[-1]["time"])
+        research = isinstance(eng, ResearchEngine)
+        key = candle_why.live_key(1 if research else eng.bot_id, research)
+        saved = await asyncio.to_thread(candle_why.for_run, key, symbol, first - 86_400, last + 86_400)
+        memory = eng._candle_notes(symbol.upper(), candles)  # noqa: SLF001
+        out["candle_notes"] = candle_why.merged(saved, memory, first - 86_400, last + 86_400)
     return out
 
 
@@ -1607,6 +1647,7 @@ COPY_SKIP = frozenset({
     "all_bots_target", "all_bots_stop", "all_bots_squareoff",
     "all_bots_trail", "all_bots_trail_start", "all_bots_trail_keep", "all_bots_trail_start2", "all_bots_trail_keep2",
     "all_bots_unit", "all_bots_target_pct", "all_bots_stop_pct", "all_bots_trail_start_pct", "all_bots_trail_start2_pct",
+    "all_bots_trail_mode", "all_bots_auto_loss",
     "pnl_alert_profit", "pnl_alert_loss", "pnl_alert_telegram", "pnl_alert_call", "pnl_alert_basis",
     "news_entry_bot", "news_entry_impact", "news_entry_scope", "news_entry_max_age_min", "news_entry_max_day",
     "auto_start",
@@ -2634,11 +2675,13 @@ async def _start_bot(eng: StrategyEngine):
         # Halted by the all-bots target / stop loss: only once the limits no longer hit.
         closed = await asyncio.to_thread(all_bots_guard.closed_total, _all_bots())
         cfg = engine.load_config()
-        target, stop = all_bots_guard.limits(cfg)
-        amount = closed + all_bots_guard.open_total(_all_bots())
         now = engine._now()
+        usual = (await asyncio.to_thread(all_bots_guard.live_usual, now.date()))["usual"] if all_bots_guard.auto_mode(cfg) else None
+        target, stop = all_bots_guard.limits(cfg, usual=usual)
+        amount = closed + all_bots_guard.open_total(_all_bots())
         peak = all_bots_guard.peak_today(now.date())
-        floor = all_bots_guard.trail_floor(max(peak if peak is not None else amount, amount), all_bots_guard.trail_rule(cfg))
+        floor = all_bots_guard.trail_floor(max(peak if peak is not None else amount, amount),
+                                           all_bots_guard.trail_rule(cfg, usual=usual))
         if all_bots_guard.verdict(amount, target, stop, now, all_bots_guard.squareoff_at(cfg), floor) is None:
             eng.status, eng.halt_reason = "STOPPED", ""
     if eng.status == "HALTED":
@@ -6086,7 +6129,19 @@ def _skip_desk_bot(desk: str, eng) -> int:
     return 1 if desk == "research" else int(desk)
 
 
+def _save_live_why() -> None:
+    """Every live desk's candle notes since the last save go to candle_why.db (the chart of a past live day reads them)."""
+    for desk, eng in _open_pnl_desks():
+        rows, eng.why_live = list(getattr(eng, "why_live", []) or []), []
+        if rows:
+            candle_why.save_live(candle_why.live_key(_skip_desk_bot(desk, eng), desk == "research"), rows)
+
+
 def _save_live_skips() -> None:
+    try:
+        _save_live_why()
+    except Exception:  # noqa: BLE001 - bookkeeping only
+        logging.getLogger("sma.candlewhy").exception("saving the live candle notes failed")
     for desk, eng in _open_pnl_desks():
         book = getattr(eng, "skips", None)
         if book is not None and book.rows:
@@ -7819,19 +7874,47 @@ class AllBotsGuard(BaseModel):
     stop_pct: float | None = Field(default=None, ge=0, le=1000)
     trail_start_pct: float | None = Field(default=None, ge=0, le=1000)
     trail_start2_pct: float | None = Field(default=None, ge=0, le=1000)
+    # "AUTO" = the safety net's numbers worked out from the bots' own recent days, "STEPS" = the ones typed.
+    trail_mode: Literal["STEPS", "AUTO"] | None = None
+    # The automatic loss quit (AUTO only): 4 × a usual good day.
+    auto_loss: bool | None = None
+
+
+def _auto_view(info: dict) -> dict:
+    """The automatic net's numbers now, for the Settings card (all_bots_guard.auto_rule)."""
+    usual = info.get("usual")
+    rule = all_bots_guard.auto_rule(usual)
+    return {
+        "usual": usual,
+        "ready": rule is not None,
+        "days": info.get("days") or [],
+        "start": rule[0] if rule else None,
+        "start2": rule[2] if rule else None,
+        "keep2": all_bots_guard.AUTO_BIG_KEEP,
+        "loss": round(all_bots_guard.AUTO_LOSS_X * usual, 2) if usual else None,
+        "start_x": all_bots_guard.AUTO_START_X,
+        "big_x": all_bots_guard.AUTO_BIG_X,
+        "loss_x": all_bots_guard.AUTO_LOSS_X,
+        "window": all_bots_guard.AUTO_DAYS,
+        "need_days": all_bots_guard.AUTO_MIN_DAYS,
+        "up_days": sum(1 for d in (info.get("days") or []) if d["best"] > 0),
+    }
 
 
 async def _guard_view() -> dict:
     bots = _all_bots()
     cfg = engine.load_config()
     cap = await asyncio.to_thread(all_bots_guard.capital)
-    target, stop = all_bots_guard.limits(cfg, cap)
+    now = engine._now()
+    info = await asyncio.to_thread(all_bots_guard.live_usual, now.date())
+    auto = all_bots_guard.auto_mode(cfg)
+    usual = info["usual"] if auto else None
+    target, stop = all_bots_guard.limits(cfg, cap, usual)
     at = all_bots_guard.squareoff_at(cfg)
     closed = await asyncio.to_thread(all_bots_guard.closed_total, bots)
     amount = round(closed + all_bots_guard.open_total(bots), 2)
     halted = [eng.bot_id for eng in bots if all_bots_guard.is_guard_halt(eng)]
-    rule = all_bots_guard.trail_rule(cfg, cap)
-    now = engine._now()
+    rule = all_bots_guard.trail_rule(cfg, cap, usual)
     peak = all_bots_guard.peak_today(now.date())
     if peak is None:
         peak = await asyncio.to_thread(all_bots_guard.seed_peak, now.date())
@@ -7854,9 +7937,13 @@ async def _guard_view() -> dict:
         "stop_pct": float(getattr(cfg, "all_bots_stop_pct", 0) or 0),
         "trail_start_pct": float(getattr(cfg, "all_bots_trail_start_pct", 0) or 0),
         "trail_start2_pct": float(getattr(cfg, "all_bots_trail_start2_pct", 0) or 0),
+        "trail_mode": "AUTO" if auto else "STEPS",
+        "auto_loss": all_bots_guard.auto_loss_on(cfg),
+        "auto": _auto_view(info),
         "effective": {
             "target": target,
             "stop": stop,
+            "auto_loss": all_bots_guard.auto_loss(cfg, usual),
             "trail_start": rule[0] if rule else all_bots_guard.level(cfg, "all_bots_trail_start", cap),
             "trail_start2": rule[2] if rule else all_bots_guard.level(cfg, "all_bots_trail_start2", cap),
         },
@@ -7893,6 +7980,10 @@ async def all_bots_guard_put(body: AllBotsGuard):
                 setattr(row, f"all_bots_{field}", float(value))
         if body.unit is not None:
             row.all_bots_unit = body.unit
+        if body.trail_mode is not None:
+            row.all_bots_trail_mode = body.trail_mode
+        if body.auto_loss is not None:
+            row.all_bots_auto_loss = bool(body.auto_loss)
         for field in ("target_pct", "stop_pct", "trail_start_pct", "trail_start2_pct"):
             value = getattr(body, field)
             if value is not None:
@@ -7909,6 +8000,46 @@ async def all_bots_guard_put(body: AllBotsGuard):
         db.commit()
     engine.load_config()
     return await _guard_view()
+
+
+@app.get("/api/bots/guard/try")
+async def all_bots_guard_try(
+    source: Literal["market", "replay"] = "market",
+    run: int | None = Query(None, ge=1, description="Backtest run id (source=replay)"),
+    days: int = Query(30, ge=5, le=pnl_dashboard.MAX_DAYS, description="Market days to read (source=market)"),
+    mode: Literal["AUTO", "STEPS"] = "AUTO",
+    start: float = Query(0, ge=0, le=all_bots_guard.MAX_AMOUNT),
+    keep: float = Query(70, ge=0, le=99),
+    start2: float = Query(0, ge=0, le=all_bots_guard.MAX_AMOUNT),
+    keep2: float = Query(75, ge=0, le=99),
+    stop: float = Query(0, ge=0, le=all_bots_guard.MAX_AMOUNT),
+    auto_loss: bool = True,
+):
+    """The profit safety net played on past days (all_bots_guard.try_days): each day's P&L curve, minute by minute,
+    with the automatic numbers (each day sized from the days before it) or the numbers given, against holding to the
+    close. The bots' market days (Bots 1-4 added up) or one backtest run. Read-only: nothing is saved or ordered."""
+    if source == "replay":
+        if run is None:
+            raise HTTPException(400, "Pick a backtest run.")
+        built = await asyncio.to_thread(_dash_replay_days, [run], "gross", None, 0)
+    else:
+        built = await asyncio.to_thread(_dash_market_days, ["1", "2", "3", "4"], None, None, "gross", None, 0)
+        # The market days the log kept before it saved closed trades read only their open trades (the day "ends" at
+        # ₹0 whatever it made): those days would test nothing real.
+        kept = await asyncio.to_thread(open_pnl_log.closed_days)
+        built = [d for d in built if d["key"] in kept][-days:]
+    curves = []
+    for d in built:
+        first, last = pnl_dashboard.GRID.index(d["first"]), pnl_dashboard.GRID.index(d["last"])
+        curves.append({"day": d["key"].split(":", 1)[-1], "curve": d["curve"][first: last + 1],
+                       "times": pnl_dashboard.GRID[first: last + 1]})
+    steps = None
+    if mode == "STEPS":
+        if start <= 0:
+            raise HTTPException(400, "Set the profit that switches the net on.")
+        steps = (start, max(0.0, keep), start2 if start2 > start else 0.0, max(0.0, keep2))
+    out = await asyncio.to_thread(all_bots_guard.try_days, curves, mode == "AUTO", steps, stop, auto_loss)
+    return {"source": source, "run": run, "mode": mode, **out}
 
 
 class PnlAlertSettings(BaseModel):
