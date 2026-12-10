@@ -6,6 +6,7 @@ import { ServerAccent } from "@/components/ServerAccent";
 import { ServerStatus } from "@/components/Layout/ServerStatus";
 import { SkipLink } from "@/components/Layout/SkipLink";
 import { TableResizer } from "@/components/Layout/TableResizer";
+import { TableColumns } from "@/components/Layout/TableColumns";
 
 export const metadata: Metadata = {
   // Each route's layout names the page ("Scalp · PalTra"); the dashboard is plain "PalTra". The terminal's
@@ -47,6 +48,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <SkipLink />
         <ServerAccent />
         <TableResizer />
+        <TableColumns />
         <NotificationProvider>
           {children}
           <ChatWidget />

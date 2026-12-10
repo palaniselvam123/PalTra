@@ -246,7 +246,7 @@ export function High52Scan({ armed, arming, onArm, onArmMany, paused = false, on
         <div className="overflow-x-auto" ref={paged.anchor}>
           {onArmMany ? <TickBar ticks={ticks} onArm={onArmMany} /> : null}
           <Pager p={paged} className="mb-2" />
-          <ColumnHint moved={cols.moved} onReset={cols.reset} />
+          <ColumnHint moved={cols.moved} onReset={cols.reset} cols={cols} />
           <table className="w-full text-sm">
             <thead className="whitespace-nowrap text-xs uppercase text-slate-500 [&_th]:px-2">
               <tr>

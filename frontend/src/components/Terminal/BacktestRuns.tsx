@@ -1509,7 +1509,7 @@ export function BacktestRuns() {
           <p className="px-4 py-4 text-sm text-slate-400">No runs match these filters.</p>
         ) : null}
         <div className="overflow-x-auto px-2 py-3 sm:px-4">
-          <ColumnHint moved={runCols.moved} onReset={runCols.reset} />
+          <ColumnHint moved={runCols.moved} onReset={runCols.reset} cols={runCols} />
           <table className="w-full min-w-[860px] whitespace-nowrap text-left text-xs">
             <thead className="text-xs uppercase tracking-wider text-slate-400">
               <tr>
@@ -2171,7 +2171,7 @@ function RunDetailBody({
         <HandoffSection rows={[...(run.handoff_trail ?? [])].reverse()} showDay={run.start_date !== run.end_date} basis={basis} />
       ) : null}
       <div className="overflow-x-auto">
-        <ColumnHint moved={dayCols.moved} onReset={dayCols.reset} />
+        <ColumnHint moved={dayCols.moved} onReset={dayCols.reset} cols={dayCols} />
         <table className="w-full min-w-[720px] whitespace-nowrap text-left text-xs">
           <thead className="text-xs uppercase tracking-wider text-slate-400">
             <tr>
@@ -2370,6 +2370,7 @@ function ByStock({ stocks, settings }: { stocks: ReplayStockRow[]; settings: Set
         {shown ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
         By stock ({stocks.length}){shown ? "" : " — show"}
       </button>
+      {shown ? <ColumnHint moved={stockCols.moved} onReset={stockCols.reset} cols={stockCols} /> : null}
       <div className={clsx("overflow-x-auto", !shown && "hidden")}>
         <table className="w-full min-w-[760px] whitespace-nowrap text-left text-xs">
           <thead className="text-xs uppercase tracking-wider text-slate-400">

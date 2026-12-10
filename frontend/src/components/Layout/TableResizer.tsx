@@ -15,6 +15,7 @@
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { RotateCcw } from "lucide-react";
+import { headingText } from "@/components/ui/columnOrder";
 
 /** How near the edge of a header cell the pointer must be, in pixels. */
 const EDGE = 6;
@@ -44,7 +45,7 @@ function writeAll(all: Saved) {
 }
 
 /** The header row of a table: the last row of its thead, else its first row when that row is all th. */
-function headRow(table: HTMLTableElement): HTMLTableRowElement | null {
+export function headRow(table: HTMLTableElement): HTMLTableRowElement | null {
   const head = table.tHead;
   if (head && head.rows.length) return head.rows[head.rows.length - 1];
   const first = table.rows[0];
@@ -52,14 +53,14 @@ function headRow(table: HTMLTableElement): HTMLTableRowElement | null {
   return null;
 }
 
-function label(cell: Element, index: number): string {
-  // Sort arrows come and go with a click; the column is still the same column.
-  const text = (cell.textContent || "").replace(/[▲▼↑↓⇅↕△▽]/g, "").replace(/\s+/g, " ").trim().slice(0, 40);
+export function label(cell: Element, index: number): string {
+  // Sort arrows and the "New" chip come and go; the column is still the same column.
+  const text = headingText(cell).slice(0, 40);
   return text || `#${index}`;
 }
 
 /** A name for the table that stays the same between visits: the page plus its column headings. */
-function tableKey(table: HTMLTableElement, path: string): string | null {
+export function tableKey(table: HTMLTableElement, path: string): string | null {
   const row = headRow(table);
   if (!row) return null;
   const given = table.getAttribute("data-table-id");
@@ -68,7 +69,7 @@ function tableKey(table: HTMLTableElement, path: string): string | null {
   return `${path}|${names.join("¦").slice(0, 300)}`;
 }
 
-function resizable(table: HTMLTableElement | null): table is HTMLTableElement {
+export function resizable(table: HTMLTableElement | null): table is HTMLTableElement {
   return !!table && !table.hasAttribute("data-no-resize") && !table.closest("[data-no-resize]");
 }
 

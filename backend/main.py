@@ -6583,6 +6583,50 @@ async def trades_book(mode: str = "PAPER", limit: int = BOOK_LIMIT, bot: int | N
     return Response(body, media_type="application/json", headers=headers)
 
 
+@app.get("/api/trades/curves")
+async def trade_curves(ids: str = ""):
+    """Each trade's P&L through its life, for the blotter's small line graphs (trade_curve.py; read-only, no order).
+
+    `ids` = trade ids, comma separated (at most trade_curve.MAX_IDS). Each answer: {"pts": [["HH:MM", gross], ...],
+    "src": "log" | "candles" | "ends" | "none", "open"}; before charges."""
+    import trade_curve
+    from models import TradeLog
+    from strategy_engine import _ist_now
+
+    wanted: list[int] = []
+    for part in (ids or "").split(","):
+        part = part.strip()
+        if part.isdigit():
+            wanted.append(int(part))
+    wanted = list(dict.fromkeys(wanted))[: trade_curve.MAX_IDS]
+    if not wanted:
+        return {"curves": {}}
+
+    def load() -> list:
+        with session_factory()() as db:
+            rows = db.query(TradeLog).filter(TradeLog.id.in_(wanted)).all()
+            db.expunge_all()
+        return rows
+
+    rows = await asyncio.to_thread(load)
+    # Today's trades with no P&L log minutes fall back to the bots' own 1-minute tapes: picked up here, on the loop
+    # the bots run on, and handed to the worker thread as a plain dict.
+    today = _ist_now().date()
+    tapes: dict[tuple[str, str], object] = {}
+    for t in rows:
+        when = getattr(t, "entry_time", None)
+        if when is None or when.date() != today or str(t.mode or "").upper() == "REPLAY":
+            continue
+        research = str(t.mode or "").upper() == "RESEARCH"
+        for eng in [research_engine] if research else [bot_engines.get(int(t.bot or 1), engine)]:
+            tape = getattr(eng, "_tapes", {}).get(t.symbol)
+            if tape is not None and len(tape):
+                tapes[(t.symbol, str(t.mode or ""))] = tape
+
+    out = await asyncio.to_thread(trade_curve.curves, rows, lambda sym, mode: tapes.get((sym, mode)))
+    return {"curves": {str(k): v for k, v in out.items()}}
+
+
 @app.get("/api/trades/counts")
 async def trades_counts(bot: int | None = None):
     return engine.book_counts(bot)

@@ -2887,6 +2887,10 @@ export type DaySwing = {
   points: number;
 };
 
+/** One trade's P&L through its life (trade_curve.py): ["HH:MM", P&L before charges] points, the entry at 0 and a closed
+ * trade's exit at its booked P&L. `src`: the minute P&L log, the 1-minute candles, or only the entry and exit ("ends"). */
+export type TradeCurve = { pts: [string, number][]; src: "log" | "candles" | "ends" | "none"; open: boolean };
+
 /** One group of closed trades by trending / fading at entry (the SMA gap rule). */
 export type GapGroupRow = Omit<TrendGroupRow, "group"> & { group: import("./trendAtEntry").GapGroup };
 
@@ -4066,6 +4070,9 @@ export const smaApi = {
         ),
       })
     ),
+  /** Each trade's P&L through its life (backend trade_curve.py), for the blotter's small line graphs. Any book. */
+  tradeCurves: (ids: number[]) =>
+    request<{ curves: Record<string, TradeCurve> }>(`/api/trades/curves?ids=${ids.join(",")}`, undefined, 20000),
   tradeCounts: () =>
     request<Record<TradeBookMode, number>>(deskBot() != null ? `/api/trades/counts?bot=${deskBot()}` : "/api/trades/counts"),
   /** This desk's bot's replay (each bot has its own; they can play together). */

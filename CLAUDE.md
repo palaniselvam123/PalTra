@@ -717,7 +717,21 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   and the Backtests tables (runs `backtests.cols.runs`, day-wise `backtests.cols.days`, per-stock `backtests.cols.stocks`)
   use `components/ui/columnOrder.tsx` (`useColumnOrder`, `inOrder`, `ColumnHint`) like the Scalp tables: drag a header
   onto another to move the column, kept per browser, "Reset columns" to undo; the blotter's Trade ID / Stock columns
-  stay pinned only while they are the first two. Display only.
+  stay pinned only while they are the first two. Display only. **Columns menu** (owner's request): `ColumnHint` with
+  `cols` shows `ColumnMenu` (tick to show / hide, up / down to move, Show all, Reset; hidden ones kept as
+  `<storeKey>.hidden`, never the last column); `useColumnOrder`'s `order` leaves the hidden columns out, so a table that
+  draws `order` hides them in its header and rows alike. The menu reads each heading from the header cells' `data-col` /
+  `data-colgroup` (set by `dragProps`; names kept in `columns.labels.v1` for hidden ones, `labels` for empty headings). A
+  column added later lands next to its default neighbour in a saved order. Two tables on one key (the blotter's open
+  and closed trades) follow each other (`paltra:columns` window event).
+  **P&L path** (the blotter's column after P&L, and on the phone cards; owner's request): a small line of each trade's
+  P&L from entry to exit, before charges (`components/Terminal/TradeSpark.tsx`, store `lib/tradeCurves.ts`: one call per
+  page of trades, open trades again every minute, the live P&L added to their end; green ends in profit, red in a loss,
+  dashed ₹0 line, the title gives the best / worst minute). From `GET /api/trades/curves?ids=` (`backend/trade_curve.py`,
+  any book, at most `MAX_IDS` 400; read-only): the P&L log's minutes (`open_pnl_log.stock_windows`: replays by run, market
+  days by the trade's desk and mode, matched on symbol, side and fill), else the 1-minute candles (the replay / Strategy
+  lab day cache, never downloaded; today the bots' `_tapes`), the entry at 0 and the exit at `gross_pnl`, thinned to
+  `2 × BUCKETS` points keeping each bucket's low and high; `src` log / candles / ends (only entry and exit known).
   **Run # filter** (Replay blotter, display only): `GET /api/trades/book?mode=REPLAY&run=N` (`StrategyEngine.book(..., run_id=)`) gives one backtest run's trades however old the run; the blotter's Run # box (`TradeHistoryTable` `useRunChoices`, a datalist of `replayRuns(500)`) loads them and every other filter, the Summary and the PDF apply on top.
   Every bar that sticks to the top (desk menu bar, terminal header, blotter bar, Settings section links, Settings bot tabs
   (`settings-bot-tabs`, under the section links) and Save bar, chart page header) has a freeze / unfreeze pin (`components/ui/PinToggle.tsx`, `lib/usePinned.ts`, kept per browser).
@@ -3185,7 +3199,13 @@ spinning top), body and range) / Matched / Call columns
   browser in `table.widths.v1`, keyed by the page path plus the table's headings (or `data-table-id`) and each column's
   heading text, so they survive React re-drawing, sorting and moved columns. A table opts out with `data-no-resize`. The
   same pass makes a table's scrolling box a Tab stop (`reachable`: `tabindex`, a name from its headings), so a wide table
-  can be scrolled with the keyboard. `components/Layout/SkipLink.tsx` is the first Tab stop on every page ("Skip to the
+  can be scrolled with the keyboard. **Show / hide columns on every table** (`components/Layout/TableColumns.tsx`, next to `TableResizer` in the root
+  layout; owner's request): hover a table (or Alt + Shift + C inside it) for a "Columns" button whose menu ticks columns
+  on and off, kept per browser in `table.hidden.v1` by `TableResizer.tableKey`; the hidden ones are CSS rules
+  (`table[data-colh] > * > tr:has(> :nth-child(N):last-child) > :nth-child(i)`), so only rows with as many cells as the
+  heading row lose them and React re-drawing keeps them. Tables with movable columns (`data-col` headings) use their own
+  menu; a heading spanning columns, or `data-no-resize`, opts out. Column names skip the "New" chip (`data-newtag`,
+  `columnOrder.headingText`). `components/Layout/SkipLink.tsx` is the first Tab stop on every page ("Skip to the
   page", focuses `<main>`). Every page has one `<h1>` (visually hidden where the design has none) and its own tab title.
 - **Accessibility basics** (`frontend/src/app/globals.css` "accessibility"; display only): text on a filled accent uses
   `text-on-accent` (`--c-on-accent`: near-black in the dark theme, white in the light one; never `text-white` on
