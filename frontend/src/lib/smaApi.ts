@@ -2862,6 +2862,8 @@ export type ReplayRun = {
   stocks?: ReplayStockRow[];
   /** Closed trades by the trend at entry (handoff_log.by_regime), on the run detail only. */
   by_regime?: TrendGroupRow[];
+  /** Closed trades by trending / fading at entry (handoff_log.by_gap: the SMA gap rule), on the run detail only. */
+  by_gap?: GapGroupRow[];
   /** Where each stock was handed during the run (handoff_log.rows), on the run detail only. */
   handoff_trail?: HandoffRow[];
   /** Each day's highest / lowest P&L (closed + open) on the run's P&L log, with when and which came first. */
@@ -2884,6 +2886,9 @@ export type DaySwing = {
   last_at: string;
   points: number;
 };
+
+/** One group of closed trades by trending / fading at entry (the SMA gap rule). */
+export type GapGroupRow = Omit<TrendGroupRow, "group"> & { group: import("./trendAtEntry").GapGroup };
 
 /** One group of closed trades by the trend at entry. */
 export type TrendGroupRow = {

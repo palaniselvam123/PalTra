@@ -53,3 +53,33 @@ def test_short_tape_gives_nothing_and_cache_reuses_within_the_candle():
     a = stock_regime.cached(1, "X", frame, 9, 21, 5, later)
     b = stock_regime.cached(1, "X", frame, 9, 21, 5, later + dt.timedelta(seconds=20))
     assert a is b
+
+
+def test_the_sma_gap_read_says_trending_then_fading():
+    # A steady climb: SMA fast above slow with the gap at its widest, so it is still trending.
+    climb = [100 + 0.4 * math.sin(i / 2) for i in range(60)] + [100 + 0.15 * i for i in range(1, 91)]
+    now = dt.datetime(2026, 11, 4, 11, 46, tzinfo=IST)
+    r = stock_regime.read(_frame(climb), 9, 21, 1, now)
+    assert r["sma_side"] == "BULLISH" and r["gap_pct"] > 0
+    assert r["gap_peak_pct"] >= r["gap_pct"] and r["fading"] is False
+    assert r["run_candles"] > 0 and r["run_since_ts"] < int(now.timestamp())
+    assert r["run_carried"] is False  # the climb began today
+    # The same climb, then a slow drift: the SMAs stay bullish but the gap shrinks under half its widest.
+    drift = climb + [climb[-1] + 0.01 * i for i in range(1, 41)]
+    later = now + dt.timedelta(minutes=40)
+    f = stock_regime.read(_frame(drift), 9, 21, 1, later)
+    assert f["sma_side"] == "BULLISH" and f["fading"] is True
+    assert abs(f["gap_pct"]) < 0.5 * f["gap_peak_pct"]
+    assert f["run_since_ts"] == r["run_since_ts"]
+
+
+def test_a_trend_from_yesterday_counts_from_the_open_like_the_card():
+    # The SMAs turned up yesterday and stay up today: the run, its widest gap and the fading read are today's.
+    warm = _tape(PREV, [100 + 0.1 * i for i in range(120)])
+    today = _tape(DAY, [112 + 0.1 * i for i in range(60)])
+    frame = pd.concat([warm, today], ignore_index=True)
+    now = dt.datetime(2026, 11, 4, 10, 16, tzinfo=IST)
+    r = stock_regime.read(frame, 9, 21, 1, now)
+    open_ts = int(dt.datetime(2026, 11, 4, 9, 15, tzinfo=IST).timestamp())
+    assert r["sma_side"] == "BULLISH" and r["run_carried"] is True
+    assert r["run_since_ts"] == open_ts and r["run_candles"] <= 61

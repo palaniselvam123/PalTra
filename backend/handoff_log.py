@@ -5,7 +5,8 @@
   replay the row carries the run and the replayed time, so a backtest shows where each stock went.
 * `rows` reads them back for the blotter (`GET /api/handoffs`) and a backtest run (`replay.get_run`).
 * `regime_json` / `parse` store the choppy / trending read (`stock_regime`) on a trade at its entry
-  (`TradeLog.entry_regime`); `by_regime` totals a list of trades by it.
+  (`TradeLog.entry_regime`); `by_regime` totals a list of trades by it, `by_gap` by the SMA gap read kept with it
+  (`gap_label`: trending / fading, with / against the trade).
 """
 from __future__ import annotations
 
@@ -32,7 +33,7 @@ def regime_json(regime: dict | None) -> str | None:
     """The fields of a `stock_regime` read worth keeping on a trade or hand-off (no per-candle phase list)."""
     if not regime:
         return None
-    keep = {k: regime.get(k) for k in ("phase", "score", "crosses", "phase_since", "phase_move_pct", "minutes")}
+    keep = {k: regime.get(k) for k in ("phase", "score", "crosses", "phase_since", "phase_move_pct", "minutes", *GAP_KEYS)}
     return json.dumps(keep)
 
 
@@ -176,6 +177,29 @@ GROUP_WORDS = {
 }
 
 
+# The SMA gap read kept with the trend (stock_regime: the Trend quality card's gap and "⚠ fading").
+GAP_KEYS = ("sma_side", "gap_pct", "gap_peak_pct", "run_candles", "run_since_ts", "run_carried", "fading")
+
+
+def gap_label(regime: dict | None, direction: str | None) -> str:
+    """TRENDING / FADING for the SMA gap at entry (fading = under half its widest today since the SMAs went that way),
+    plus WITH / AGAINST: whether SMA fast was on the trade's side. UNKNOWN for trades saved before it was kept."""
+    if not regime or regime.get("sma_side") not in ("BULLISH", "BEARISH") or regime.get("fading") is None:
+        return "UNKNOWN"
+    long = (direction or "").upper() in ("LONG", "BUY")
+    with_it = (regime["sma_side"] == "BULLISH") == long
+    return f"{'FADING' if regime['fading'] else 'TRENDING'}_{'WITH' if with_it else 'AGAINST'}"
+
+
+GAP_WORDS = {
+    "TRENDING_WITH": "Trending, with the trade",
+    "FADING_WITH": "Fading, with the trade",
+    "TRENDING_AGAINST": "Trending, against the trade",
+    "FADING_AGAINST": "Fading, against the trade",
+    "UNKNOWN": "Not read (older trade or too few candles)",
+}
+
+
 # A cut trade closes within this many seconds of its hand-off row (the replay notes the row right after the close).
 MATCH_SEC = 120
 
@@ -250,19 +274,28 @@ def with_pnl(rows: list[dict], trades: list) -> list[dict]:
 
 def by_regime(trades: list) -> list[dict]:
     """Closed trades totalled by the trend at entry: count, wins, P&L before and after charges."""
+    return _totals(trades, trend_label, GROUP_WORDS)
+
+
+def by_gap(trades: list) -> list[dict]:
+    """Closed trades totalled by the SMA gap at entry (trending / fading, with / against the trade)."""
+    return _totals(trades, gap_label, GAP_WORDS)
+
+
+def _totals(trades: list, label, words: dict) -> list[dict]:
     groups: dict[str, dict] = {}
     for t in trades:
         if getattr(t, "exit_price", None) is None:
             continue
-        key = trend_label(parse(getattr(t, "entry_regime", None)), getattr(t, "direction", None))
-        g = groups.setdefault(key, {"group": key, "label": GROUP_WORDS[key], "trades": 0, "wins": 0, "gross": 0.0, "net": 0.0})
+        key = label(parse(getattr(t, "entry_regime", None)), getattr(t, "direction", None))
+        g = groups.setdefault(key, {"group": key, "label": words[key], "trades": 0, "wins": 0, "gross": 0.0, "net": 0.0})
         gross = float(getattr(t, "gross_pnl", None) or 0.0)
         g["trades"] += 1
         g["wins"] += 1 if gross > 0 else 0
         g["gross"] += gross
         net = getattr(t, "net_pnl", None)
         g["net"] += float(net if net is not None else gross)
-    order = list(GROUP_WORDS)
+    order = list(words)
     out = sorted(groups.values(), key=lambda g: order.index(g["group"]))
     for g in out:
         g["gross"] = round(g["gross"], 2)

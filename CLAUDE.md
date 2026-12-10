@@ -2017,7 +2017,15 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   rows; PAPER, LIVE, replays). The blotter's "Trend at entry" column and filter (with / against a trend, choppy, not read;
   `lib/trendAtEntry.ts`), the CSVs (`trend_at_entry`), the backtest PDF (trade column and "By trend at entry",
   `lib/backtestPdf.ts`) and the run detail's **By trend at entry** table (`replay.get_run` → `by_regime`,
-  `components/Terminal/HandoffTrail.ByTrend`). **Hand-offs**: every hand-off attempt between the bots, moved or not, is a
+  `components/Terminal/HandoffTrail.ByTrend`). **Trending / fading at entry** (owner's request): the same read carries the
+  Trend quality card's SMA gap (`stock_regime`, `chop_scan._run_read` on today's candles like the card: `sma_side`,
+  signed `gap_pct`, `gap_peak_pct` = the widest |gap| today since the SMAs went that way, `run_candles`, `run_since_ts`,
+  `run_carried` (already that way at the open), `fading` = `trend_rank.is_fading`, under half the widest),
+  kept on the trade (`handoff_log.GAP_KEYS`); `gap_label` TRENDING / FADING, WITH / AGAINST the trade. The blotter's
+  Trend at entry cell adds a Trending (blue) / Fading (amber) / against (violet) chip with "gap … · widest …"
+  (`lib/trendAtEntry.ts` `gapShort` / `gapText`), the "Trending / fading" filter, the CSV's
+  `trending_or_fading_at_entry`, the run detail's **By trending / fading at entry** (`get_run` → `by_gap`,
+  `HandoffTrail.ByGap`) and the backtest PDF. Older trades read "gap not read". **Hand-offs**: every hand-off attempt between the bots, moved or not, is a
   `HandoffLog` row (`record`: time on the engine's clock, mode, run, from / to bot, stock, kind `RECOVERY` / `VTURN_LOSS` →
   Bot 2, `BREAKOUT` → Bot 3, `FAST_MOVE` → Bot 5 / `FAST_BACK`, why, result, the closed trade, the trend then), written by
   `StrategyEngine._log_handoff` (`_hand_to_chop_bot`, `_watch_breakout`), `FastBot._record` (live; the same result kept at

@@ -2,7 +2,7 @@
  * One backtest (replay run) as a PDF: settings, totals, day-wise P&L and
  * every trade. Built in the browser; jsPDF loads only when asked for.
  */
-import { TREND_GROUP_WORDS, trendGroup, trendShort, trendText, type TrendGroup } from "./trendAtEntry";
+import { GAP_GROUP_WORDS, TREND_GROUP_WORDS, gapGroup, gapShort, trendGroup, trendShort, trendText, type GapGroup, type TrendGroup } from "./trendAtEntry";
 import { istStamp } from "@/lib/format";
 import { pnlAtPrice, type MarketRead, type ReplayRun, type TradeRow } from "@/lib/smaApi";
 
@@ -345,6 +345,49 @@ export async function downloadBacktestPdf({
     y = after() + 22;
   }
 
+  // The same trades by trending / fading at entry (the Trend quality card's SMA gap rule), when the run kept it.
+  const byGap = new Map<GapGroup, { trades: number; wins: number; pnl: number }>();
+  for (const r of trades) {
+    if (r.exit_price == null) continue;
+    const g = gapGroup(r.entry_regime, r.direction);
+    const cur = byGap.get(g) ?? { trades: 0, wins: 0, pnl: 0 };
+    cur.trades += 1;
+    cur.wins += (r.net_pnl ?? 0) > 0 ? 1 : 0;
+    cur.pnl += r.net_pnl ?? 0;
+    byGap.set(g, cur);
+  }
+  const gapRows = (Object.keys(GAP_GROUP_WORDS) as GapGroup[]).filter((g) => byGap.has(g));
+  if (gapRows.some((g) => g !== "UNKNOWN")) {
+    if (y > doc.internal.pageSize.getHeight() - 120) {
+      doc.addPage();
+      y = 48;
+    }
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(12);
+    doc.text("By trending / fading at entry", margin, y);
+    autoTable(doc, {
+      startY: y + 6,
+      margin: { left: margin, right: margin },
+      theme: "striped",
+      head: [["SMA gap when it opened", "Trades", "Won", "Win %", pnlHead]],
+      body: gapRows.map((g) => {
+        const v = byGap.get(g)!;
+        return [GAP_GROUP_WORDS[g], v.trades, v.wins, v.trades ? `${((100 * v.wins) / v.trades).toFixed(0)}%` : "-", pdfMoney(v.pnl)];
+      }),
+      styles: { fontSize: 8.5, cellPadding: 3.5 },
+      headStyles: { fillColor: [30, 41, 59] },
+      columnStyles: Object.fromEntries([1, 2, 3, 4].map((i) => [i, { halign: "right" as const }])),
+      didParseCell: (cell) => {
+        if (cell.section === "head" && cell.column.index > 0) cell.cell.styles.halign = "right";
+        if (cell.section === "body" && cell.column.index === 4) cell.cell.styles.textColor = tone(byGap.get(gapRows[cell.row.index])!.pnl);
+      },
+    });
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.text("Fading = the gap between SMA fast and slow had shrunk under half its widest today since the SMAs went that way.", margin, after() + 12);
+    y = after() + 30;
+  }
+
   const handoffs = [...(run.handoff_trail ?? [])].reverse();
   if (handoffs.length) {
     if (y > doc.internal.pageSize.getHeight() - 80) {
@@ -441,7 +484,9 @@ export async function downloadBacktestPdf({
           r.max_low == null ? "-" : `${price(r.max_low)}\n${pdfMoney(pnlAtPrice(r, r.max_low))}`,
           signedPts(r.points),
           r.exit_price == null ? "Open" : reasons[r.exit_reason || ""] ?? (r.exit_reason || "Closed"),
-          (trendShort(r.entry_regime, r.direction) ?? "-").replace(/ [↑↓]/, ""),
+          [(trendShort(r.entry_regime, r.direction) ?? "-").replace(/ [↑↓]/, ""), gapShort(r.entry_regime, r.direction)?.replace(/ [▲▼]/, "")]
+            .filter(Boolean)
+            .join("\n"),
           marketReadText(marketReads?.[String(r.id)]),
           r.brokerage_and_taxes == null ? "-" : pdfMoney(r.brokerage_and_taxes).replace("+", ""),
           pdfMoney(r.net_pnl),
