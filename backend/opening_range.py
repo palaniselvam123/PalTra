@@ -4,11 +4,13 @@ Read on the bot's own closed candles of today, once the 09:15–09:30 bars are c
 (the window is always 09:15–09:30 IST whatever the bot's candle size). All four
 are off by default and judged per bot and per stock, in PAPER and LIVE.
 
-* **Volume** (`or_volume`): the 09:15–09:30 volume is at least `or_volume_ratio`
-  times the average volume of the same minutes on the previous sessions' data kept
-  in the frame; the frame only has today plus the lookback, so it compares with the
-  average per-minute volume of the 20 minutes before 09:15 (the same arithmetic
-  `minute_volume_stats` uses). Missing volume refuses the buy or sell.
+* **Volume** (`or_volume`): the 09:15–09:30 volume per minute is at least
+  `or_volume_ratio` times the average of the same window on the last `LOOKBACK` (5)
+  earlier sessions. The live bot, the replay and the Strategy lab each load enough
+  days for those 5 sessions (`sessions_needed`, `candles.sessions_need`), so all
+  three compare with the same days (owner's case: the replay held about one earlier
+  session, the live bot four and the lab ten, so one setting gave three answers).
+  Missing volume refuses the buy or sell.
 * **VWAP** (`or_vwap`): all candles of the window closed on the trade's side of
   session VWAP (above for a buy, below for a sell).
 * **SMA spread** (`or_spread`): the SMA fast and slow are pulling apart: the gap in
@@ -36,7 +38,8 @@ WINDOW_START = dt.time(9, 15)
 WINDOW_END = dt.time(9, 30)
 DEFAULT_VOLUME_RATIO = 2.0
 DEFAULT_SPREAD_PCT = 0.10
-LOOKBACK = 20
+#: Earlier sessions the opening volume is compared with (owner's choice: the last 5, in live, replays and the lab).
+LOOKBACK = 5
 
 CHECKS = ("or_volume", "or_vwap", "or_spread", "or_break")
 
@@ -47,6 +50,11 @@ def _num(value, default: float) -> float:
     except (TypeError, ValueError):
         return default
     return default if pd.isna(out) else out
+
+
+def sessions_needed(cfg) -> int:
+    """Sessions of 1-minute candles (today included) a stock needs for the opening volume check, 0 when it is off."""
+    return LOOKBACK + 1 if on(cfg, "or_volume") else 0
 
 
 def ratio(cfg) -> float:

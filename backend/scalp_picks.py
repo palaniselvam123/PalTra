@@ -34,6 +34,9 @@ class PickRule:
     min_atr_pct: float = DEFAULT_MIN_ATR_PCT
     min_value_cr: float = DEFAULT_MIN_VALUE_CR
     require_bias: bool = True
+    #: Last price (LTP) range in ₹ at the pick time, 0 = no bound: stocks outside it are never picked.
+    price_min: float = 0.0
+    price_max: float = 0.0
 
     def as_dict(self) -> dict:
         return {
@@ -42,6 +45,8 @@ class PickRule:
             "min_atr_pct": self.min_atr_pct,
             "min_value_cr": self.min_value_cr,
             "require_bias": self.require_bias,
+            "price_min": self.price_min,
+            "price_max": self.price_max,
         }
 
 
@@ -114,6 +119,11 @@ def picks_for_day(frames: dict[str, pd.DataFrame], day: dt.date, rule: PickRule)
         bars = bars_known_at(frame, day, rule.pick_time)
         if len(bars) < 2:
             continue
+        if rule.price_min or rule.price_max:
+            from trend_picks import price_ok
+
+            if not price_ok(bars[-1].close, rule.price_min, rule.price_max):
+                continue
         row = score_row(
             symbol,
             bars,
@@ -164,6 +174,7 @@ def rule_from_dict(data: dict, sma_fast: int = 9, sma_slow: int = 21):
             sma_fast=int(data.get("sma_fast") or sma_fast), sma_slow=int(data.get("sma_slow") or sma_slow),
             candles="HA" if str(data.get("candles") or "").upper() == "HA" else "NORMAL",
             skip_candles=int(data.get("skip_candles") or 0),
+            price_min=float(data.get("price_min") or 0.0), price_max=float(data.get("price_max") or 0.0),
         )
     if kind == "ACTIVE":
         import active_picks
@@ -172,6 +183,7 @@ def rule_from_dict(data: dict, sma_fast: int = 9, sma_slow: int = 21):
             pick_time=_hhmm(data.get("pick_time"), dt.time(10, 0)), top_n=int(data.get("top_n") or 10),
             rank=str(data.get("rank") or "rvol"), bias=str(data.get("bias") or "BOTH"),
             min_value_cr=float(data.get("min_value_cr") or 0.0),
+            price_min=float(data.get("price_min") or 0.0), price_max=float(data.get("price_max") or 0.0),
         )
     if kind == "SAVED":
         import saved_picks
@@ -190,11 +202,13 @@ def rule_from_dict(data: dict, sma_fast: int = 9, sma_slow: int = 21):
             skip_candles=int(data.get("skip_candles") or 0),
             min_rvol=float(data.get("min_rvol") or 0.0),
             min_checks=int(data.get("min_checks") or 6), side=str(data.get("side") or "BOTH"),
+            stack=bool(data.get("stack")), widen=int(data.get("widen") or 0), third=int(data.get("third") or 50),
             pct=float(data.get("pct") or 70.0), pressure_side=str(data.get("pressure_side") or "BOTH"),
             min_value_cr=float(data.get("min_value_cr") or 0.0), max_day=int(data.get("max_day") or 10),
             price_min=float(data.get("price_min") or 0.0), price_max=float(data.get("price_max") or 0.0),
             basis=str(data.get("basis") or "WAITING"), flow_pct=float(data.get("flow_pct") or 60.0),
             force_strong=bool(data.get("force_strong")), force_pressure=bool(data.get("force_pressure")),
+            ready_strong=bool(data.get("ready_strong")),
             active_hits={str(k): [tuple(h) for h in v] for k, v in hits.items() if isinstance(v, list)},
         )
     return PickRule(
@@ -202,6 +216,7 @@ def rule_from_dict(data: dict, sma_fast: int = 9, sma_slow: int = 21):
         min_atr_pct=float(data.get("min_atr_pct") if data.get("min_atr_pct") is not None else DEFAULT_MIN_ATR_PCT),
         min_value_cr=float(data.get("min_value_cr") if data.get("min_value_cr") is not None else DEFAULT_MIN_VALUE_CR),
         require_bias=bool(data.get("require_bias", True)),
+        price_min=float(data.get("price_min") or 0.0), price_max=float(data.get("price_max") or 0.0),
     )
 
 

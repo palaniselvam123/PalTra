@@ -259,5 +259,5 @@ export function useArming(priceOf?: (symbol: string) => number | null | undefine
     </>
   );
 
-  return { armed, arming, armNote, arm, armSeveral, loadDesks, dialogs };
+  return { armed, arming, armNote, arm, armSeveral, loadDesks, dialogs, desks: deskDesks };
 }

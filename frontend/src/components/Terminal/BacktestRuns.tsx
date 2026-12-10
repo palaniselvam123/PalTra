@@ -2,8 +2,8 @@
 
 import { ByTrend, HandoffSection } from "./HandoffTrail";
 import { TrendReadings } from "./TrendReadings";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, FileDown, LineChart, ListPlus, Loader2, Play, RotateCcw, Trash2 } from "lucide-react";
+import { Fragment, type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, ChevronRight, FileDown, LineChart, ListPlus, Loader2, Play, RotateCcw, Star, Trash2 } from "lucide-react";
 import { BacktestQueuePanel } from "@/components/Scalp/BacktestQueue";
 import clsx from "clsx";
 import { readReverse } from "@/components/Terminal/ReverseOwnSettings";
@@ -103,6 +103,123 @@ export function RunSourceTag({ run }: { run: ReplayRun }) {
   );
 }
 
+/** "from run #N": the completed run this one was started from (Run again / Queue again). Clicking opens that run. */
+function FromRunTag({ run, onOpen }: { run: ReplayRun; onOpen?: (id: number) => void }) {
+  if (!run.from_run) return null;
+  const id = run.from_run;
+  const text = `from run #${id}`;
+  return onOpen ? (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onOpen(id);
+      }}
+      className="ml-1 rounded border border-slate-600 px-1 text-[11px] text-slate-300 hover:border-sky-400 hover:text-sky-300"
+      title={`Started from backtest run #${id}: open it`}
+    >
+      {text}
+    </button>
+  ) : (
+    <span className="ml-1 rounded border border-slate-600 px-1 text-[11px] text-slate-300" title={`Started from backtest run #${id}`}>
+      {text}
+    </span>
+  );
+}
+
+/** The person's own notes on a run: typed, saved with Save (blank clears). Display only; nothing replays differently. */
+/** The run's ★: click to add it to (or take it off) the favourites. Display only. */
+export function FavoriteStar({ run, onChange }: { run: ReplayRun; onChange?: () => void }) {
+  const [on, setOn] = useState(Boolean(run.favorite));
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setOn(Boolean(run.favorite)), [run.favorite]);
+  const flip = (e: MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    const next = !on;
+    setOn(next);
+    setBusy(true);
+    smaApi
+      .replayRunFavorite(run.id, next)
+      .then(() => onChange?.())
+      .catch(() => setOn(!next))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <button
+      type="button"
+      onClick={flip}
+      disabled={busy}
+      aria-pressed={on}
+      aria-label={on ? `Remove run ${run.id} from favourites` : `Add run ${run.id} to favourites`}
+      title={on ? "Favourite: click to remove" : "Add to favourites"}
+      className={clsx("rounded p-0.5", on ? "text-amber-400" : "text-slate-500 hover:text-amber-300")}
+    >
+      <Star className="h-4 w-4" fill={on ? "currentColor" : "none"} />
+    </button>
+  );
+}
+
+function RunNotes({ run }: { run: ReplayRun }) {
+  const [saved, setSaved] = useState(run.note ?? "");
+  const [text, setText] = useState(run.note ?? "");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  useEffect(() => {
+    setSaved(run.note ?? "");
+    setText(run.note ?? "");
+    setMsg(null);
+  }, [run.id, run.note]);
+  const changed = text.trim() !== saved.trim();
+  const save = () => {
+    setBusy(true);
+    smaApi
+      .replayRunNote(run.id, text)
+      .then((r) => {
+        setSaved(r.note);
+        setText(r.note);
+        setMsg("Saved");
+      })
+      .catch((err: unknown) => setMsg(err instanceof Error ? err.message : "Could not save"))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="mb-3 rounded-lg border border-slate-700 bg-slate-900/40 px-3 py-2 text-xs">
+      <label htmlFor={`run-note-${run.id}`} className="mb-1 flex items-center gap-2 font-semibold text-slate-200">
+        Notes <NewTag id="bt-run-notes" />
+        {run.from_run ? <span className="font-normal text-slate-400">· started from run #{run.from_run}</span> : null}
+      </label>
+      <textarea
+        id={`run-note-${run.id}`}
+        value={text}
+        maxLength={2000}
+        rows={2}
+        onChange={(e) => {
+          setText(e.target.value);
+          setMsg(null);
+        }}
+        placeholder="What you changed or noticed in this run, e.g. tighter stop, 5-minute candles, VWAP check on"
+        className="w-full resize-y rounded border border-slate-700 bg-base px-2 py-1 text-slate-200"
+      />
+      <div className="mt-1 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={save}
+          disabled={busy || !changed}
+          className="rounded bg-sky-600 px-2 py-0.5 text-white disabled:opacity-40"
+        >
+          {busy ? "Saving…" : "Save notes"}
+        </button>
+        {changed ? (
+          <button type="button" onClick={() => setText(saved)} className="text-slate-400 hover:text-slate-200">
+            Undo
+          </button>
+        ) : null}
+        {msg ? <span className="text-slate-400">{msg}</span> : null}
+      </div>
+    </div>
+  );
+}
+
 /** Which backtest made the picks, in words. */
 const SAVED_COLUMN_LABEL: Record<string, string> = {
   rvol: "Vol vs usual", value: "Money traded", buyers: "Buyers % (waiting)", sellers: "Sellers % (waiting)",
@@ -123,6 +240,7 @@ function pickKindLabel(pick: ScalpPickRule): string {
 function pickHeadline(pick: ScalpPickInfo): string {
   if (pick.kind === "AUTOARM") {
     const r = pick as unknown as Record<string, unknown>;
+    if (r.source === "READY") return `Bot-ready scan ${String(r.first ?? pick.pick_time)}-${String(r.last ?? "")}`;
     const src = r.source === "TREND" ? "Trend quality" : r.source === "ACTIVE" ? "Most active" : "Trend quality + Most active";
     return `Auto-arm (${src}) ${String(r.first ?? pick.pick_time)}-${String(r.last ?? "")}`;
   }
@@ -144,13 +262,33 @@ export function pickRuleRows(run: { settings: Settings; days_total?: number; sta
   if (n("universe") != null) rows.push(["Stocks read", String(n("universe"))]);
   if (pick.kind === "AUTOARM") {
     const src = s("source");
+    if (src === "READY") {
+      const left = r.not_ready && typeof r.not_ready === "object"
+        ? Object.values(r.not_ready as Record<string, unknown[]>).reduce((t, v) => t + (Array.isArray(v) ? v.length : 0), 0)
+        : 0;
+      const more = r.not_ready_more && typeof r.not_ready_more === "object"
+        ? Object.values(r.not_ready_more as Record<string, number>).reduce((t, v) => t + (Number(v) || 0), 0)
+        : 0;
+      rows.push(["Stocks found by", "Bot-ready scan: no scan rule of its own; a stock was armed the first time the bot's own entry signal and every ticked entry check agreed"]);
+      rows.push(["Asked between", `${s("first") ?? "-"} and ${s("last") ?? "-"} IST, every ${n("every_min") ?? 5} min`]);
+      rows.push(["Side", s("side") === "UP" ? "buys only" : s("side") === "DOWN" ? "sells only" : "buys and sells"]);
+      if (s("until")) rows.push(["Trade until", `${s("until")} IST (squared off there)`]);
+      rows.push(["At most", `${n("max_day") ?? 10} stocks a day`]);
+      if (left + more) rows.push(["Never ready", `${left + more} stock-day(s) the bot would not have traded`]);
+      return rows;
+    }
     rows.push(["Stocks found by", src === "TREND" ? "Trend quality" : src === "ACTIVE" ? "Most active" : "Trend quality and Most active"]);
     rows.push(["Arm between", `${s("first") ?? "-"} and ${s("last") ?? "-"} IST`]);
     if (src !== "ACTIVE") {
       rows.push(["Trend read every", `${n("every_min") ?? "-"} min`]);
       rows.push(["Trend candle", `${n("minutes") ?? "-"} min${s("candles") === "HA" ? ", Heikin Ashi" : ""}`]);
       if (n("skip_candles")) rows.push(["Skip today's first candles", `${n("skip_candles")}`]);
+      if (n("sma_fast") && n("sma_slow")) rows.push(["Trend read on", `SMA ${n("sma_fast")} / ${n("sma_slow")}`]);
       rows.push(["Strong trend", `${n("min_checks") ?? 6} of 7 checks or more, ${s("side") === "UP" ? "up only" : s("side") === "DOWN" ? "down only" : "up or down"}`]);
+      if (r.stack || n("widen")) {
+        const lines = [n("sma_fast"), n("sma_slow"), n("third")].filter((v): v is number => !!v).sort((a, b) => a - b);
+        rows.push(["Three SMAs stacked", `SMA ${lines.join(" / ")} in order the trend's way${n("widen") ? `, both gaps widening ${n("widen")}+ candles` : ""}`]);
+      }
     }
     if (src !== "TREND") {
       const who = s("pressure_side") === "BUY" ? "buyers" : s("pressure_side") === "SELL" ? "sellers" : "buyers or sellers";
@@ -168,6 +306,12 @@ export function pickRuleRows(run: { settings: Settings; days_total?: number; sta
     if (r.force_strong || r.force_pressure) {
       const which = r.force_strong && r.force_pressure ? "every armed stock" : r.force_strong ? "Trend quality stocks" : "Most active stocks";
       rows.push(["Force order when armed", `on (${which}): entered at once at the arm minute, side from the bot's entry rule`]);
+    }
+    if (r.ready_strong) {
+      const missed = r.not_ready && typeof r.not_ready === "object"
+        ? Object.values(r.not_ready as Record<string, unknown[]>).reduce((n, v) => n + (Array.isArray(v) ? v.length : 0), 0)
+        : 0;
+      rows.push(["Arm only when the bot would trade it", `on: a Trend quality pick was armed once the bot's signal and entry checks agreed${missed ? ` (${missed} strong pick(s) never got there)` : ""}`]);
     }
     return rows;
   }
@@ -202,6 +346,7 @@ export function pickRuleRows(run: { settings: Settings; days_total?: number; sta
     if (pick.min_value_cr != null) rows.push(["Money traded at least", `Rs ${pick.min_value_cr} cr`]);
     rows.push(["Needs a bias", pick.require_bias ? "yes" : "no"]);
   }
+  if (n("price_min") || n("price_max")) rows.push(["Price range", `${rupee(n("price_min"))} to ${rupee(n("price_max"))}`]);
   return rows;
 }
 
@@ -411,10 +556,19 @@ export function strategyLabel(s: Settings): string {
     if (s.macd_exit) parts.push(`MACD ${s.macd_fast ?? 12}/${s.macd_slow ?? 26}/${s.macd_signal ?? 9} exit`);
     if (s.use_macd_grow) parts.push(`MACD histogram growing ${s.macd_grow_candles ?? 2} entry`);
     if (s.macd_shrink_exit) parts.push(`MACD histogram ${s.macd_shrink_candles ?? 2} exit`);
+    if (s.pc_entry) parts.push("candle-pattern check");
+    if (s.use_index) parts.push("Nifty check");
+    if (s.pc_exit) parts.push("candle-pattern exit");
+    if (s.triple_exit && s.sma_medium) parts.push(`SMA ${s.sma_fast ?? 9}/${s.sma_medium} exit`);
     if (s.use_cvd) parts.push(`Cum. delta ${s.cvd_lookback ?? 5} entry`);
     if (s.cvd_div_exit) parts.push(`Cum. delta divergence ${s.cvd_div_lookback ?? 10} exit`);
     if (s.reverse_on_exit) parts.push(`Reverse on ${String(s.reverse_on_exit).toLowerCase().replace(/,/g, " / ")} exit`);
     if (s.ha_colours) parts.push(s.ha_scope === "ENTRY" ? "Heikin Ashi entries" : s.ha_scope === "EXIT" ? "Heikin Ashi exits" : "Heikin Ashi colours");
+    if (s.use_sideways) parts.push(`skip sideways ${s.sideways_candles ?? 6} candles`);
+    if (s.use_fib) parts.push(`Fibonacci ${s.fib_zone_from ?? 38.2}-${s.fib_zone_to ?? 61.8}%`);
+    if (s.fib_pull) parts.push(`Fibonacci ${s.fib_pull_level ?? 50}% pullback entry`);
+    if (s.fib_target) parts.push(`Fibonacci ${s.fib_target_ext ?? 161.8}% target`);
+    if (s.use_room) parts.push(`room ${s.room_min_atr ?? 1} ATR${Number(s.room_min_rr ?? 1.5) > 0 ? ` / ${s.room_min_rr ?? 1.5}× stop` : ""}`);
     if (s.use_fresh) parts.push(`fresh trend${Number(s.fresh_rvol ?? 1.5) > 0 ? ` vol ${s.fresh_rvol ?? 1.5}×` : ""}`);
     if (s.use_level) parts.push(`level ${s.level_line ?? "BB_MIDDLE"}`);
     if (s.use_high52) parts.push(`52w high ${s.high52_side ?? "LONG"}${Number(s.high52_pct ?? 0) > 0 ? ` ±${s.high52_pct}%` : ""}`);
@@ -530,11 +684,60 @@ type RunFilters = {
   order: string;
   /** Where the run came from (its source tag's label), "ALL" = any. */
   source: string;
+  /** FAV = only starred runs, "ALL" = any. */
+  fav: string;
+  /** Keep only the best N runs (of those the other filters pass), "" = all. */
+  best: string;
+  /** What "best" means: NET = P&L, PER_TRADE = P&L per trade, ROC = return on the capital used, WIN = win %. */
+  bestBy: string;
+  /** Return on capital range in % (the run's P&L ÷ its capital: peak open value × the wallet's margin %), "" = no bound. */
+  rocMin: string;
+  rocMax: string;
+  /** Capital range in ₹ (peak open value × the wallet's margin %), "" = no bound. */
+  capMin: string;
+  capMax: string;
 };
 const NO_FILTERS: RunFilters = {
   text: "", bot: "ALL", result: "ALL", status: "ALL", from: "", to: "", pnlMin: "", pnlMax: "", minTrades: "", order: "NEW",
-  source: "ALL",
+  source: "ALL", fav: "ALL", best: "", bestBy: "NET", rocMin: "", rocMax: "", capMin: "", capMax: "",
 };
+
+/** Is the value inside a typed from / to range? Blank bounds are open; a swapped range is read the right way round. */
+function inRange(value: number, rawLo: string | undefined, rawHi: string | undefined): boolean {
+  const lo = boxNumber(rawLo ?? "");
+  const hi = boxNumber(rawHi ?? "");
+  if (lo == null && hi == null) return true;
+  const [a, b] = lo != null && hi != null && lo > hi ? [hi, lo] : [lo, hi];
+  if (a != null && value < a) return false;
+  if (b != null && value > b) return false;
+  return true;
+}
+
+/** The number the "Best runs" filter ranks by (higher is better), null for a run without trades. */
+function bestScore(run: ReplayRun, by: string, capital: (r: ReplayRun) => number): number | null {
+  const t = run.totals;
+  if (!t.trades) return null;
+  if (by === "PER_TRADE") return t.net / t.trades;
+  if (by === "WIN") return t.win_rate;
+  if (by === "ROC") {
+    const cap = capital(run);
+    return cap > 0 ? t.net / cap : null;
+  }
+  return t.net;
+}
+
+/** The best N runs by that score (the list's order is kept; ties go to the newer run). */
+function keepBest(runs: ReplayRun[], f: RunFilters, capital: (r: ReplayRun) => number): ReplayRun[] {
+  const n = Number(f.best);
+  if (!n) return runs;
+  const top = runs
+    .map((r) => ({ r, v: bestScore(r, f.bestBy, capital) }))
+    .filter((x): x is { r: ReplayRun; v: number } => x.v != null)
+    .sort((a, b) => b.v - a.v || b.r.id - a.r.id)
+    .slice(0, n);
+  const keep = new Set(top.map((x) => x.r.id));
+  return runs.filter((r) => keep.has(r.id));
+}
 
 /** A typed ₹ / count box as a number, or null when blank or not a number. */
 function boxNumber(raw: string): number | null {
@@ -562,7 +765,7 @@ function orderRuns(runs: ReplayRun[], order: string): ReplayRun[] {
 
 /** Does a run pass the Backtests filters? Stock / run # search, bot, result, status, replayed dates, P&L range and
  * fewest trades. */
-function runMatches(run: ReplayRun, f: RunFilters): boolean {
+function runMatches(run: ReplayRun, f: RunFilters, capital: (r: ReplayRun) => number): boolean {
   const text = f.text.trim().toUpperCase();
   if (text) {
     const hay = [`#${run.id}`, String(run.id), ...run.symbols].join(" ").toUpperCase();
@@ -570,6 +773,7 @@ function runMatches(run: ReplayRun, f: RunFilters): boolean {
   }
   if (f.bot !== "ALL" && String(Number(run.settings.bot ?? 1) || 1) !== f.bot) return false;
   if (f.source && f.source !== "ALL" && runSourceOf(run).label !== f.source) return false;
+  if (f.fav === "FAV" && !run.favorite) return false;
   const t = run.totals;
   if (f.result === "PROFIT" && !(t.trades > 0 && t.net > 0)) return false;
   if (f.result === "LOSS" && !(t.trades > 0 && t.net < 0)) return false;
@@ -587,6 +791,15 @@ function runMatches(run: ReplayRun, f: RunFilters): boolean {
   }
   const fewest = boxNumber(f.minTrades);
   if (fewest != null && t.trades < fewest) return false;
+  const capSet = boxNumber(f.capMin ?? "") != null || boxNumber(f.capMax ?? "") != null;
+  const rocSet = boxNumber(f.rocMin ?? "") != null || boxNumber(f.rocMax ?? "") != null;
+  if (capSet || rocSet) {
+    // A run without a capital figure (no trades, or saved before the capital was kept) has no return to judge.
+    const cap = capital(run);
+    if (!(cap > 0)) return false;
+    if (!inRange(cap, f.capMin, f.capMax)) return false;
+    if (!inRange((t.net / cap) * 100, f.rocMin, f.rocMax)) return false;
+  }
   return true;
 }
 
@@ -712,6 +925,15 @@ export const SETTING_ROWS: [string, (s: Settings) => string][] = [
   ["MACD cross exit", (s) => (s.macd_exit ? `On (${s.macd_fast ?? 12}/${s.macd_slow ?? 26}/${s.macd_signal ?? 9})` : "Off")],
   ["MACD histogram growing entry", (s) => (s.use_macd_grow ? `On (${s.macd_grow_candles ?? 2} candles)` : "Off")],
   ["MACD histogram exit", (s) => (s.macd_shrink_exit ? `On (${s.macd_shrink_candles ?? 2} candles against)` : "Off")],
+  ["Technical setups", (s) => (String(s.setup_entry ?? "") ? `${String(s.setup_entry).split(",").join(", ")}${Number(s.setup_vol_mult ?? 1.5) > 0 ? `, volume at least ${s.setup_vol_mult ?? 1.5}×` : ""}${s.setup_trend !== false ? ", with the day's trend" : ""}${s.setup_only ? ", only these open trades" : ""}` : "Off")],
+  ["Time stop", (s) => (Number(s.time_stop_candles ?? 0) > 0 ? `After ${s.time_stop_candles} candle(s) unless ${s.time_stop_atr ?? 0.5}× ATR in profit` : "Off")],
+  ["Pause after losses in a row", (s) => (Number(s.loss_streak_max ?? 0) > 0 ? `After ${s.loss_streak_max} (${Number(s.loss_streak_pause_min ?? 30) > 0 ? `${s.loss_streak_pause_min ?? 30} min` : "rest of the day"})` : "Off")],
+  ["Enter on the Trend quality arm", (s) => (s.arm_entry ? `On (entry checks asked for ${Number(s.arm_entry_wait_min ?? 30) > 0 ? `${s.arm_entry_wait_min ?? 30} min` : "the rest of the day"})` : "Off")],
+  ["Three-SMA entry (gaps widening)", (s) => (s.stack_entry ? `On (third SMA ${s.stack_third ?? 50}, widening ${s.stack_widen ?? 2} candle(s), each gap at least ${s.stack_min_gap ?? 0.05}%${s.stack_pairs === "FAST" ? ", gaps read on the fast / middle pair only" : ""}${s.stack_fresh ? `, lined up within ${s.stack_fresh_candles ?? 6} candle(s)` : ""}${s.stack_only ? ", only this opens trades" : ""})` : "Off")],
+  ["Nifty direction check", (s) => (s.use_index ? `On (${{ SMA: "Nifty's averages", DAY: "Nifty up / down on the day", BOTH: "averages and the day" }[String(s.index_rule ?? "SMA")] ?? s.index_rule})` : "Off")],
+  ["Candle-pattern check", (s) => (s.pc_entry ? `On (${String(s.pc_set ?? "STRONG").toUpperCase() === "ALL" ? "any" : "strong"} patterns, last ${s.pc_within ?? 1} candle(s), ${Number(s.pc_minutes ?? 0) || "bot's own"} min)` : "Off")],
+  ["Candle-pattern exit", (s) => (s.pc_exit ? "On" : "Off")],
+  ["Fast / medium SMA exit", (s) => (s.triple_exit && s.sma_medium ? `On (${s.sma_fast ?? 9} / ${s.sma_medium})` : "Off")],
   ["Cumulative delta entry", (s) => (s.use_cvd ? `On (${s.cvd_lookback ?? 5} candles)` : "Off")],
   ["Cumulative delta divergence exit", (s) => (s.cvd_div_exit ? `On (${s.cvd_div_lookback ?? 10} candles)` : "Off")],
   ["Reverse instead of only closing", (s) => (s.reverse_on_exit ? String(s.reverse_on_exit) : "Off")],
@@ -732,8 +954,10 @@ export const SETTING_ROWS: [string, (s: Settings) => string][] = [
     },
   ],
   ["Heikin Ashi colours", (s) => (s.ha_colours ? (s.ha_scope === "ENTRY" ? "Entries only" : s.ha_scope === "EXIT" ? "Exits only" : "On") : "Off")],
+  ["Room and reward check", (s) => (s.use_room ? `On (${s.room_min_atr ?? 1} ATR to ${String(s.room_levels ?? "TODAY,SWING,PREV,PIVOT").toLowerCase().replace(/,/g, " / ")}${Number(s.room_min_rr ?? 1.5) > 0 ? `, reward ${s.room_min_rr ?? 1.5}× the stop` : ""}${Number(s.room_wait_min ?? 30) > 0 ? `, waits ${s.room_wait_min ?? 30} min` : ", no wait"})` : "Off")],
+  ["Skip sideways candles", (s) => (s.use_sideways ? `On (last ${s.sideways_candles ?? 6} candles, efficiency ${s.sideways_eff ?? 0.5}, ${Number(s.sideways_atr ?? 1) > 0 ? `${s.sideways_atr ?? 1} ATR` : "any move"})` : "Off")],
   ["Fresh trend entry", (s) => (s.use_fresh ? `On (volume ${s.fresh_rvol ?? 1.5}× usual)` : "Off")],
-  ["Price level entry", (s) => (s.use_level ? `On (${{ BB_MIDDLE: "Bollinger middle", BB_UPPER: "outer Bollinger band", PIVOT_P: "pivot P", PIVOT_R1: "R1 / S1" }[String(s.level_line ?? "BB_MIDDLE")] ?? s.level_line})` : "Off")],
+  ["Price level entry", (s) => (s.use_level ? `On (${{ BB_MIDDLE: "Bollinger middle", BB_UPPER: "outer Bollinger band", PIVOT_P: "pivot P", PIVOT_R1: "R1 / S1", CPR: "CPR top / bottom", PREV_DAY: "yesterday's high / low" }[String(s.level_line ?? "BB_MIDDLE")] ?? s.level_line})` : "Off")],
   ["52-week high entry", (s) => (s.use_high52 ? `On (${{ LONG: "buys at the 52-week high only", SHORT: "sells at the 52-week low only", BOTH: "buys at the high, sells at the low" }[String(s.high52_side ?? "LONG")] ?? s.high52_side}${Number(s.high52_pct ?? 0) > 0 ? `, within ${s.high52_pct}%` : ", a close at the level"})` : "Off")],
   ["Supertrend entry", (s) => (s.use_supertrend ? `On (${s.st_period ?? 10}, ${s.st_mult ?? 3})` : "Off")],
   ["Supertrend exit", (s) => (s.st_exit ? `On (${s.st_period ?? 10}, ${s.st_mult ?? 3})` : "Off")],
@@ -750,12 +974,21 @@ export const SETTING_ROWS: [string, (s: Settings) => string][] = [
   ["SMA 9 deceleration guard", (s) => (s.decel_exit ? `On (${s.decel_drop_pct ?? 50}% off peak, arms ${s.decel_arm_atr ?? 0.1} ATR, ${s.decel_confirm === "OFF" ? "no close check" : "close through SMA 9"}${s.decel_peak_from === "RUN" ? ", peak from run start" : ""})` : "Off")],
   ["Staged stop plan", (s) => (s.stop_plan ? `Breakeven at +${s.plan_be_r ?? 1.5}R, Supertrend trail from +${s.plan_trail_r ?? 2}R` : "Off")],
   ["SMA 9 slope candle", (s) => (Number(s.slope_minutes ?? 0) > 0 ? `${s.slope_minutes}-min candles` : "Bot's own candle")],
-  ["Recovery hold", (s) => (s.recovery_hold ? `On (target ${s.recovery_tolerance_pct ?? 0.15}%, floor ${s.recovery_emergency_mult ?? 1.5}× / ${s.recovery_atr_mult ?? 2.5}× ATR, ${s.recovery_max_candles ?? 6} candles${s.recovery_handoff === false ? "" : ", hand-off to Bot 2"})` : "Off")],
+  ["Recovery hold", (s) => (s.recovery_hold ? `On (target ${s.recovery_tolerance_pct ?? 0.15}%, floor ${s.recovery_emergency_mult ?? 1.5}× / ${s.recovery_atr_mult ?? 2.5}× ATR, ${s.recovery_max_candles ?? 6} candles${s.recovery_sma_target === false ? ", slow SMA touch ignored" : ""}${s.recovery_handoff === false ? "" : ", hand-off to Bot 2"})` : "Off")],
   ["Breakout hand-off", (s) => (s.breakout_handoff ? `On (candle ${s.breakout_atr_mult ?? 1.8}× ATR + gap ${s.breakout_gap_pct ?? 0.2}% or volume ${s.breakout_volume_mult ?? 1.5}×, to Bot 3)` : "Off")],
   ["Tall-candle pullback", (s) => (s.tall_pullback ? `On (${s.tall_atr_mult ?? 1.5}× ATR, wait ${s.tall_expiry_candles ?? 2} candles)` : "Off")],
   ["Day high/low guard", (s) => (s.day_extreme_guard ? `On (within ${s.day_extreme_pct ?? 0.15}%, wait ${s.day_extreme_pull_pct ?? 0.15}% back or the fast SMA, ${s.day_extreme_candles ?? 3} candles)` : "Off")],
   ["Entry candle must go the trade's way", (s) => (s.entry_candle_confirm ? `On (${s.entry_candle_pct ?? 0.05}% past its open, wait ${s.entry_candle_max ?? 2} candles)` : "Off")],
+  ["Fibonacci", (s) => {
+    const on = [
+      s.use_fib ? `zone check ${s.fib_zone_from ?? 38.2}-${s.fib_zone_to ?? 61.8}%` : "",
+      s.fib_pull ? `wait for the ${s.fib_pull_level ?? 50}% pullback (${s.fib_pull_candles ?? 3} candles)` : "",
+      s.fib_target ? `target at the ${s.fib_target_ext ?? 161.8}% extension` : "",
+    ].filter(Boolean);
+    return on.length ? `On (${on.join("; ")}; swing over ${s.fib_lookback ?? 20} candles, at least ${s.fib_min_swing_pct ?? 0.3}%)` : "Off";
+  }],
   ["Day high / low target", (s) => (s.day_target ? `On (today's or yesterday's, whichever first; at least ${s.day_target_min_pct ?? 0.2}% from the entry${Number(s.day_target_skip_min ?? 0) > 0 ? `, today's from 09:15 + ${s.day_target_skip_min} min` : ""}${Number(s.day_target_early_pct ?? 0) > 0 ? `, ${s.day_target_early_pct}% early` : ""})` : "Off")],
+  ["Loss limit per trade", (s) => (Number(s.trade_loss_rs ?? 0) > 0 ? `₹${Number(s.trade_loss_rs).toLocaleString("en-IN")} (that trade closes)` : "Off")],
   ["Safety net starts", (s) => (!s.target_net ? "Off" : s.target_net_start === "RS" ? `Any trade at ₹${s.target_net_start_rs ?? 500} profit` : s.target_net_start === "ATR" ? `Any trade at ${s.target_net_start_atr ?? 1}× ATR profit` : s.target_net_start === "PCT" || !s.target_net_start ? `Any trade at ${s.target_net_start_pct ?? 0.25}% profit` : "At the pivot / day target (old runs)")],
   ["Profit safety net", (s) => (s.target_net ? `On (keep ${s.target_net_keep ?? 70}% of the best profit${Number(s.target_net_at2 ?? 2) > 0 ? `, ${s.target_net_keep2 ?? 75}% from ${s.target_net_at2 ?? 2}× the start distance` : ""})` : "Off")],
   ["Live SMA re-check at the order", (s) => (s.live_sma_check ? `On${Number(s.live_sma_min_gap ?? 0) > 0 ? ` (SMA 9 at least ${s.live_sma_min_gap}% beyond SMA 21)` : ""}` : "Off")],
@@ -865,8 +1098,10 @@ export function BacktestRuns() {
     const ask =
       `Run ${days} again on Bot ${bot} with ${run.symbols.join(", ")}?\n\n` +
       `It uses Bot ${bot}'s settings as they are now (not run #${run.id}'s), so you can compare the two runs. ` +
-      `A replay already playing on Bot ${bot} stops. Practice money only.`;
-    if (!window.confirm(ask)) return;
+      `A replay already playing on Bot ${bot} stops. Practice money only.\n\n` +
+      `The new run is tagged "from run #${run.id}". Notes for it (optional, e.g. what you changed):`;
+    const note = window.prompt(ask, "");
+    if (note === null) return;
     setStarting(run.id);
     smaApi
       .replayStart(
@@ -879,7 +1114,8 @@ export function BacktestRuns() {
         Boolean(run.settings.as_armed),
         Boolean(run.settings.play_handoffs),
         // Run again keeps where the run came from (its source tag).
-        (typeof run.settings.origin === "string" ? run.settings.origin : "replay") as ReplayOrigin
+        (typeof run.settings.origin === "string" ? run.settings.origin : "replay") as ReplayOrigin,
+        { from_run: run.id, run_note: note }
       )
       .then(() => {
         setError(null);
@@ -916,6 +1152,7 @@ export function BacktestRuns() {
           as_armed: Boolean(run.settings.as_armed),
           play_handoffs: run.settings.play_handoffs == null ? true : Boolean(run.settings.play_handoffs),
           note: `again from run #${run.id}`,
+          from_run: run.id,
         });
         done += 1;
       }
@@ -954,6 +1191,8 @@ export function BacktestRuns() {
         strategy: strategyLabel(full.settings),
         settings: [
           ["Started from", runSourceText(full)] as [string, string],
+          ...(full.from_run ? [["From run", `#${full.from_run}`] as [string, string]] : []),
+          ...(full.note ? [["Notes", full.note] as [string, string]] : []),
           ...SETTING_ROWS.map(([label, value]) => [label, value(full.settings)] as [string, string]),
           ...bot5Rows(full.settings),
         ],
@@ -1023,8 +1262,10 @@ export function BacktestRuns() {
 
   type RunKey = "id" | "days" | "strategy" | "trades" | "win" | "profit" | "loss" | "net" | "dd";
   const shownRuns = useMemo(
-    () => orderRuns((runs ?? []).filter((run) => runMatches(run, filters)), filters.order),
-    [runs, filters]
+    () => orderRuns(keepBest((runs ?? []).filter((run) => runMatches(run, filters, capitalOf)), filters, capitalOf), filters.order),
+    // capitalOf follows the wallet's margin %.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [runs, filters, marginPct]
   );
   const filtering = JSON.stringify(filters) !== JSON.stringify(NO_FILTERS);
   const runCols = useColumnOrder<RunColKey>("backtests.cols.runs", RUN_COLS);
@@ -1049,6 +1290,38 @@ export function BacktestRuns() {
                     ? r.totals.net
                     : capitalOf(r)
   );
+
+  // "Select to delete": its own ticks (not the Compare ones, which stop at 8), deleted one after another.
+  const [delMode, setDelMode] = useState(false);
+  const [doomed, setDoomed] = useState<number[]>([]);
+  const [delNote, setDelNote] = useState<string | null>(null);
+  const [delBusy, setDelBusy] = useState(false);
+  const toggleDoomed = (id: number) => setDoomed((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+  const removeMany = async () => {
+    const ids = [...doomed];
+    if (!ids.length) return;
+    const list = ids.length > 12 ? `${ids.slice(0, 12).map((id) => `#${id}`).join(", ")} and ${ids.length - 12} more` : ids.map((id) => `#${id}`).join(", ");
+    if (!window.confirm(`Delete ${ids.length} run${ids.length === 1 ? "" : "s"} (${list}) and their replay trades? This cannot be undone.`)) return;
+    setDelBusy(true);
+    setDelNote(null);
+    let done = 0;
+    const failed: string[] = [];
+    for (const id of ids) {
+      try {
+        await smaApi.deleteReplayRun(id);
+        done += 1;
+      } catch (err: unknown) {
+        failed.push(`#${id}: ${err instanceof Error ? err.message : "failed"}`);
+      }
+    }
+    setDelBusy(false);
+    setDoomed(ids.filter((id) => failed.some((f) => f.startsWith(`#${id}:`))));
+    setPicked((cur) => cur.filter((id) => !ids.includes(id) || failed.some((f) => f.startsWith(`#${id}:`))));
+    if (openId != null && ids.includes(openId)) setOpenId(null);
+    setDelNote(`Deleted ${done} run${done === 1 ? "" : "s"}.${failed.length ? ` Not deleted: ${failed.join("; ")}` : ""}`);
+    if (!failed.length) setDelMode(false);
+    load();
+  };
 
   const remove = (run: ReplayRun) => {
     if (!window.confirm(`Delete run #${run.id} (${run.start_date} → ${run.end_date}) and its replay trades?`)) return;
@@ -1104,6 +1377,7 @@ export function BacktestRuns() {
           shown={shownRuns.length}
           total={runs.length}
           sources={Array.from(new Set(runs.map((r) => runSourceOf(r).label))).sort()}
+          marginPct={marginPct}
         />
         {/* Pinned under the blotter bar, so runs far down the list can be ticked and compared without scrolling back. */}
         <div
@@ -1165,6 +1439,66 @@ export function BacktestRuns() {
               This bar stays in view while you scroll. <NewTag id="term-compare-detail" />
             </span>
           )}
+          <a
+            href={`/terminal/best-stocks/${picked.length ? `?runs=${picked.join(",")}` : ""}`}
+            target="_blank"
+            rel="noopener"
+            className="ml-auto inline-flex min-h-9 items-center gap-1 rounded-md border border-emerald-400/40 px-2 font-semibold text-emerald-300 hover:bg-emerald-500/10"
+            title="Opens a new page: across every backtest (or only the ticked runs), which stocks made money on most days and in every run"
+          >
+            Best stocks across backtests <NewTag id="bt-best-stocks" link={false} />
+          </a>
+          <button
+            type="button"
+            onClick={() => {
+              setDelMode((on) => !on);
+              setDoomed([]);
+              setDelNote(null);
+            }}
+            aria-pressed={delMode}
+            className={clsx(
+              "ml-auto inline-flex min-h-9 items-center gap-1 rounded-md border px-2 font-semibold",
+              delMode ? "border-rose-400/60 bg-rose-500/10 text-rose-200" : "border-white/10 text-slate-300 hover:bg-white/5"
+            )}
+            title="Tick several runs and delete them together"
+          >
+            <Trash2 size={13} aria-hidden />
+            {delMode ? "Done selecting" : "Select to delete"} <NewTag id="bt-bulk-delete" link={false} />
+          </button>
+          {delMode ? (
+            <span className="flex w-full flex-wrap items-center gap-2 rounded-md border border-rose-400/30 bg-rose-500/[0.06] px-2 py-1.5">
+              <span className="text-rose-100">
+                {doomed.length ? `${doomed.length} run${doomed.length === 1 ? "" : "s"} ticked to delete` : "Tick the red boxes of the runs to delete."}
+              </span>
+              <button
+                type="button"
+                onClick={() => setDoomed(Array.from(new Set([...doomed, ...shownRuns.map((r) => r.id)])))}
+                className="min-h-8 rounded-md border border-white/10 px-2 text-slate-200 hover:bg-white/5"
+                title="Tick every run the filters show now"
+              >
+                Tick all shown ({shownRuns.length})
+              </button>
+              {doomed.length ? (
+                <button type="button" onClick={() => setDoomed([])} className="min-h-8 rounded-md border border-white/10 px-2 text-slate-300 hover:bg-white/5">
+                  Untick all
+                </button>
+              ) : null}
+              <button
+                type="button"
+                disabled={!doomed.length || delBusy}
+                onClick={() => void removeMany()}
+                className="inline-flex min-h-8 items-center gap-1 rounded-md bg-rose-600 px-3 font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+              >
+                {delBusy ? <Loader2 size={13} aria-hidden className="animate-spin" /> : <Trash2 size={13} aria-hidden />}
+                Delete {doomed.length || ""} run{doomed.length === 1 ? "" : "s"}
+              </button>
+            </span>
+          ) : null}
+          {delNote ? (
+            <span className="w-full text-slate-300" aria-live="polite">
+              {delNote}
+            </span>
+          ) : null}
           <LiveDayPicker
             full={picked.length >= COMPARE_MAX}
             picked={picked}
@@ -1216,6 +1550,17 @@ export function BacktestRuns() {
 {inOrder(runCols.order, {
 run: <td className="px-2 py-2 align-top">
                         <div className="flex items-center gap-1.5 font-semibold text-slate-100">
+                          {delMode ? (
+                            <input
+                              type="checkbox"
+                              aria-label={`Tick run ${run.id} to delete`}
+                              title="Tick to delete"
+                              checked={doomed.includes(run.id)}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={() => toggleDoomed(run.id)}
+                              className="h-4 w-4 accent-rose-500"
+                            />
+                          ) : null}
                           <input
                             type="checkbox"
                             aria-label={`Tick run ${run.id} to compare`}
@@ -1230,6 +1575,7 @@ run: <td className="px-2 py-2 align-top">
                             onChange={() => togglePick(run.id)}
                             className="h-4 w-4 accent-sky-500"
                           />
+                          <FavoriteStar run={run} onChange={load} />
                           #{run.id}
                           {best?.id === run.id && runs.length > 1 ? <Badge color="green">Best net</Badge> : null}
                           {run.status === "RUNNING" ? <Badge color="violet">Playing</Badge> : null}
@@ -1238,7 +1584,13 @@ run: <td className="px-2 py-2 align-top">
                         </div>
                         <div className="mt-0.5">
                           <RunSourceTag run={run} />
+                          <FromRunTag run={run} onOpen={setOpenId} />
                         </div>
+                        {run.note ? (
+                          <div className="mt-0.5 max-w-[14rem] truncate text-slate-300" title={run.note}>
+                            📝 {run.note}
+                          </div>
+                        ) : null}
                         <div className="text-slate-400">
                           {shortDate(run.start_date)}
                           {run.end_date !== run.start_date ? ` → ${shortDate(run.end_date)}` : ""}
@@ -1319,6 +1671,18 @@ actions: <td className="px-2 py-2 text-right align-top">
                             <Play size={12} aria-hidden /> Resume
                           </button>
                         ) : null}
+                        <a
+                          href={`/terminal/run/?id=${run.id}`}
+                          target="_blank"
+                          rel="noopener"
+                          onClick={(e) => e.stopPropagation()}
+                          aria-label={`Open run ${run.id} analysis in a new page`}
+                          title="Analysis (new page): day-wise and stock-wise P&L charts, an auto square-off calculator, day high / low, stocks that lost or won every day"
+                          className="mr-1 inline-flex min-h-9 min-w-9 items-center justify-center gap-1 rounded-md border border-sky-500/40 px-2 text-xs font-semibold text-sky-300 hover:bg-sky-500/10"
+                        >
+                          <LineChart size={13} aria-hidden />
+                          <span className="hidden lg:inline">Analysis</span>
+                        </a>
                         {run.status !== "RUNNING" && !scalpPickOf(run.settings) && run.symbols.length > 0 ? (
                           <button
                             type="button"
@@ -1430,11 +1794,14 @@ function RunFilterBar({
   shown,
   total,
   sources,
+  marginPct,
 }: {
   filters: RunFilters;
   onChange: (next: RunFilters) => void;
   shown: number;
   total: number;
+  /** The practice wallet's margin %, for the capital filters' help text. */
+  marginPct: number;
   /** The source tags of the runs listed, for the "Started from" menu. */
   sources: string[];
 }) {
@@ -1477,6 +1844,45 @@ function RunFilterBar({
             </option>
           ))}
         </select>
+      </label>
+      <label className="flex flex-col gap-1 text-[11px] uppercase tracking-wider text-slate-400">
+        <span className="flex items-center gap-1">
+          Favourites <NewTag id="bt-run-favorites" />
+        </span>
+        <select value={filters.fav ?? "ALL"} onChange={(e) => set("fav", e.target.value)} className={box}>
+          <option value="ALL">All runs</option>
+          <option value="FAV">★ Favourites only</option>
+        </select>
+      </label>
+      <label
+        className="flex flex-col gap-1 text-[11px] uppercase tracking-wider text-slate-400"
+        title="Keep only the best runs of those the other filters show. Runs without trades never count."
+      >
+        <span className="flex items-center gap-1">
+          Best runs <NewTag id="bt-best-runs" />
+        </span>
+        <span className="flex gap-1">
+          <select value={filters.best ?? ""} onChange={(e) => set("best", e.target.value)} className={box}>
+            <option value="">All</option>
+            {[1, 3, 5, 10, 20].map((n) => (
+              <option key={n} value={String(n)}>
+                Best {n}
+              </option>
+            ))}
+          </select>
+          <select
+            value={filters.bestBy ?? "NET"}
+            onChange={(e) => set("bestBy", e.target.value)}
+            className={box}
+            aria-label="Best by"
+            disabled={!filters.best}
+          >
+            <option value="NET">by P&amp;L</option>
+            <option value="PER_TRADE">by P&amp;L per trade</option>
+            <option value="ROC">by return on capital</option>
+            <option value="WIN">by win %</option>
+          </select>
+        </span>
       </label>
       <label className="flex flex-col gap-1 text-[11px] uppercase tracking-wider text-slate-400">
         Result
@@ -1542,6 +1948,58 @@ function RunFilterBar({
           placeholder="any"
           className={clsx(box, "w-20")}
         />
+      </label>
+      <label
+        className="flex flex-col gap-1 text-[11px] uppercase tracking-wider text-slate-400"
+        title={`The Capital column's %: the run's P&L ÷ its capital (most in open trades at once × ${marginPct} % margin). A minus sign for a loss, e.g. -5. Runs without a capital figure are hidden while a bound is set.`}
+      >
+        <span className="flex items-center gap-1">
+          Return on capital % <NewTag id="bt-capital-filter" />
+        </span>
+        <span className="flex items-center gap-1">
+          <input
+            inputMode="decimal"
+            value={filters.rocMin ?? ""}
+            onChange={(e) => set("rocMin", e.target.value)}
+            placeholder="from"
+            aria-label="Return on capital from %"
+            className={clsx(box, "w-16")}
+          />
+          <span aria-hidden>–</span>
+          <input
+            inputMode="decimal"
+            value={filters.rocMax ?? ""}
+            onChange={(e) => set("rocMax", e.target.value)}
+            placeholder="to"
+            aria-label="Return on capital to %"
+            className={clsx(box, "w-16")}
+          />
+        </span>
+      </label>
+      <label
+        className="flex flex-col gap-1 text-[11px] uppercase tracking-wider text-slate-400"
+        title={`The Capital column's ₹: the most the run had in open trades at once × ${marginPct} % margin.`}
+      >
+        Capital ₹
+        <span className="flex items-center gap-1">
+          <input
+            inputMode="decimal"
+            value={filters.capMin ?? ""}
+            onChange={(e) => set("capMin", e.target.value)}
+            placeholder="from"
+            aria-label="Capital from ₹"
+            className={clsx(box, "w-24")}
+          />
+          <span aria-hidden>–</span>
+          <input
+            inputMode="decimal"
+            value={filters.capMax ?? ""}
+            onChange={(e) => set("capMax", e.target.value)}
+            placeholder="to"
+            aria-label="Capital to ₹"
+            className={clsx(box, "w-24")}
+          />
+        </span>
       </label>
       <label className="flex flex-col gap-1 text-[11px] uppercase tracking-wider text-slate-400">
         Days from
@@ -1665,10 +2123,23 @@ function RunDetailBody({
           </span>
         </h3>
         <span className="flex items-center gap-2">
+          {run.id > 0 && !heading ? (
+            <a
+              href={`/terminal/run/?id=${run.id}`}
+              target="_blank"
+              rel="noopener"
+              className="inline-flex min-h-8 items-center gap-1 rounded-md border border-sky-500/40 px-2 text-xs font-semibold text-sky-300 hover:bg-sky-500/10"
+              title="Opens a new page: day-wise and stock-wise P&L charts, an auto square-off calculator, day high / low, stocks that lost or won every day"
+            >
+              <LineChart size={13} aria-hidden /> Open analysis <NewTag id="bt-run-analysis" link={false} />
+            </a>
+          ) : null}
           {run.id > 0 ? <RunSourceTag run={run} /> : null}
+          {run.id > 0 ? <FromRunTag run={run} /> : null}
           <span className={clsx("font-mono text-sm font-semibold", pnlTone(t.net))}>P&amp;L {signed(t.net)}</span>
         </span>
       </div>
+      {run.id > 0 ? <RunNotes run={run} /> : null}
       {scalpPickOf(run.settings) ? <PickList pick={scalpPickOf(run.settings)!} stocks={stocks} swings={run.day_swings} /> : null}
       {run.fast_move ? (
         <p className="mb-2 rounded-lg border border-violet-400/30 bg-violet-500/10 px-3 py-2 text-xs text-violet-100">

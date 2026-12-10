@@ -67,8 +67,19 @@ def test_wicks_against_the_trend_and_a_fresh_red_candle_break_it():
 
 
 def test_run_read_counts_the_colour_run_and_its_move():
-    since, candles, move, peak = ha_trend.run_read(_bars(_strong_up(6)))
+    since, candles, move, peak, carried = ha_trend.run_read(_bars(_strong_up(6)))
+    assert carried is False
     assert candles == 6 and move > 0 and peak == move
+
+
+def test_run_read_counts_a_run_from_yesterday_from_todays_open():
+    # A green run that began the day before: counted from today's first candle (its move from that candle's open).
+    bars = _bars(_strong_up(6))
+    bars.loc[:2, "ts"] = bars.loc[:2, "ts"] - 86_400  # the first three candles were yesterday
+    since, candles, move, peak, carried = ha_trend.run_read(bars, _today())
+    assert carried is True and candles == 3 and since == int(bars["ts"].iloc[3])
+    assert move == round((bars["close"].iloc[-1] / bars["open"].iloc[3] - 1) * 100, 4)
+    assert ha_trend.run_read(bars)[1] == 6  # without a day: across days
 
 
 def test_phases_need_five_candles_of_one_colour():

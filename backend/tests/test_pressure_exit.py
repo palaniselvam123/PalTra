@@ -546,3 +546,29 @@ def test_series_carries_the_waiting_quantities(monkeypatch):
     points = pe.series("ABC", at.timestamp() - 60, at.timestamp() + 60)
     assert points[-1]["buy_qty"] == 215155 and points[-1]["sell_qty"] == 220167
     assert points[-1]["buy_pct"] == 49.4
+
+
+def test_series_reads_every_finished_day_of_a_long_range(tmp_path, monkeypatch):
+    """Owner's PAGEIND case: a chart range ending on a weekend read only its last three (empty) days."""
+    monkeypatch.setenv("SCAN_HISTORY_FILE", str(tmp_path / "sh.db"))
+    import scan_history
+
+    scan_history._ACTIVE_CACHE.clear()
+    pressure_exit.reset()
+    old = BASE - dt.timedelta(days=12)
+    first = _scan(old - dt.timedelta(minutes=30), ACME=0.62, OTHER=0.4)
+    first["rows"][0].update(rvol=2.4, value_cr=31.5, buy_qty=1000, sell_qty=600)
+    assert scan_history.save("active", first)
+    assert scan_history.save("active", _scan(old - dt.timedelta(minutes=20), ACME=0.71))
+    assert scan_history.save("active", _scan(BASE - dt.timedelta(minutes=10), ACME=0.40))
+    start = (old - dt.timedelta(days=5)).timestamp()
+    end = (BASE + dt.timedelta(days=3)).timestamp()   # ends days later, with no scans
+    out = pressure_exit.series("ACME", start, end)
+    assert [p["buy_pct"] for p in out] == [62.0, 71.0, 40.0]
+    assert (out[0]["rvol"], out[0]["value_cr"]) == (2.4, 31.5)
+    assert (out[0].get("buy_qty"), out[0].get("sell_qty")) == (1000, 600)
+    # A run copied in later (another server's scan) is picked up by the index.
+    assert scan_history.save("active", _scan(old - dt.timedelta(minutes=10), ACME=0.55))
+    assert [p["buy_pct"] for p in pressure_exit.series("ACME", start, end)] == [62.0, 71.0, 55.0, 40.0]
+    assert [p["buy_pct"] for p in pressure_exit.series("OTHER", start, end)] == [40.0]
+    scan_history._ACTIVE_CACHE.clear()

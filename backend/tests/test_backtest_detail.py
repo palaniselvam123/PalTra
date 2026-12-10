@@ -129,3 +129,18 @@ def test_reads_are_fetched_once_per_stock_day_and_the_latest_before_each_entry_i
     assert trades[1]["buy_pct"] == 70.0 and trades[1]["rvol"] == 1.5 and trades[1]["read_at"] == "10:30"
     assert trades[2].get("buy_pct") is None
     assert trades[3]["buy_pct"] == 70.0
+
+
+def test_saved_readings_at_entry_and_exit_are_read_for_the_compare_chart():
+    """The Compare page's candle chart shows what each trade read: TradeLog.entry_flow / exit_flow, trimmed to their
+    reading keys; text that is not JSON, or nothing saved, reads as None."""
+    import json
+
+    import backtest_detail
+
+    raw = json.dumps({"buy": 58.2, "src": "T", "from": 1, "to": 2, "wait_buy": 65.0, "read_at": 3, "other": "x"})
+    assert backtest_detail._flow(raw) == {"buy": 58.2, "src": "T", "from": 1, "to": 2, "wait_buy": 65.0, "read_at": 3}
+    assert backtest_detail._flow(json.dumps({"wait_buy": 40})) == {"wait_buy": 40}
+    assert backtest_detail._flow(None) is None
+    assert backtest_detail._flow("not json") is None
+    assert backtest_detail._flow(json.dumps({})) is None

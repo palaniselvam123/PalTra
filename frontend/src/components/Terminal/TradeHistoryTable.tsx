@@ -36,6 +36,9 @@ const REASON: Record<string, string> = {
   EMA_CROSS: "EMA CROSS",
   MACD_CROSS: "MACD CROSS",
   MACD_SHRINK: "MACD HIST",
+  PATTERN_EXIT: "PATTERN",
+  FAST_MEDIUM_CROSS: "FAST/MED",
+  TIME_STOP: "TIME STOP",
   CVD_DIVERGENCE: "CVD DIVERGENCE",
   SUPERTREND: "SUPERTREND",
   SMA9_BEND: "SMA 9 BENT",
@@ -46,8 +49,11 @@ const REASON: Record<string, string> = {
   SMA9_TURN_AGAINST: "SMA 9 TURNED AGAINST",
   PIVOT_TARGET: "PIVOT TARGET",
   DAY_LEVEL_TARGET: "DAY HIGH / LOW TARGET",
+  FIB_TARGET: "FIBONACCI TARGET",
   TARGET_NET: "SAFETY NET",
   NET_SL_HIT: "SAFETY NET",
+  OPEN_PROFIT_LOCK: "OPEN LOCK",
+  TRADE_LOSS_LIMIT: "LOSS LIMIT / TRADE",
   PRESSURE_FADE: "BUYERS / SELLERS FADED",
   TREND_FADE: "TREND FADED",
   FLOW_EXIT: "EXECUTED VOLUME",
@@ -264,8 +270,11 @@ const BOOK_REFRESH_MS = 60_000;
  * The selected book in full (up to 20,000 trades), with the page's newest-200
  * poll laid over it so open trades and fresh fills show without a reload.
  */
-function useTradeBook(book: Book, polled: TradeRow[], active: boolean) {
-  const [books, setBooks] = useState<Partial<Record<Book, TradeBook>>>({});
+function useTradeBook(book: Book, polled: TradeRow[], active: boolean, run: number | null = null) {
+  // Keyed by book and, for the Replay book's Run # filter, the run: that run's trades come from the server,
+  // however old the run (the whole book loads only its newest 20,000).
+  const key = run != null ? `${book}:${run}` : book;
+  const [books, setBooks] = useState<Record<string, TradeBook>>({});
   const [counts, setCounts] = useState<Partial<Record<Book, number>>>({});
   const [loading, setLoading] = useState(false);
   useEffect(() => {
@@ -273,10 +282,10 @@ function useTradeBook(book: Book, polled: TradeRow[], active: boolean) {
     let live = true;
     const load = () => {
       setLoading(true);
-      Promise.allSettled([smaApi.tradeBook(book), smaApi.tradeCounts()])
+      Promise.allSettled([smaApi.tradeBook(book, run), smaApi.tradeCounts()])
         .then(([full, perBook]) => {
           if (!live) return;
-          if (full.status === "fulfilled") setBooks((prev) => ({ ...prev, [book]: full.value }));
+          if (full.status === "fulfilled") setBooks((prev) => ({ ...prev, [key]: full.value }));
           if (perBook.status === "fulfilled") setCounts(perBook.value);
         })
         .finally(() => {
@@ -289,11 +298,11 @@ function useTradeBook(book: Book, polled: TradeRow[], active: boolean) {
       live = false;
       clearInterval(timer);
     };
-  }, [book, active]);
+  }, [book, active, run, key]);
 
-  const loaded = books[book];
+  const loaded = books[key];
   const rows = useMemo(() => {
-    const fresh = polled.filter((trade) => bookOf(trade) === book);
+    const fresh = polled.filter((trade) => bookOf(trade) === book && (run == null || trade.run_id === run));
     if (!loaded) return fresh;
     const byId = new Map(loaded.rows.map((trade) => [trade.id, trade]));
     let added = 0;
@@ -304,11 +313,42 @@ function useTradeBook(book: Book, polled: TradeRow[], active: boolean) {
     const merged = Array.from(byId.values());
     if (added) merged.sort((a, b) => b.id - a.id);
     return merged;
-  }, [loaded, polled, book]);
+  }, [loaded, polled, book, run]);
   const total = loaded ? Math.max(rows.length, loaded.total + (rows.length - loaded.rows.length)) : rows.length;
   const countOf = (id: Book) =>
-    Math.max(id === book ? total : counts[id] ?? 0, polled.filter((trade) => bookOf(trade) === id).length);
+    Math.max(id === book && run == null ? total : counts[id] ?? 0, polled.filter((trade) => bookOf(trade) === id).length);
   return { rows, total, countOf, loading: loading && !loaded };
+}
+
+/** The backtest runs for the Replay blotter's Run # box (newest first): number and a short label. */
+function useRunChoices(active: boolean): { id: number; label: string }[] {
+  const [choices, setChoices] = useState<{ id: number; label: string }[]>([]);
+  useEffect(() => {
+    if (!active) return;
+    let live = true;
+    smaApi
+      .replayRuns(500)
+      .then((rows) => {
+        if (!live) return;
+        setChoices(
+          rows
+            .map((run) => ({
+              id: run.id,
+              label: `${run.start_date}${run.end_date && run.end_date !== run.start_date ? ` → ${run.end_date}` : ""}${
+                run.note ? ` · ${run.note.slice(0, 40)}` : ""
+              }`,
+            }))
+            .sort((a, b) => b.id - a.id)
+        );
+      })
+      .catch(() => {
+        /* the box still takes a typed number */
+      });
+    return () => {
+      live = false;
+    };
+  }, [active]);
+  return choices;
 }
 
 /** Replay-run settings for the run ids in this list, fetched once per new run. */
@@ -420,8 +460,12 @@ export function TradeHistoryTable({
   const [botPick, setBotPick] = useState("ALL");
   const [reason, setReason] = useState("ALL");
   const [strategy, setStrategy] = useState("ALL");
+  // Replay book only: one backtest run's trades (its number from the Backtests tab).
+  const [runPick, setRunPick] = useState("");
+  const runId = book === "REPLAY" && /^\d+$/.test(runPick.trim()) ? Number(runPick.trim()) : null;
+  const runChoices = useRunChoices(book === "REPLAY" && !backtests);
   const [sort, setSort] = useState<Sort>(null);
-  const full = useTradeBook(book, trades, !backtests);
+  const full = useTradeBook(book, trades, !backtests, runId);
   const runs = useRunSettings(full.rows);
   const [closedFolded, setClosedFolded] = useState(false);
   useEffect(() => {
@@ -484,6 +528,7 @@ export function TradeHistoryTable({
   const min = minPnl.trim() === "" ? null : Number(minPnl);
   const max = maxPnl.trim() === "" ? null : Number(maxPnl);
   const keep = (trade: TradeRow, pnl: number | null): boolean => {
+    if (runId != null && trade.run_id !== runId) return false;
     if (pickedList.length && !pickedList.includes(trade.symbol.toUpperCase())) return false;
     if (!matchesText(query, trade.symbol)) return false;
     if (side !== "ALL" && trade.direction !== side) return false;
@@ -510,7 +555,7 @@ export function TradeHistoryTable({
     () => sortRows(closedInBook.filter((trade) => keep(trade, trade.gross_pnl)), sort, null, runs),
     // `keep` reads exactly these values.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [closedInBook, runs, sort, stockFilter, query, side, reasonFilter, strategyFilter, from, to, pnlSide, min, max]
+    [closedInBook, runs, sort, runId, stockFilter, query, side, reasonFilter, strategyFilter, from, to, pnlSide, min, max]
   );
   // Open trades are few and are marked at the live price on every tick.
   const openRows = sortRows(
@@ -561,6 +606,7 @@ export function TradeHistoryTable({
     { wins: 0, losses: 0, flat: 0, profit: 0, loss: 0, charges: 0, net: 0 }
   ), [completedRows]);
   const filtersOn =
+    runId != null ||
     stockFilter !== "" ||
     query.trim() !== "" ||
     side !== "ALL" ||
@@ -573,7 +619,7 @@ export function TradeHistoryTable({
     minPnl !== "" ||
     maxPnl !== "";
   const selected = BOOKS.find((item) => item.id === book) ?? BOOKS[0];
-  const resetKey = [book, stockFilter, query, side, trendPick, reasonFilter, strategyFilter, from, to, pnlSide, minPnl, maxPnl, sort?.key, sort?.dir].join("|");
+  const resetKey = [book, runId, stockFilter, query, side, trendPick, reasonFilter, strategyFilter, from, to, pnlSide, minPnl, maxPnl, sort?.key, sort?.dir].join("|");
   const simulation = book === "PAPER";
 
   const clearFilters = () => {
@@ -583,6 +629,7 @@ export function TradeHistoryTable({
     setTrendPick("ALL");
     setReason("ALL");
     setStrategy("ALL");
+    setRunPick("");
     setFrom("");
     setTo("");
     setPnlSide("all");
@@ -601,6 +648,7 @@ export function TradeHistoryTable({
   );
   const filterWords = (): string => {
     const words: string[] = [];
+    if (runId != null) words.push(`run #${runId}`);
     if (pickedList.length) words.push(pickedList.join(", "));
     if (query.trim()) words.push(`search "${query.trim()}"`);
     if (side !== "ALL") words.push(side === "LONG" ? "long only" : "short only");
@@ -901,6 +949,30 @@ export function TradeHistoryTable({
             ))}
           </select>
         </label>
+        {book === "REPLAY" ? (
+          <label className="flex w-[8.5rem] flex-col gap-1 text-xs uppercase tracking-wider text-slate-400">
+            <span className="flex items-center gap-1.5">
+              Run # <NewTag id="blotter-run-filter" link={false} />
+            </span>
+            <input
+              type="text"
+              inputMode="numeric"
+              list="blotter-run-choices"
+              value={runPick}
+              onChange={(e) => setRunPick(e.target.value.replace(/[^\d]/g, ""))}
+              placeholder="Any run"
+              title="Show only this backtest run's trades (its number on the Backtests tab), however old the run"
+              className="min-h-11 rounded-md border border-white/15 bg-black/40 px-2 text-sm normal-case tracking-normal text-slate-100 sm:min-h-9"
+            />
+            <datalist id="blotter-run-choices">
+              {runChoices.map((run) => (
+                <option key={run.id} value={String(run.id)}>
+                  {run.label}
+                </option>
+              ))}
+            </datalist>
+          </label>
+        ) : null}
         <label className="flex min-w-[9rem] max-w-[16rem] flex-col gap-1 text-xs uppercase tracking-wider text-slate-400">
           Strategy
           <select value={strategyFilter} onChange={(e) => setStrategy(e.target.value)} className="min-h-11 rounded-md border border-white/15 bg-black/40 px-2 text-sm normal-case tracking-normal text-slate-100 sm:min-h-9">
@@ -1126,6 +1198,9 @@ const REASON_COLOR: Record<string, "sky" | "amber" | "violet" | "red" | "blue" |
   EMA_CROSS: "sky",
   MACD_CROSS: "sky",
   MACD_SHRINK: "sky",
+  PATTERN_EXIT: "sky",
+  FAST_MEDIUM_CROSS: "sky",
+  TIME_STOP: "sky",
   CVD_DIVERGENCE: "sky",
   SUPERTREND: "sky",
   VWAP_SL_HIT: "red",
@@ -1138,8 +1213,11 @@ const REASON_COLOR: Record<string, "sky" | "amber" | "violet" | "red" | "blue" |
   SMA9_TURN_AGAINST: "sky",
   PIVOT_TARGET: "sky",
   DAY_LEVEL_TARGET: "sky",
+  FIB_TARGET: "sky",
   TARGET_NET: "sky",
   NET_SL_HIT: "sky",
+  OPEN_PROFIT_LOCK: "sky",
+  TRADE_LOSS_LIMIT: "red",
   PRESSURE_FADE: "sky",
   TREND_FADE: "sky",
   FLOW_EXIT: "sky",
@@ -1182,6 +1260,9 @@ export const REASON_SHORT: Record<string, string> = {
   EMA_CROSS: "EMA cross",
   MACD_CROSS: "MACD cross against the trade",
   MACD_SHRINK: "MACD histogram moved against the trade",
+  PATTERN_EXIT: "A candle pattern against the trade",
+  FAST_MEDIUM_CROSS: "Three lines: the fast SMA crossed the medium SMA against the trade",
+  TIME_STOP: "Time stop: the trade had gone nowhere for the set number of candles, so it was closed early",
   CVD_DIVERGENCE: "Price made a new high / low but the cumulative delta did not follow",
   SUPERTREND: "Supertrend",
   VWAP_SL_HIT: "VWAP stop: the price came back through VWAP ∓ the ATR buffer",
@@ -1194,8 +1275,11 @@ export const REASON_SHORT: Record<string, string> = {
   SMA9_TURN_AGAINST: "SMA 9 turned against",
   PIVOT_TARGET: "Pivot target",
   DAY_LEVEL_TARGET: "Day high / low target: today's (before the entry) or yesterday's high / low, whichever came first",
-  TARGET_NET: "Profit safety net",
-  NET_SL_HIT: "Profit safety net",
+  FIB_TARGET: "Fibonacci target: the chosen extension (e.g. 161.8 %) of the last swing before the entry was reached",
+  OPEN_PROFIT_LOCK: "Open-profit lock: the bot's open trades together fell back to the kept share of their best open profit, so all of them were closed (the bot kept trading)",
+  TARGET_NET: "Profit safety net: the trade reached its start profit, ran on and fell back to the kept share of its best profit (older trades: after the pivot / day target)",
+  NET_SL_HIT: "Profit safety net: the stop it had moved up to its floor was hit",
+  TRADE_LOSS_LIMIT: "Loss limit per trade: this trade's open loss before charges reached the ₹ limit set for one trade",
   PRESSURE_FADE: "Most active: the buyers (a buy) / sellers (a sell) faded to the set %",
   TREND_FADE: "Trend quality exit: the phase turned choppy or the other way, or the trend score fell under the set level",
   FLOW_EXIT: "Executed volume exit: the other side did the set % of the shares traded at market over the window (estimated)",
@@ -1328,17 +1412,23 @@ function EntryReasonBadge({ trade }: { trade: TradeRow }) {
   );
 }
 
-/** A replayed trade's chart for its day in a new tab, with that run's trades marked (same link as the Backtests tab). */
+/** The trade's chart for its day in a new tab: a replayed trade with that run's trades marked (same link as the
+ * Backtests tab), an NSE live / simulation / research trade with that bot's trades of the same book that day. */
 function TradeChartLink({ trade }: { trade: TradeRow }) {
   const date = (trade.entry_time ?? "").slice(0, 10);
-  if (trade.run_id == null || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
   const bot = Number(trade.bot ?? 1) || 1;
+  const mode = (trade.mode ?? "PAPER").toUpperCase();
+  const book = mode === "LIVE" || mode === "PAPER" || mode === "RESEARCH" ? mode : null;
+  if (trade.run_id == null && book == null) return null;
+  const desk = book === "RESEARCH" ? "research" : bot === 1 ? "live" : `bot${bot}`;
+  const what = trade.run_id != null ? "this run's trades" : `the ${book === "LIVE" ? "NSE live" : book === "RESEARCH" ? "research" : "simulation"} trades`;
   return (
     <a
-      href={chartHref(trade.symbol, { date, runId: trade.run_id, desk: bot === 1 ? "live" : `bot${bot}` })}
+      href={chartHref(trade.symbol, { date, runId: trade.run_id ?? null, desk, book: trade.run_id == null ? book ?? undefined : undefined })}
       target="_blank"
       rel="noreferrer"
-      title={`Chart of ${trade.symbol} on ${date} with this run's trades`}
+      title={`Chart of ${trade.symbol} on ${date} with ${what}`}
       aria-label={`Chart of ${trade.symbol} on ${date}`}
       className="ml-1.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-sky-300 ring-1 ring-inset ring-sky-400/40 hover:bg-sky-500/10"
     >

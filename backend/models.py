@@ -121,6 +121,8 @@ class PaperWallet(Base):
     margin_pct: Mapped[float] = mapped_column(Float, default=20.0)  # share of the trade value blocked (20 = 5x)
     # Locked: no more loans. A PAPER entry the free balance cannot cover is refused instead.
     locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    # While locked, an entry the free balance cannot cover buys as many shares as it covers (off = refused).
+    fit_qty: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=True)
     # Auto quantity: arming a stock on a PAPER bot sets its quantity to auto_qty_pct % of the free balance.
     auto_qty: Mapped[bool] = mapped_column(Boolean, default=False)
     auto_qty_pct: Mapped[float] = mapped_column(Float, default=10.0)
@@ -444,6 +446,15 @@ class BotConfig(Base):
     macd_grow_candles: Mapped[int | None] = mapped_column(Integer, nullable=True, default=2)
     macd_shrink_exit: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     macd_shrink_candles: Mapped[int | None] = mapped_column(Integer, nullable=True, default=2)
+    # Candle patterns as an entry check and an exit (pattern_check.py): the patterns of the "Candle pattern" entry
+    # mode, read on pattern candles of pc_minutes (0 = the bot's exit candle), STRONG or ALL.
+    pc_entry: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    pc_exit: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    pc_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)
+    pc_set: Mapped[str | None] = mapped_column(String(8), nullable=True, default="STRONG")
+    pc_within: Mapped[int | None] = mapped_column(Integer, nullable=True, default=1)
+    # Three-line mode (sma_medium set): close on the fast / medium SMA cross against the trade (triple_exit.py).
+    triple_exit: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     # Cumulative delta (cum_delta.py): entry only while it moves the trade's way, exit on a price / delta divergence.
     use_cvd: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     cvd_lookback: Mapped[int | None] = mapped_column(Integer, nullable=True, default=5)
@@ -471,11 +482,41 @@ class BotConfig(Base):
     # widening and volume at least fresh_rvol x the usual (0 = volume not checked).
     use_fresh: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     fresh_rvol: Mapped[float | None] = mapped_column(Float, nullable=True, default=1.5)
+    # Skip sideways candles (sideways_check.py): no entry while the last sideways_candles closed candles went nowhere
+    # (efficiency under sideways_eff or a net move under sideways_atr ATRs).
+    use_sideways: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    sideways_candles: Mapped[int | None] = mapped_column(Integer, nullable=True, default=6)
+    sideways_eff: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.5)
+    sideways_atr: Mapped[float | None] = mapped_column(Float, nullable=True, default=1.0)
+    # Room and reward check (room_check.py): enough room (ATRs) to the nearest floor / ceiling of room_levels and a
+    # reward : risk of room_min_rr against the stop; a refused cross waits room_wait_min for a break or a retest.
+    use_room: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    room_min_atr: Mapped[float | None] = mapped_column(Float, nullable=True, default=1.0)
+    room_min_rr: Mapped[float | None] = mapped_column(Float, nullable=True, default=1.5)
+    room_levels: Mapped[str | None] = mapped_column(String, nullable=True, default="TODAY,SWING,PREV,PIVOT")
+    room_swing_candles: Mapped[int | None] = mapped_column(Integer, nullable=True, default=6)
+    room_wait_min: Mapped[int | None] = mapped_column(Integer, nullable=True, default=30)
+    # Fibonacci (fibonacci.py), on the last swing of fib_lookback closed candles (at least fib_min_swing_pct %):
+    # entry check (close inside fib_zone_from..fib_zone_to % pullback), a pullback order at fib_pull_level % for
+    # fib_pull_candles candles, and a target at the fib_target_ext % extension.
+    use_fib: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    fib_zone_from: Mapped[float | None] = mapped_column(Float, nullable=True, default=38.2)
+    fib_zone_to: Mapped[float | None] = mapped_column(Float, nullable=True, default=61.8)
+    fib_lookback: Mapped[int | None] = mapped_column(Integer, nullable=True, default=20)
+    fib_min_swing_pct: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.3)
+    fib_pull: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    fib_pull_level: Mapped[float | None] = mapped_column(Float, nullable=True, default=50.0)
+    fib_pull_candles: Mapped[int | None] = mapped_column(Integer, nullable=True, default=3)
+    fib_target: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    fib_target_ext: Mapped[float | None] = mapped_column(Float, nullable=True, default=161.8)
     # 52-week high entry check (high52.py): side LONG / SHORT / BOTH, and how far from the level still counts (%).
     use_high52: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     high52_side: Mapped[str | None] = mapped_column(String, nullable=True, default="LONG")
     high52_pct: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
     level_line: Mapped[str | None] = mapped_column(String, nullable=True, default="BB_MIDDLE")
+    # Nifty direction check (index_check.py): entries only while Nifty goes the trade's way. SMA | DAY | BOTH.
+    use_index: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    index_rule: Mapped[str | None] = mapped_column(String, nullable=True, default="SMA")
     st_exit: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     st_period: Mapped[int | None] = mapped_column(Integer, nullable=True, default=10)
     st_mult: Mapped[float | None] = mapped_column(Float, nullable=True, default=3.0)
@@ -539,6 +580,8 @@ class BotConfig(Base):
     target_net_start_pct: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.25)
     target_net_start_rs: Mapped[float | None] = mapped_column(Float, nullable=True, default=500.0)
     target_net_start_atr: Mapped[float | None] = mapped_column(Float, nullable=True, default=1.0)
+    # Loss limit per trade in ₹ (trade_loss.py): 0 = off.
+    trade_loss_rs: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
     uturn_min_pct: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.005)
     day_extreme_guard: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     day_extreme_pct: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.15)
@@ -599,6 +642,8 @@ class BotConfig(Base):
     og_entry_exec_pct: Mapped[float | None] = mapped_column(Float, nullable=True, default=60.0)
     og_entry_wait: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     og_entry_wait_pct: Mapped[float | None] = mapped_column(Float, nullable=True, default=60.0)
+    # Backtests only: no saved Most active read near the signal lets the entry through (order_gate.wait_missing_pass).
+    og_entry_wait_missing_pass: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     og_exit_exec: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     og_exit_exec_pct: Mapped[float | None] = mapped_column(Float, nullable=True, default=45.0)
     og_exit_wait: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
@@ -636,6 +681,13 @@ class BotConfig(Base):
     recovery_atr_mult: Mapped[float | None] = mapped_column(Float, nullable=True, default=2.5)
     recovery_max_candles: Mapped[int | None] = mapped_column(Integer, nullable=True, default=6)
     recovery_handoff: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=True)
+    recovery_sma_target: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=True)
+    # Open-profit lock, per bot (open_lock.py): keep a % of the best open profit, close the open trades below it.
+    open_lock: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    open_lock_start: Mapped[float | None] = mapped_column(Float, nullable=True, default=5000.0)
+    open_lock_keep: Mapped[float | None] = mapped_column(Float, nullable=True, default=70.0)
+    open_lock_start2: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
+    open_lock_keep2: Mapped[float | None] = mapped_column(Float, nullable=True, default=75.0)
     # All-bots day target / stop loss in ₹ (all_bots_guard.py), read from row 1 only; 0 = off.
     all_bots_target: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
     all_bots_stop: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
@@ -655,6 +707,10 @@ class BotConfig(Base):
     all_bots_stop_pct: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
     all_bots_trail_start_pct: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
     all_bots_trail_start2_pct: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
+    # The safety net's numbers: "STEPS" = the ones typed above (default) | "AUTO" = worked out from the bots' own
+    # recent days (all_bots_guard.auto_rule); `all_bots_auto_loss` adds the automatic loss quit (AUTO only).
+    all_bots_trail_mode: Mapped[str | None] = mapped_column(String(5), nullable=True, default="STEPS")
+    all_bots_auto_loss: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=True)
     # All-bots P&L alerts (pnl_alerts.py), read from row 1 only: ₹ levels (0 = off), how, which P&L.
     pnl_alert_profit: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
     pnl_alert_loss: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
@@ -702,6 +758,38 @@ class BotConfig(Base):
     tq_all: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     tq_skip_doji: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     tq_doji_pct: Mapped[int | None] = mapped_column(Integer, nullable=True, default=10)
+    # Three SMAs stacked with widening gaps as an entry (stack_entry.py): candles in a row both gaps must have
+    # widened, the third (longest) SMA, the smallest gap in %, and "only this opens trades".
+    stack_entry: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    stack_widen: Mapped[int | None] = mapped_column(Integer, nullable=True, default=2)
+    stack_third: Mapped[int | None] = mapped_column(Integer, nullable=True, default=50)
+    stack_min_gap: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.05)
+    stack_only: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    # Only a fresh line-up: the three lines stacked no more than stack_fresh_candles closed candles ago (stack_entry).
+    stack_fresh: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    stack_fresh_candles: Mapped[int | None] = mapped_column(Integer, nullable=True, default=6)
+    # Which gaps the three-SMA entry's widening and smallest-gap checks read: BOTH | FAST (fast / middle only).
+    stack_pairs: Mapped[str | None] = mapped_column(String(8), nullable=True, default="BOTH")
+    # Enter when the Trend quality auto-arm arms a stock (arm_entry.py): the arm is the signal; asked each closed
+    # candle for arm_entry_wait_min minutes (0 = until the cut-off), every entry check applies.
+    arm_entry: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    arm_entry_wait_min: Mapped[int | None] = mapped_column(Integer, nullable=True, default=30)
+    # Technical setups as entries (setups.py): a CSV of ORB / VWAP_PULL / SQUEEZE / BREAKOUT / INSIDE ("" = off), only
+    # these open trades, the side kept, the with-the-day's-trend (VWAP) and volume confirmations, and each setup's number.
+    setup_entry: Mapped[str | None] = mapped_column(String(80), nullable=True, default="")
+    setup_only: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    setup_side: Mapped[str | None] = mapped_column(String(8), nullable=True, default="BOTH")
+    setup_trend: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=True)
+    setup_vol_mult: Mapped[float | None] = mapped_column(Float, nullable=True, default=1.5)
+    setup_orb_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True, default=15)
+    setup_break_candles: Mapped[int | None] = mapped_column(Integer, nullable=True, default=20)
+    setup_squeeze_candles: Mapped[int | None] = mapped_column(Integer, nullable=True, default=30)
+    # Loss guards (loss_guard.py): the time stop (candles since the entry, 0 = off; the move in ATRs a trade must have
+    # made by then) and the pause after losing trades in a row (0 = off; minutes, 0 = the rest of the day; per bot).
+    time_stop_candles: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)
+    time_stop_atr: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.5)
+    loss_streak_max: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)
+    loss_streak_pause_min: Mapped[int | None] = mapped_column(Integer, nullable=True, default=30)
     # Opening range (opening_range.py): four checks on 09:15–09:30, each its own tick box.
     use_or_volume: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     use_or_vwap: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)

@@ -65,7 +65,8 @@ _log_loaded = False
 @dataclass
 class Settings:
     strong_on: bool = False
-    strong_min_checks: int = 6
+    # 7 = all seven checks (owner's choice, 2 Dec): a 6-of-7 pick often missed VWAP and waited for the bot's entry.
+    strong_min_checks: int = 7
     strong_side: str = "BOTH"
     pressure_on: bool = False
     pressure_pct: float = 70.0
@@ -91,6 +92,19 @@ class Settings:
     # Auto-arm only stocks priced inside this range (₹, 0 = no bound), live and in the auto-arm replay.
     arm_price_min: float = 0.0
     arm_price_max: float = 0.0
+    # Trend quality auto-arm only (owner's request): the three SMAs (fast / slow / arm_strong_third) must be stacked the
+    # trend's way, and with arm_strong_widen N > 0 both gaps widening for at least N closed candles (chop_scan.three_read
+    # on the scan's row; the auto-arm replay reads the same from the candles). The stack is on by default (owner's
+    # choice, 2 Dec: stocks armed with the SMAs against the trend only waited); widening 0.
+    arm_strong_stack: bool = True
+    arm_strong_widen: int = 0
+    arm_strong_third: int = 50
+    # Trend quality auto-arm only (owner's request, 2 Dec): arm a strong stock only when the bot would trade it now, so
+    # arming means trading: its own entry signal (the three-SMA stack when that entry is on, else the SMAs the trend's
+    # way) and every entry check it has ticked (StrategyEngine.ready_refusal). A stock that fails is not armed and is
+    # asked again at the next Trend quality pass. Off by default (owner, 2 Dec: he wanted a separate scan instead, the
+    # Bot-ready scan, bot_scan.py; DEFAULTS_V 4 turns off the default-on it had for a few hours).
+    arm_strong_ready: bool = False
     # Auto-arm a LIVE bot too (owner's request, to test with a small qty): off by default; turning it on needs
     # confirm_live (PUT /api/scalp-alerts, 409 without). On a LIVE bot at most arm_live_max_day stocks a day per source.
     arm_live: bool = False
@@ -98,6 +112,9 @@ class Settings:
     # Backtest server only: whose bots auto-arm fills, "here" (this server's own PAPER bots, the old way) or "desk"
     # (the main desk's bots over the link, like Scan & arm; needs SCANNER_LINK_TOKEN). The scanner always arms the desk.
     arm_on: str = "here"
+    # Settings saved before DEFAULTS_V 2 (owner's 2 Dec defaults) take all seven checks and the three-SMA stack once;
+    # before 3, "only when the bot would trade it now" once.
+    defaults_v: int = 4
 
 
 def settings_path() -> Path:
@@ -116,8 +133,19 @@ def settings_path() -> Path:
     return Path("scalp_alerts.json")
 
 
+DEFAULTS_V = 4
+
+
 def clean(raw: dict) -> Settings:
     s = Settings()
+    if int(raw.get("defaults_v", 1) or 1) < 2:
+        # Owner's request (2 Dec): every strong-trend alert / auto-arm now asks for all 7 checks and the three SMAs
+        # stacked the trend's way. A file saved before it is moved to them once; later changes are kept.
+        raw = {**raw, "strong_min_checks": 7, "arm_strong_stack": True}
+    if int(raw.get("defaults_v", 1) or 1) < 4:
+        # "Only when the bot would trade it now" was on by default for a few hours (v3); the owner wanted the separate
+        # Bot-ready scan instead, so it is off unless ticked after this.
+        raw = {**raw, "arm_strong_ready": False}
     s.strong_on = bool(raw.get("strong_on", s.strong_on))
     s.strong_min_checks = max(5, min(7, int(raw.get("strong_min_checks", s.strong_min_checks) or s.strong_min_checks)))
     s.strong_side = raw.get("strong_side") if raw.get("strong_side") in SIDES else s.strong_side
@@ -149,7 +177,46 @@ def clean(raw: dict) -> Settings:
         s.arm_live_max_day = max(1, min(10, int(raw.get("arm_live_max_day", s.arm_live_max_day) or s.arm_live_max_day)))
     except (TypeError, ValueError):
         pass
+    s.arm_strong_stack = bool(raw.get("arm_strong_stack", s.arm_strong_stack))
+    s.arm_strong_ready = bool(raw.get("arm_strong_ready", s.arm_strong_ready))
+    try:
+        s.arm_strong_widen = max(0, min(STACK_WIDEN_MAX, int(raw.get("arm_strong_widen", s.arm_strong_widen) or 0)))
+        third = int(raw.get("arm_strong_third", s.arm_strong_third) or s.arm_strong_third)
+        s.arm_strong_third = third if 3 <= third <= 200 else s.arm_strong_third
+    except (TypeError, ValueError):
+        pass
+    s.defaults_v = DEFAULTS_V
     return s
+
+
+#: The most widening candles a condition can ask for (chop_scan.WIDEN_MAX counts no further).
+STACK_WIDEN_MAX = 30
+
+
+def stack_needed(s: Settings) -> bool:
+    """The Trend quality auto-arm asks for the three-SMA stack (or widening gaps)."""
+    return bool(getattr(s, "arm_strong_stack", False) or int(getattr(s, "arm_strong_widen", 0) or 0) > 0)
+
+
+def stack_refusal(row: dict, side: str, stack: bool, widen: int) -> str | None:
+    """Why a strong-trend row fails the three-SMA condition, else None. `side` UP / DOWN (the trend's way).
+    Widening N > 0 needs the stack too. A row with no three-SMA read (the scan had no third SMA, or it is not formed)
+    never passes a set condition."""
+    widen = int(widen or 0)
+    if not stack and widen <= 0:
+        return None
+    if not row.get("sma_third"):
+        return "the Trend quality scan had no third SMA"
+    want = "BULLISH" if side == "UP" else "BEARISH"
+    got = row.get("stack3")
+    if got != want:
+        if row.get("gap_slow_third_pct") is None:
+            return f"SMA {row.get('sma_third')} not formed yet"
+        return "the three SMAs are not stacked " + ("up" if side == "UP" else "down")
+    have = int(row.get("widen_candles") or 0)
+    if widen > 0 and have < widen:
+        return f"gaps widening {have} candle(s), need {widen}"
+    return None
 
 
 def _bot(raw, default: int) -> int:
@@ -269,6 +336,9 @@ def strong_picks(rows: list[dict], s: Settings, now: dt.datetime, alerting: bool
         out.append({
             "symbol": r.get("symbol"), "side": side, "price": _num(r.get("ltp")), "passed": len(passed),
             "of": len(checks), "missed": missed, "minutes": r.get("minutes"), "move_pct": _num(r.get("day_move_pct")),
+            # The three-SMA read the auto-arm's stack condition judges (auto_arm.candidates).
+            "sma_third": r.get("sma_third"), "stack3": r.get("stack3"), "widen_candles": r.get("widen_candles"),
+            "gap_slow_third_pct": r.get("gap_slow_third_pct"),
         })
     out.sort(key=lambda p: (-p["passed"], -abs(p["move_pct"] or 0.0)))
     return out[:MAX_NAMES] if alerting else out

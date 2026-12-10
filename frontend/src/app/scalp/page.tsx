@@ -25,6 +25,7 @@ import { MorningScan } from "@/components/Scalp/MorningScan";
 import { CarryScan } from "@/components/Scalp/CarryScan";
 import { CloseOrders } from "@/components/Scalp/CloseOrders";
 import { TurnScan } from "@/components/Scalp/TurnScan";
+import { BotScan } from "@/components/Scalp/BotScan";
 import { MorningStudy } from "@/components/Scalp/MorningStudy";
 import { SecondCandle } from "@/components/Scalp/SecondCandle";
 import { TrendHold } from "@/components/Scalp/TrendHold";
@@ -92,6 +93,7 @@ const TABS = [
   { id: "morning", group: "open", label: "09:30 Morning", ask: "Which stocks started the day strongly?", use: "Run once at 09:30. Five quick checks on the first 15 minutes; 4 of 5 passed = a likely runner.", next: "Arm the runners, or watch them in During the day." },
   { id: "carry", group: "open", label: "Carry-over", ask: "Is yesterday's trend still going today?", use: "Run in the first hour. Shows stocks that kept yesterday's direction and the ones that turned.", next: "Arm the ones marked Continued if you trade with the trend." },
   { id: "active", group: "now", label: "Most active", ask: "Where is the money and the volume right now?", use: "The busiest stocks today: most money traded, volume far above normal. Scans by itself every few minutes.", next: "Tick the busy ones that also trend, then Arm ticked." },
+  { id: "botready", group: "now", label: "Bot-ready", ask: "Which stocks would my bot trade right now?", use: "Reads the bot's own saved settings (its entry and every check you ticked) and lists the stocks that pass them all at this moment. No conditions are set here.", next: "Arm the ready ones, or let it arm them by itself." },
   { id: "trend", group: "now", label: "Trend quality", ask: "Is this stock trending cleanly or just chopping around?", use: "Marks each stock Trending, Mixed or Choppy and flags a strong up or down trend.", next: "Trade the trending ones; skip or hand off the choppy ones." },
   { id: "cross", group: "now", label: "Cross scan", ask: "Which stocks are about to give the bot a signal?", use: "Lists stocks whose two average lines are about to cross (the bot's entry signal), soonest first.", next: "Arm them before the cross so the bot catches it." },
   { id: "turning", group: "now", label: "Turning", ask: "Which stocks are starting to reverse?", use: "Finds candles going against the current trend before the averages cross: an early warning.", next: "Watch them; arm if you trade reversals." },
@@ -396,6 +398,7 @@ export default function ScalpPage() {
     cross: crossStatus,
     morning: morningStatus,
     turning: turnStatus,
+    botready: null,
     carry: carryStatus,
     trend: trendStatus,
     high52: high52Status,
@@ -769,6 +772,9 @@ export default function ScalpPage() {
         </div>
         <div hidden={tab !== "morning"}>
           <MorningScan armed={armed} arming={arming} onArm={(s) => arm(s, "09:30 Morning")} onArmMany={(list) => armSeveral(list, "09:30 Morning")} paused={paused} onStatus={onMorningStatus} />
+        </div>
+        <div hidden={tab !== "botready"}>
+          <BotScan armed={armed} arming={arming} onArm={(s) => arm(s, "Bot-ready scan")} onArmMany={(list) => armSeveral(list, "Bot-ready scan")} paused={paused} />
         </div>
         <div hidden={tab !== "turning"}>
           <TurnScan armed={armed} arming={arming} onArm={(s) => arm(s, "Turning")} onArmMany={(list) => armSeveral(list, "Turning")} paused={paused} onStatus={onTurnStatus} />

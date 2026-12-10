@@ -33,10 +33,42 @@ def test_run_read_finds_where_the_current_side_began():
     fast = [99, 99, 99, 101, 102, 103, 104, 104.5, 104.2, 104.1]
     slow = [100] * 10
     frame = pd.DataFrame({"ts": ts, "sma_9": fast, "sma_21": slow})
-    since, candles, gap, peak = chop_scan._run_read(frame)
-    assert since == 180 and candles == 7
+    since, candles, gap, peak, carried = chop_scan._run_read(frame)
+    assert since == 180 and candles == 7 and carried is False
     assert gap == pytest.approx(4.1) and peak == pytest.approx(4.5)
-    assert chop_scan._run_read(pd.DataFrame({"ts": [0], "sma_9": [None], "sma_21": [100]})) == (None, None, None, None)
+    assert chop_scan._run_read(pd.DataFrame({"ts": [0], "sma_9": [None], "sma_21": [100]})) == (None,) * 5
+
+
+def test_run_read_counts_a_trend_from_yesterday_from_todays_open_only():
+    # Owner's case: the Trend age showed "Tue 13:05", yesterday's cross, on Wednesday's row. Today only now.
+    yday = int(_at(14, 0).timestamp())
+    today0 = int((_at(9, 15) + dt.timedelta(days=1)).timestamp())
+    ts = [yday + i * 300 for i in range(6)] + [today0 + i * 300 for i in range(4)]
+    fast = [99, 101, 103, 106, 106, 105, 104, 103.5, 103.2, 103.0]  # crossed up yesterday, still up today
+    frame = pd.DataFrame({"ts": ts, "sma_9": fast, "sma_21": [100] * 10})
+    today = (today0 + 19_800) // 86_400
+    since, candles, gap, peak, carried = chop_scan._run_read(frame, today)
+    assert since == today0 and candles == 4 and carried is True
+    assert gap == pytest.approx(3.0) and peak == pytest.approx(4.0)  # today's widest, not yesterday's 6 %
+    # Without a day the run still goes back across days (the old read).
+    assert chop_scan._run_read(frame)[:2] == (yday + 300, 9)
+    # A cross today is shown as it is.
+    fast2 = [101, 101, 101, 101, 101, 101, 99, 98, 101, 102]
+    since2, candles2, *_rest, carried2 = chop_scan._run_read(pd.DataFrame({"ts": ts, "sma_9": fast2, "sma_21": [100] * 10}), today)
+    assert since2 == today0 + 600 and candles2 == 2 and carried2 is False
+
+
+def test_analyze_never_shows_yesterdays_cross_as_the_trend_start():
+    # Up since yesterday afternoon and all of today: the run starts at today's 09:15 candle, marked as carried.
+    yday = [100 + i * 0.02 for i in range(375)]
+    today = [yday[-1] + i * 0.02 for i in range(90)]
+    frame = pd.concat([_minutes(yday), _minutes(today).assign(ts=lambda f: f["ts"] + 86_400)], ignore_index=True)
+    row = chop_scan.analyze(frame, 9, 21, 5, _at(10, 46) + dt.timedelta(days=1), symbol="CARRY")
+    assert row is not None and row.side_by_minutes[5] == "BULLISH"
+    assert row.run_since_ts_by_minutes[5] == int((_at(9, 15) + dt.timedelta(days=1)).timestamp())
+    assert row.run_carried_by_minutes[5] is True and row.run_candles_by_minutes[5] == 18
+    got = trend_rank.read(row.as_dict(), [5])
+    assert got["carried"] is True and got["age_min"] == 90
 
 
 def test_analyze_reports_run_and_gap_on_every_size():

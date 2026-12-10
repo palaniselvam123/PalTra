@@ -4,6 +4,7 @@ import Link from "next/link";
 import clsx from "clsx";
 import { Flame, Loader2 } from "lucide-react";
 import { useState } from "react";
+import { PickPriceRange, priceRangeText, usePriceRange } from "./PickPriceRange";
 import { ScanListPicker, resolveScanSymbols, useScanLists, type ScanList } from "@/components/Scalp/ScanLists";
 import { TrendPickCompare } from "@/components/Scalp/TrendPickCompare";
 import { NewTag } from "@/components/ui/NewTag";
@@ -46,6 +47,7 @@ export function ActivePickBacktest({ armed }: { armed: Map<string, string[]> }) 
   const [minValue, setMinValue] = useState(5);
   const [bot, setBot] = useState(1);
   const [playHandoffs, setPlayHandoffs] = useState(true);
+  const [price, setPrice] = usePriceRange("sma.activepick.price");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -72,11 +74,13 @@ export function ActivePickBacktest({ armed }: { armed: Map<string, string[]> }) 
         min_value_cr: minValue,
         bot,
         play_handoffs: playHandoffs,
+        price_min: price[0],
+        price_max: price[1],
       });
       const by = RANKS.find((r) => r.value === rank)?.label.toLowerCase();
       setNote({
         ok: true,
-        text: `Started on Bot ${bot}: ${range[0]} → ${range[range.length - 1]}, each day the top ${topN} Most active stocks at ${pickTime} by ${by} out of ${Math.min(universe.length, 250)}, traded from ${pickTime} to ${fitUntil(until, pickTime)}${playHandoffs ? ", hand-offs to Bot 2 / Bot 3 played inside the run" : ""}. Downloading the candles takes a few minutes; the result builds up in the terminal's Backtests tab, with each day's picks.`,
+        text: `Started on Bot ${bot}: ${range[0]} → ${range[range.length - 1]}, each day the top ${topN} Most active stocks at ${pickTime} by ${by} out of ${Math.min(universe.length, 250)}${priceRangeText(price) ? ` (${priceRangeText(price)})` : ""}, traded from ${pickTime} to ${fitUntil(until, pickTime)}${playHandoffs ? ", hand-offs to Bot 2 / Bot 3 played inside the run" : ""}. Downloading the candles takes a few minutes; the result builds up in the terminal's Backtests tab, with each day's picks.`,
       });
     } catch (e: unknown) {
       setNote({ ok: false, text: e instanceof Error ? e.message : "Could not start the backtest" });
@@ -180,6 +184,7 @@ export function ActivePickBacktest({ armed }: { armed: Map<string, string[]> }) 
             ))}
           </select>
         </label>
+        <PickPriceRange value={price} onChange={setPrice} />
         <label className="flex flex-col gap-1">
           Trade them on
           <select value={bot} onChange={(e) => setBot(Number(e.target.value))} className={select}>
@@ -228,6 +233,7 @@ export function ActivePickBacktest({ armed }: { armed: Map<string, string[]> }) 
         bot={bot}
         playHandoffs={playHandoffs}
         active={{ rank, bias, min_value_cr: minValue }}
+        price={price}
       />
     </div>
   );

@@ -42,6 +42,8 @@ export function noExitOn(cfg: Partial<SmaConfig> | null | undefined): boolean {
     !cfg.ema_exit &&
     !cfg.macd_exit &&
     !cfg.macd_shrink_exit &&
+    !cfg.pc_exit &&
+    !(cfg.triple_exit && cfg.sma_medium != null) &&
     !cfg.cvd_div_exit &&
     !cfg.st_exit &&
     !cfg.slope_exit &&
@@ -49,6 +51,7 @@ export function noExitOn(cfg: Partial<SmaConfig> | null | undefined): boolean {
     !cfg.decel_exit &&
     !(cfg.pivot_target === "R1" || cfg.pivot_target === "R2") &&
     !cfg.day_target &&
+    !cfg.fib_target &&
     !cfg.target_net &&
     !(cfg.flow_exit && String(cfg.flow_exit_mode ?? "EXIT").toUpperCase() !== "CONFIRM") &&
     !cfg.og_exit_exec &&
@@ -213,6 +216,9 @@ export function exitOrder(cfg: Partial<SmaConfig> | null | undefined): ExitStep[
   if (cfg.ema_exit) out.push({ name: `EMA cross exit (${cfg.ema_fast ?? 9}/${cfg.ema_slow ?? 200})`, when: candle, code: "EMA_CROSS" });
   if (cfg.macd_exit) out.push({ name: `MACD cross exit (${cfg.macd_fast ?? 12}/${cfg.macd_slow ?? 26}/${cfg.macd_signal ?? 9})`, when: candle, code: "MACD_CROSS" });
   if (cfg.macd_shrink_exit) out.push({ name: `MACD histogram exit (${cfg.macd_shrink_candles ?? 2} candles against)`, when: candle, code: "MACD_SHRINK" });
+  if (cfg.triple_exit && cfg.sma_medium != null)
+    out.push({ name: `Fast / medium SMA cross (${cfg.sma_fast ?? 9} / ${cfg.sma_medium})`, when: candle, code: "FAST_MEDIUM_CROSS" });
+  if (cfg.pc_exit) out.push({ name: `Candle pattern against the trade`, when: candle, code: "PATTERN_EXIT" });
   if (cfg.cvd_div_exit) out.push({ name: `Cumulative delta divergence (${cfg.cvd_div_lookback ?? 10} candles)`, when: candle, code: "CVD_DIVERGENCE" });
   const exitCandle = num(cfg.exit_candle_minutes, 0);
   const ownCandle = num(cfg.candle_minutes, 1);
@@ -246,6 +252,9 @@ export function exitOrder(cfg: Partial<SmaConfig> | null | undefined): ExitStep[
     });
   if (cfg.pivot_target === "R1" || cfg.pivot_target === "R2") out.push({ name: `Pivot target (${cfg.pivot_target})`, when: price, code: "PIVOT_TARGET" });
   if (cfg.day_target) out.push({ name: "Day high / low target (today's or yesterday's)", when: price, code: "DAY_LEVEL_TARGET" });
+  if (cfg.fib_target) out.push({ name: `Fibonacci target (${cfg.fib_target_ext ?? 161.8}% extension of the last swing)`, when: price, code: "FIB_TARGET" });
+  if (Number(cfg.trade_loss_rs ?? 0) > 0)
+    out.push({ name: `Loss limit per trade: the trade is down ₹${Number(cfg.trade_loss_rs).toLocaleString("en-IN")}`, when: price, code: "TRADE_LOSS_LIMIT" });
   if (cfg.target_net)
     out.push({ name: "Profit safety net on every trade (keeps part of the best profit)", when: price, code: "TARGET_NET" });
   if (cfg.flow_exit && String(cfg.flow_exit_mode ?? "EXIT").toUpperCase() !== "CONFIRM")

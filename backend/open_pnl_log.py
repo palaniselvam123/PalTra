@@ -204,6 +204,14 @@ def days(desk: str | None = None, limit: int = 120) -> list[dict]:
     return [{"day": r["day"], "points": r["points"], "held_points": r["held"] or 0} for r in out]
 
 
+def closed_days() -> set[str]:
+    """The market days whose points kept the closed P&L too. Days logged before it was saved read only the open
+    trades: their "day P&L" falls back to ₹0 as each trade closes, whatever the day made."""
+    with _lock, _connect() as con:
+        out = con.execute("SELECT DISTINCT day FROM open_pnl WHERE closed_gross IS NOT NULL").fetchall()
+    return {r["day"] for r in out}
+
+
 def points(day: str, desk: str) -> list[dict]:
     with _lock, _connect() as con:
         out = con.execute(
@@ -408,6 +416,10 @@ class ReplayRecorder:
         self._last: str | None = None
         self._buffer: list[tuple[dt.datetime, dict]] = []
         self._tasks: set = set()
+        # The day's best P&L (closed + open, before charges) over the points kept, and whether it ever left 0:
+        # the automatic profit safety net sizes the next days from it (all_bots_guard.usual_day).
+        self.best = 0.0
+        self.active = False
 
     def note(self, engine, clock: dt.datetime) -> None:
         """Called after each replay tick: keeps the first tick of each new replay minute."""
@@ -418,10 +430,14 @@ class ReplayRecorder:
             return
         self._last = key
         try:
-            self._buffer.append((clock, sample(engine)))
+            point = sample(engine)
         except Exception:  # noqa: BLE001
             log.exception("could not read the replay's open P&L")
             return
+        self._buffer.append((clock, point))
+        total = float(point.get("closed_gross") or 0.0) + float(point.get("gross") or 0.0)
+        self.active = self.active or abs(total) > 1e-9
+        self.best = max(self.best, total)
         if len(self._buffer) >= self.BATCH:
             self.flush()
 

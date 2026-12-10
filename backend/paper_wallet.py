@@ -20,6 +20,12 @@ signal line says why) and no order is placed. Replays too (the owner's choice):
 a backtest then shows what the money could really trade, so its trades depend
 on the balance it starts with (the run notes ``wallet_locked``).
 
+**Buy fewer shares instead** (``fit_qty``, on by default; owner's request: with Rs 1 lakh free and 1,000 shares at
+Rs 600 the entry was simply skipped): while locked, an entry the free balance cannot cover is cut to the most whole
+shares it can (``fit_qty``: free / (price x margin %), e.g. Rs 1,00,000 / (600 x 20 %) = 833 shares) and placed at
+that size. Only when not even one share fits is it refused. An unlocked wallet still borrows the shortfall at the
+full quantity. Replays too.
+
 **Auto quantity** (``auto_qty``, off by default; ``auto_qty_pct`` % of the
 free balance per stock, 10 by default): arming a stock on a PAPER bot sets
 that stock's own quantity so its margin is that share of the free balance
@@ -86,7 +92,10 @@ def _counted(since: dt.datetime):
     """The trades the wallet counts: PAPER ones opened since the start, and
     REPLAY ones of runs started since then (a replayed trade's own times are
     the past day it replays, so the run's start decides)."""
-    runs = select(ReplayRun.id).where(ReplayRun.created_at >= since)
+    # Runs copied in from another server (merge_backtests.py, `copied_from` in their settings) never used this wallet.
+    runs = select(ReplayRun.id).where(
+        ReplayRun.created_at >= since, ReplayRun.settings.notlike('%"copied_from"%')
+    )
     return or_(
         and_(TradeLog.mode == "PAPER", TradeLog.entry_time >= since),
         and_(TradeLog.mode == "REPLAY", TradeLog.run_id.in_(runs)),
@@ -172,6 +181,7 @@ def summary() -> dict:
 def _switches(row: PaperWallet | None) -> dict:
     return {
         "locked": bool(getattr(row, "locked", False)) if row is not None else False,
+        "fit_qty": fit_on(row),
         "auto_qty": bool(getattr(row, "auto_qty", False)) if row is not None else False,
         "auto_qty_pct": float(getattr(row, "auto_qty_pct", None) or DEFAULT_AUTO_PCT) if row is not None else DEFAULT_AUTO_PCT,
     }
@@ -204,6 +214,38 @@ def loans(limit: int = 500) -> list[dict]:
             .order_by(WalletEntry.id.desc()).limit(max(1, min(int(limit), 5000))).all()
         )
         return [_entry_dict(e) for e in rows]
+
+
+def fits(qty: int, price: float) -> tuple[int, str | None]:
+    """(shares to order, why it was cut or None) for an entry of ``qty`` at ``price`` on a locked wallet.
+
+    Unchanged when the wallet is off, unlocked, set not to cut (``fit_qty`` off) or the free balance covers it;
+    else the most whole shares the free balance covers (0 = not even one). Reads only; ``cover`` blocks the margin.
+    """
+    qty = int(qty)
+    with session_factory()() as db:
+        row = _row(db)
+        if row is None or row.funds <= 0 or not getattr(row, "locked", False) or not fit_on(row):
+            return qty, None
+        per_share = margin_for(price, 1, row.margin_pct)
+        if per_share <= 0 or qty <= 0:
+            return qty, None
+        free = max(_figures(db, row)["available"], 0.0)
+        need = round(per_share * qty, 2)
+        if need - free <= 0.005:
+            return qty, None
+        can = int((free + 0.005) // per_share)
+        can = max(0, min(qty, can))
+        why = (
+            f"wallet locked: {_money(free)} free covers {can} of {qty} share(s) "
+            f"({_money(per_share)} margin each at {row.margin_pct:g}%)"
+        )
+        return can, why
+
+
+def fit_on(row: PaperWallet | None) -> bool:
+    value = getattr(row, "fit_qty", True) if row is not None else True
+    return True if value is None else bool(value)
 
 
 def cover(symbol: str, qty: int, price: float, bot: int = 1, replay: bool = False) -> dict | None:
@@ -389,6 +431,20 @@ def set_lock(locked: bool) -> dict:
             _record(db, "LOCK" if locked else "UNLOCK", 0.0,
                     note="Locked: no more loans, an entry the free balance cannot cover is refused" if locked
                     else "Unlocked: a short balance borrows again")
+        db.commit()
+    return summary()
+
+
+def set_fit(on: bool) -> dict:
+    """While locked: buy fewer shares when the free balance is short (on) or refuse the entry (off)."""
+    with session_factory()() as db:
+        row = _ensure_row(db)
+        if fit_on(row) != bool(on):
+            row.fit_qty = bool(on)
+            row.updated_at = _now()
+            _record(db, "FIT_ON" if on else "FIT_OFF", 0.0,
+                    note="Locked and short: buy as many shares as the free balance covers" if on
+                    else "Locked and short: refuse the entry")
         db.commit()
     return summary()
 

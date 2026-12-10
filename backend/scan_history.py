@@ -83,6 +83,23 @@ def _connect() -> sqlite3.Connection:
             checked_at TEXT NOT NULL,
             result BLOB
         );
+        -- Each finished day's Most active reads, one row per stock and read (symbol_reads): the chart's buyers /
+        -- sellers strip over a long range reads only one stock's rows instead of unpacking every scan of every day.
+        CREATE TABLE IF NOT EXISTS active_index (
+            symbol TEXT NOT NULL,
+            day TEXT NOT NULL,
+            at INTEGER NOT NULL,
+            share REAL NOT NULL,
+            rvol REAL,
+            value_cr REAL,
+            buy_qty INTEGER,
+            sell_qty INTEGER,
+            PRIMARY KEY (symbol, day, at)
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS active_indexed (
+            day TEXT PRIMARY KEY,
+            last_id INTEGER NOT NULL
+        );
         """
     )
     return con
@@ -145,6 +162,8 @@ def _prune(con: sqlite3.Connection) -> None:
     cutoff = (dt.date.today() - dt.timedelta(days=keep_days())).isoformat()
     con.execute("DELETE FROM scan_checks WHERE run_id IN (SELECT id FROM scan_runs WHERE day < ?)", (cutoff,))
     con.execute("DELETE FROM scan_runs WHERE day < ?", (cutoff,))
+    con.execute("DELETE FROM active_index WHERE day < ?", (cutoff,))
+    con.execute("DELETE FROM active_indexed WHERE day < ?", (cutoff,))
 
 
 def _meta_row(row: sqlite3.Row, checked_at: str | None = None) -> dict:
@@ -217,7 +236,7 @@ CHOP_KEEP = (
     "symbol", "ltp", "score", "trend", "trend_score", "trend_mode", "fresh", "phase", "phase_early", "phase_since_ts",
     "phase_move_pct", "phase_candles", "trend_checks", "speed_pct_per_min", "crosses_today", "day_move_pct", "crosses_by_minutes",
     "last_cross_side_by_minutes", "side_by_minutes", "trend_by_minutes", "run_candles_by_minutes",
-    "run_since_ts_by_minutes", "gap_pct_by_minutes", "gap_peak_pct_by_minutes",
+    "run_since_ts_by_minutes", "gap_pct_by_minutes", "gap_peak_pct_by_minutes", "run_carried_by_minutes",
 )
 MAX_ACROSS_DAYS = 10
 
@@ -315,6 +334,10 @@ def save_copy(kind: str, snapshot: dict, meta: dict | None = None) -> int | None
 # day -> (last run id read, {symbol: [(epoch, share 0..1, volume vs usual or None, money traded ₹ cr or None)]}).
 _ACTIVE_CACHE: dict[str, tuple[int, dict[str, list[tuple[float, float, float | None, float | None]]]]] = {}
 _ACTIVE_CACHE_DAYS = 6
+# When each cached day was last asked for: the least recently used day goes first, never simply the oldest date (a
+# replay playing late days kept those, and a comparison walking earlier days lost each day as soon as it was read, so
+# every stock unpacked that whole day's scans again and the comparison ran past the page's minute).
+_ACTIVE_USED: dict[str, float] = {}
 # The bots read it on every pass (pressure_exit): the file is asked for new runs at most this often per day.
 ACTIVE_RECHECK_SEC = 15.0
 _ACTIVE_CHECKED: dict[str, float] = {}
@@ -377,6 +400,7 @@ def active_reads(day: str) -> dict[str, list[tuple[float, float, float | None, f
     import time as _time
 
     now = _time.monotonic()
+    _ACTIVE_USED[day] = now
     if day in _ACTIVE_CACHE and now - _ACTIVE_CHECKED.get(day, 0.0) < ACTIVE_RECHECK_SEC:
         return by_symbol
     _ACTIVE_CHECKED[day] = now
@@ -394,21 +418,83 @@ def active_reads(day: str) -> dict[str, list[tuple[float, float, float | None, f
     by_symbol = {k: list(v) for k, v in by_symbol.items()}
     for run in found:
         last_id = max(last_id, int(run["id"]))
-        start = _epoch(run["as_of"])
-        for row in _unpack(run["rows"]) or []:
-            if not isinstance(row, dict):
-                continue
-            share = usable_share(row.get("buy_share"))
-            at = _epoch(row.get("read_at"), start)
-            symbol = str(row.get("symbol") or "").upper()
-            if share is None or not symbol or at is None:
-                continue
-            by_symbol.setdefault(symbol, []).append((at, share, _opt(row.get("rvol")), _opt(row.get("value_cr"))))
-            _ACTIVE_QTY.setdefault(day, {}).setdefault(symbol, {})[int(at)] = (_qty(row.get("buy_qty")), _qty(row.get("sell_qty")))
+        for symbol, at, share, rvol, value, bq, sq in _run_reads(run):
+            by_symbol.setdefault(symbol, []).append((at, share, rvol, value))
+            _ACTIVE_QTY.setdefault(day, {}).setdefault(symbol, {})[int(at)] = (bq, sq)
     for reads in by_symbol.values():
         reads.sort(key=lambda r: r[0])
     _ACTIVE_CACHE[day] = (last_id, by_symbol)
-    for old in sorted(_ACTIVE_CACHE)[:-_ACTIVE_CACHE_DAYS]:
+    for old in sorted(_ACTIVE_CACHE, key=lambda d: _ACTIVE_USED.get(d, 0.0))[:-_ACTIVE_CACHE_DAYS]:
         _ACTIVE_CACHE.pop(old, None)
+        _ACTIVE_USED.pop(old, None)
         _ACTIVE_QTY.pop(old, None)
     return by_symbol
+
+
+def _run_reads(run) -> list[tuple]:
+    """One saved Most active run's usable reads: (symbol, epoch read, buyers' share 0..1, volume vs usual, ₹ cr traded,
+    buy qty waiting, sell qty waiting). One-sided books (usable_share None) are left out."""
+    out = []
+    start = _epoch(run["as_of"])
+    for row in _unpack(run["rows"]) or []:
+        if not isinstance(row, dict):
+            continue
+        share = usable_share(row.get("buy_share"))
+        at = _epoch(row.get("read_at"), start)
+        symbol = str(row.get("symbol") or "").upper()
+        if share is None or not symbol or at is None:
+            continue
+        out.append((symbol, at, share, _opt(row.get("rvol")), _opt(row.get("value_cr")), _qty(row.get("buy_qty")),
+                    _qty(row.get("sell_qty"))))
+    return out
+
+
+def _index_day(day: str) -> None:
+    """Write `day`'s Most active reads into active_index once (about a second a day on the desk), then only runs saved
+    after (a copy from another server); a day whose runs were removed is written again. The scans are unpacked outside
+    the lock, so the bots' own reads are never held up for long."""
+    with _lock, _connect() as con:
+        top = int(con.execute("SELECT COALESCE(MAX(id), 0) FROM scan_runs WHERE kind = 'active' AND day = ?",
+                              (day,)).fetchone()[0])
+        row = con.execute("SELECT last_id FROM active_indexed WHERE day = ?", (day,)).fetchone()
+        done = int(row[0]) if row else -1
+        if top == done:
+            return
+        since = done if 0 <= done < top else 0
+        runs = con.execute(
+            "SELECT id, as_of, rows FROM scan_runs WHERE kind = 'active' AND day = ? AND id > ? ORDER BY as_of, id",
+            (day, since),
+        ).fetchall()
+    found: dict[tuple[str, int], tuple] = {}
+    for run in runs:
+        for symbol, at, share, rvol, value, bq, sq in _run_reads(run):
+            found[(symbol, int(at))] = (symbol, day, int(at), share, rvol, value, bq, sq)
+    with _lock, _connect() as con:
+        if since == 0:
+            con.execute("DELETE FROM active_index WHERE day = ?", (day,))
+        con.executemany("INSERT OR REPLACE INTO active_index VALUES (?, ?, ?, ?, ?, ?, ?, ?)", list(found.values()))
+        con.execute("INSERT OR REPLACE INTO active_indexed (day, last_id) VALUES (?, ?)", (day, top))
+
+
+def symbol_reads(symbol: str, days: list[str]) -> list[tuple]:
+    """One stock's saved Most active reads on finished days, oldest first: [(epoch read, share 0..1, volume vs usual,
+    ₹ cr traded, buy qty, sell qty)]. Each day is indexed the first time it is asked (`_index_day`), so a 30-day chart
+    reads quickly after that. Never raises (what could be read is returned)."""
+    symbol = (symbol or "").upper()
+    if not symbol or not days:
+        return []
+    for day in days:
+        try:
+            _index_day(day)
+        except Exception:  # noqa: BLE001
+            log.exception("could not index the saved Most active scans of %s", day)
+    marks = ",".join("?" for _ in days)
+    try:
+        with _lock, _connect() as con:
+            return [tuple(r) for r in con.execute(
+                f"SELECT at, share, rvol, value_cr, buy_qty, sell_qty FROM active_index WHERE symbol = ? AND day IN ({marks}) "
+                "ORDER BY at", (symbol, *days),
+            ).fetchall()]
+    except Exception:  # noqa: BLE001
+        log.exception("could not read the indexed Most active reads")
+        return []

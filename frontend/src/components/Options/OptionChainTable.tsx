@@ -50,7 +50,7 @@ function LtpButton({
       <button
         type="button"
         onClick={() => onPick({ strike, type, leg })}
-        aria-label={`Trade ${strike} ${type} at ${leg.ltp}`}
+        aria-label={`${num(leg.ltp)}: trade ${strike} ${type}`}
         className={clsx(
           "min-h-8 w-full rounded-md px-2 font-semibold tabular-nums ring-1 ring-inset transition-colors",
           selected
@@ -106,11 +106,11 @@ export function OptionChainTable({
       <table className="w-full min-w-[720px] border-collapse font-mono text-xs tabular-nums">
         <thead className="sticky top-0 z-10 bg-surface text-slate-400 shadow-[0_1px_0_rgba(127,127,127,0.25)]">
           <tr>
-            <th colSpan={sideCols + 1} className={clsx(head, "text-center text-loss/90")}>
+            <th colSpan={sideCols + 1} className={clsx(head, "text-center text-loss")}>
               CALLS
             </th>
             <th className={clsx(head, "text-center text-slate-300")}>Strike</th>
-            <th colSpan={sideCols + 1} className={clsx(head, "text-center text-profit/90")}>
+            <th colSpan={sideCols + 1} className={clsx(head, "text-center text-profit")}>
               PUTS
             </th>
           </tr>

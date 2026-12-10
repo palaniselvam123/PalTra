@@ -1,5 +1,6 @@
 "use client";
 
+import { NewTag } from "@/components/ui/NewTag";
 import { useEffect, useState, type FormEvent } from "react";
 import { ChevronsLeft, ChevronsRight, History, Loader2, Pause, Play, RotateCcw, Square } from "lucide-react";
 import clsx from "clsx";
@@ -367,8 +368,9 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
         >
           <History size={16} aria-hidden />
           <span className="font-semibold">Replay past days</span>
+          <NewTag id="replay-90-days" link={false} />
           <span className="hidden text-xs text-white sm:inline">
-            — practise on real Groww candles from one day or a range up to 45 days. Practice money only.
+            — practise on real Groww candles from one day or a range up to 90 days. Practice money only.
           </span>
           <span className="ml-auto text-xs text-white/90 underline-offset-2 hover:underline">{open ? "Hide help" : "How it works"}</span>
         </button>
@@ -463,8 +465,8 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
               {open ? (
                 <>
               The bot trades each day as it would live (crosses, filters, stop, target, 15:00 cut-off, 15:15
-              square-off), then moves to the next trading day; weekends and holidays are skipped. A range is up to 45
-              days (about 30 trading days). Each run, with the settings it used, is saved in the Backtests tab of the trade blotter.
+              square-off), then moves to the next trading day; weekends and holidays are skipped. A range is up to 90
+              days (about 60 trading days). Each run, with the settings it used, is saved in the Backtests tab of the trade blotter.
               Replay trades go to a separate REPLAY book and never touch today’s PAPER or LIVE results. Needs a Groww
               login for the candles; nothing is ever sent to Groww.
                 </>

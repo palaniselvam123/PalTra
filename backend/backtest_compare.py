@@ -297,6 +297,7 @@ _PREFIX_RULES: tuple[tuple[str, object], ...] = (
     ("nth_", lambda s: _mode(s) == "NTH_CANDLE"),
     ("rsi_", lambda s: _on(s, "use_rsi")),
     ("macd_", lambda s: _on(s, "use_macd") or _on(s, "macd_exit") or _on(s, "use_macd_grow") or _on(s, "macd_shrink_exit")),
+    ("pc_", lambda s: _on(s, "pc_entry") or _on(s, "pc_exit")),
     ("decel_", lambda s: _on(s, "decel_exit")),
     ("uturn_", lambda s: _on(s, "uturn_on")),
     ("review_", lambda s: _on(s, "review_on")),
@@ -315,6 +316,7 @@ _PREFIX_RULES: tuple[tuple[str, object], ...] = (
 )
 _KEY_RULES: dict[str, object] = {
     "stop_type": lambda s: _on(s, "use_stop"),
+    "stack_pairs": lambda s: _on(s, "stack_entry"),
     "vwap_stop_atr": lambda s: _stop(s, "VWAP"),
     "gap_sl_mult": lambda s: _stop(s, "SMA_GAP"),
     "gap_tp_mult": lambda s: _stop(s, "SMA_GAP"),
@@ -345,6 +347,21 @@ _KEY_RULES: dict[str, object] = {
     "cvd_div_lookback": lambda s: _on(s, "cvd_div_exit"),
     "level_line": lambda s: _on(s, "use_level"),
     "fresh_rvol": lambda s: _on(s, "use_fresh"),
+    "sideways_candles": lambda s: _on(s, "use_sideways"),
+    "sideways_eff": lambda s: _on(s, "use_sideways"),
+    "sideways_atr": lambda s: _on(s, "use_sideways"),
+    "room_min_atr": lambda s: _on(s, "use_room"),
+    "room_min_rr": lambda s: _on(s, "use_room"),
+    "room_levels": lambda s: _on(s, "use_room"),
+    "room_swing_candles": lambda s: _on(s, "use_room"),
+    "room_wait_min": lambda s: _on(s, "use_room"),
+    "fib_zone_from": lambda s: _on(s, "use_fib"),
+    "fib_zone_to": lambda s: _on(s, "use_fib"),
+    "fib_lookback": lambda s: _on(s, "use_fib") or _on(s, "fib_pull") or _on(s, "fib_target"),
+    "fib_min_swing_pct": lambda s: _on(s, "use_fib") or _on(s, "fib_pull") or _on(s, "fib_target"),
+    "fib_pull_level": lambda s: _on(s, "fib_pull"),
+    "fib_pull_candles": lambda s: _on(s, "fib_pull"),
+    "fib_target_ext": lambda s: _on(s, "fib_target"),
     "high52_side": lambda s: _on(s, "use_high52"),
     "high52_pct": lambda s: _on(s, "use_high52"),
     "extreme_anchor": lambda s: _on(s, "extreme_entry"),
@@ -363,6 +380,7 @@ _KEY_RULES: dict[str, object] = {
     "exit_within": lambda s: str(_setting_value(s, "exit_join") or "OR").upper() == "AND",
     "vturn_handoff": lambda s: _on(s, "vturn_exit"),
     "stop_handoff_loss": lambda s: str(_setting_value(s, "stop_handoff") or "OFF").upper() != "OFF",
+    "arm_entry_wait_min": lambda s: _on(s, "arm_entry"),
 }
 
 

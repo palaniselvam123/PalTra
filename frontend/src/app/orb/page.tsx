@@ -116,6 +116,7 @@ export default function OrbDeskPage() {
           almost-always-empty console got the other half. The chart now leads
           a two-thirds workspace; status and controls stack in the rail. */}
       <main className="mx-auto max-w-[1720px] space-y-4 px-5 py-5">
+        <h1 className="sr-only">ORB desk</h1>
         <MetricCards
           totalPnl={summaryLoad === "ok" ? summary.total_pnl : null}
           winRatePct={summary.win_rate_pct}

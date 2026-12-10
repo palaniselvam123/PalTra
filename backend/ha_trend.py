@@ -125,24 +125,34 @@ def _run_start(filled: np.ndarray) -> int:
     return int(other[-1]) + 1 if len(other) else 0
 
 
-def run_read(bars: pd.DataFrame):
-    """(start ts, candles, signed move % now, widest |move| % so far) of the current colour run, across days."""
+def run_read(bars: pd.DataFrame, today: int | None = None):
+    """(start ts, candles, signed move % now, widest |move| % so far, carried) of the current colour run.
+
+    With `today` (IST day number; owner's request: the Trend age must not show yesterday's turn) a run that began on
+    an earlier day is counted from today's first candle (its move from that candle's open) and `carried` is True;
+    without it the run goes back across days."""
     if bars is None or len(bars) == 0:
-        return None, None, None, None
+        return None, None, None, None, None
     filled = _filled(colours(bars))
     if not len(filled) or filled[-1] == 0:
-        return None, None, None, None
+        return None, None, None, None, None
     first = _run_start(filled)
+    ts = bars["ts"].astype("int64").to_numpy()
+    carried = False
+    if today is not None:
+        day0 = (ts >= int(today) * 86_400 - 19_800).nonzero()[0]
+        if len(day0) and int(day0[0]) > first:
+            first, carried = int(day0[0]), True
     o, c = _arr(bars, "open"), _arr(bars, "close")
     base = o[first]
     if not np.isfinite(base) or base == 0:
-        return None, None, None, None
+        return None, None, None, None, None
     moves = (c[first:] / base - 1) * 100
     moves = moves[np.isfinite(moves)]
     if not len(moves):
-        return None, None, None, None
-    ts = bars["ts"].astype("int64").to_numpy()
-    return int(ts[first]), int(len(filled) - first), round(float(moves[-1]), 4), round(float(np.abs(moves).max()), 4)
+        return None, None, None, None, None
+    return (int(ts[first]), int(len(filled) - first), round(float(moves[-1]), 4), round(float(np.abs(moves).max()), 4),
+            carried)
 
 
 def score(hits: list[dict], minutes_since: float | None, avg_gap: float | None, minutes: int) -> str:

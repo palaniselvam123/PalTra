@@ -30,6 +30,7 @@ import pandas as pd
 from sqlalchemy import case, func
 
 import high52
+import index_check
 from candle_history import HistoryError, fetch_frame
 from database import session_factory
 from groww_client import IST, OrderAck, market_is_open
@@ -53,7 +54,9 @@ import handoff_chain
 import paper_wallet
 import handoff_log
 import open_pnl_log
+import skip_log
 import trend_log
+import candle_why
 import recovery
 import server_role
 import strategy_lab
@@ -64,8 +67,9 @@ from scalp_picks import PickRule, picks_for_day, resumable as pick_resumable, ru
 
 SPEEDS = (1, 10, 60, 300)
 # Longest range one run may cover, in calendar days (about 22 trading days).
-# 45 calendar days: room for 30 trading days (six weeks with holidays).
-MAX_RANGE_DAYS = 45
+# 90 calendar days: room for about 60 trading days (owner's request; it was 45, about 30). Each stock's candles of the
+# whole range are held at once, so a 24-stock run of 90 days holds about 800k one-minute bars.
+MAX_RANGE_DAYS = 90
 # Settings saved with each run, so runs with different strategies compare.
 # No trade cap: a replay has none (REPLAY_TRADE_CAP).
 SESSION_OPEN = dt.time(9, 15)
@@ -82,6 +86,35 @@ FRAME_BARS = 500
 FRAME_EXTRA_CANDLES = 40
 
 
+def warmup_days(settings: dict | None) -> int:
+    """Calendar days of candles loaded before a run's first day: WARMUP_DAYS, or more when the bot (or one of its
+    stocks) trades 30-minute / 1-hour candles, whose slow SMA needs more sessions (candles.history_need)."""
+    from candles import candle_minutes, history_need
+
+    snap = settings or {}
+    stocks = snap.get("stock_settings")
+    if isinstance(stocks, str):
+        try:
+            stocks = json.loads(stocks or "{}")
+        except ValueError:
+            stocks = {}
+    days = WARMUP_DAYS
+    for own in [{}, *(v for v in (stocks or {}).values() if isinstance(v, dict))]:
+        merged = SimpleNamespace(**{**snap, **own})
+        import setups
+        import stack_entry
+
+        import opening_range
+        from candles import sessions_need
+
+        need, _ = history_need(candle_minutes(merged), max(int(getattr(merged, "sma_slow", None) or 21), stack_entry.longest(merged), setups.longest(merged)))
+        # The opening volume check compares with 5 earlier sessions (opening_range.LOOKBACK): load them before the first day too.
+        need = max(need, sessions_need(opening_range.sessions_needed(merged))[0])
+        if need > 5:  # the usual five days are what WARMUP_DAYS already covers
+            days = max(days, need)
+    return days
+
+
 def frame_bars(cfg) -> int:
     """1-minute bars handed to the engine per quote for a stock with these settings."""
     from candles import candle_minutes
@@ -90,7 +123,14 @@ def frame_bars(cfg) -> int:
         slow = max(1, int(getattr(cfg, "sma_slow", None) or 21))
     except (TypeError, ValueError):
         slow = 21
-    return max(FRAME_BARS, candle_minutes(cfg) * (slow + FRAME_EXTRA_CANDLES))
+    import opening_range
+    from candles import sessions_need
+
+    # The opening volume check compares with 5 earlier sessions (opening_range.LOOKBACK), so the frame keeps them (only while it is on:
+    # a longer frame makes every tick slower).
+    sessions = opening_range.sessions_needed(cfg)
+    extra = sessions_need(sessions)[1] if sessions else 0
+    return max(FRAME_BARS, candle_minutes(cfg) * (slow + FRAME_EXTRA_CANDLES), extra)
 # Share of each real second the replays together may spend ticking, so the
 # live engine and the API stay responsive (one Python process, one event loop).
 # Several bots replaying at once split it. Past this a replay plays slower.
@@ -115,6 +155,8 @@ STEP_SECONDS = 10
 # A replay has no daily trade cap: it is practice on a past day, and the cap
 # exists to protect a real session. The daily loss limit still applies.
 REPLAY_TRADE_CAP = 1_000_000
+#: Picks the ready gate never armed that a run keeps per day (with the count of the rest).
+NOT_READY_KEEP = 40
 COLUMNS = ("ts", "open", "high", "low", "close", "volume")
 
 
@@ -289,10 +331,15 @@ class ReplayEngine(StrategyEngine):
     """The SMA bot on a replayed day: its own clock, books and broker."""
 
     records_ticks = False  # its prices are walked from minute candles
+    is_backtest = True  # backtest-only settings (order_gate.wait_missing_pass) apply here
+    asks_history = False  # its candles are loaded for the run (warmup_days)
     # The all-bots day target / stop loss / square-off time (all_bots_guard.py), judged on this
     # replayed day's own P&L and clock, so a backtest shows what the rule would have done.
     day_guard = True
     _guard_minute: dt.datetime | None = None
+    # The automatic profit safety net's usual good day for this replayed day (all_bots_guard.usual_day of the run's
+    # own earlier days), set by ReplaySession; None = not known yet (the automatic net waits).
+    guard_usual: float | None = None
     uses_wallet = True  # a replay takes margin from the bots' practice wallet (owner's choice)
 
     def __init__(
@@ -309,8 +356,22 @@ class ReplayEngine(StrategyEngine):
         on_bot: dict[str, int] | None = None,
         sources: dict[str, str] | None = None,
         pick_qty: int = 0,
+        ready_gate: dict[str, dict] | None = None,
+        ready_max: int = 0,
+        ready_every: int = 5,
     ):
         self.feed = feed
+        # Auto-arm replay's "only when the bot would trade it now" (auto_arm.ready_gate): each pick is armed only once
+        # this bot would trade it at once (ready_refusal), asked every `ready_every` minutes from its pick minute, at
+        # most `ready_max` a day in the order they became ready. None = armed at the pick minute (the old way).
+        self.ready_gate = ready_gate
+        self.ready_max = int(ready_max or 0)
+        self.ready_every = max(1, int(ready_every or 5))
+        self._ready_in: dict[str, int] = {}
+        self._ready_slot: dict[str, int] = {}
+        self.ready_why: dict[str, str] = {}
+        self.ready_info: dict[str, dict] = {}
+        self.on_ready = None
         # A saved-scan backtest's own quantity for every picked stock (saved_picks.py), 0 = the bot's own.
         self.pick_qty = max(0, int(pick_qty or 0))
         # Trade list source chips of a pick run's stocks ({symbol: "Auto-arm: Most active"}), merged over the live
@@ -349,7 +410,10 @@ class ReplayEngine(StrategyEngine):
         # Only read here; a replay never writes to a bot's settings row.
         self.bot_id = int(bot)
         self.config_id = 1 if self.bot_id == 1 else self.bot_id + 1
-        self.replay_symbols = [s.upper() for s in symbols][:MAX_TRADE_SYMBOLS]
+        # With the ready gate a pick joins the replayed stocks only once it is armed (the gate may hold a whole scan
+        # list, far more than a bot's Trade list takes).
+        gated = {g.upper() for g in (ready_gate or {})}
+        self.replay_symbols = [s.upper() for s in symbols if s.upper() not in gated][:MAX_TRADE_SYMBOLS]
         # Set by ReplaySession: a "Recovered" exit moves the stock to Bot 2 (recovery.py).
         self.on_handoff = None
         super().__init__(broker=ReplayBroker(feed))
@@ -370,9 +434,57 @@ class ReplayEngine(StrategyEngine):
         if self.arm_windows is None:
             return self.replay_symbols
         when = int(self._now().timestamp())
-        return [s for s in self.replay_symbols if arm_log.armed_at(self.arm_windows.get(s, []), when)]
+        return [s for s in self.replay_symbols if arm_log.armed_at(self.arm_windows.get(s, []), when)
+                and (self.ready_gate is None or s not in self.ready_gate or s in self._ready_in)]
+
+    async def _ready_pass(self, now: dt.datetime) -> None:
+        """The ready gate (auto_arm.ready_gate): admit each pick once this bot would trade it at once."""
+        if not self.ready_gate:
+            return
+        when = int(now.timestamp())
+        asked = 0
+        for name, info in sorted(self.ready_gate.items(), key=lambda kv: (kv[1]["start"], kv[0])):
+            if name in self._ready_in or info["start"] > when or (info.get("end") and when > info["end"]):
+                continue
+            if (self.ready_max and len(self._ready_in) >= self.ready_max) or len(self.replay_symbols) >= MAX_TRADE_SYMBOLS:
+                break
+            verdict = None
+            if info.get("check"):
+                slot = (when - info["start"]) // (self.ready_every * 60)
+                if self._ready_slot.get(name) == slot:
+                    continue
+                self._ready_slot[name] = slot
+                asked += 1
+                if asked % 10 == 0:
+                    await asyncio.sleep(0)  # a whole scan list is asked: let the page requests through
+                try:
+                    if info.get("side") is None:
+                        # The Bot-ready backtest: the bot's own signal picks the side.
+                        verdict = await self.ready_verdict(name, None, cfg=self._cfg_cache)
+                        why = verdict.get("why")
+                    else:
+                        why = await self.ready_refusal(name, info["side"])
+                except Exception as exc:  # noqa: BLE001 - a failed check never arms
+                    why = f"the check failed ({str(exc).strip() or type(exc).__name__})"
+                if why:
+                    self.ready_why[name] = why
+                    if info.get("side") is not None:
+                        self._signals[name] = f"{name} not armed yet — Bot {self.bot_id} would not trade it now: {why}"
+                    continue
+            self._ready_in[name] = when
+            if name not in self.replay_symbols:
+                self.replay_symbols.append(name)
+            self.ready_why.pop(name, None)
+            if verdict:
+                self.ready_info[name] = {"side": verdict.get("side"), "signal": verdict.get("signal")}
+            if callable(self.on_ready):
+                try:
+                    self.on_ready(name, now.strftime("%H:%M"))
+                except Exception:  # noqa: BLE001 - bookkeeping only
+                    pass
 
     async def tick(self, now: dt.datetime) -> None:
+        await self._ready_pass(now)
         if self.arm_windows is not None:
             armed = set(self._armed_now())
             if self._armed_before is not None:
@@ -415,9 +527,11 @@ class ReplayEngine(StrategyEngine):
             row = db.get(BotConfig, 1)
             if row is None:
                 return
-            target, stop = all_bots_guard.limits(row)
+            usual = self.guard_usual
+            target, stop = all_bots_guard.limits(row, usual=usual)
             at = all_bots_guard.squareoff_at(row)
-            rule = all_bots_guard.trail_rule(row)
+            rule = all_bots_guard.trail_rule(row, usual=usual)
+            notes = {kind: all_bots_guard.auto_note(row, kind, stop, usual) for kind in ("trail", "stop")}
         if not (target or stop or at or rule):
             return
         # The closed part is a DB read: off the event loop (it froze the backtest server's pages on every replayed
@@ -430,7 +544,7 @@ class ReplayEngine(StrategyEngine):
         floor = all_bots_guard.trail_floor(self._day_peak, rule)
         kind = all_bots_guard.verdict(amount, target, stop, now, at, floor)
         if kind:
-            await all_bots_guard.trip([self], kind, amount, target, stop, at, floor, self._day_peak)
+            await all_bots_guard.trip([self], kind, amount, target, stop, at, floor, self._day_peak, notes.get(kind, ""))
 
     async def _fast_replay(self, now: dt.datetime) -> None:
         """The fast-mover hand-off on a replayed day (fast_bot.py): a held stock moving fast its way is cut
@@ -716,6 +830,8 @@ def pick_sources(rule, picked: list[dict]) -> dict[str, str]:
             out[name] = "Most active pick"
         elif kind == saved_picks.KIND:
             out[name] = "Most active pick"
+        elif kind == auto_arm.KIND and p.get("source") == auto_arm.READY_SOURCE:
+            out[name] = auto_arm.READY_SOURCE
         elif kind == auto_arm.KIND and p.get("source"):
             out[name] = f"Auto-arm: {p['source']}"
     return out
@@ -946,7 +1062,21 @@ def _drop_unfinished_days(run_id: int, days: list[str]) -> int:
         db.commit()
     handoff_log.delete_run(run_id, days)
     trend_log.delete_run(run_id, days)
+    candle_why.delete_run(run_id, days)
+    skip_log.delete_run(run_id, days)
     return int(n)
+
+
+def finished_day_bests(run_id: int, days: list[str]) -> list[tuple[str, float]]:
+    """A resumed run's finished days' best P&L, from its P&L log, [(day, ₹)] in day order, days with any P&L only
+    (the automatic profit safety net's history; ReplaySession.day_bests)."""
+    swings = open_pnl_log.replay_swings(run_id)
+    out = []
+    for day in days:
+        row = swings.get(day)
+        if row and (abs(row["high"]) > 1e-9 or abs(row["low"]) > 1e-9):
+            out.append((day, round(max(0.0, float(row["high"])), 2)))
+    return out
 
 
 def _day_rows(trades: list[TradeLog]) -> list[dict]:
@@ -1111,6 +1241,11 @@ def _run_dict(run: ReplayRun, trades: list[TradeLog], with_days: bool) -> dict:
         "settings": _settings_for_page(run.settings),
         # Where the run came from (run_source.py: Auto-arm · Most active, Strategy lab, ...; display only).
         "source": run_source.describe(_run_settings(run)),
+        # The completed run this one was started from (Run again / Queue again) and the person's own notes; display only.
+        "from_run": _from_run(run),
+        "note": _run_note(run),
+        # Starred by the person (Backtests list and P&L dashboard filters; display only).
+        "favorite": is_favorite(run),
         "status": run.status,
         "days_total": run.days_total,
         "days_done": run.days_done,
@@ -1136,6 +1271,77 @@ def _run_dict(run: ReplayRun, trades: list[TradeLog], with_days: bool) -> dict:
 # blocked the shared event loop for seconds once there were many runs.
 _RUN_CACHE: dict[int, tuple[tuple, dict]] = {}
 _RUN_CACHE_MAX = 600
+
+
+#: Longest note kept on a run (characters).
+RUN_NOTE_MAX = 2000
+
+
+def _from_run(run: ReplayRun) -> int | None:
+    value = _run_settings(run).get("from_run")
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
+def _run_note(run: ReplayRun) -> str:
+    value = _run_settings(run).get("run_note")
+    return value if isinstance(value, str) else ""
+
+
+def set_run_note(run_id: int, note: str) -> dict | None:
+    """Save (or, blank, clear) the person's notes on a run. Display only: nothing replays differently. Blocking."""
+    text = (note or "").strip()[:RUN_NOTE_MAX]
+    with session_factory()() as db:
+        run = db.get(ReplayRun, run_id)
+        if run is None:
+            return None
+        data = _run_settings(run)
+        if text:
+            data["run_note"] = text
+        else:
+            data.pop("run_note", None)
+        run.settings = json.dumps(data, default=str)
+        db.commit()
+    _RUN_CACHE.pop(run_id, None)
+    return {"id": run_id, "note": text}
+
+
+def is_favorite(run: ReplayRun) -> bool:
+    return bool(_run_settings(run).get("favorite"))
+
+
+def set_run_favorite(run_id: int, on: bool) -> dict | None:
+    """Star (or un-star) a run. Display only: nothing replays differently. Blocking."""
+    with session_factory()() as db:
+        run = db.get(ReplayRun, run_id)
+        if run is None:
+            return None
+        data = _run_settings(run)
+        if on:
+            data["favorite"] = True
+        else:
+            data.pop("favorite", None)
+        run.settings = json.dumps(data, default=str)
+        db.commit()
+    _RUN_CACHE.pop(run_id, None)
+    return {"id": run_id, "favorite": bool(on)}
+
+
+def favorite_ids() -> set[int]:
+    """Every starred run's id (the P&L dashboard's run picker). Blocking."""
+    with session_factory()() as db:
+        rows = db.query(ReplayRun.id, ReplayRun.settings).filter(ReplayRun.settings.like('%"favorite"%')).all()
+    out: set[int] = set()
+    for rid, raw in rows:
+        try:
+            if json.loads(raw or "{}").get("favorite"):
+                out.add(rid)
+        except (TypeError, ValueError):
+            continue
+    return out
 
 
 def list_runs(limit: int = 50) -> list[dict]:
@@ -1269,6 +1475,8 @@ def delete_run(run_id: int) -> bool:
     _RUN_CACHE.pop(run_id, None)
     open_pnl_log.delete_replay(run_id)
     trend_log.delete_run(run_id)
+    candle_why.delete_run(run_id)
+    skip_log.delete_run(run_id)
     return True
 
 
@@ -1310,6 +1518,8 @@ class ReplaySession:
     speed: int = 60
     symbols: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
+    # Nifty's candles when the run's settings read the market check (index_check.py); quoted, never traded.
+    index_frame: pd.DataFrame | None = None
     days: list[dt.date] = field(default_factory=list)
     day_index: int = 0
     run_id: int | None = None
@@ -1331,6 +1541,9 @@ class ReplaySession:
     #: (unless stocks go back at the end of the day), and each hand-off of the run.
     chain_on: dict[str, int] = field(default_factory=dict)
     chain_log: list[dict] = field(default_factory=list)
+    #: Each finished day's best P&L [(day, ₹)], days with any P&L: the automatic profit safety net sizes the next
+    #: day from them (all_bots_guard.usual_day), as the live guard does from the market days before today.
+    day_bests: list[tuple[str, float]] = field(default_factory=list)
     _settings: dict = field(default_factory=dict)
     engine: ReplayEngine | None = None
     _task: asyncio.Task | None = None
@@ -1416,6 +1629,7 @@ class ReplaySession:
         self.day, self.end_day, self.start, self.speed = day, end_day or day, start, speed
         self.symbols, self.skipped, self.loaded, self.error = [], [], 0, ""
         self.days, self.day_index, self.run_id = [], 0, None
+        self.day_bests = []
         self._want = len(symbols)
         self.engine = None
         self._stop = False
@@ -1483,8 +1697,9 @@ class ReplaySession:
         first_day, last_day = self.day, self.end_day
         # Today, replayed during the session, ends at the last minute closed now (session_cut).
         self._loaded_at = dt.datetime.now(IST)
+        self.index_frame = None
         frames: dict[str, pd.DataFrame] = {}
-        first = dt.datetime.combine(first_day - dt.timedelta(days=WARMUP_DAYS), dt.time(9, 0))
+        first = dt.datetime.combine(first_day - dt.timedelta(days=warmup_days(settings)), dt.time(9, 0))
         last = dt.datetime.combine(last_day, SESSION_END)
         range_start = int(dt.datetime.combine(first_day, dt.time(0, 0), tzinfo=IST).timestamp())
         range_end = int(dt.datetime.combine(last_day, dt.time(0, 0), tzinfo=IST).timestamp()) + 86_400
@@ -1517,6 +1732,11 @@ class ReplaySession:
             days = sorted(d for d in traded_days if d.weekday() < 5)
             if not frames or not days:
                 span = f"{first_day:%d %b %Y}" + ("" if first_day == last_day else f" to {last_day:%d %b %Y}")
+                if self.error:
+                    # Every stock failed to download: say why, not "no candles" (the reason used to be hidden).
+                    raise HistoryError(
+                        f"Could not read Groww's candles for {span} ({len(self.skipped)} stock(s)): {self.error}"
+                    )
                 raise HistoryError(
                     f"Groww has no 1-minute candles for {span}. Pick trading days "
                     "(not weekends or holidays) within the last few months."
@@ -1527,6 +1747,17 @@ class ReplaySession:
             return
         self.symbols = list(frames)
         self.universe = list(frames)
+        # Nifty's candles for the market check (index_check.py): quoted next to the stocks, never traded. A failed
+        # download leaves the check refusing ("Nifty is not loaded yet"), as live.
+        if index_check.wanted(settings) and not self._stop:
+            try:
+                index_frame = await strategy_lab.load_tape(
+                    index_check.INDEX, first.date(), last_day, lambda s, a, b: fetch_frame(broker, s, a, b)
+                )
+                if not index_frame.empty:
+                    self.index_frame = index_frame[index_frame["ts"] < range_end].reset_index(drop=True)
+            except HistoryError:
+                pass
         # The 52-week levels for the stocks whose entry check reads them: one daily download per stock.
         for symbol in list(frames):
             if self._stop:
@@ -1555,13 +1786,16 @@ class ReplaySession:
         if resume is None:
             # The fast-mover hand-off to Bot 5 as set now, kept on the run so Resume plays the same.
             fast = fast_bot.replay_snapshot(self.bot)
+            if settings.get("tuned"):
+                fast = None  # a "best settings" test keeps the run's own hand-off snapshots, so only the changes differ
             if fast:
                 settings = {**settings, "fast_bot": fast}
-            if settings.get("play_handoffs"):
+            if settings.get("play_handoffs") and not (settings.get("tuned") and isinstance(settings.get("chain"), dict)):
                 # Bot 2's and Bot 3's settings as they are now, so the hand-offs play the same on Resume.
                 settings = {**settings, "chain": handoff_chain.replay_snapshot(self.bot)}
             # What a stock that ends a day handed off does the next day (UNARM / BACK); runs saved before: carried on.
-            settings = {**settings, "handoff_eod": handoff_chain.backtest_eod()}
+            settings = {**settings, "handoff_eod": settings.get("handoff_eod") if settings.get("tuned") and settings.get(
+                "handoff_eod") else handoff_chain.backtest_eod()}
             # Shown on the run: a locked practice wallet refuses entries it cannot pay for, so the trades depend on
             # the balance the run started with.
             try:
@@ -1574,6 +1808,8 @@ class ReplaySession:
         if resume is not None:
             self.run_id = resume[0]
             self._mark_run(status="RUNNING")
+            # The automatic safety net sizes each day from the run's earlier days: the finished ones, from its log.
+            self.day_bests = finished_day_bests(self.run_id, [d.isoformat() for d in days[: resume[2]]])
         else:
             with session_factory()() as db:
                 run = ReplayRun(
@@ -1613,9 +1849,11 @@ class ReplaySession:
             for name in frames:
                 moved = SimpleNamespace(**{**vars(settings_for(snap, name)), **fast_bot.bot5_overrides(fast_snap, name)})
                 bars[name] = max(bars[name], frame_bars(moved))
-        feed = ReplayFeed(frames, dt.datetime.combine(days[done], self.start if done == 0 else SESSION_OPEN, tzinfo=IST), bars)
+        quoted = frames if self.index_frame is None else {**frames, index_check.INDEX: self.index_frame}
+        feed = ReplayFeed(quoted, dt.datetime.combine(days[done], self.start if done == 0 else SESSION_OPEN, tzinfo=IST), bars)
         bot_paused = False
-        saved = settings if resume is not None else None
+        # A resumed run, or a "best settings" test (miss_tune.py), plays its saved settings instead of the bot's row.
+        saved = settings if resume is not None or settings.get("tuned") else None
         for index, day in enumerate(days):
             if index < done:
                 continue  # finished before the run was cut short
@@ -1626,6 +1864,7 @@ class ReplaySession:
             symbols = self.universe
             auto_windows = None
             auto_force: set[str] = set()
+            ready_gate = None
             day_sources: dict[str, str] = {}
             if self.rule is not None:
                 # Pick as the live Scalp page would have at the pick time, then
@@ -1667,6 +1906,7 @@ class ReplaySession:
                     # Auto-arm replay: each stock armed from the minute the rule picked it (auto_arm.py), as live.
                     auto_windows = auto_arm.arm_windows(day, picked)
                     auto_force = auto_arm.force_symbols(self.rule, picked)
+                    ready_gate = auto_arm.ready_gate(day, picked, self.rule)
                     first = min(p["at"] for p in picked)
                     start = dt.time(int(first[:2]), int(first[3:5]))
                 elif getattr(self.rule, "kind", None) == saved_picks.KIND and picked:
@@ -1689,7 +1929,7 @@ class ReplaySession:
             if not symbols:
                 self._mark_run(days_done=index + 1)
                 continue
-            self.symbols = symbols
+            self.symbols = [s for s in symbols if s not in ready_gate] if ready_gate else symbols
             # Played hand-offs: each day starts where the last ended, or back on this bot with "send back".
             if chain_snap and (eod or chain_snap.get("return_eod")):
                 # UNARM / BACK: no stock starts a day on Bot 2 / Bot 3 (the ones unarmed were dropped above).
@@ -1704,15 +1944,24 @@ class ReplaySession:
                     force_on_arm=auto_force if auto_windows is not None else None,
                     chain=chain_snap, on_bot=day_on, sources=day_sources,
                     pick_qty=int(getattr(self.rule, "qty", 0) or 0),
+                    ready_gate=ready_gate if auto_windows is not None else None,
+                    ready_max=int(getattr(self.rule, "max_day", 0) or 0),
+                    ready_every=int(getattr(self.rule, "every_min", 5) or 5),
                 )
+                if engine.ready_gate is not None:
+                    engine.on_ready = lambda name, at, day=day, engine=engine: self._note_ready(
+                        day, name, at, engine.ready_info.get(name))
                 engine.handoff = engine._hand_off
                 engine.on_handoff = lambda name: self.handed_off.append(name)
+                engine.guard_usual = all_bots_guard.usual_day(b for _, b in self.day_bests)
                 # A 1-minute review pauses the replay so it can be answered as it
                 # would have been live. Play again without answering = no answer.
                 engine.on_review = lambda _item: self.control("pause")
                 engine.load_config()
                 # The trend reading at each candle close of Trend quality stocks, saved with the run (trend_log.py).
                 engine.trend_rows = [] if self.run_id is not None else None
+                # The bot's note on each closed candle (candle_why.py), saved with the run for the chart.
+                engine.why_rows = [] if self.run_id is not None else None
                 await engine.tick(clock)
                 engine.hold_for_next_cross(symbols)
                 engine.status = "PAUSED" if bot_paused else "RUNNING"
@@ -1736,6 +1985,11 @@ class ReplaySession:
                     self._seek = target
                     continue
                 break
+            if ready_gate is not None:
+                self._ready_day_end(day, engine)
+            recorder = getattr(self, "_pnl_log", None)
+            if recorder is not None and recorder.active:
+                self.day_bests = [*self.day_bests, (day.isoformat(), round(max(0.0, recorder.best), 2))][-60:]
             if chain_snap:
                 self.chain_on = dict(engine._on_bot)  # noqa: SLF001
                 self.handed_off = unarm_at_day_end(self.chain_on, self.bot, eod, self.handed_off)
@@ -1744,6 +1998,48 @@ class ReplaySession:
             self._mark_run(days_done=index + 1)
         self._mark_run(status="FINISHED")
         self.status = "FINISHED"
+
+    def _note_ready(self, day: dt.date, symbol: str, at: str, info: dict | None = None) -> None:
+        """A pick the ready gate admitted: it was armed at `at`, when the bot would trade it (auto_arm.ready_gate)."""
+        if symbol not in self.symbols:
+            self.symbols = [*self.symbols, symbol]
+        for p in self.picks.get(day.isoformat(), []):
+            if p["symbol"] == symbol and p.get("ready_check"):
+                if p.get("source") == auto_arm.READY_SOURCE:
+                    # The Bot-ready backtest: armed the first time the bot's own entry and checks all agreed.
+                    p["at"] = at
+                    if info and info.get("side"):
+                        p["side"] = info["side"]
+                    p["why"] = f"Bot {self.bot} would trade it at {at}: {(info or {}).get('signal') or 'its entry and every ticked check agreed'}"[:240]
+                    break
+                if "found_at" not in p:
+                    p["found_at"] = p["at"]
+                p["at"] = at
+                if at != p["found_at"]:
+                    p["why"] = f"{p.get('why') or ''} · strong at {p['found_at']}, Bot {self.bot} ready at {at}".strip(" ·")
+                break
+
+    def _ready_day_end(self, day: dt.date, engine: "ReplayEngine") -> None:
+        """End of a day with the ready gate: only the picks really armed stay in the run's picks; the rest are kept
+        apart with the bot's last reason (`scalp_pick.not_ready`)."""
+        key = day.isoformat()
+        armed = set(engine._ready_in)  # noqa: SLF001
+        kept, dropped = [], []
+        for p in self.picks.get(key, []):
+            if p["symbol"] in armed:
+                kept.append(p)
+            else:
+                dropped.append({"symbol": p["symbol"], "found_at": p.get("found_at") or p["at"],
+                                "side": p.get("side"),
+                                "why": engine.ready_why.get(p["symbol"]) or "the day's limit was reached first"})
+        self.picks[key] = kept
+        total = len(dropped)
+        dropped = dropped[:NOT_READY_KEEP]  # a whole scan list can wait: the run keeps the first few, and the count
+        if self.run_id is not None and self._settings.get("scalp_pick") is not None:
+            self._settings["scalp_pick"].setdefault("not_ready", {})[key] = dropped
+            if total > len(dropped):
+                self._settings["scalp_pick"].setdefault("not_ready_more", {})[key] = total - len(dropped)
+        self._save_picks()
 
     def _save_picks(self) -> None:
         """Keep the picks on the run: its settings name them per day, and its
@@ -1760,6 +2056,16 @@ class ReplaySession:
             run = db.get(ReplayRun, self.run_id)
             if run is None:
                 return
+            # Keep a note typed on the run while it played (set_run_note writes the row, not self._settings).
+            saved = _run_settings(run)
+            if "run_note" in saved:
+                self._settings["run_note"] = saved["run_note"]
+            else:
+                self._settings.pop("run_note", None)
+            if saved.get("favorite"):
+                self._settings["favorite"] = True
+            else:
+                self._settings.pop("favorite", None)
             run.settings = json.dumps(self._settings, default=str)
             run.symbols = ",".join(picked)
             db.commit()
@@ -1890,6 +2196,9 @@ class ReplaySession:
         rows = getattr(eng, "trend_rows", None)
         if rows is not None and len(rows) >= self.TREND_BATCH:
             self._flush_trend(eng)
+        why = getattr(eng, "why_rows", None)
+        if why is not None and len(why) >= self.TREND_BATCH:
+            self._flush_why(eng)
 
     def _flush_pnl(self) -> None:
         log_ = getattr(self, "_pnl_log", None)
@@ -1897,6 +2206,51 @@ class ReplaySession:
             log_.flush()
         if self.engine is not None:
             self._flush_trend(self.engine)
+            self._flush_why(self.engine)
+            self._flush_skips(self.engine)
+
+    def _flush_skips(self, eng) -> None:
+        """Save the engine's missed entries so far (skip_log.py), each with what the price did afterwards. Called at
+        the day's end and on Stop; a save replaces the day's earlier one, so it is safe to repeat."""
+        book = getattr(eng, "skips", None)
+        if book is None or not book.rows or self.run_id is None:
+            return
+        rows = []
+        for r in book.rows:
+            row = dict(r)
+            row["after"] = skip_log.outcome(r, eng._tapes.get(r["symbol"]))  # noqa: SLF001
+            rows.append(row)
+        run_id, bot = self.run_id, self.bot
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            skip_log.save(run_id, bot, rows)
+            return
+        tasks = getattr(self, "_trend_tasks", None)
+        if tasks is None:
+            tasks = self._trend_tasks = set()
+        task = loop.create_task(asyncio.to_thread(skip_log.save, run_id, bot, rows))
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+
+    def _flush_why(self, eng) -> None:
+        """Save the engine's candle notes (candle_why.py) off the event loop."""
+        rows = getattr(eng, "why_rows", None)
+        if not rows or self.run_id is None:
+            return
+        eng.why_rows = []
+        run_id = self.run_id
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            candle_why.save(run_id, rows)
+            return
+        tasks = getattr(self, "_trend_tasks", None)
+        if tasks is None:
+            tasks = self._trend_tasks = set()
+        task = loop.create_task(asyncio.to_thread(candle_why.save, run_id, rows))
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
 
     def _flush_trend(self, eng) -> None:
         """Save the engine's trend readings (trend_log.py) off the event loop."""
@@ -2057,7 +2411,7 @@ def parse_replay_range(
     start_text: str, end_text: str | None, now: dt.datetime | None = None, allow_today: bool = False
 ) -> tuple[dt.date, dt.date]:
     """From/To for a run: both finished days (today too with `allow_today`), To on or after From, at most
-    MAX_RANGE_DAYS (45) calendar days."""
+    MAX_RANGE_DAYS (90) calendar days."""
     if not end_text or end_text.strip() == (start_text or "").strip():
         first = parse_replay_day(start_text, now, allow_today)
         return first, first
@@ -2075,7 +2429,7 @@ def parse_replay_range(
     if last < first:
         raise ValueError("To must be on or after From.")
     if (last - first).days > MAX_RANGE_DAYS:
-        raise ValueError(f"Pick a range of {MAX_RANGE_DAYS} days or less (about 30 trading days).")
+        raise ValueError(f"Pick a range of {MAX_RANGE_DAYS} days or less (about 60 trading days).")
     # The last day must have closed too; weekends inside the range are skipped.
     while last.weekday() >= 5 and last > first:
         last -= dt.timedelta(days=1)

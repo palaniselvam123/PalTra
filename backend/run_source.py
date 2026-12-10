@@ -21,6 +21,7 @@ ORIGINS: dict[str, str] = {
     "queue_schedule": "Backtest queue (daily schedule)",
     "live_compare": "Compare: Backtest the same days",
     "mcp": "AI tool (MCP)",
+    "best_settings": "Missed entries: Backtest these settings",
 }
 
 #: Origins that only say how a pick backtest was started; the pick rule itself names what it is.
@@ -30,6 +31,7 @@ _AUTOARM = {
     "TREND": ("AUTOARM_TREND", "Auto-arm · Trend quality"),
     "ACTIVE": ("AUTOARM_ACTIVE", "Auto-arm · Most active"),
     "BOTH": ("AUTOARM_BOTH", "Auto-arm · Trend quality + Most active"),
+    "READY": ("BOT_READY", "Bot-ready scan"),
 }
 _PICKS = {
     "TREND": ("TREND_PICKS", "Trend quality picks"),
@@ -46,7 +48,16 @@ def clean(origin: str | None) -> str | None:
 
 def describe(settings: dict | None) -> dict:
     """{"code", "label", "via"}: what the run is (its pick rule, else where it was started) and, for a pick
-    backtest started by something else (the daily run, the queue, a comparison), that starter in `via`."""
+    backtest started by something else (the daily run, the queue, a comparison), that starter in `via`. A run copied
+    in from another server (merge_backtests.py) says so in `via` when nothing else does."""
+    out = _describe(settings)
+    s = settings if isinstance(settings, dict) else {}
+    if s.get("copied_from") and not out.get("via"):
+        out["via"] = "copied from the backtest server"
+    return out
+
+
+def _describe(settings: dict | None) -> dict:
     s = settings if isinstance(settings, dict) else {}
     origin = clean(s.get("origin") if isinstance(s.get("origin"), str) else None)
     via = ORIGINS[origin] if origin else None

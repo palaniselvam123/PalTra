@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { BarChartHorizontal, ChevronDown, ChevronUp, Eye, EyeOff, GripHorizontal, History, Layers, Loader2, Maximize2, Minimize2, Newspaper, Pin, PinOff, Radio, Ruler, SlidersHorizontal, Table2, TrendingUp, X } from "lucide-react";
+import { BarChartHorizontal, ChevronDown, ChevronUp, Eye, EyeOff, GripHorizontal, History, Layers, Loader2, Maximize2, Minimize2, Newspaper, Pin, PinOff, Radio, Ruler, Scissors, SlidersHorizontal, Table2, TrendingUp, X } from "lucide-react";
 import clsx from "clsx";
 import {
   ColorType,
@@ -29,11 +29,16 @@ import { ChartIndicators } from "./ChartIndicators";
 import { NewTag } from "@/components/ui/NewTag";
 import { type ColourBodyRead, bodyText, colourBodyRead, colourBodyTip } from "@/lib/colourBody";
 import { trendReadText, type TrendRead } from "@/lib/trendReads";
+import { latestNote, notesFor } from "@/lib/candleNotes";
+import { SteadyHeight } from "./SteadyHeight";
+import { CandleWhy } from "./CandleWhy";
+import { ChartDelivery, istDay as istDateKey } from "./ChartDelivery";
 import { PinToggle } from "@/components/ui/PinToggle";
 import { usePinned } from "@/lib/usePinned";
 import { StockNewsPanel } from "./StockNewsPanel";
 import { DrillAsk, DrillPanel, drillSizes, withSlopes, type Drill, type DrillAskAt } from "./ChartDrill";
 import { qtyShort } from "@/lib/qtyShort";
+import { cutChart, cutTrades, orderAfter, orderBefore } from "@/lib/chartCut";
 
 type Props = {
   chart: ChartPayload | null;
@@ -774,6 +779,7 @@ function baseWhy(p: {
 }
 
 const NO_MARKERS: ChartPayload["markers"] = [];
+const NO_TRADES: TradeRow[] = [];
 const BOX_SMALL_KEY = "sma.chart.posbox.small";
 const BOX_POS_KEY = "sma.chart.posbox.pos";
 const POC_COLOR = "#FACC15";
@@ -990,25 +996,25 @@ function tradeTip(
   const mark = open ? row?.market_price ?? lastPrice : exitPrice;
   const points =
     entryPrice != null && mark != null ? (m.direction === "SHORT" ? entryPrice - mark : mark - entryPrice) : null;
-  const qty = row?.qty ?? null;
+  const qty = row?.qty ?? m.qty ?? other?.qty ?? null;
   // Charges are booked at the exit, so an open trade has no net P&L yet.
   const net = open ? null : row?.net_pnl ?? ex?.net_pnl ?? en?.net_pnl ?? null;
   const byPoints = points != null && qty ? points * qty : null;
   return {
     ref: m.trade_ref ?? row?.trade_ref ?? null,
     direction: m.direction,
-    flipped: Boolean(row?.flipped),
+    flipped: Boolean(row?.flipped ?? m.flipped),
     qty,
     entryPrice,
     entryTime,
     exitPrice: open ? null : exitPrice,
     exitTime: open ? null : exitTime,
     reason: ex?.reason ?? row?.exit_reason ?? null,
-    entryReason: entryReasonShort(row?.entry_reason),
+    entryReason: entryReasonShort(row?.entry_reason ?? m.entry_reason ?? other?.entry_reason),
     open,
     points,
-    gross: open ? row?.mark_pnl ?? byPoints : row?.gross_pnl ?? m.gross_pnl ?? byPoints,
-    charges: open ? null : row?.brokerage_and_taxes ?? null,
+    gross: open ? row?.mark_pnl ?? byPoints : row?.gross_pnl ?? m.gross_pnl ?? other?.gross_pnl ?? byPoints,
+    charges: open ? null : row?.brokerage_and_taxes ?? m.charges ?? other?.charges ?? null,
     net,
     gapEntry: gapAt(rows, entryTime, snap),
     entryFlow: row?.entry_flow ?? null,
@@ -1040,17 +1046,22 @@ function usePageTheme(): "dark" | "light" {
   return theme;
 }
 
-type SmaHover = { sma9: number | null; sma21: number | null };
+/** The third (medium) SMA line in three-line mode. */
+const MID_LINE_COLOR = "#F59E0B";
+
+type SmaHover = { sma9: number | null; sma21: number | null; smaMid?: number | null };
 
 function latestSma(rows: Candle[]): SmaHover {
   let sma9: number | null = null;
   let sma21: number | null = null;
+  let smaMid: number | null = null;
   for (let i = rows.length - 1; i >= 0; i -= 1) {
     if (sma9 == null && rows[i].sma9 != null) sma9 = rows[i].sma9;
     if (sma21 == null && rows[i].sma21 != null) sma21 = rows[i].sma21;
+    if (smaMid == null && rows[i].smaMid != null) smaMid = rows[i].smaMid ?? null;
     if (sma9 != null && sma21 != null) break;
   }
-  return { sma9, sma21 };
+  return { sma9, sma21, smaMid };
 }
 
 function istClock(time: unknown): string {
@@ -1159,7 +1170,7 @@ function livePnl(state: SmaState | null): { gross: number; pct: number; points: 
   };
 }
 
-export function StrategyChart({ chart, state, trades = [], allTrades, closing, onClose, onReverse, onLiveBars, pin, onHoldChange }: Props) {
+export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO_TRADES, allTrades: liveAllTrades, closing, onClose, onReverse, onLiveBars, pin, onHoldChange }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const apiRef = useRef<IChartApi | null>(null);
   const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -1178,6 +1189,8 @@ export function StrategyChart({ chart, state, trades = [], allTrades, closing, o
   }, [theme]);
   const profileLines = useRef<IPriceLine[]>([]);
   const smaFastRef = useRef<ISeriesApi<"Line"> | null>(null);
+  // The third (medium) SMA in three-line mode (sma_medium set): drawn only while the chart rows carry it.
+  const smaMidRef = useRef<ISeriesApi<"Line"> | null>(null);
   const smaSlowRef = useRef<ISeriesApi<"Line"> | null>(null);
   const atrRef = useRef<ISeriesApi<"Line"> | null>(null);
   const drillSmaRef = useRef<ISeriesApi<"Line"> | null>(null);
@@ -1332,10 +1345,20 @@ export function StrategyChart({ chart, state, trades = [], allTrades, closing, o
   // come at the bot's size and bigger sizes are merged from them here; a smaller size
   // (1 or 3 minutes for a 5-minute bot) or one the bot's candle does not divide into
   // is asked of the server, which draws it from the 1-minute tape.
-  const liveSource = Math.max(1, Number(chart?.candle_minutes) || 1);
+  const liveSource = Math.max(1, Number(liveChart?.candle_minutes) || 1);
   const botCandle = Math.max(1, Number(state?.candle_minutes) || liveSource);
   const barChoices: number[] = Array.from(new Set<number>([...BAR_MINUTES, botCandle])).sort((a, b) => a - b);
   const bar: number = barChoices.includes(pickedBar) ? pickedBar : botCandle;
+  // "Hide what came after" (lib/chartCut.ts, display only): the start of the last candle shown; everything later
+  // (candles, lines, markers, readings, the trades' exits) is cut, so a finished day reads as the bot saw it then.
+  const [cutAt, setCutAt] = useState<number | null>(null);
+  const [cutPick, setCutPick] = useState(false);
+  const cutPickRef = useRef(false);
+  cutPickRef.current = cutPick;
+  const cutEnd = cutAt == null ? null : cutAt + bar * 60;
+  const chart = useMemo(() => cutChart(liveChart, cutEnd), [liveChart, cutEnd]);
+  const trades = useMemo(() => cutTrades(liveTrades, cutEnd), [liveTrades, cutEnd]);
+  const allTrades = useMemo(() => (liveAllTrades ? cutTrades(liveAllTrades, cutEnd) : undefined), [liveAllTrades, cutEnd]);
   const serverInterval = bar !== botCandle && !(bar > botCandle && bar % botCandle === 0) ? bar : null;
   const measureLineRef = useRef<ISeriesApi<"Line"> | null>(null);
   const [measuring, setMeasuring] = useState(false);
@@ -1367,7 +1390,8 @@ export function StrategyChart({ chart, state, trades = [], allTrades, closing, o
   // later at the default width, squeezed against the right edge with empty space to the left.
   const fittedFor = useRef("");
   const [range, setRange] = useState(() => presetRange(0));
-  const [past, setPast] = useState<(ChartPayload & { symbol: string; from: string; to: string; interval?: number }) | null>(null);
+  const [pastRaw, setPast] = useState<(ChartPayload & { symbol: string; from: string; to: string; interval?: number }) | null>(null);
+  const past = useMemo(() => cutChart(pastRaw, cutEnd), [pastRaw, cutEnd]);
   const [loadingPast, setLoadingPast] = useState(false);
   const [pastError, setPastError] = useState<string | null>(null);
   const pastSeq = useRef(0);
@@ -1390,6 +1414,31 @@ export function StrategyChart({ chart, state, trades = [], allTrades, closing, o
     setLoadingPast(false);
   }, [symbol]);
   const view = past ?? chart;
+  // The uncut candle starts at the size on screen, for the cut's step buttons; another stock, size or range ends the cut.
+  const cutTimes = useMemo(() => {
+    const raw = pastRaw ?? liveChart;
+    if (!raw) return [];
+    return Array.from(new Set(sessionCandles(raw.candles).map((c) => bucketStart(c.time, bar)))).sort((a, b) => a - b);
+  }, [pastRaw, liveChart, bar]);
+  useEffect(() => {
+    setCutAt(null);
+    setCutPick(false);
+  }, [symbol, bar, pastRaw?.symbol, pastRaw?.from, pastRaw?.to]);
+  const cutStep = (by: number) => {
+    if (!cutTimes.length) return;
+    const at = cutAt == null ? cutTimes.length - 1 : cutTimes.findIndex((t) => t >= cutAt);
+    const next = (at < 0 ? cutTimes.length - 1 : at) + by;
+    if (next >= cutTimes.length - 1 && by > 0) setCutAt(null); // the last candle: nothing left to hide
+    else setCutAt(cutTimes[Math.max(0, Math.min(cutTimes.length - 1, next))]);
+  };
+  // Stop on the last candle that closed before an order, so the order itself is the next thing revealed.
+  const cutBeforeOrder = (order: ChartPayload["markers"][number] | null) => {
+    if (!order) return;
+    const before = cutTimes.filter((t) => t + bar * 60 <= order.time);
+    setCutAt(before.length ? before[before.length - 1] : cutTimes[0] ?? null);
+  };
+  const cutNextOrder = orderAfter(pastRaw ?? liveChart, cutEnd);
+  const cutPrevOrder = orderBefore(pastRaw ?? liveChart, cutAt == null ? null : cutAt);
 
   // Candles as drawn: live bars (the bot's candle interval, 1 minute by
   // default) merged into the chosen size, or the past range Groww already built
@@ -1568,7 +1617,7 @@ export function StrategyChart({ chart, state, trades = [], allTrades, closing, o
   // Candle times change with the size, range or stock, so an old measurement no longer fits.
   useEffect(() => {
     setMeasure(NO_MEASURE);
-  }, [bar, past, symbol]);
+  }, [bar, pastRaw, symbol]);
   useEffect(() => {
     const line = measureLineRef.current;
     if (!line) return;
@@ -1766,6 +1815,13 @@ export function StrategyChart({ chart, state, trades = [], allTrades, closing, o
       lastValueVisible: false,
       title: tag("SMA 21"),
     });
+    const mid = instance.addLineSeries({
+      color: MID_LINE_COLOR,
+      lineWidth: 2,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      visible: false,
+    });
     const atr = instance.addLineSeries({
       color: "#A78BFA",
       lineWidth: 2,
@@ -1953,6 +2009,7 @@ export function StrategyChart({ chart, state, trades = [], allTrades, closing, o
     candleRef.current = candles;
     smaFastRef.current = fast;
     smaSlowRef.current = slow;
+    smaMidRef.current = mid;
     atrRef.current = atr;
     const measureLine = instance.addLineSeries({
       color: "#FBBF24",
@@ -1968,6 +2025,12 @@ export function StrategyChart({ chart, state, trades = [], allTrades, closing, o
 
     // Measure: first click is the start, second the end, a third starts again.
     const onClick = (param: { time?: unknown; point?: { x: number; y: number } }) => {
+      if (cutPickRef.current && typeof param.time === "number") {
+        // "Hide what came after": this candle becomes the last one shown.
+        setCutAt(drillStartRef.current(param.time) ?? param.time);
+        setCutPick(false);
+        return;
+      }
       if (!measuringRef.current && drillOnRef.current && typeof param.time === "number" && param.point) {
         // Drill-down: ask which smaller size to split this candle into (a drilled candle maps back to its own).
         const t = drillStartRef.current(param.time);
@@ -2005,6 +2068,7 @@ export function StrategyChart({ chart, state, trades = [], allTrades, closing, o
       setHover({
         sma9: lineValue(param.seriesData.get(fast)),
         sma21: lineValue(param.seriesData.get(slow)),
+        smaMid: lineValue(param.seriesData.get(mid)),
       });
     };
     instance.subscribeCrosshairMove(onCrosshair);
@@ -2080,6 +2144,10 @@ export function StrategyChart({ chart, state, trades = [], allTrades, closing, o
     smaSlowRef.current.setData(
       rows.filter((c) => c.sma21 != null).map((c) => ({ time: c.time as never, value: c.sma21 as number }))
     );
+    // Three-line mode: the medium SMA between them (the trend filter's middle line).
+    const midRows = rows.filter((c) => c.smaMid != null);
+    smaMidRef.current?.setData(midRows.map((c) => ({ time: c.time as never, value: c.smaMid as number })));
+    smaMidRef.current?.applyOptions({ visible: midRows.length > 0 && look.sma21.show !== "off" });
     atrRef.current.setData(
       rows.filter((c) => c.atr14 != null).map((c) => ({ time: c.time as never, value: c.atr14 as number }))
     );
@@ -2414,7 +2482,9 @@ export function StrategyChart({ chart, state, trades = [], allTrades, closing, o
     // A short live series (few big candles) fills the width instead of hugging the right edge.
     if (past || rowsRef.current.length <= 150) api.timeScale().fitContent();
     else api.timeScale().scrollToRealTime();
-  }, [past, bar]);
+    // The loaded range, not its cut copy: hiding later candles must not re-fit the zoom.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pastRaw, bar]);
 
   const pnl = livePnl(state);
   const pos = state?.position;
@@ -2489,7 +2559,7 @@ export function StrategyChart({ chart, state, trades = [], allTrades, closing, o
   // Classic daily pivots from the previous session (pivots.py): P, R1 / S1, R2 / S2 as labelled lines.
   const pv = view?.pivots ?? null;
   const pivotsOn = shown(look.pivots, (view?.pivot_target ?? "OFF") !== "OFF");
-  const pivotKey = pivotsOn && pv ? [pv.p, pv.r1, pv.r2, pv.s1, pv.s2].join(",") : "";
+  const pivotKey = pivotsOn && pv ? [pv.p, pv.r1, pv.r2, pv.s1, pv.s2, pv.cpr_high, pv.cpr_low, pv.pdh, pv.pdl].join(",") : "";
   useEffect(() => {
     const series = candleRef.current;
     if (!series) return;
@@ -2503,6 +2573,10 @@ export function StrategyChart({ chart, state, trades = [], allTrades, closing, o
       ["S1", pv.s1, look.pivots.color],
       ["S2", pv.s2, look.pivots.color],
     ];
+    // The Central Pivot Range (its two lines around P) and yesterday's high / low, when the server sends them.
+    const mid = look.pivots.color2 ?? look.pivots.color;
+    if (pv.cpr_high != null && pv.cpr_low != null) lines.push(["CPR top", pv.cpr_high, mid], ["CPR bottom", pv.cpr_low, mid]);
+    if (pv.pdh != null && pv.pdl != null) lines.push(["Yest. high", pv.pdh, look.pivots.color], ["Yest. low", pv.pdl, look.pivots.color]);
     pivotLines.current = lines.map(([title, price, color]) =>
       series.createPriceLine({
         price,
@@ -2612,9 +2686,22 @@ export function StrategyChart({ chart, state, trades = [], allTrades, closing, o
           trendReads: view?.trend_reads ?? null,
         })
       : "";
+  // The bot's own note for that candle (candle_why.py): read first; the guess above only when there is none.
+  const candleNotes = view?.candle_notes ?? null;
+  const shownForming = !past && shownIndex === rows.length - 1;
+  const notesHere =
+    shownIndex >= 0 && rows.length && candleNotes?.length
+      ? shownForming
+        ? (() => {
+            const n = latestNote(candleNotes, rows[shownIndex].time);
+            return n ? [n] : [];
+          })()
+        : notesFor(candleNotes, rows[shownIndex].time, bar)
+      : [];
   const ohlc = hoverOhlc ?? ohlcAt(rows, rows.length - 1);
   const sma9 = hover ? hover.sma9 : latest.sma9;
   const sma21 = hover ? hover.sma21 : latest.sma21;
+  const smaMid = hover ? hover.smaMid ?? null : latest.smaMid ?? null;
   // (SMA 9 − SMA 21) ÷ SMA 21 × 100, the gap the gap filter and gap mode read.
   const smaGap = sma9 != null && sma21 != null && sma21 !== 0 ? ((sma9 - sma21) / sma21) * 100 : null;
   // The stock whose candles are drawn: a past range keeps its own stock.
@@ -2686,6 +2773,25 @@ export function StrategyChart({ chart, state, trades = [], allTrades, closing, o
           >
             {hold ? <PinOff size={14} aria-hidden /> : <Pin size={14} aria-hidden />}
             {hold ? "Holding" : "Hold view"}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (cutAt != null || cutPick) {
+                setCutAt(null);
+                setCutPick(false);
+              } else setCutPick(true);
+            }}
+            aria-pressed={cutAt != null || cutPick}
+            title="Hide the candles and lines after a candle you click, so a finished day reads as the bot saw it at that moment. Then reveal it one candle or one order at a time."
+            className={clsx(
+              "flex min-h-9 items-center gap-1 rounded-md px-2 text-xs ring-1 ring-inset",
+              cutAt != null || cutPick ? "bg-amber-400/20 font-semibold text-amber-100 ring-amber-400/50" : "text-slate-300 ring-white/10 hover:bg-white/5"
+            )}
+          >
+            <Scissors size={14} aria-hidden />
+            {cutAt != null ? "Show all" : cutPick ? "Click a candle…" : "Hide what came after"}
+            <NewTag id="term-chart-hide-after" link={false} />
           </button>
           <button
             type="button"
@@ -2912,11 +3018,14 @@ export function StrategyChart({ chart, state, trades = [], allTrades, closing, o
         </ul>
       {detailsHidden ? null : (
       <div className="-mx-3 sm:-mx-4">
+      <SteadyHeight resetKey={`${shownSymbol}|${bar}|${past ? "past" : "live"}`}>
       <OhlcLine
         ohlc={ohlc}
         hovering={hoverOhlc != null}
         sma9={sma9}
         sma21={sma21}
+        smaMid={smaMid}
+        smaNames={{ fast: filters?.sma_fast ?? 9, mid: filters?.sma_medium ?? null, slow: filters?.sma_slow ?? 21 }}
         gap={smaGap}
         vwap={shownVwap}
         rsi={shownRsi}
@@ -2953,9 +3062,16 @@ export function StrategyChart({ chart, state, trades = [], allTrades, closing, o
           flowSell: look.flowSell.color,
         }}
       />
-      {whyLine && ohlc ? (
+      <ChartDelivery symbol={shownSymbol} hoverDay={istDateKey(ohlc ? Number(ohlc.time) : null)} />
+      {notesHere.length && ohlc ? (
+        <CandleWhy notes={notesHere} hovered={Boolean(hoverOhlc) && !shownForming} at={hoverOhlc ? Number(ohlc.time) : null} />
+      ) : whyLine && ohlc ? (
         <p className="px-3 pb-1.5 text-xs text-slate-300 sm:px-4" aria-live="off" title="Why the bot took no trade on this candle. Move the mouse over any candle to read it there.">
-          <span className="font-semibold text-slate-200">{hoverOhlc ? `At ${istClock(ohlc.time)}` : "Now"}:</span> {whyLine}
+          <span className="font-semibold text-slate-200">{hoverOhlc ? `At ${istClock(ohlc.time)}` : "Now"}:</span>{" "}
+          <span className="text-slate-500">
+            ({candleNotes?.length ? "no note from the bot for this candle" : "the bot kept no notes for these candles (an older backtest or an earlier day)"}, so this is worked out by the chart and may be incomplete)
+          </span>{" "}
+          {whyLine}
           {filters?.entry_mode === "FLOW" ? <> <NewTag id="chart-flow-decisions" link={false} /></> : null}
         </p>
       ) : null}
@@ -2967,6 +3083,7 @@ export function StrategyChart({ chart, state, trades = [], allTrades, closing, o
           {lastBlocked.reason}
         </p>
       ) : null}
+      </SteadyHeight>
       </div>
       )}
       </div>
@@ -3171,6 +3288,51 @@ export function StrategyChart({ chart, state, trades = [], allTrades, closing, o
           </div>
         )}
       </div>
+      {cutAt != null || cutPick ? (
+        <div className="flex flex-wrap items-center gap-2 border-t border-white/5 px-3 py-2 text-xs text-slate-300 sm:px-4">
+          {cutAt == null ? (
+            <span className="text-amber-200">Click the last candle you want to see. Everything after it will be hidden.</span>
+          ) : (
+            <>
+              <span className="font-semibold text-amber-200">
+                Hidden after the {istClock(cutAt)} candle ({istDay(cutAt)})
+              </span>
+              <button type="button" onClick={() => cutStep(-1)} className="min-h-9 rounded-md px-2 ring-1 ring-inset ring-white/10 hover:bg-white/5" title="Hide one more candle">
+                ‹ Candle
+              </button>
+              <button type="button" onClick={() => cutStep(1)} className="min-h-9 rounded-md px-2 ring-1 ring-inset ring-white/10 hover:bg-white/5" title="Reveal the next candle">
+                Candle ›
+              </button>
+              <button
+                type="button"
+                disabled={!cutPrevOrder}
+                onClick={() => cutBeforeOrder(cutPrevOrder)}
+                className="min-h-9 rounded-md px-2 ring-1 ring-inset ring-white/10 hover:bg-white/5 disabled:opacity-40"
+                title="Go back to just before the previous entry or exit"
+              >
+                ‹ Before previous order
+              </button>
+              <button
+                type="button"
+                disabled={!cutNextOrder}
+                onClick={() => cutBeforeOrder(cutNextOrder)}
+                className="min-h-9 rounded-md px-2 ring-1 ring-inset ring-white/10 hover:bg-white/5 disabled:opacity-40"
+                title="Jump to the last candle that closed before the next entry or exit: what the bot had seen when it decided"
+              >
+                Before next order ›
+              </button>
+              <button type="button" onClick={() => setCutPick(true)} className="min-h-9 rounded-md px-2 ring-1 ring-inset ring-white/10 hover:bg-white/5">
+                Pick another candle
+              </button>
+              <span className="text-slate-400">
+                {cutNextOrder
+                  ? `Next hidden order: ${cutNextOrder.kind === "ENTRY" ? (cutNextOrder.direction === "LONG" ? "buy" : "sell") : "exit"} at ${istClock(cutNextOrder.time)}. Press Candle › to reveal it.`
+                  : "No more orders after this point."}
+              </span>
+            </>
+          )}
+        </div>
+      ) : null}
       <DrillPanel drill={drill} loading={drillLoading} error={drillError} onClear={clearDrill} />
       {/* Under the dates, like Groww's range buttons. */}
       <RangeBar
@@ -3192,6 +3354,7 @@ export function StrategyChart({ chart, state, trades = [], allTrades, closing, o
           symbol={(past?.symbol ?? state?.symbol ?? "").toUpperCase()}
           barLabel={barWords(bar)}
           barSeconds={bar * 60}
+          pressure={view?.pressure}
           source={past ? "Past view" : state?.mode === "REPLAY" ? "Replay" : state?.mode === "LIVE" ? "Live" : "Paper"}
         />
       ) : null}
@@ -3432,6 +3595,8 @@ function OhlcLine({
   hovering,
   sma9,
   sma21,
+  smaMid,
+  smaNames,
   gap,
   vwap,
   rsi,
@@ -3461,6 +3626,10 @@ function OhlcLine({
   hovering: boolean;
   sma9: number | null;
   sma21: number | null;
+  /** The medium SMA in three-line mode (null = no third line). */
+  smaMid?: number | null;
+  /** The SMA lengths, so the lines are named by what they are (9 / 21 / 50). */
+  smaNames?: { fast: number; mid: number | null; slow: number };
   gap: number | null;
   vwap: number | null;
   rsi: number | null;
@@ -3530,10 +3699,15 @@ function OhlcLine({
         {pct.toFixed(2)}%)
       </span>
       <span className="whitespace-nowrap">
-        <LineKey color={colors.sma9}>SMA 9</LineKey> <span className="text-slate-100">{px(sma9)}</span>
+        <LineKey color={colors.sma9}>SMA {smaNames?.fast ?? 9}</LineKey> <span className="text-slate-100">{px(sma9)}</span>
       </span>
+      {smaNames?.mid ? (
+        <span className="whitespace-nowrap">
+          <LineKey color={MID_LINE_COLOR}>SMA {smaNames.mid}</LineKey> <span className="text-slate-100">{px(smaMid ?? null)}</span>
+        </span>
+      ) : null}
       <span className="whitespace-nowrap">
-        <LineKey color={colors.sma21}>SMA 21</LineKey> <span className="text-slate-100">{px(sma21)}</span>
+        <LineKey color={colors.sma21}>SMA {smaNames?.slow ?? 21}</LineKey> <span className="text-slate-100">{px(sma21)}</span>
       </span>
       <span className="whitespace-nowrap">
         <span className="text-slate-400">Gap</span>{" "}
