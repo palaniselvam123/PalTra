@@ -2372,6 +2372,13 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
             />
             {isOwn("use_level") && <OwnTag />}
             <span id="sma-level">Enter only beyond a price level</span>
+            <a
+              href="/learn/?lesson=support-resistance"
+              aria-label="Guide (PDF): support and resistance"
+              className="text-xs text-sky-300 underline hover:text-sky-200"
+            >
+              Guide (PDF)
+            </a>
             <InfoTip label="About the price level check">
               The signal candle must close beyond the line picked below, on the trade&apos;s side: a buy above it, a sell below
               it. Bollinger middle: the 20-candle average (Bollinger numbers in this step). Upper band: a buy above the upper
@@ -7571,6 +7578,14 @@ function RoomCheckCard({
     <div id="sma-room-check" className="mt-4 scroll-mt-24 rounded-md p-2 text-sm text-slate-300 ring-1 ring-inset ring-white/10">
       <div className="flex items-center gap-1">
         Room and reward check <NewTag id="set-room-check" />
+        <a
+          href="/learn/?lesson=support-resistance"
+          aria-label="Guide (PDF): support and resistance"
+          className="text-xs text-sky-300 underline hover:text-sky-200"
+        >
+          Guide (PDF)
+        </a>
+        <NewTag id="sr-guide" />
         <InfoTip label="About the room and reward check">
           A signal can come right above a support (for a sell) or right under a resistance (for a buy), so the price has
           little room before it stalls while the stop is a full ATR stop away. This check looks for the nearest level in the
