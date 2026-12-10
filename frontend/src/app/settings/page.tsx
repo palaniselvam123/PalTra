@@ -9,6 +9,7 @@ import { RiskSettings } from "@/components/Settings/RiskSettings";
 import { MarketDataDiagnostics } from "@/components/Settings/MarketDataDiagnostics";
 import { AllBotsGuard } from "@/components/Settings/AllBotsGuard";
 import { ProfitSafetyNet } from "@/components/Settings/ProfitSafetyNet";
+import { DayTrailingStop } from "@/components/Settings/DayTrailingStop";
 import { PnlAlerts } from "@/components/Settings/PnlAlerts";
 import { FastMoveAlerts } from "@/components/Settings/FastMoveAlerts";
 import { FastMoverBot } from "@/components/Settings/FastMoverBot";
@@ -45,6 +46,7 @@ const GROUPS: SettingsGroup[] = [
     sections: [
       ["all-bots-guard", "All-bots target and stop"],
       ["all-bots-profit-net", "Profit safety net"],
+      ["all-bots-day-tsl", "Day trailing stop"],
       ["fast-mover-bot", "Fast movers → Bot 5"],
       ["handoff-return", "Hand-offs back"],
       ["news-entries", "News entries"],
@@ -230,6 +232,7 @@ export default function SettingsPage() {
         <>
           <AllBotsGuard />
           <ProfitSafetyNet />
+          <DayTrailingStop />
           <FastMoverBot />
           <HandoffReturn />
           <NewsEntries />

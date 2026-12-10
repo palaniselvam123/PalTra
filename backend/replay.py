@@ -333,8 +333,8 @@ class ReplayEngine(StrategyEngine):
     records_ticks = False  # its prices are walked from minute candles
     is_backtest = True  # backtest-only settings (order_gate.wait_missing_pass) apply here
     asks_history = False  # its candles are loaded for the run (warmup_days)
-    # The all-bots day target / stop loss / square-off time (all_bots_guard.py), judged on this
-    # replayed day's own P&L and clock, so a backtest shows what the rule would have done.
+    # The all-bots day target / stop loss / square-off time, profit safety net and trailing stop (all_bots_guard.py),
+    # judged on this replayed day's own P&L and clock, so a backtest shows what the rule would have done.
     day_guard = True
     _guard_minute: dt.datetime | None = None
     # The automatic profit safety net's usual good day for this replayed day (all_bots_guard.usual_day of the run's
@@ -531,8 +531,9 @@ class ReplayEngine(StrategyEngine):
             target, stop = all_bots_guard.limits(row, usual=usual)
             at = all_bots_guard.squareoff_at(row)
             rule = all_bots_guard.trail_rule(row, usual=usual)
+            trailing = all_bots_guard.tsl_rule(row)
             notes = {kind: all_bots_guard.auto_note(row, kind, stop, usual) for kind in ("trail", "stop")}
-        if not (target or stop or at or rule):
+        if not (target or stop or at or rule or trailing):
             return
         # The closed part is a DB read: off the event loop (it froze the backtest server's pages on every replayed
         # minute). The replay awaits it before going on, so the same day still gives the same trades.
@@ -542,9 +543,11 @@ class ReplayEngine(StrategyEngine):
         prev = getattr(self, "_day_peak", None)
         self._day_peak = amount if prev is None else max(prev, amount)
         floor = all_bots_guard.trail_floor(self._day_peak, rule)
-        kind = all_bots_guard.verdict(amount, target, stop, now, at, floor)
+        tsl = all_bots_guard.tsl_level(self._day_peak, trailing)
+        kind = all_bots_guard.verdict(amount, target, stop, now, at, floor, tsl)
         if kind:
-            await all_bots_guard.trip([self], kind, amount, target, stop, at, floor, self._day_peak, notes.get(kind, ""))
+            await all_bots_guard.trip([self], kind, amount, target, stop, at, floor, self._day_peak, notes.get(kind, ""),
+                                      tsl)
 
     async def _fast_replay(self, now: dt.datetime) -> None:
         """The fast-mover hand-off on a replayed day (fast_bot.py): a held stock moving fast its way is cut

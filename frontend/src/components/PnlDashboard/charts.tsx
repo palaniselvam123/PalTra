@@ -62,7 +62,10 @@ export function ticks(lo: number, hi: number, n = 5): number[] {
 
 const PAD = { l: 52, r: 14, t: 12, b: 26 };
 
-export type Series = { name: string; color: string; values: number[]; width?: number; dash?: string; faint?: boolean };
+/** One line; a null value leaves a gap (the line stops there and starts again at the next value). */
+export type Series = { name: string; color: string; values: (number | null)[]; width?: number; dash?: string; faint?: boolean };
+
+const isNum = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
 
 export function Tip({ x, w, children }: { x: number; w: number; children: ReactNode }) {
   const left = x > w * 0.6;
@@ -95,7 +98,8 @@ export function Legend({ items }: { items: { name: string; color: string; dash?:
   );
 }
 
-/** Lines over the time of day, with an optional min-max band, a dashed reference level and a marked time. */
+/** Lines over the time of day, with an optional min-max band, a dashed reference level and a marked time (its colour
+ * defaults to the profit green). */
 export function TimeChart({
   x,
   series,
@@ -110,14 +114,14 @@ export function TimeChart({
   series: Series[];
   band?: { lo: number[]; hi: number[] };
   refY?: { value: number; label: string; color: string };
-  markX?: { at: string; label: string };
+  markX?: { at: string; label: string; color?: string };
   height?: number;
   tip?: (i: number) => ReactNode;
   onPick?: (i: number) => void;
 }) {
   const [ref, w] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
-  const all = [...series.flatMap((s) => s.values), ...(band ? [...band.lo, ...band.hi] : []), ...(refY ? [refY.value] : [])];
+  const all = [...series.flatMap((s) => s.values).filter(isNum), ...(band ? [...band.lo, ...band.hi] : []), ...(refY ? [refY.value] : [])];
   if (!x.length || !all.length) return <div ref={ref} className="grid h-40 place-items-center text-sm text-slate-500">No data</div>;
   const ys = ticks(Math.min(...all), Math.max(...all));
   const lo = ys[0];
@@ -126,7 +130,20 @@ export function TimeChart({
   const ih = height - PAD.t - PAD.b;
   const px = (i: number) => PAD.l + (x.length === 1 ? iw / 2 : (i / (x.length - 1)) * iw);
   const py = (v: number) => PAD.t + ih - ((v - lo) / (hi - lo || 1)) * ih;
-  const path = (vals: number[]) => vals.map((v, i) => `${i ? "L" : "M"}${px(i).toFixed(1)},${py(v).toFixed(1)}`).join("");
+  const path = (vals: (number | null)[]) => {
+    let d = "";
+    let pen = false;
+    vals.forEach((v, i) => {
+      if (!isNum(v)) {
+        pen = false;
+        return;
+      }
+      d += `${pen ? "L" : "M"}${px(i).toFixed(1)},${py(v).toFixed(1)}`;
+      pen = true;
+    });
+    return d;
+  };
+  const markColor = markX?.color ?? C.profit;
   const every = Math.max(1, Math.ceil(x.length / Math.max(2, Math.floor(iw / 64))));
   const mi = markX ? x.indexOf(markX.at) : -1;
   const move = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -176,8 +193,8 @@ export function TimeChart({
         ) : null}
         {mi >= 0 && markX ? (
           <g>
-            <line x1={px(mi)} x2={px(mi)} y1={PAD.t} y2={PAD.t + ih} stroke={C.profit} strokeWidth="1.5" strokeDasharray="3 3" />
-            <text x={px(mi) + 4} y={PAD.t + 12} fontSize="11" fill={C.profit}>
+            <line x1={px(mi)} x2={px(mi)} y1={PAD.t} y2={PAD.t + ih} stroke={markColor} strokeWidth="1.5" strokeDasharray="3 3" />
+            <text x={px(mi) > w * 0.7 ? px(mi) - 4 : px(mi) + 4} y={PAD.t + 12} fontSize="11" fill={markColor} textAnchor={px(mi) > w * 0.7 ? "end" : "start"}>
               {markX.label}
             </text>
           </g>
@@ -205,9 +222,9 @@ export function TimeChart({
           <g>
             <line x1={px(hover)} x2={px(hover)} y1={PAD.t} y2={PAD.t + ih} stroke={C.axis} strokeWidth="1" />
             {series
-              .filter((s) => !s.faint)
+              .filter((s) => !s.faint && isNum(s.values[hover]))
               .map((s) => (
-                <circle key={s.name} cx={px(hover)} cy={py(s.values[hover])} r="4" fill={s.color} stroke="rgb(var(--c-surface))" strokeWidth="2" />
+                <circle key={s.name} cx={px(hover)} cy={py(s.values[hover] as number)} r="4" fill={s.color} stroke="rgb(var(--c-surface))" strokeWidth="2" />
               ))}
           </g>
         ) : null}
