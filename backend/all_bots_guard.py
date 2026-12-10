@@ -42,6 +42,14 @@ replayed days (ReplaySession keeps each day's best). Sized from the owner's own 
 300 days): it closed 7 days early, 6 for more and 1 for a little less, and left every other day alone, while tighter
 nets (from 1.5 ×, or keeping 25-70 % of the best) cost lakhs against holding to the close (`try_days` repeats that
 test on any days).
+
+**Trailing stop on the day's P&L** (`all_bots_tsl`, off by default; owner's request: the per-trade trailing stop, tsl.py, on
+the bots' combined day P&L): the stop starts `all_bots_tsl_sl` (₹5,000) under ₹0 and moves `all_bots_tsl_move` (₹1,000,
+0 = the step, never more than the step) higher for each full `all_bots_tsl_step` (₹1,000) the day's best P&L gains; it
+never moves down (`tsl_level`). The P&L falling to it trips the same panic (`kind` "tsl"). `all_bots_tsl_unit` "PCT" reads
+the three numbers as % of capital (the practice wallet's money; none loaded = off), "RS" (default) as ₹. It follows the
+same day's best as the safety net (`note_peak` / `seed_peak` live, `_day_peak` in a backtest). `try_tsl` plays it on
+past days for the Settings card's chart (read-only).
 """
 from __future__ import annotations
 
@@ -312,9 +320,105 @@ def trail_floor(peak: float, rule) -> float | None:
     return round(peak * keep / 100.0, 2)
 
 
+# ---- trailing stop on the day's P&L (all_bots_tsl), like the per-trade trailing stop (tsl.py)
+
+TSL_DEFAULTS = {"sl": 5000.0, "step": 1000.0, "move": 1000.0}
+
+
+def tsl_unit(cfg) -> str:
+    """"RS" (₹, the default) or "PCT" (% of capital) for the trailing stop's three numbers."""
+    raw = str(getattr(cfg, "all_bots_tsl_unit", None) or "RS").upper()
+    return raw if raw in ("RS", "PCT") else "RS"
+
+
+def _tsl_number(cfg, name: str) -> float:
+    value = getattr(cfg, f"all_bots_tsl_{name}", None)
+    return _amount(TSL_DEFAULTS[name] if value is None else value)
+
+
+def tsl_rule(cfg, cap: float | None = None) -> tuple[float, float, float] | None:
+    """(stop ₹ under ₹0 at the start, trail step ₹, move ₹) of the trailing stop on the day's P&L, or None when off.
+
+    With the unit "PCT" the numbers are % of capital (`capital`, read only then; none loaded = off). The move is never
+    more than the step (0 = the step), so the stop never sits above the day's best."""
+    if not bool(getattr(cfg, "all_bots_tsl", False)):
+        return None
+    sl, step, move = (_tsl_number(cfg, name) for name in ("sl", "step", "move"))
+    if tsl_unit(cfg) == "PCT":
+        cap = capital() if cap is None else cap
+        if cap <= 0:
+            return None
+        sl, step, move = (round(min(v, 1000.0) * cap / 100.0, 2) for v in (sl, step, move))
+    return make_tsl(sl, step, move)
+
+
+def make_tsl(sl: float, step: float, move: float = 0.0) -> tuple[float, float, float] | None:
+    """A trailing stop rule from ₹ numbers (None unless the stop and the step are above 0)."""
+    sl, step, move = _amount(sl), _amount(step), _amount(move)
+    if sl <= 0 or step <= 0:
+        return None  # a stop at ₹0 would trip before the first trade
+    return sl, step, min(move, step) if move > 0 else step
+
+
+def tsl_level(best: float | None, rule) -> float | None:
+    """The trailing stop for the day's best P&L so far: `sl` under ₹0 at the start, `move` higher for each full `step`
+    the best has gained (it follows the best, so it never moves down). None when off."""
+    if not rule:
+        return None
+    sl, step, move = rule
+    steps = math.floor(max(0.0, float(best or 0.0)) / step + 1e-9)
+    return round(-sl + move * steps, 2)
+
+
+def try_tsl(days: list[dict], rule, chart_day: str | None = None) -> dict:
+    """The trailing stop played on past days, minute by minute (read-only): what each day would have ended at.
+
+    `days`: [{"day", "curve": [P&L per minute, closed + open], "times": ["HH:MM" per minute]}], oldest first; a day
+    with no P&L at all is skipped. The first minute at or under the stop closes the day at that minute's P&L (the live
+    guard looks every 5 s, so a fast fall can close a little lower). `chart` is one day minute by minute (`chart_day`,
+    else the last day): the P&L, the stop (none after it closed the day) and the minute it closed."""
+    rows, charts = [], {}
+    for d in days:
+        curve = [float(v or 0.0) for v in d.get("curve") or []]
+        day_best, active = day_curve_best(curve)
+        if not active:
+            continue
+        times = list(d.get("times") or [])
+        best, hit, stops = 0.0, None, []
+        for i, value in enumerate(curve):
+            if hit is not None:
+                stops.append(None)
+                continue
+            best = max(best, value)
+            level = tsl_level(best, rule)
+            stops.append(level)
+            if level is not None and value <= level:
+                hit = i
+        at = times[hit] if hit is not None and hit < len(times) else None
+        rows.append({
+            "day": d.get("day"), "best": day_best, "low": round(min([0.0, *curve]), 2), "close": round(curve[-1], 2),
+            "result": round(curve[hit] if hit is not None else curve[-1], 2), "closed_at": at,
+            "kind": "tsl" if hit is not None else None, "stop": stops[hit] if hit is not None else None,
+            "stop_at_close": stops[-1] if hit is None and stops else None,
+        })
+        charts[d.get("day")] = {"day": d.get("day"), "times": times, "pnl": [round(v, 2) for v in curve], "stop": stops,
+                                "hit": hit}
+    hold = round(sum(r["close"] for r in rows), 2)
+    with_tsl = round(sum(r["result"] for r in rows), 2)
+    pick = chart_day if chart_day in charts else (rows[-1]["day"] if rows else None)
+    return {
+        "rows": rows,
+        "totals": {"days": len(rows), "hold": hold, "with_tsl": with_tsl, "diff": round(with_tsl - hold, 2),
+                   "closed_early": sum(1 for r in rows if r["kind"]),
+                   "better": sum(1 for r in rows if r["result"] > r["close"] + 0.5),
+                   "worse": sum(1 for r in rows if r["result"] < r["close"] - 0.5)},
+        "chart": charts.get(pick),
+    }
+
+
 def verdict(total: float, target: float, stop: float, now: dt.datetime | None = None, at: dt.time | None = None,
-            floor: float | None = None) -> str | None:
-    """'time' / 'target' / 'stop' / 'trail' when a limit has been reached today, else None."""
+            floor: float | None = None, tsl: float | None = None) -> str | None:
+    """'time' / 'target' / 'stop' / 'trail' / 'tsl' when a limit has been reached today, else None."""
     if at is not None and now is not None and now.time() >= at:
         return "time"
     if target > 0 and total >= target:
@@ -323,6 +427,8 @@ def verdict(total: float, target: float, stop: float, now: dt.datetime | None = 
         return "stop"
     if floor is not None and total <= floor:
         return "trail"
+    if tsl is not None and total <= tsl:
+        return "tsl"
     return None
 
 
@@ -425,8 +531,9 @@ def may_restart(engines, cfg, now: dt.datetime | None = None) -> bool:
     target, stop = limits(cfg, usual=usual)
     amount = total(engines)
     peak = peak_today(now.date()) if now else None
-    floor = trail_floor(max(peak or amount, amount), trail_rule(cfg, usual=usual))
-    return verdict(amount, target, stop, now, squareoff_at(cfg), floor) is None
+    best = max(peak or amount, amount)
+    floor = trail_floor(best, trail_rule(cfg, usual=usual))
+    return verdict(amount, target, stop, now, squareoff_at(cfg), floor, tsl_level(best, tsl_rule(cfg))) is None
 
 
 def auto_note(cfg, kind: str | None, stop: float, usual: float | None) -> str:
@@ -441,12 +548,15 @@ def auto_note(cfg, kind: str | None, stop: float, usual: float | None) -> str:
 
 
 async def trip(engines, kind: str, amount: float, target: float, stop: float, at: dt.time | None = None,
-               floor: float | None = None, peak: float | None = None, note: str = "") -> str:
+               floor: float | None = None, peak: float | None = None, note: str = "", tsl: float | None = None) -> str:
     """Panic every bot. Returns the reason given to each."""
     why = f"; {note}" if note else ""
     if kind == "trail":
         reason = (f"{HALT_PREFIX} profit safety net hit: P&L ₹{amount:,.2f} fell to the net ₹{(floor or 0):,.2f}"
                   f" (best today ₹{(peak or 0):,.2f}{why}) — every bot squared off")
+    elif kind == "tsl":
+        reason = (f"{HALT_PREFIX} trailing stop hit: P&L ₹{amount:,.2f} fell to the trailing stop ₹{(tsl or 0):,.2f}"
+                  f" (best today ₹{(peak or 0):,.2f}) — every bot squared off")
     elif kind == "time":
         when = at.strftime("%H:%M") if at else "?"
         reason = f"{HALT_PREFIX} square-off time {when} reached: P&L ₹{amount:,.2f} — every bot squared off"
@@ -470,7 +580,7 @@ async def run(engines_fn, config_fn, is_open_fn, poll: float = POLL_SEC, now_fn=
         try:
             if is_open_fn():
                 cfg = config_fn()
-                cap = await asyncio.to_thread(capital) if in_pct(cfg) else 0.0
+                cap = await asyncio.to_thread(capital) if in_pct(cfg) or tsl_unit(cfg) == "PCT" else 0.0
                 usual = None
                 if auto_mode(cfg) and bool(getattr(cfg, "all_bots_trail", False)):
                     today = (now_fn() if now_fn else _ist_now()).date()
@@ -480,18 +590,20 @@ async def run(engines_fn, config_fn, is_open_fn, poll: float = POLL_SEC, now_fn=
                 target, stop = limits(cfg, cap, usual)
                 at = squareoff_at(cfg)
                 rule = trail_rule(cfg, cap, usual)
-                floor = peak = None
-                if target > 0 or stop > 0 or at is not None or rule:
+                trailing = tsl_rule(cfg, cap)
+                floor = peak = tsl = None
+                if target > 0 or stop > 0 or at is not None or rule or trailing:
                     engines = list(engines_fn())
                     closed = await asyncio.to_thread(closed_total, engines)
                     try:
                         amount = round(closed + open_total(engines, strict=True), 2)
                         now = now_fn() if now_fn else _ist_now()
-                        if rule and _PEAK["day"] != now.date():
+                        if (rule or trailing) and _PEAK["day"] != now.date():
                             await asyncio.to_thread(seed_peak, now.date())
                         peak = note_peak(now.date(), amount)
                         floor = trail_floor(peak, rule)
-                        kind = verdict(amount, target, stop, now_fn() if now_fn else None, at, floor)
+                        tsl = tsl_level(peak, trailing)
+                        kind = verdict(amount, target, stop, now_fn() if now_fn else None, at, floor, tsl)
                     except PriceMissing as exc:
                         # The P&L is not known this pass: only the time of day can trip.
                         log.info("all-bots guard: %s; P&L limits not judged this pass", exc)
@@ -499,7 +611,7 @@ async def run(engines_fn, config_fn, is_open_fn, poll: float = POLL_SEC, now_fn=
                         kind = verdict(amount, 0.0, 0.0, now_fn() if now_fn else None, at)
                     if kind and any(not is_guard_halt(eng) or eng.positions for eng in engines):
                         reason = await trip(engines, kind, amount, target, stop, at, floor, peak,
-                                            auto_note(cfg, kind, stop, usual))
+                                            auto_note(cfg, kind, stop, usual), tsl)
                         log.warning("all-bots guard tripped: %s", reason)
         except asyncio.CancelledError:
             raise

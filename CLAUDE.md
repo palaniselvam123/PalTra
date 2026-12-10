@@ -2899,6 +2899,21 @@ spinning top), body and range) / Matched / Call columns
   words, the box below. The Backtests runs list's
   last-but-one column is **Capital** (the run's `capital.peak_value` × the wallet's margin %, with its P&L in %) in place of
   Max DD (still in its tooltip).
+  **Trailing stop on the day's P&L** (`all_bots_tsl`, off by default; `all_bots_tsl_sl` ₹5,000, `all_bots_tsl_step` ₹1,000,
+  `all_bots_tsl_move` ₹1,000 (0 = the step, never more than it), `all_bots_tsl_unit` `RS` | `PCT` (% of the wallet's money);
+  row 1, `COPY_SKIP`; owner's request: the per-trade trailing stop on the bots' combined day P&L): the stop starts `sl` under
+  ₹0 and moves `move` up for each full `step` the day's best (closed + open, before charges) gains, never down
+  (`tsl_level`); the P&L falling to it trips the same panic (`kind` "tsl", "trailing stop hit"). Live (`run`, `may_restart`,
+  `_start_bot`) and backtests (`ReplayEngine._check_day_guard`, the replayed day's `_day_peak`). `PUT /api/bots/guard/tsl`
+  (`DayTsl`; the other limits untouched), `GET /api/bots/guard/tsl-try?source=market|replay&run=&days=&unit=&sl=&step=&move=&day=`
+  (`try_tsl`, read-only: each past day against holding to the close, plus one day's P&L / stop lines for a chart;
+  `_guard_try_days` is shared with `/api/bots/guard/try`); `smaApi.saveDayTsl` / `tryDayTsl`. Settings → Bots, "All bots:
+  trailing stop on the day's P&L" (`components/Settings/DayTrailingStop.tsx`, anchor `#all-bots-day-tsl`: on, ₹ / % of
+  capital, the three numbers with examples, Save (asks first while a bot is LIVE), the stop now and the room to it), and
+  "See it on a chart" (`TslChart`, the form's numbers, not saved, played again a moment after a change): the bots' market
+  days or a backtest run; one day's P&L, the stop and the P&L with the stop after it closed the bots (‹ › day picker), the
+  running total held to the close against with the stop (click a day to chart it), and the days it closed. The P&L
+  dashboard's `TimeChart` draws a null value as a gap.
 - `backend/pnl_alerts.py` – all-bots P&L alerts (off by default; alerts only, never trades): `pnl_alert_profit` /
   `pnl_alert_loss` ₹ on `BotConfig` row 1 (0 = off), `pnl_alert_telegram` / `pnl_alert_call` (both on by default) and
   `pnl_alert_basis` (`GROSS` before charges, as the screens; `NET` after). While NSE is open `run` (started in

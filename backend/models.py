@@ -711,6 +711,14 @@ class BotConfig(Base):
     # recent days (all_bots_guard.auto_rule); `all_bots_auto_loss` adds the automatic loss quit (AUTO only).
     all_bots_trail_mode: Mapped[str | None] = mapped_column(String(5), nullable=True, default="STEPS")
     all_bots_auto_loss: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=True)
+    # Trailing stop on the day's combined P&L (all_bots_guard.tsl_rule), row 1 only, off by default: the stop starts
+    # `all_bots_tsl_sl` under ₹0 and moves `all_bots_tsl_move` up for each full `all_bots_tsl_step` the day's best gains.
+    # `all_bots_tsl_unit` "RS" = the numbers are ₹, "PCT" = % of the practice wallet's money.
+    all_bots_tsl: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    all_bots_tsl_unit: Mapped[str | None] = mapped_column(String(3), nullable=True, default="RS")
+    all_bots_tsl_sl: Mapped[float | None] = mapped_column(Float, nullable=True, default=5000.0)
+    all_bots_tsl_step: Mapped[float | None] = mapped_column(Float, nullable=True, default=1000.0)
+    all_bots_tsl_move: Mapped[float | None] = mapped_column(Float, nullable=True, default=1000.0)
     # All-bots P&L alerts (pnl_alerts.py), read from row 1 only: ₹ levels (0 = off), how, which P&L.
     pnl_alert_profit: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
     pnl_alert_loss: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
