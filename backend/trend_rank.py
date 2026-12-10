@@ -42,6 +42,14 @@ _SENT: dict[dt.date, dict[tuple[str, str], str]] = {}
 recent: list[dict] = []
 
 
+def is_fading(gap, peak) -> bool:
+    """The card's fading rule: the gap now is under `FADE_SHARE` of the widest it has been in this run."""
+    try:
+        return bool(peak) and abs(float(gap)) < FADE_SHARE * float(peak)
+    except (TypeError, ValueError):
+        return False
+
+
 def _at(book, m: int):
     """A per-size value from a row dict (int keys in memory, string keys after JSON)."""
     if not isinstance(book, dict):
@@ -79,7 +87,7 @@ def read(row: dict, sizes: list[int], direction: str = "SAME", kind: str = "SIDE
         ages.append(int(candles) * int(m))
         starts.append(int(since))
         gaps.append(abs(float(gap)))
-        if peak and abs(float(gap)) < FADE_SHARE * float(peak):
+        if is_fading(gap, peak):
             fading = True
         if not _at(row.get("run_carried_by_minutes"), m):
             carried = False

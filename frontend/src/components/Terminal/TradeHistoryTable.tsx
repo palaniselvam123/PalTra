@@ -13,7 +13,21 @@ import { BacktestRuns, RunDetail, filtersShort, stopShort, strategyLabel, type S
 import { strategiesUsed, summarizeBook } from "@/lib/bookSummary";
 import { entryPlayedAs, entryReasonLong, entryReasonShort } from "@/lib/entryReason";
 import { NewTag } from "@/components/ui/NewTag";
-import { matchesTrend, trendColor, trendGroup, trendShort, trendText, type TrendFilter } from "@/lib/trendAtEntry";
+import {
+  gapColor,
+  gapGroup,
+  gapNumbers,
+  gapShort,
+  gapText,
+  matchesGap,
+  matchesTrend,
+  trendColor,
+  trendGroup,
+  trendShort,
+  trendText,
+  type GapFilter,
+  type TrendFilter,
+} from "@/lib/trendAtEntry";
 import { TextFilter, matchesText } from "@/components/ui/tableTools";
 import { ColumnHint, inOrder, useColumnOrder } from "@/components/ui/columnOrder";
 
@@ -222,7 +236,7 @@ function sortValue(trade: TradeRow, key: SortKey, state: SmaState | null, runs: 
     case "entry_reason":
       return entryReasonShort(trade.entry_reason) ?? "";
     case "trend":
-      return trendShort(trade.entry_regime, trade.direction) ?? "";
+      return `${trendShort(trade.entry_regime, trade.direction) ?? ""} ${gapShort(trade.entry_regime, trade.direction) ?? ""}`.trim();
     case "bot": {
       const { book, as } = botOf(trade);
       return (as ?? book) * 10 + (as ? book : 0);
@@ -455,6 +469,7 @@ export function TradeHistoryTable({
   const [maxPnl, setMaxPnl] = useState("");
   const [side, setSide] = useState<SideFilter>("ALL");
   const [trendPick, setTrendPick] = useState<TrendFilter>("ALL");
+  const [gapPick, setGapPick] = useState<GapFilter>("ALL");
   // "ALL" or a bot number: the trade's own book bot or the bot it was played as (a hand-off / fast move in a backtest).
   const [botPick, setBotPick] = useState("ALL");
   const [reason, setReason] = useState("ALL");
@@ -532,6 +547,7 @@ export function TradeHistoryTable({
     if (!matchesText(query, trade.symbol)) return false;
     if (side !== "ALL" && trade.direction !== side) return false;
     if (!matchesTrend(trendPick, trendGroup(trade.entry_regime, trade.direction))) return false;
+    if (!matchesGap(gapPick, gapGroup(trade.entry_regime, trade.direction))) return false;
     if (botFilter !== "ALL") {
       const who = botOf(trade);
       if (who.book !== Number(botFilter) && who.as !== Number(botFilter)) return false;
@@ -554,7 +570,7 @@ export function TradeHistoryTable({
     () => sortRows(closedInBook.filter((trade) => keep(trade, trade.gross_pnl)), sort, null, runs),
     // `keep` reads exactly these values.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [closedInBook, runs, sort, runId, stockFilter, query, side, reasonFilter, strategyFilter, from, to, pnlSide, min, max]
+    [closedInBook, runs, sort, runId, stockFilter, query, side, trendPick, gapPick, botFilter, reasonFilter, strategyFilter, from, to, pnlSide, min, max]
   );
   // Open trades are few and are marked at the live price on every tick.
   const openRows = sortRows(
@@ -610,6 +626,7 @@ export function TradeHistoryTable({
     query.trim() !== "" ||
     side !== "ALL" ||
     trendPick !== "ALL" ||
+    gapPick !== "ALL" ||
     reasonFilter !== "ALL" ||
     strategyFilter !== "ALL" ||
     from !== "" ||
@@ -618,7 +635,7 @@ export function TradeHistoryTable({
     minPnl !== "" ||
     maxPnl !== "";
   const selected = BOOKS.find((item) => item.id === book) ?? BOOKS[0];
-  const resetKey = [book, runId, stockFilter, query, side, trendPick, reasonFilter, strategyFilter, from, to, pnlSide, minPnl, maxPnl, sort?.key, sort?.dir].join("|");
+  const resetKey = [book, runId, stockFilter, query, side, trendPick, gapPick, reasonFilter, strategyFilter, from, to, pnlSide, minPnl, maxPnl, sort?.key, sort?.dir].join("|");
   const simulation = book === "PAPER";
 
   const clearFilters = () => {
@@ -626,6 +643,7 @@ export function TradeHistoryTable({
     setQuery("");
     setSide("ALL");
     setTrendPick("ALL");
+    setGapPick("ALL");
     setReason("ALL");
     setStrategy("ALL");
     setRunPick("");
@@ -652,6 +670,7 @@ export function TradeHistoryTable({
     if (query.trim()) words.push(`search "${query.trim()}"`);
     if (side !== "ALL") words.push(side === "LONG" ? "long only" : "short only");
     if (trendPick !== "ALL") words.push(`trend at entry: ${TREND_PICK_WORDS[trendPick]}`);
+    if (gapPick !== "ALL") words.push(`trending / fading at entry: ${GAP_PICK_WORDS[gapPick]}`);
     if (reasonFilter !== "ALL") words.push(`exit: ${REASON_SHORT[reasonFilter] ?? reasonFilter}`);
     if (strategyFilter !== "ALL") words.push(`strategy: ${strategyFilter}`);
     if (from || to) words.push(`dates ${from || "start"} to ${to || "today"}`);
@@ -717,7 +736,7 @@ export function TradeHistoryTable({
       "net_pnl",
       "mode",
     ] as const;
-    const lines = [[...fields, "pnl_at_max_high", "pnl_at_max_low", "strategy", "trend_at_entry"].join(",")];
+    const lines = [[...fields, "pnl_at_max_high", "pnl_at_max_low", "strategy", "trend_at_entry", "trending_or_fading_at_entry"].join(",")];
     const amount = (trade: TradeRow, price: number | null | undefined) => {
       const value = pnlAtPrice(trade, price);
       return value == null ? "" : value.toFixed(2);
@@ -730,6 +749,7 @@ export function TradeHistoryTable({
           amount(trade, trade.max_low),
           csvCell(strategyOf(trade, runs)),
           csvCell(trendText(trade.entry_regime, trade.direction)),
+          csvCell(gapText(trade.entry_regime, trade.direction, trade.entry_time)),
         ].join(",")
       );
     }
@@ -933,6 +953,21 @@ export function TradeHistoryTable({
             {(Object.keys(TREND_PICK_WORDS) as TrendFilter[]).map((k) => (
               <option key={k} value={k}>
                 {TREND_PICK_WORDS[k]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label
+          className="flex min-w-[8.5rem] flex-col gap-1 text-xs uppercase tracking-wider text-slate-400"
+          title="The Trend quality card's SMA gap rule when the trade opened (on the bot's own candle): fading = the gap between SMA fast and slow had shrunk under half its widest today since the SMAs went that way. Saved for trades opened after this was added."
+        >
+          <span>
+            Trending / fading <NewTag id="blotter-trend-fading" link={false} />
+          </span>
+          <select value={gapPick} onChange={(e) => setGapPick(e.target.value as GapFilter)} className="min-h-11 rounded-md border border-white/15 bg-black/40 px-2 text-sm normal-case tracking-normal text-slate-100 sm:min-h-9">
+            {(Object.keys(GAP_PICK_WORDS) as GapFilter[]).map((k) => (
+              <option key={k} value={k}>
+                {GAP_PICK_WORDS[k]}
               </option>
             ))}
           </select>
@@ -1377,19 +1412,43 @@ const TREND_PICK_WORDS: Record<TrendFilter, string> = {
   UNKNOWN: "Not read",
 };
 
+const GAP_PICK_WORDS: Record<GapFilter, string> = {
+  ALL: "Any",
+  TRENDING: "Trending (with the trade)",
+  FADING: "Fading (with the trade)",
+  AGAINST: "SMAs against the trade",
+  UNKNOWN: "Not read",
+};
+
 function TrendAtEntryBadge({ trade }: { trade: TradeRow }) {
   const label = trendShort(trade.entry_regime, trade.direction);
-  if (!label) {
+  const gap = gapShort(trade.entry_regime, trade.direction);
+  if (!label && !gap) {
     return (
       <span className="text-slate-500" title="Saved for trades opened after this was added, once the stock had enough candles.">
         —
       </span>
     );
   }
+  const numbers = gapNumbers(trade.entry_regime);
   return (
-    <Badge color={trendColor(trendGroup(trade.entry_regime, trade.direction))} title={`At entry: ${trendText(trade.entry_regime, trade.direction)}`}>
-      {label}
-    </Badge>
+    <div className="flex flex-col items-start gap-1">
+      {label ? (
+        <Badge color={trendColor(trendGroup(trade.entry_regime, trade.direction))} title={`At entry: ${trendText(trade.entry_regime, trade.direction)}`}>
+          {label}
+        </Badge>
+      ) : null}
+      {gap ? (
+        <span className="flex flex-col items-start gap-0.5" title={`SMA gap at entry: ${gapText(trade.entry_regime, trade.direction, trade.entry_time)}`}>
+          <Badge color={gapColor(gapGroup(trade.entry_regime, trade.direction))}>{gap}</Badge>
+          {numbers ? <span className="font-mono text-[11px] leading-4 text-slate-400">{numbers}</span> : null}
+        </span>
+      ) : (
+        <span className="text-[11px] leading-4 text-slate-500" title="Trending / fading is saved for trades opened after it was added. Run the backtest again to see it.">
+          gap not read
+        </span>
+      )}
+    </div>
   );
 }
 
