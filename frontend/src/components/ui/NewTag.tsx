@@ -26,13 +26,13 @@ export function NewTag({ id, link = true, className }: { id: string; link?: bool
   const title = `New: added ${shortDay(feature.added)}. See What's new.`;
   if (!link) {
     return (
-      <span className={clsx(CHIP, className)} title={title}>
+      <span data-newtag="" className={clsx(CHIP, className)} title={title}>
         New
       </span>
     );
   }
   return (
-    <Link href={`/whats-new/#f-${feature.id}`} prefetch={false} className={clsx(CHIP, "hover:brightness-110", className)} title={title}>
+    <Link data-newtag="" href={`/whats-new/#f-${feature.id}`} prefetch={false} className={clsx(CHIP, "hover:brightness-110", className)} title={title}>
       New
     </Link>
   );
@@ -43,7 +43,7 @@ export function NewCountChip({ match, className }: { match: (href: string) => bo
   const count = useNewFeatures().filter((f) => match(f.href)).length;
   if (!count) return null;
   return (
-    <span className={clsx(CHIP, className)} title={`${count} new feature${count === 1 ? "" : "s"} here. See What's new.`}>
+    <span data-newtag="" className={clsx(CHIP, className)} title={`${count} new feature${count === 1 ? "" : "s"} here. See What's new.`}>
       {count} new
     </span>
   );

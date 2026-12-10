@@ -681,7 +681,7 @@ export default function ScalpPage() {
             <div ref={paged.anchor}>
               <Pager p={paged} className="mb-2" />
             </div>
-            <ColumnHint moved={cols.moved} onReset={cols.reset} />
+            <ColumnHint moved={cols.moved} onReset={cols.reset} cols={cols} />
             <div
               className="h-[min(75vh,820px)] min-h-[320px] overflow-auto rounded-lg [overflow-anchor:none]"
               onPointerEnter={() => setHoldOrder(true)}

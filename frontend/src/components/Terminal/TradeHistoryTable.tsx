@@ -30,6 +30,7 @@ import {
 } from "@/lib/trendAtEntry";
 import { TextFilter, matchesText } from "@/components/ui/tableTools";
 import { ColumnHint, inOrder, useColumnOrder } from "@/components/ui/columnOrder";
+import { TradeSpark, useCurvesFor } from "./TradeSpark";
 
 const REASON: Record<string, string> = {
   MA_CROSS: "MA CROSS",
@@ -1191,9 +1192,9 @@ export function TradeHistoryTable({
   );
 }
 
-type Col = { key: SortKey | "action"; label: string; num?: boolean };
+type Col = { key: SortKey | "action" | "curve"; label: string; num?: boolean };
 type ColKey = Col["key"];
-const COLUMN_KEYS: ColKey[] = ["id", "stock", "side", "entry_time", "entry", "entry_reason", "trend", "bot", "exit_time", "exit", "high", "low", "points", "reason", "strategy", "charges", "net", "action"];
+const COLUMN_KEYS: ColKey[] = ["id", "stock", "side", "entry_time", "entry", "entry_reason", "trend", "bot", "exit_time", "exit", "high", "low", "points", "reason", "strategy", "charges", "net", "curve", "action"];
 const COLUMNS: Col[] = [
   { key: "id", label: "Trade ID" },
   { key: "stock", label: "Stock" },
@@ -1212,6 +1213,7 @@ const COLUMNS: Col[] = [
   { key: "strategy", label: "Strategy" },
   { key: "charges", label: "Charges", num: true },
   { key: "net", label: "P&L", num: true },
+  { key: "curve", label: "P&L path" },
   { key: "action", label: "" },
 ];
 
@@ -1655,6 +1657,8 @@ function OrderTable({
   const pages = Math.max(1, Math.ceil(rows.length / pageSize));
   const current = Math.min(page, pages - 1);
   const pageRows = rows.length > pageSize ? rows.slice(current * pageSize, (current + 1) * pageSize) : rows;
+  // The small P&L line of each trade on this page (the P&L path column and the phone cards).
+  useCurvesFor(pageRows);
   // Day subtotals only while the rows stay in date order.
   const byTime = BY_TIME.includes(sort?.key);
   const allDays = useMemo(() => (byTime ? byDay(rows) : []), [byTime, rows]);
@@ -1707,7 +1711,7 @@ function OrderTable({
 
       {/* Tablet and desktop: a table with a sticky header. */}
       <div className="hidden md:block">
-        <ColumnHint moved={cols.moved} onReset={cols.reset} />
+        <ColumnHint moved={cols.moved} onReset={cols.reset} cols={cols} labels={{ action: "Close button" }} />
       </div>
       <div className="hidden max-h-[70vh] overflow-auto md:block">
         <table className="w-full text-left text-sm tabular-nums">
@@ -1717,6 +1721,18 @@ function OrderTable({
                 const col = COLUMNS.find((c) => c.key === orderKey)!;
                 const drag = cols.dragProps(col.key);
                 if (col.key === "action") return <th key={col.key} scope="col" {...drag} className={clsx("px-3 py-2", drag.className)} />;
+                if (col.key === "curve")
+                  return (
+                    <th
+                      key={col.key}
+                      scope="col"
+                      {...drag}
+                      title="Each trade's P&L from its entry to its exit (open trades: to now), before charges. Green ends in profit, red in a loss; the dashed line is ₹0."
+                      className={clsx("whitespace-nowrap px-3 py-1 font-medium text-slate-300", drag.className)}
+                    >
+                      {col.label} <NewTag id="blotter-pnl-path" link={false} />
+                    </th>
+                  );
                 // Trade ID and Stock stay in view while the table scrolls sideways (only while they are the first two columns).
                 const first = cols.order[0] === "id" && cols.order[1] === "stock";
                 const pin = first && col.key === "id" ? "blotter-sticky left-0 w-24 min-w-24" : first && col.key === "stock" ? "blotter-sticky blotter-sticky-edge left-24" : null;
@@ -1990,6 +2006,9 @@ charges: <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-am
 net: <td className={clsx("whitespace-nowrap px-3 py-2 text-right font-mono font-semibold", pnlTone(net))} title={open ? "Open: marked at the live price, before charges" : undefined}>
         {signedInr(net)}
       </td>,
+curve: <td className="px-3 py-1.5">
+        <TradeSpark id={t.id} open={open} live={open ? net : null} />
+      </td>,
 action: <td className="px-3 py-1.5 text-right">{open ? <CloseButton trade={t} closing={closing} onClose={onClose} /> : null}</td>
 })}
 </tr>
@@ -2019,6 +2038,10 @@ function TradeCardView({
           <span className="font-mono text-xs text-slate-400">{t.qty}</span>
         </div>
         <span className={clsx("shrink-0 font-mono text-base font-semibold", pnlTone(net))}>{signedInr(net)}</span>
+      </div>
+      <div className="mt-1 flex items-center gap-2 text-xs text-slate-400">
+        <span className="uppercase tracking-wider">P&amp;L path</span>
+        <TradeSpark id={t.id} open={open} live={open ? net : null} width={160} />
       </div>
       <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
         <Field k="Entry" v={px(t.entry_price)} sub={istStamp(t.entry_time)} />

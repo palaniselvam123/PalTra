@@ -355,6 +355,60 @@ def replay_points(run_id: int, day: str) -> list[dict]:
     return [_point(r, "REPLAY") for r in out]
 
 
+def stock_windows(asks: list[dict]) -> dict:
+    """One stock's open P&L (before charges) at every logged minute of each ask's window, all read on one connection.
+
+    An ask: {"key", "day" (YYYY-MM-DD), "symbol", "side" (LONG / SHORT), "entry" (fill price or None), "start" / "end"
+    ("HH:MM"; end None = to the day's last point), and "run_id" (a replay's run) or "desk" with an optional "mode"
+    (a market day)}. Each answer is [("HH:MM", gross), ...] for the minutes the stock was held on that side at that fill
+    (so a reverse or a later trade on the stock is left out). For the blotter's small P&L line graph (trade_curve.py).
+    Never raises: a missing log gives no points."""
+    out: dict = {}
+    if not asks:
+        return out
+    try:
+        with _lock, _connect() as con:
+            for ask in asks:
+                day = str(ask["day"])
+                lo = f"{day}T{ask['start']}"
+                hi = f"{day}T{ask['end']}~" if ask.get("end") else f"{day}T~"
+                if ask.get("run_id") is not None:
+                    rows = con.execute(
+                        "SELECT minute, stocks FROM replay_pnl WHERE run_id = ? AND minute >= ? AND minute <= ? ORDER BY minute",
+                        (int(ask["run_id"]), lo, hi),
+                    ).fetchall()
+                elif ask.get("desk"):
+                    sql = "SELECT minute, stocks FROM open_pnl WHERE desk = ? AND minute >= ? AND minute <= ?"
+                    args: list = [str(ask["desk"]), lo, hi]
+                    if ask.get("mode"):
+                        sql += " AND mode = ?"
+                        args.append(str(ask["mode"]))
+                    rows = con.execute(sql + " ORDER BY minute", args).fetchall()
+                else:
+                    continue
+                sym = str(ask["symbol"]).upper()
+                side = str(ask.get("side") or "").upper()
+                entry = ask.get("entry")
+                near = max(0.05, abs(float(entry)) * 0.0005) if entry else None
+                pts = []
+                for r in rows:
+                    if sym not in (r["stocks"] or ""):
+                        continue  # cheap skip before the JSON read
+                    for held in json.loads(r["stocks"] or "[]"):
+                        if str(held.get("symbol") or "").upper() != sym or str(held.get("side") or "").upper() != side:
+                            continue
+                        if near is not None and held.get("entry") is not None and abs(float(held["entry"]) - float(entry)) > near:
+                            continue
+                        value = held.get("gross", held.get("net"))
+                        if value is not None:
+                            pts.append((str(r["minute"])[11:16], round(float(value), 2)))
+                        break
+                out[ask["key"]] = pts
+    except Exception:  # noqa: BLE001 - display only
+        log.exception("could not read the P&L log for trade lines")
+    return out
+
+
 def replay_swings(run_id: int) -> dict[str, dict]:
     """Each replayed day's highest and lowest P&L (closed + open, at each logged minute), with when and which came
     first: the run detail's day rows. Before charges (`high` / `low`) and after (`high_net` / `low_net`). Never raises."""
