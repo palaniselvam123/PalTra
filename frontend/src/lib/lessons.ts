@@ -21,6 +21,25 @@ export type Lesson = {
 
 export const LESSONS: Lesson[] = [
   {
+    id: "support-resistance",
+    title: "Support and resistance: what they are and how to use them intraday",
+    summary:
+      "Support is a price where falls keep stopping, resistance a price where rises keep stopping. Why they work (memory, waiting orders, stops, round numbers), zones not lines, role reversal and false breakouts; where an intraday trader finds them (yesterday's high / low / close, pivot points and the CPR worked out, the opening range, today's high / low, swings, round numbers, VWAP, Fibonacci, the 52-week high); the bounce, breakout and retest with their stops and targets; the room-before-the-next-level rule; and which PalTra setting does each, with a worked example of the room and reward check skipping a buy under yesterday's high and taking it on the break.",
+    topic: "Entries",
+    file: "/guides/support-resistance-guide.pdf",
+    pages: 8,
+    minutes: 15,
+    added: "2026-12-10",
+    open: { href: "/settings/#sma-room-check", label: "Open the room and reward check" },
+    points: [
+      "Support and resistance are zones a quarter to half an ATR wide, not exact prices; judge a break on the candle close, never on a wick.",
+      "A broken level often swaps roles: old resistance becomes support on the retest, which is one of the calmest entries.",
+      "The strongest intraday levels: yesterday's high / low / close, the pivots P, R1 / S1, R2 / S2 and the CPR, the 09:15-09:30 range, round numbers and VWAP.",
+      "Before any entry, find the nearest level in the trade's way: want at least 1 ATR of room and 1.5 times the stop, else wait for the break or a pullback.",
+      "In PalTra: the room and reward check (don't enter into a level), Enter only beyond a price level (breakouts), the pivot and day high / low targets (book at the next level), and Pivot points on the chart.",
+    ],
+  },
+  {
     id: "buyers-sellers-strategies",
     title: "Buyers & sellers: every entry and exit strategy, with examples",
     summary:

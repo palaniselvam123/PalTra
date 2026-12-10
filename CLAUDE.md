@@ -3280,7 +3280,11 @@ spinning top), body and range) / Matched / Call columns
   anchor `#sma-day-extreme`), `smart-stop` (the smart stop and its Advanced settings, worked on an AMBER short; why it
   closes in profit and why candle colour mode still exits on the other colour; linked from the smart stop switch, anchor
   `#sma-smart-stop`; module `19-smart-stop.js`), `buyers-sellers-strategies` (every waiting-orders / executed-volume entry and exit told apart, OR vs AND, recipes, the
-  BSE short of 6 Nov worked through; linked from the Buyers & sellers overview card; module `20-buyers-sellers-strategies.js`), `sideways-test` (the Scalp page's Sideways test, linked from its card) and
+  BSE short of 6 Nov worked through; linked from the Buyers & sellers overview card; module `20-buyers-sellers-strategies.js`),
+  `support-resistance` (what support and resistance are, zones, role reversal, false breakouts, the intraday levels with
+  pivots / CPR worked out, bounce / breakout / retest, the room-before-the-next-level rule, which PalTra setting does each,
+  and a worked room-check example; linked from the room and reward check and the price level check, anchors
+  `#sma-room-check` / `#sma-level`; module `21-support-resistance.js`), `sideways-test` (the Scalp page's Sideways test, linked from its card) and
   `most-active-columns` (every column of the Most active card's "Which column finds the trend?" test, linked from it),
   `buyers-sellers` (the buyers / sellers % column, its day list, test and alert, linked from the day list),
   `settings-entries` and `settings-exits` (the strategy settings' look-alike names told apart, with pictures: part 1 the
