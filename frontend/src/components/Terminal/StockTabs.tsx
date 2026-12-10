@@ -88,10 +88,15 @@ export function tradeTotals(rows: { symbol: string; net_pnl?: number | null }[])
 }
 
 /** The address of one stock's chart page. */
-export function chartHref(symbol: string, opts: { date?: string | null; runId?: number | null; desk?: string } = {}): string {
+export function chartHref(
+  symbol: string,
+  opts: { date?: string | null; runId?: number | null; desk?: string; book?: "LIVE" | "PAPER" | "RESEARCH" } = {}
+): string {
   const q = new URLSearchParams({ symbol: symbol.toUpperCase() });
   if (opts.date) q.set("date", opts.date);
   if (opts.runId != null) q.set("run", String(opts.runId));
+  // A bot's own book (NSE live, simulation, research) on that day, instead of a replay run.
+  if (opts.book && opts.runId == null) q.set("book", opts.book);
   if (opts.desk && opts.desk !== "live") q.set("desk", opts.desk);
   return `/terminal/chart/?${q.toString()}`;
 }

@@ -4,7 +4,6 @@ import { usePinned } from "@/lib/usePinned";
 import { PinToggle } from "@/components/ui/PinToggle";
 import { WalletChip } from "@/components/Wallet/WalletChip";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -40,20 +39,15 @@ import { useTheme } from "@/hooks/useTheme";
 import { useServerRole } from "@/hooks/useServerRole";
 import { serverBadge } from "@/components/ServerAccent";
 import { Badge, Button, StatusDot } from "@/components/ui";
-import { useUnseenCount } from "@/components/WhatsNew/useWhatsNew";
+import { DeskNav, NewCount, PhoneNav } from "@/components/Layout/MainNav";
+import { ALL_PAGES, isActive } from "@/lib/siteMap";
+
+export { isActive };
 
 /** The menu's What's new link: how many new features have not been seen yet (none = nothing shown). */
 export function WhatsNewCount({ href }: { href: string }) {
-  const count = useUnseenCount();
-  if (href !== "/whats-new" || !count) return null;
-  return (
-    <span
-      className="ml-1 inline-flex min-w-4 items-center justify-center rounded-full bg-[#f59e0b] px-1 text-[10px] font-bold leading-4 text-[#1a1203]"
-      title={`${count} new feature${count === 1 ? "" : "s"} you have not seen yet`}
-    >
-      {count}
-    </span>
-  );
+  if (href !== "/whats-new") return null;
+  return <NewCount className="ml-1" />;
 }
 
 /**
@@ -72,24 +66,8 @@ export function WhatsNewCount({ href }: { href: string }) {
  * permanent attention.
  */
 
-// The pages used every day come first (owner's choice).
-export const NAV = [
-  { href: "/terminal", label: "SMA Terminal", icon: Activity },
-  { href: "/scalp", label: "Scalp", icon: Gauge },
-  { href: "/settings", label: "Settings", icon: Settings },
-  { href: "/news", label: "News", icon: Newspaper },
-  { href: "/learn", label: "Learn", icon: GraduationCap },
-  { href: "/whats-new", label: "What's new", icon: Sparkles },
-  { href: "/", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/orb", label: "ORB desk", icon: Bot },
-  { href: "/chart", label: "Charts", icon: LineChart },
-  { href: "/trade", label: "Trade", icon: CandlestickChart },
-  { href: "/movers", label: "Movers", icon: Zap },
-  { href: "/options", label: "Options", icon: Layers },
-  { href: "/us", label: "US", icon: Globe },
-  { href: "/scanner", label: "Scanner", icon: Radar },
-  { href: "/reports", label: "Reports", icon: FileBarChart },
-];
+// Every page, the everyday ones first (owner's choice). The list itself lives in lib/siteMap.ts.
+export const NAV = ALL_PAGES;
 
 const SESSION_TONE: Record<string, "profit" | "warn" | "neutral"> = {
   OPEN: "profit",
@@ -119,7 +97,6 @@ export function Navbar({
   onFeedChanged,
   botRunning,
 }: Props) {
-  const pathname = usePathname();
   const notif = useNotificationCenter();
   const { theme, toggle } = useTheme();
   const badge = serverBadge(useServerRole()?.role);
@@ -220,13 +197,13 @@ export function Navbar({
     <header className={`${pinned ? "sticky" : "relative"} top-0 z-40 border-b border-border bg-surface/95 backdrop-blur`}>
       <div className="mx-auto flex h-14 max-w-[1720px] items-center gap-2 px-3 sm:h-16 sm:gap-6 sm:px-5">
         {/* --- Zone 1: identity + navigation ---------------------------- */}
-        <Link href="/" className="flex shrink-0 items-center gap-2">
+        <Link href="/" aria-label="PalTra home" className="flex shrink-0 items-center gap-2">
           <span
             className="grad-brand grid h-8 w-8 place-items-center rounded-full text-white shadow-sm"
           >
-            <CandlestickChart size={16} />
+            <CandlestickChart size={16} aria-hidden />
           </span>
-          <span className="grad-text hidden text-title font-bold sm:inline">ORB Desk</span>
+          <span className="grad-text hidden text-title font-bold sm:inline">PalTra</span>
         </Link>
         {badge && (
           <span className={`hidden shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset sm:inline ${badge.className}`} title="Which server this page is on">
@@ -234,26 +211,7 @@ export function Navbar({
           </span>
         )}
 
-        <nav className="hidden min-w-0 items-center gap-2 self-stretch overflow-x-auto [scrollbar-width:none] xl:flex 2xl:gap-5 [&::-webkit-scrollbar]:hidden">
-          {NAV.map(({ href, label }) => {
-            const active = isActive(pathname, href);
-            return (
-              <Link
-                key={href}
-                href={href}
-                prefetch={false}
-                aria-current={active ? "page" : undefined}
-                className={clsx(
-                  "flex min-h-11 items-center self-stretch whitespace-nowrap border-b-2 px-1 text-sm font-medium tracking-normal transition-colors",
-                  active ? "border-sky-400 text-slate-100" : "border-transparent text-slate-400 hover:text-slate-100"
-                )}
-              >
-                {label}
-                <WhatsNewCount href={href} />
-              </Link>
-            );
-          })}
-        </nav>
+        <DeskNav className="hidden xl:flex" />
 
         {/* --- Zone 2: live state, deliberately quiet -------------------- */}
         <div className="ml-auto flex shrink-0 items-center gap-2">
@@ -450,33 +408,8 @@ export function Navbar({
         </div>
       </div>
 
-      {/* Phone and tablet: the icon strip used to share one row with P&L,
-          Kill, and Sign out, so it shrank to a single icon. The pages get
-          their own scroll row instead. */}
-      <nav
-        aria-label="Pages"
-        className="flex gap-1 overflow-x-auto border-t border-border px-3 xl:hidden"
-      >
-        {NAV.map(({ href, label, icon: Icon }) => {
-          const active = isActive(pathname, href);
-          return (
-            <Link
-              key={href}
-              href={href}
-              prefetch={false}
-              aria-current={active ? "page" : undefined}
-              className={clsx(
-                "flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 text-sm font-medium tracking-normal transition-colors",
-                active ? "border-sky-400 text-slate-100" : "border-transparent text-slate-300 hover:bg-white/[0.05] hover:text-slate-100"
-              )}
-            >
-              <Icon size={14} />
-              {label}
-              <WhatsNewCount href={href} />
-            </Link>
-          );
-        })}
-      </nav>
+      {/* Phone and tablet: a Menu button (every page, as a side menu) and the everyday pages in a row. */}
+      <PhoneNav className="flex border-t border-border px-2 xl:hidden" />
 
       {(feedError || feed?.error) && (
         <div className="border-t border-loss/30 bg-loss/10 px-4 py-1.5">
@@ -507,13 +440,6 @@ export function Navbar({
       )}
     </header>
   );
-}
-
-/** The current page's link: "/" only on the dashboard, others also on their sub-pages. */
-export function isActive(pathname: string | null, href: string): boolean {
-  const path = (pathname ?? "/").replace(/\/+$/, "") || "/";
-  if (href === "/") return path === "/";
-  return path === href || path.startsWith(`${href}/`);
 }
 
 function FeedBanner({

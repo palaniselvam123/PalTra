@@ -18,6 +18,30 @@ A third setting, `all_bots_squareoff` ("HH:MM" IST, empty = off, between 09:15 a
 and stays stopped for the rest of the day, whatever the P&L (each bot's own
 `square_off_time` still applies too). Bookkeeping and the existing kill path only:
 nothing here places an order of its own.
+
+**Profit safety net** (`all_bots_trail`, off by default; owner's request): once today's combined P&L has reached
+`all_bots_trail_start` (₹5,000), a floor sits at `all_bots_trail_keep` (70) % of the day's best P&L so far
+(`peak`); from `all_bots_trail_start2` (₹10,000, 0 = no second step) it keeps `all_bots_trail_keep2` (75) % of
+the best. The floor only rises with the best; the P&L falling to it trips the same panic (`kind` "trail"). The
+best is kept per IST day in memory (`note_peak`), seeded after a restart from the open P&L log
+(`seed_peak`). Backtests keep their own day's best on the replay engine.
+
+**In % of capital** (`all_bots_unit` "PCT", owner's request; "RS" = the ₹ fields, the default): the target, stop
+loss and both Profit Arm levels are read from their `*_pct` fields as that % of the practice wallet's money
+(`capital`: `PaperWallet.funds`, the money loaded); with no money loaded they are off. The keep % are unchanged.
+
+**Automatic numbers** (`all_bots_trail_mode` "AUTO"; "STEPS" = the numbers typed above, the default; owner's request:
+let a good day run as far as it goes, close before it turns into a loss, without having to pick numbers). A usual
+good day (`usual_day`) is the median best P&L of the last AUTO_DAYS (10) days that had any P&L, counting only days
+that were up at some point; under AUTO_MIN_DAYS (3) such days it is not known yet and the net waits. Then
+(`auto_rule`): once today's best reaches AUTO_START_X (2) × it, the day may not end in a loss (the net sits at ₹0);
+from AUTO_BIG_X (8) × it, AUTO_BIG_KEEP (50) % of the best is kept. `all_bots_auto_loss` (on by default) adds a loss
+quit at AUTO_LOSS_X (4) × it (`auto_loss`; a ₹ stop loss that is tighter still wins). Live, the usual day comes from
+the open P&L log (Bots 1-4 added up per minute, `live_usual`, once per IST day); a backtest reads its own earlier
+replayed days (ReplaySession keeps each day's best). Sized from the owner's own backtests (Dec 2026, 16 runs, about
+300 days): it closed 7 days early, 6 for more and 1 for a little less, and left every other day alone, while tighter
+nets (from 1.5 ×, or keeping 25-70 % of the best) cost lakhs against holding to the close (`try_days` repeats that
+test on any days).
 """
 from __future__ import annotations
 
@@ -26,6 +50,7 @@ import datetime as dt
 import logging
 import math
 import re
+import statistics
 
 log = logging.getLogger("sma.all_bots_guard")
 
@@ -44,9 +69,195 @@ def _amount(value) -> float:
     return min(out, MAX_AMOUNT)
 
 
-def limits(cfg) -> tuple[float, float]:
-    """(target, stop) in ₹ from bot 1's settings row; 0 = off."""
-    return _amount(getattr(cfg, "all_bots_target", 0)), _amount(getattr(cfg, "all_bots_stop", 0))
+def capital() -> float:
+    """The practice wallet's money loaded (₹), 0 when none. A DB read."""
+    try:
+        from database import session_factory
+        from models import PaperWallet
+
+        with session_factory()() as db:
+            row = db.get(PaperWallet, 1)
+            return max(0.0, float(row.funds or 0.0)) if row is not None else 0.0
+    except Exception:  # noqa: BLE001
+        log.exception("all-bots guard: could not read the wallet")
+        return 0.0
+
+
+def in_pct(cfg) -> bool:
+    return str(getattr(cfg, "all_bots_unit", "RS") or "RS").upper() == "PCT"
+
+
+def _pct_amount(cfg, field: str, cap: float | None) -> float:
+    """`field`_pct of the capital in ₹ (0 when the % or the capital is 0)."""
+    cap = capital() if cap is None else cap
+    try:
+        pct = float(getattr(cfg, f"{field}_pct", 0) or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(pct) or pct <= 0 or cap <= 0:
+        return 0.0
+    return round(min(pct, 1000.0) * cap / 100.0, 2)
+
+
+def level(cfg, field: str, cap: float | None = None) -> float:
+    """One level in ₹: the ₹ field, or its % of capital when the unit is PCT."""
+    return _pct_amount(cfg, field, cap) if in_pct(cfg) else _amount(getattr(cfg, field, 0))
+
+
+def limits(cfg, cap: float | None = None, usual: float | None = None) -> tuple[float, float]:
+    """(target, stop) in ₹ from bot 1's settings row; 0 = off. With the automatic net and its loss quit on, the stop
+    is the tighter of the ₹ stop loss and AUTO_LOSS_X × the usual good day (`usual`)."""
+    target, stop = level(cfg, "all_bots_target", cap), level(cfg, "all_bots_stop", cap)
+    auto = auto_loss(cfg, usual)
+    if auto > 0 and (stop <= 0 or auto < stop):
+        stop = auto
+    return target, stop
+
+
+# ---- automatic numbers (all_bots_trail_mode "AUTO")
+
+AUTO_DAYS = 10  # the last days with any P&L that size a usual good day
+AUTO_MIN_DAYS = 3  # fewer days that were up at some point = not known yet: the net waits
+AUTO_START_X = 2.0  # from 2 × a usual good day the day may not end in a loss
+AUTO_BIG_X = 8.0  # from 8 × a usual good day ...
+AUTO_BIG_KEEP = 50.0  # ... half of the best is kept
+AUTO_LOSS_X = 4.0  # the automatic loss quit: 4 × a usual good day
+
+
+def auto_mode(cfg) -> bool:
+    return str(getattr(cfg, "all_bots_trail_mode", None) or "STEPS").upper() == "AUTO"
+
+
+def auto_loss_on(cfg) -> bool:
+    """The automatic loss quit is on unless switched off (NULL on older rows = on)."""
+    return getattr(cfg, "all_bots_auto_loss", None) is not False
+
+
+def usual_day(bests) -> float | None:
+    """A usual good day in ₹: the median of the last AUTO_DAYS day bests (oldest first, days with any P&L) that were
+    above 0; None with fewer than AUTO_MIN_DAYS of them."""
+    good = sorted(b for b in (float(x) for x in list(bests)[-AUTO_DAYS:]) if math.isfinite(b) and b > 0)
+    if len(good) < AUTO_MIN_DAYS:
+        return None
+    return round(statistics.median(good), 2)
+
+
+def auto_rule(usual: float | None) -> tuple[float, float, float, float] | None:
+    """(start, keep %, start2, keep2 %) of the automatic net for a usual good day; None when it is not known."""
+    if not usual or usual <= 0:
+        return None
+    return round(AUTO_START_X * usual, 2), 0.0, round(AUTO_BIG_X * usual, 2), AUTO_BIG_KEEP
+
+
+def auto_loss(cfg, usual: float | None) -> float:
+    """The automatic loss quit in ₹ (0 = off): needs the net on in automatic mode, its loss quit on and a usual day."""
+    if not (bool(getattr(cfg, "all_bots_trail", False)) and auto_mode(cfg) and auto_loss_on(cfg)):
+        return 0.0
+    return round(AUTO_LOSS_X * usual, 2) if usual and usual > 0 else 0.0
+
+
+def day_curve_best(curve) -> tuple[float, bool]:
+    """(the day's best P&L, never under 0 since the day starts at 0; whether the day had any P&L at all)."""
+    values = [float(v or 0.0) for v in curve]
+    return round(max([0.0, *values]), 2), any(abs(v) > 1e-9 for v in values)
+
+
+def day_bests_live(day: dt.date, desks=("1", "2", "3", "4"), limit: int = AUTO_DAYS) -> list[tuple[str, float]]:
+    """The last `limit` market days before `day` with any P&L in the open P&L log, Bots 1-4 added up minute by minute
+    the way the P&L dashboard adds them: [(day, best)], oldest first. A DB read: call it off the event loop."""
+    import open_pnl_log
+    import pnl_dashboard
+
+    kept = open_pnl_log.closed_days()  # older days hold only the open trades: not the day's P&L
+    seen = sorted({d["day"] for desk in desks for d in open_pnl_log.days(desk, 90)
+                   if d["day"] < day.isoformat() and d["day"] in kept}, reverse=True)
+    out: list[tuple[str, float]] = []
+    for name in seen:
+        curves = []
+        for desk in desks:
+            pts = open_pnl_log.points(name, desk)
+            if pts:
+                curves.append(pnl_dashboard.day_curve((p["t"], p.get("total_gross")) for p in pts))
+        best, active = day_curve_best(pnl_dashboard.add_curves(curves) if curves else [])
+        if active:
+            out.append((name, best))
+            if len(out) >= limit:
+                break
+    return list(reversed(out))
+
+
+# The automatic net's usual good day for live trading, worked out once per IST day (the earlier days do not change).
+_USUAL: dict = {"day": None, "info": None}
+
+
+def live_usual(day: dt.date) -> dict:
+    """{"usual": ₹ or None, "days": [{"day", "best"}]} for live trading on `day`. Cached per day; never raises."""
+    if _USUAL["day"] == day and _USUAL["info"] is not None:
+        return _USUAL["info"]
+    try:
+        bests = day_bests_live(day)
+    except Exception:  # noqa: BLE001
+        log.exception("all-bots guard: could not read the P&L log for the automatic net")
+        return {"usual": None, "days": []}
+    info = {"usual": usual_day(b for _, b in bests), "days": [{"day": d, "best": b} for d, b in bests]}
+    _USUAL["day"], _USUAL["info"] = day, info
+    return info
+
+
+def usual_today(day: dt.date) -> float | None:
+    """The cached usual good day for `day` (None until `live_usual` has worked it out)."""
+    info = _USUAL["info"] if _USUAL["day"] == day else None
+    return info["usual"] if info else None
+
+
+def try_days(days: list[dict], auto: bool, steps: tuple[float, float, float, float] | None = None, stop: float = 0.0,
+             loss: bool = True) -> dict:
+    """The net played on past days, minute by minute: what each day would have ended at. Read-only.
+
+    `days`: [{"day", "curve": [P&L per minute, closed + open], "times": ["HH:MM" per minute]}], oldest first (a day
+    with no P&L at all is skipped). `auto`: the
+    automatic numbers, each day sized from the days before it (as live); else `steps` = (start, keep %, start2,
+    keep2 %) and `stop` = a ₹ loss quit (0 = none). The first minute at or under the net or the loss quit closes the
+    day at that minute's P&L (the live guard looks every 5 s, so a fast fall can close a little lower)."""
+    rows, bests = [], []
+    for d in days:
+        curve = [float(v or 0.0) for v in d.get("curve") or []]
+        day_best, active = day_curve_best(curve)
+        if not active:
+            continue  # no trade that day: not a day of the bots' P&L
+        usual = usual_day(bests) if auto else None
+        rule = auto_rule(usual) if auto else steps
+        limit = round(AUTO_LOSS_X * usual, 2) if auto and loss and usual else float(stop or 0.0)
+        best, result, closed_at, kind, net = 0.0, curve[-1], None, None, None
+        for i, value in enumerate(curve):
+            best = max(best, value)
+            net = trail_floor(best, rule)
+            if limit > 0 and value <= -limit:
+                result, closed_at, kind = value, i, "loss"
+                break
+            if net is not None and value <= net:
+                result, closed_at, kind = value, i, "net"
+                break
+        times = d.get("times") or []
+        if closed_at is not None and closed_at < len(times):
+            closed_at = times[closed_at]
+        rows.append({
+            "day": d.get("day"), "usual": usual, "best": day_best, "low": round(min([0.0, *curve]), 2),
+            "close": round(curve[-1], 2), "result": round(result, 2), "closed_at": closed_at, "kind": kind,
+            "net": net if kind == "net" else None, "loss": limit if kind == "loss" else None,
+        })
+        bests.append(day_best)
+    judged = [r for r in rows if not auto or r["usual"] is not None]
+    hold = round(sum(r["close"] for r in judged), 2)
+    with_net = round(sum(r["result"] for r in judged), 2)
+    better = sum(1 for r in judged if r["result"] > r["close"] + 0.5)
+    worse = sum(1 for r in judged if r["result"] < r["close"] - 0.5)
+    return {
+        "rows": rows,
+        "totals": {"days": len(rows), "judged": len(judged), "waiting": len(rows) - len(judged), "hold": hold,
+                   "with_net": with_net, "diff": round(with_net - hold, 2),
+                   "closed_early": sum(1 for r in judged if r["kind"]), "better": better, "worse": worse},
+    }
 
 
 EARLIEST, LATEST = dt.time(9, 15), dt.time(15, 30)
@@ -66,14 +277,88 @@ def squareoff_at(cfg) -> dt.time | None:
     return parse_time(getattr(cfg, "all_bots_squareoff", None))
 
 
-def verdict(total: float, target: float, stop: float, now: dt.datetime | None = None, at: dt.time | None = None) -> str | None:
-    """'time' / 'target' / 'stop' when a limit has been reached today, else None."""
+def _pct(value, default: float) -> float:
+    try:
+        out = float(value if value is not None else default)
+    except (TypeError, ValueError):
+        return default
+    return min(99.0, max(1.0, out)) if math.isfinite(out) else default
+
+
+def trail_rule(cfg, cap: float | None = None, usual: float | None = None) -> tuple[float, float, float, float] | None:
+    """(start, keep %, start2, keep2 %) of the profit safety net, or None when it is off. In automatic mode the
+    numbers come from the usual good day (`usual`; None = not known yet, the net waits)."""
+    if not bool(getattr(cfg, "all_bots_trail", False)):
+        return None
+    if auto_mode(cfg):
+        return auto_rule(usual)
+    if in_pct(cfg):
+        cap = capital() if cap is None else cap
+        start, start2 = _pct_amount(cfg, "all_bots_trail_start", cap), _pct_amount(cfg, "all_bots_trail_start2", cap)
+    else:
+        start = _amount(getattr(cfg, "all_bots_trail_start", 5000.0))
+        start2 = _amount(getattr(cfg, "all_bots_trail_start2", 0.0))
+    if start <= 0:
+        return None
+    return (start, _pct(getattr(cfg, "all_bots_trail_keep", 70.0), 70.0),
+            start2 if start2 > start else 0.0, _pct(getattr(cfg, "all_bots_trail_keep2", 75.0), 75.0))
+
+
+def trail_floor(peak: float, rule) -> float | None:
+    """The safety net for the day's best P&L `peak` (None until the best reaches the start)."""
+    if not rule or peak < rule[0]:
+        return None
+    keep = rule[3] if rule[2] and peak >= rule[2] else rule[1]
+    return round(peak * keep / 100.0, 2)
+
+
+def verdict(total: float, target: float, stop: float, now: dt.datetime | None = None, at: dt.time | None = None,
+            floor: float | None = None) -> str | None:
+    """'time' / 'target' / 'stop' / 'trail' when a limit has been reached today, else None."""
     if at is not None and now is not None and now.time() >= at:
         return "time"
     if target > 0 and total >= target:
         return "target"
     if stop > 0 and total <= -stop:
         return "stop"
+    if floor is not None and total <= floor:
+        return "trail"
+    return None
+
+
+# The day's best combined P&L (live guard), per IST day, memory only.
+_PEAK: dict = {"day": None, "peak": None}
+
+
+def peak_today(day: dt.date) -> float | None:
+    return _PEAK["peak"] if _PEAK["day"] == day else None
+
+
+def note_peak(day: dt.date, amount: float) -> float:
+    """Raise today's best to `amount` when higher; returns the best."""
+    if _PEAK["day"] != day or _PEAK["peak"] is None:
+        _PEAK["day"], _PEAK["peak"] = day, float(amount)
+    elif amount > _PEAK["peak"]:
+        _PEAK["peak"] = float(amount)
+    return _PEAK["peak"]
+
+
+def seed_peak(day: dt.date, desks=("1", "2", "3", "4")) -> float | None:
+    """After a restart: today's best from the open P&L log (bots 1-4 added up per minute). Never raises."""
+    if _PEAK["day"] == day and _PEAK["peak"] is not None:
+        return _PEAK["peak"]
+    try:
+        import open_pnl_log
+
+        per_minute: dict[str, float] = {}
+        for desk in desks:
+            for p in open_pnl_log.points(day.isoformat(), desk):
+                per_minute[p["t"]] = per_minute.get(p["t"], 0.0) + float(p.get("total_gross") or 0.0)
+    except Exception:  # noqa: BLE001
+        log.exception("all-bots guard: could not read today's P&L log")
+        return None
+    if per_minute:
+        return note_peak(day, max(per_minute.values()))
     return None
 
 
@@ -87,6 +372,10 @@ def closed_by_bot(engines, net: bool = False) -> dict:
         kpis = engine._kpis(mode)  # noqa: SLF001 - the screen's own sum
         out[engine.bot_id] = float(kpis["net"] if net else kpis["actual_gross"])
     return out
+
+
+def _ist_now() -> dt.datetime:
+    return dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30)))
 
 
 class PriceMissing(Exception):
@@ -132,19 +421,39 @@ def is_guard_halt(engine) -> bool:
 
 def may_restart(engines, cfg, now: dt.datetime | None = None) -> bool:
     """A bot halted by this guard may start again today only if no limit hits any more."""
-    target, stop = limits(cfg)
-    return verdict(total(engines), target, stop, now, squareoff_at(cfg)) is None
+    usual = usual_today(now.date()) if now else None
+    target, stop = limits(cfg, usual=usual)
+    amount = total(engines)
+    peak = peak_today(now.date()) if now else None
+    floor = trail_floor(max(peak or amount, amount), trail_rule(cfg, usual=usual))
+    return verdict(amount, target, stop, now, squareoff_at(cfg), floor) is None
 
 
-async def trip(engines, kind: str, amount: float, target: float, stop: float, at: dt.time | None = None) -> str:
+def auto_note(cfg, kind: str | None, stop: float, usual: float | None) -> str:
+    """Why an automatic limit tripped, in plain words ("" for the numbers typed)."""
+    if not usual or not auto_mode(cfg):
+        return ""
+    if kind == "trail":
+        return f"automatic net: a usual good day is ₹{usual:,.0f}"
+    if kind == "stop" and stop and abs(stop - auto_loss(cfg, usual)) < 0.01:
+        return f"automatic loss quit: {AUTO_LOSS_X:g} × a usual good day of ₹{usual:,.0f}"
+    return ""
+
+
+async def trip(engines, kind: str, amount: float, target: float, stop: float, at: dt.time | None = None,
+               floor: float | None = None, peak: float | None = None, note: str = "") -> str:
     """Panic every bot. Returns the reason given to each."""
-    if kind == "time":
+    why = f"; {note}" if note else ""
+    if kind == "trail":
+        reason = (f"{HALT_PREFIX} profit safety net hit: P&L ₹{amount:,.2f} fell to the net ₹{(floor or 0):,.2f}"
+                  f" (best today ₹{(peak or 0):,.2f}{why}) — every bot squared off")
+    elif kind == "time":
         when = at.strftime("%H:%M") if at else "?"
         reason = f"{HALT_PREFIX} square-off time {when} reached: P&L ₹{amount:,.2f} — every bot squared off"
     else:
         limit = target if kind == "target" else -stop
         word = "target" if kind == "target" else "stop loss"
-        reason = f"{HALT_PREFIX} {word} hit: P&L ₹{amount:,.2f} (limit ₹{limit:,.2f}) — every bot squared off"
+        reason = f"{HALT_PREFIX} {word} hit: P&L ₹{amount:,.2f} (limit ₹{limit:,.2f}{why}) — every bot squared off"
     todo = [eng for eng in engines if not (is_guard_halt(eng) and not eng.positions)]
     # Every bot at once, like "Panic all bots": one after another, the last bot's exits waited for every other
     # bot's stop cancels, exits and fill waits while the loss kept running.
@@ -161,21 +470,36 @@ async def run(engines_fn, config_fn, is_open_fn, poll: float = POLL_SEC, now_fn=
         try:
             if is_open_fn():
                 cfg = config_fn()
-                target, stop = limits(cfg)
+                cap = await asyncio.to_thread(capital) if in_pct(cfg) else 0.0
+                usual = None
+                if auto_mode(cfg) and bool(getattr(cfg, "all_bots_trail", False)):
+                    today = (now_fn() if now_fn else _ist_now()).date()
+                    usual = usual_today(today)
+                    if usual is None and _USUAL["day"] != today:
+                        usual = (await asyncio.to_thread(live_usual, today))["usual"]
+                target, stop = limits(cfg, cap, usual)
                 at = squareoff_at(cfg)
-                if target > 0 or stop > 0 or at is not None:
+                rule = trail_rule(cfg, cap, usual)
+                floor = peak = None
+                if target > 0 or stop > 0 or at is not None or rule:
                     engines = list(engines_fn())
                     closed = await asyncio.to_thread(closed_total, engines)
                     try:
                         amount = round(closed + open_total(engines, strict=True), 2)
-                        kind = verdict(amount, target, stop, now_fn() if now_fn else None, at)
+                        now = now_fn() if now_fn else _ist_now()
+                        if rule and _PEAK["day"] != now.date():
+                            await asyncio.to_thread(seed_peak, now.date())
+                        peak = note_peak(now.date(), amount)
+                        floor = trail_floor(peak, rule)
+                        kind = verdict(amount, target, stop, now_fn() if now_fn else None, at, floor)
                     except PriceMissing as exc:
                         # The P&L is not known this pass: only the time of day can trip.
                         log.info("all-bots guard: %s; P&L limits not judged this pass", exc)
                         amount = round(closed, 2)
                         kind = verdict(amount, 0.0, 0.0, now_fn() if now_fn else None, at)
                     if kind and any(not is_guard_halt(eng) or eng.positions for eng in engines):
-                        reason = await trip(engines, kind, amount, target, stop, at)
+                        reason = await trip(engines, kind, amount, target, stop, at, floor, peak,
+                                            auto_note(cfg, kind, stop, usual))
                         log.warning("all-bots guard tripped: %s", reason)
         except asyncio.CancelledError:
             raise

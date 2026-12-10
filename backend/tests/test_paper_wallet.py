@@ -261,3 +261,142 @@ def test_close_writes_off_the_loan_on_the_statement(eng):
     kinds = [l["kind"] for l in paper_wallet.statement()]
     assert kinds == ["RESET", "MARGIN", "ADD"]
     assert "Margin 20% -> 50%" in paper_wallet.statement()[1]["note"]
+
+
+@pytest.mark.asyncio
+async def test_a_locked_wallet_refuses_instead_of_borrowing_when_set_not_to_cut(eng):
+    import paper_wallet
+    from strategy_engine import SlCancelFailed
+
+    _load(100)
+    paper_wallet.set_lock(True)
+    paper_wallet.set_fit(False)  # the old way: refuse rather than buy fewer shares
+    with pytest.raises(SlCancelFailed, match="Wallet is locked"):
+        await _buy(eng, _cfg(eng, qty=100), 10.0)  # needs Rs 200, Rs 100 free
+    assert "RELIANCE" not in eng.positions  # no order
+    w = paper_wallet.summary()
+    assert w["locked"] and w["loan"] == 0 and w["blocked"] == 0
+    await _buy(eng, _cfg(eng, qty=50), 10.0)  # Rs 100 margin: fits, still goes
+    assert "RELIANCE" in eng.positions
+    kinds = [e["kind"] for e in paper_wallet.statement()]
+    assert "LOCK" in kinds and "LOAN" not in kinds
+
+
+@pytest.mark.asyncio
+async def test_replays_are_locked_too_and_unlocking_borrows_again(eng):
+    import paper_wallet
+
+    _load(100)
+    paper_wallet.set_lock(True)
+    with pytest.raises(paper_wallet.WalletLocked):
+        paper_wallet.cover("SBIN", 100, 10.0, replay=True)  # a backtest trades only the money there is
+    assert paper_wallet.summary()["loan"] == 0
+    paper_wallet.set_lock(False)
+    assert paper_wallet.summary()["locked"] is False
+    await _buy(eng, _cfg(eng, qty=300), 10.0)  # Rs 600 margin, Rs 100 free: borrows again
+    assert "RELIANCE" in eng.positions and paper_wallet.summary()["loan"] == pytest.approx(500.0)
+
+
+def test_auto_quantity_from_the_free_balance(eng):
+    import paper_wallet
+
+    assert paper_wallet.auto_plan() is None  # off and no money
+    _load(10_000)
+    assert paper_wallet.auto_plan() is None  # money but switched off
+    paper_wallet.set_auto_qty(True, 10)
+    plan = paper_wallet.auto_plan()
+    assert plan == {"free": 10_000, "pct": 10, "margin_pct": 20.0}
+    # 10% of Rs 10,000 = Rs 1,000 margin = Rs 5,000 of stock at 5x: 50 shares at Rs 100, 3 at Rs 1,500.
+    assert paper_wallet.qty_for(100.0, plan) == 50
+    assert paper_wallet.qty_for(1500.0, plan) == 3
+    assert paper_wallet.qty_for(6000.0, plan) == 0
+    assert paper_wallet.qty_for(None, plan) == 0
+    with pytest.raises(ValueError):
+        paper_wallet.set_auto_qty(True, 0)
+
+
+def test_arming_a_paper_stock_sets_the_auto_quantity(eng, monkeypatch):
+    import paper_wallet
+    from fastapi.testclient import TestClient
+
+    import main
+
+    _load(10_000)
+    paper_wallet.set_auto_qty(True, 10)
+    monkeypatch.setattr(main, "news_prices", lambda symbols: {s: 100.0 for s in symbols})
+    with TestClient(main.app) as client:
+        res = client.post("/api/trade-symbols", json={"symbol": "TCS", "armed": True})
+        assert res.status_code == 200 and res.json()["auto_qty"]["qty"] == 50
+        assert client.get("/api/config/stock/TCS").json()["qty"] == 50
+        # Typed their own quantity: left alone.
+        res = client.post("/api/trade-symbols", json={"symbol": "INFY", "armed": True, "auto_qty": False})
+        assert "auto_qty" not in res.json()
+        assert client.get("/api/config/stock/INFY").json()["qty"] != 50
+        # The Arm dialogs' preview.
+        size = client.get("/api/wallet/size?symbols=TCS,WIPRO").json()
+        assert [r["qty"] for r in size["rows"]] == [50, 50] and size["auto_qty"] is True
+        assert client.put("/api/wallet/lock", json={"locked": True}).json()["locked"] is True
+        assert client.put("/api/wallet/auto-qty", json={"on": False}).json()["auto_qty"] is False
+        assert client.put("/api/wallet/auto-qty", json={"on": True, "pct": 500}).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_a_locked_wallet_buys_as_many_shares_as_the_free_balance_covers(eng):
+    """Owner's case: Rs 10 lakh loaded, Rs 9 lakh in trades, Rs 1 lakh free, 1,000 shares at Rs 600 asked.
+
+    1,000 x 600 x 20 % = Rs 1.2 lakh margin > Rs 1 lakh free, so it is cut to 1,00,000 / (600 x 20 %) = 833 shares."""
+    import paper_wallet
+
+    _load(1_000_000)
+    paper_wallet.set_lock(True)
+    assert paper_wallet.summary()["fit_qty"] is True  # on by default
+    await _buy(eng, _cfg(eng, symbol="BIGCO", qty=7500), 600.0)  # 7,500 x 600 x 20 % = Rs 9 lakh blocked
+    eng.positions.pop("BIGCO")  # keep its margin blocked, free the engine for the next stock
+    eng.position = None
+    w = paper_wallet.summary()
+    assert w["blocked"] == pytest.approx(900_000.0) and w["available"] == pytest.approx(100_000.0)
+    assert paper_wallet.fits(1000, 600.0) == (833, paper_wallet.fits(1000, 600.0)[1])
+    await _buy(eng, _cfg(eng, symbol="NEXTCO", qty=1000), 600.0)
+    pos = eng.positions["NEXTCO"]
+    assert pos.qty == 833
+    assert "1000 → 833 share(s)" in eng._signals["NEXTCO"] and "wallet locked" in eng._signals["NEXTCO"]
+    w = paper_wallet.summary()
+    assert w["loan"] == 0 and w["available"] == pytest.approx(100_000 - 833 * 120.0)
+    assert "LOAN" not in [e["kind"] for e in paper_wallet.statement()]
+
+
+@pytest.mark.asyncio
+async def test_the_cut_leaves_enough_and_unlocked_wallets_alone(eng):
+    import paper_wallet
+    from strategy_engine import SlCancelFailed
+
+    _load(100)
+    assert paper_wallet.fits(100, 10.0) == (100, None)  # unlocked: full size, the shortfall is borrowed later
+    paper_wallet.set_lock(True)
+    assert paper_wallet.fits(50, 10.0) == (50, None)  # covered: untouched
+    assert paper_wallet.fits(100, 10.0)[0] == 50
+    # Not even one share fits: refused, no order.
+    with pytest.raises(SlCancelFailed, match="covers 0 of 1"):
+        await _buy(eng, _cfg(eng, qty=1), 1000.0)  # one share needs Rs 200, Rs 100 free
+    assert "RELIANCE" not in eng.positions
+    kinds = [e["kind"] for e in paper_wallet.statement()]
+    paper_wallet.set_fit(False)
+    assert paper_wallet.fits(100, 10.0) == (100, None) and paper_wallet.summary()["fit_qty"] is False
+    assert "FIT_OFF" in [e["kind"] for e in paper_wallet.statement()] and "FIT_OFF" not in kinds
+
+
+def test_the_route_switches_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMA_DATABASE_URL", f"sqlite:///{tmp_path}/api.db")
+    monkeypatch.delenv("GROWW_ACCESS_TOKEN", raising=False)
+    import database
+
+    database.reset_engine()
+    database.init_db()
+    from fastapi.testclient import TestClient
+    from main import app
+
+    with TestClient(app) as client:
+        assert client.get("/api/wallet").json()["fit_qty"] is True
+        assert client.put("/api/wallet/fit-qty", json={"on": False}).json()["fit_qty"] is False
+        assert client.put("/api/wallet/fit-qty", json={"on": True}).json()["fit_qty"] is True
+    database.reset_engine()

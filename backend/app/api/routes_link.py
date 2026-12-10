@@ -141,6 +141,12 @@ async def desk_armed(server: Server = "desk"):
 # Trade list; the bot orders on its next SMA cross, as when armed on the desk.
 
 ARM_PATH = "/api/link/arm"
+# Auto-arm's "Force order when armed" (auto_arm.py): the scanner / backtest server asks the desk's bot to enter at
+# once on a stock it just armed there. Its entry rule picks the side; a LIVE bot needs confirm_live.
+FORCE_PATH = "/api/link/force"
+# Auto-arm's "only when the bot would trade it now" (arm_strong_ready): the scanner / backtest server asks the desk's
+# bot whether it would trade a stock at once before arming it there. Read-only, no order.
+READY_PATH = "/api/link/ready"
 # News watch lists (news_lists.py) live on the desk: the scanner's Scalp page reads and adds to them here.
 NEWS_LISTS = "/api/link/news-lists"
 NEWS_LISTS_ADD = "/api/link/news-lists/add"
@@ -151,7 +157,8 @@ LIVE_REFUSED = "That bot is LIVE: confirm the LIVE arm first (confirm_live)."
 def token_path(path: str) -> bool:
     """Desk paths that check a link token themselves (exempt from the Google lock)."""
     return path in (
-        ARMED_PATH, ARM_PATH, BACKTEST_SETTINGS, BACKTEST_GROWW, BACKTEST_SCANS, BACKTEST_EXPORT, BACKTEST_ACTIVE,
+        ARMED_PATH, ARM_PATH, FORCE_PATH, READY_PATH, BACKTEST_SETTINGS, BACKTEST_GROWW, BACKTEST_SCANS, BACKTEST_EXPORT, BACKTEST_ACTIVE, BACKTEST_SAVED_PICKS,
+        BACKTEST_QUEUE_DUE,
         NEWS_LISTS, NEWS_LISTS_ADD
     ) or path.startswith(
         (STOCK_PREFIX, BACKTEST_EXPORT + "/")
@@ -166,8 +173,13 @@ BACKTEST_SETTINGS = "/api/link/backtest/settings"
 BACKTEST_GROWW = "/api/link/backtest/groww"
 BACKTEST_SCANS = "/api/link/backtest/scan-history"
 BACKTEST_EXPORT = "/api/link/backtest/scan-export"
+# The backtest server's daily backtest schedule: when today's run is due (backtest_queue.py). Asked by the desk, which
+# also starts a stopped machine this way.
+BACKTEST_QUEUE_DUE = "/api/link/backtest/queue-due"
 # The desk's saved Most active scans of a day, cut down to the stocks an auto-arm replay would arm (auto_arm.py).
 BACKTEST_ACTIVE = "/api/link/backtest/active-scans"
+# One day's saved-scan backtest picks from the desk's saved Most active scans (saved_picks.py).
+BACKTEST_SAVED_PICKS = "/api/link/backtest/saved-picks"
 
 
 def _backtest_authorized(request: Request) -> None:
@@ -215,6 +227,33 @@ async def backtest_active_scans(request: Request, day: str, pct: float = 70.0, s
         raise HTTPException(400, "Bad side or percentage")
     scans = await asyncio.to_thread(auto_arm.saved_scans, when)
     return {"scans": len(scans), "hits": [list(h) for h in auto_arm.active_hits(scans, pct, side, max(0.0, min_value_cr), max(0.0, price_min), max(0.0, price_max), max(0.0, min_rvol), basis, flow_pct)]}
+
+
+@router.get(BACKTEST_SAVED_PICKS)
+async def backtest_saved_picks(request: Request, day: str, rule: str = "{}"):
+    """One day's picks for the saved-scan backtest on the backtest server (saved_picks.choose_for_day on the desk's
+    saved Most active scans). Read-only."""
+    _backtest_authorized(request)
+    import asyncio
+    import datetime as dt
+    import json
+
+    import auto_arm
+    import saved_picks
+
+    try:
+        when = dt.date.fromisoformat(day)
+        data = json.loads(rule)
+    except ValueError as exc:
+        raise HTTPException(400, "day must be YYYY-MM-DD and rule JSON") from exc
+    if not isinstance(data, dict):
+        raise HTTPException(400, "rule must be an object")
+    parsed = saved_picks.rule_from_dict(data)
+    scans = await asyncio.to_thread(auto_arm.saved_scans, when)
+    if not scans:
+        return {"scans": 0, "picks": [], "note": "no saved Most active scans on the desk"}
+    picks, note = await asyncio.to_thread(saved_picks.choose_for_day, scans, parsed)
+    return {"scans": len(scans), "picks": picks, "note": note}
 
 
 @router.post(BACKTEST_SCANS)
@@ -270,6 +309,20 @@ async def backtest_scan_export(request: Request, days: int = 14):
     import scan_sync
 
     return {"runs": await asyncio.to_thread(scan_sync.export_runs, days)}
+
+
+@router.get(BACKTEST_QUEUE_DUE)
+async def backtest_queue_due(request: Request):
+    """Backtest server: when today's scheduled backtest is due ("HH:MM", or None when nothing is due today), for the
+    desk's wake-up (backtest_queue.wake_loop). Read-only; the request itself keeps the machine up."""
+    _backtest_export_authorized(request)
+    import asyncio
+    import datetime as dt
+
+    import backtest_queue
+
+    state = await asyncio.to_thread(backtest_queue.load)
+    return {"due_at": backtest_queue.due_at(dt.datetime.now(backtest_queue.IST), state.schedule)}
 
 
 @router.get(BACKTEST_EXPORT + "/{run_id}")
@@ -379,6 +432,8 @@ class ArmRequest(BaseModel):
     source: str | None = Field(default=None, max_length=60)
     # Required when the bot is LIVE: the person confirmed the LIVE arm in the scanner page.
     confirm_live: bool = False
+    # False when the person typed their own quantity: the wallet's auto quantity is then not applied.
+    auto_qty: bool | None = None
 
 
 @router.get(STOCK_PREFIX + "{target}/{symbol}")
@@ -398,10 +453,54 @@ async def desk_stock_save(target: str, symbol: str, body: StockChange, request: 
 async def desk_arm(body: ArmRequest, request: Request):
     t = _desk_guard(request, body.target, body.confirm_live)
     await _first_sync()
-    res = await _terminal("POST", _arm_path(t), {"symbol": body.symbol, "armed": True, "source": body.source})
+    arm = {"symbol": body.symbol, "armed": True, "source": body.source}
+    if body.auto_qty is not None:
+        arm["auto_qty"] = body.auto_qty
+    res = await _terminal("POST", _arm_path(t), arm)
     if server_role.is_backtest() and res.status_code == 200:
         _remember_scanner_arm(t, body.symbol)
     return res
+
+
+def _force_path(target: int | str) -> str:
+    if target == "research":
+        return "/api/research/bot/force"
+    return "/api/bot/force" if target == 1 else f"/api/bots/{target}/bot/force"
+
+
+class ForceRequest(BaseModel):
+    target: str
+    symbol: str = Field(pattern=_SYMBOL)
+    confirm_live: bool = False
+
+
+@router.post(FORCE_PATH)
+async def desk_force(body: ForceRequest, request: Request):
+    """Desk side of auto-arm's force order: the bot's own Force path with `auto` (entry rule decides the side, a bot
+    that is not running is never started). A LIVE bot needs confirm_live."""
+    t = _desk_guard(request, body.target, body.confirm_live)
+    return await _terminal("POST", _force_path(t), {"symbol": body.symbol, "auto": True})
+
+
+class ReadyRequest(BaseModel):
+    target: str
+    symbol: str = Field(pattern=_SYMBOL)
+    side: str = Field(default="UP", max_length=8)
+
+
+@router.post(READY_PATH)
+async def desk_ready(body: ReadyRequest, request: Request):
+    """Desk side of auto-arm's readiness check: would that bot trade the stock at once (its own entry signal and every
+    entry check)? {"why": None} = yes. Read-only, so a LIVE bot needs no confirmation."""
+    t = _desk_guard(request, body.target, confirm_live=True)
+    if t == "research":
+        raise HTTPException(400, "Auto-arm arms Bots 1-5.")
+    from app.sma_host import load_terminal
+
+    mod = load_terminal()
+    if mod is None or not hasattr(mod, "arm_ready"):
+        raise HTTPException(503, "The SMA terminal is not loaded.")
+    return {"why": await mod.arm_ready(int(t), body.symbol, body.side)}
 
 
 async def _first_sync() -> None:
@@ -481,7 +580,10 @@ async def scanner_stock_save(target: str, symbol: str, body: StockChange, confir
 async def scanner_arm(body: ArmRequest, server: Server = "desk"):
     _scanner_only(server)
     _target(body.target)
-    out = await _to_desk("POST", ARM_PATH, body.model_dump(), server=server)
+    sent = body.model_dump()
+    if sent.get("auto_qty") is None:
+        sent.pop("auto_qty", None)  # unset: the desk follows its wallet's switch
+    out = await _to_desk("POST", ARM_PATH, sent, server=server)
     _cache.pop(server, None)  # the armed chips update on the next read
     return out
 

@@ -22,6 +22,9 @@ def _files(tmp_path, monkeypatch):
     for book in (*auto_arm._DONE.values(), *auto_arm._DONE_LIVE.values(), *auto_arm._SEEN.values()):
         book.clear()
     auto_arm.recent.clear()
+    auto_arm.waiting.clear()
+    # These tests were written for the alert's old defaults (6 of 7 checks, no three-SMA condition).
+    scalp_alerts.save({"strong_min_checks": 6, "arm_strong_stack": False})
 
 
 def _strong(symbol, trend="STRONG_BULLISH", passed=6):
@@ -250,6 +253,11 @@ def test_the_reads_stop_once_the_days_picks_are_full_and_report_progress():
     after = (dt.datetime.combine(DAY, dt.time(*map(int, got[0]["at"].split(":")))) + dt.timedelta(minutes=15)).strftime("%H:%M")
     assert seen[0] == "10:00" and seen[-1] == after < "14:00"
     assert "on_step" not in rule.as_dict()
+    # Each pick is reported as it is found (the replay bar names them while the reads run).
+    found: list[tuple] = []
+    auto_arm.picks_for_day(frames, DAY, auto_arm.AutoArmRule(**base, max_day=1, on_found=lambda *a: found.append(a)))
+    assert found == [(got[0]["at"], got[0]["symbol"], got[0]["side"])]
+    assert "on_found" not in rule.as_dict()
 
 
 @pytest.mark.asyncio
@@ -391,3 +399,273 @@ def test_saved_scans_arm_at_each_stocks_own_read_and_skip_one_sided_books():
         ]},
     ]
     assert auto_arm.active_hits(scans, 75, "BOTH", 0) == [("09:32", "EARLY", "SELL", 80.0), ("09:45", "LATE", "BUY", 80.0)]
+
+
+def _tape(days: list[dt.date], seed: int = 7, loud_from: int | None = None) -> pd.DataFrame:
+    """1-minute candles (running volume total) for `days`; sessions from index `loud_from` on trade 4× the volume."""
+    import numpy as np
+
+    rng = np.random.default_rng(seed)
+    rows, px = [], 1000.0
+    for i, d in enumerate(days):
+        total, drift = 0, rng.normal(0, 0.0005)
+        mult = 4 if loud_from is not None and i >= loud_from else 1
+        for m in range(375):
+            t = dt.datetime.combine(d, dt.time(9, 15), tzinfo=IST) + dt.timedelta(minutes=m)
+            o = px
+            px *= 1 + drift + rng.normal(0, 0.0012)
+            total += int(rng.integers(500, 5000)) * mult
+            rows.append({"ts": int(t.timestamp()), "open": o, "high": max(o, px) * 1.0005, "low": min(o, px) * 0.9995,
+                         "close": px, "volume": total})
+    return pd.DataFrame(rows)
+
+
+def _weekdays(start: dt.date, n: int) -> list[dt.date]:
+    out, d = [], start
+    while len(out) < n:
+        if d.weekday() < 5:
+            out.append(d)
+        d += dt.timedelta(days=1)
+    return out
+
+
+@pytest.mark.parametrize("ha", [False, True])
+def test_backtest_read_matches_the_trend_quality_scan(ha):
+    """The backtest's read of a minute equals the live scan's row at that minute (what History saved), though a
+    multi-day run's tape carries every earlier day: the live scan downloads only WARMUP_DAYS calendar days."""
+    import chop_scan
+
+    days = _weekdays(dt.date(2026, 10, 19), 12)
+    # Quiet early sessions, loud recent ones: the morning volume check flips if the backtest averages more sessions.
+    tape = _tape(days, loud_from=8)
+    keys = ("trend", "trend_score", "trend_checks", "trend_side", "trend_mode", "rvol", "trend_days")
+    for day in days[9:]:
+        for at in (dt.time(9, 50), dt.time(11, 0), dt.time(14, 10)):
+            for minutes in (5, 15):
+                now = dt.datetime.combine(day, at, tzinfo=IST)
+                start = (now - dt.timedelta(days=chop_scan.WARMUP_DAYS)).replace(hour=0, minute=0)
+                live = tape[(tape["ts"] >= int(start.timestamp())) & (tape["ts"] < int(now.timestamp()))]
+                row = chop_scan.analyze(live.reset_index(drop=True), 9, 21, minutes, now, ha=ha).as_dict()
+                read = auto_arm.strong_read(tape, day, at, minutes, 9, 21, ha=ha)
+                assert {k: read.get(k) for k in keys if k in read} == {k: row.get(k) for k in keys if k in read}, (day, at, minutes)
+
+
+def test_resumed_run_keeps_its_candles_and_sma_periods():
+    import scalp_picks
+
+    saved = auto_arm.AutoArmRule(candles="HA", min_rvol=2.0, sma_fast=5, sma_slow=13).as_dict()
+    rule = scalp_picks.rule_from_dict(saved, 9, 21)
+    assert (rule.candles, rule.min_rvol, rule.sma_fast, rule.sma_slow) == ("HA", 2.0, 5, 13)
+
+
+def test_the_why_names_the_candle_and_rules_read():
+    rule = auto_arm.AutoArmRule(minutes=15)
+    read = {"trend_mode": "MORNING", "trend_checks": {"stack": True, "vwap": True, "slope": True, "fan": True,
+                                                      "hold": True, "run": False, "volume": False}}
+    assert auto_arm.strong_why(read, "DOWN", rule) == (
+        "strong down, 5 of 7 checks on 15-min candles (morning rules, before 10:00); missed: run, volume")
+    ha = auto_arm.AutoArmRule(minutes=5, candles="HA")
+    assert auto_arm.strong_why({"trend_checks": {"a": True}}, "UP", ha) == "strong up, 1 of 1 checks on 5-min Heikin Ashi candles"
+
+
+@pytest.mark.asyncio
+async def test_force_order_when_armed_runs_right_after_each_new_arm():
+    """"Force order when armed": the bot enters at once on each stock it was just armed with, per source."""
+    rows = [_strong("UP"), _strong("DN", "STRONG_BEARISH")]
+    scalp_alerts.save({"arm_strong_on": True, "arm_strong_bot": 1, "strong_min_checks": 6})
+    forced: list = []
+
+    async def force(bot, symbol, live):
+        forced.append((bot, symbol, live))
+        return (symbol == "UP"), ("BUY 1 UP" if symbol == "UP" else "the bot is stopped")
+
+    bots, arm, calls = _hooks(armed=["DN"])
+    rec = await auto_arm.after_scan("strong", {"rows": rows}, bots=bots, arm=arm, now=NOW, check_market=False, force=force)
+    assert forced == [] and rec["forced"] == []  # switch off: arming only
+    auto_arm._DONE["strong"].clear()
+    auto_arm._SEEN["strong"].clear()
+    scalp_alerts.save({"arm_strong_force": True})
+    bots, arm, calls = _hooks()
+    sent: list[str] = []
+
+    async def notify(text):
+        sent.append(text)
+
+    rec = await auto_arm.after_scan("strong", {"rows": rows}, bots=bots, arm=arm, now=NOW, check_market=False,
+                                    force=force, notify=notify)
+    assert forced == [(1, "UP", False), (1, "DN", False)]
+    assert rec["forced"] == [{"symbol": "UP", "placed": True, "note": "BUY 1 UP"},
+                             {"symbol": "DN", "placed": False, "note": "the bot is stopped"}]
+    assert "Force order: UP" in sent[0] and "No force order: DN" in sent[0]
+    # The other source's switch is its own.
+    assert auto_arm.forced("pressure", scalp_alerts.load()) is False
+
+
+def test_force_with_a_live_bot_allowed_needs_confirm(monkeypatch):
+    import main
+    from fastapi.testclient import TestClient
+
+    client = TestClient(main.app)
+    assert client.put("/api/scalp-alerts", json={"arm_strong_force": True}).status_code == 200  # PAPER only: no ask
+    client.put("/api/scalp-alerts", json={"arm_strong_force": False})
+    assert client.put("/api/scalp-alerts", json={"arm_live": True, "confirm_live": True}).status_code == 200
+    res = client.put("/api/scalp-alerts", json={"arm_pressure_force": True})
+    assert res.status_code == 409 and scalp_alerts.load().arm_pressure_force is False
+    res = client.put("/api/scalp-alerts", json={"arm_pressure_force": True, "confirm_live": True})
+    assert res.status_code == 200 and scalp_alerts.load().arm_pressure_force is True
+
+
+def test_replay_forces_only_the_picked_sources_switched_on():
+    rule = auto_arm.AutoArmRule(force_strong=True)
+    picked = [{"symbol": "a", "source": "Trend quality"}, {"symbol": "B", "source": "Most active"}]
+    assert auto_arm.force_symbols(rule, picked) == {"A"}
+    assert auto_arm.force_symbols(auto_arm.AutoArmRule(), picked) == set()
+    import scalp_picks
+
+    back = scalp_picks.rule_from_dict(auto_arm.AutoArmRule(force_pressure=True).as_dict(), 9, 21)
+    assert back.force_pressure is True and back.force_strong is False
+
+
+def _stacked(symbol, stack3="BULLISH", widen=3, third=50, trend="STRONG_BULLISH"):
+    return {**_strong(symbol, trend=trend), "sma_third": third, "stack3": stack3, "widen_candles": widen,
+            "gap_slow_third_pct": 0.2 if stack3 else -0.1}
+
+
+def test_live_auto_arm_can_need_the_three_smas_stacked_and_widening():
+    rows = [_stacked("UP3", widen=3), _stacked("UP1", widen=1), _stacked("MIXED", stack3=None),
+            _stacked("WRONG", stack3="BEARISH"), _strong("NOTHIRD")]
+    old = {"defaults_v": 2, "strong_min_checks": 6}
+    s = scalp_alerts.clean({**old, "arm_strong_stack": False})
+    assert {p["symbol"] for p in auto_arm.candidates("strong", rows, s, NOW)} == {"UP3", "UP1", "MIXED", "WRONG", "NOTHIRD"}
+    s = scalp_alerts.clean({**old, "arm_strong_stack": True})
+    assert {p["symbol"] for p in auto_arm.candidates("strong", rows, s, NOW)} == {"UP3", "UP1"}
+    s = scalp_alerts.clean({**old, "arm_strong_widen": 2})
+    assert {p["symbol"] for p in auto_arm.candidates("strong", rows, s, NOW)} == {"UP3"}
+    # A strong bearish trend needs the lines stacked down.
+    down = [_stacked("DN", stack3="BEARISH", trend="STRONG_BEARISH")]
+    assert [p["symbol"] for p in auto_arm.candidates("strong", down, s, NOW)] == ["DN"]
+    assert scalp_alerts.stack_refusal(_strong("X"), "UP", True, 0) == "the Trend quality scan had no third SMA"
+    assert "need 2" in scalp_alerts.stack_refusal(_stacked("Y", widen=1), "UP", False, 2)
+    # The alert's own picks are unchanged (the condition is the auto-arm's).
+    assert len(scalp_alerts.strong_picks(rows, s, NOW, alerting=False)) == 5
+    saved = scalp_alerts.clean({"arm_strong_widen": 99, "arm_strong_third": 1000})
+    assert saved.arm_strong_widen == scalp_alerts.STACK_WIDEN_MAX and saved.arm_strong_third == 50
+
+
+def test_replay_reads_the_same_three_sma_stack_as_the_scan():
+    import chop_scan
+
+    days = _weekdays(dt.date(2026, 10, 19), 12)
+    tape = _tape(days)
+    keys = ("stack3", "widen_candles", "stack3_candles", "gap_fast_slow_pct", "gap_slow_third_pct")
+    for day in days[9:]:
+        for at in (dt.time(10, 30), dt.time(13, 0)):
+            for minutes in (5, 15):
+                now = dt.datetime.combine(day, at, tzinfo=IST)
+                before = tape[tape["ts"] < int(now.timestamp())].reset_index(drop=True)
+                own = chop_scan.cut_window(before, now, chop_scan.window_days(minutes, 21))
+                row = chop_scan.analyze(own, 9, 21, minutes, now, third=50, wide=before).as_dict()
+                read = auto_arm.strong_read(tape, day, at, minutes, 9, 21, third=50)
+                assert {k: read.get(k) for k in keys} == {k: row.get(k) for k in keys}, (day, at, minutes)
+
+
+def test_replay_rule_skips_picks_without_the_stack():
+    days = _weekdays(dt.date(2026, 10, 19), 12)
+    day = days[-1]
+    frames = {"S": _tape(days)}
+    base = dict(source="TREND", first=dt.time(10, 0), last=dt.time(14, 0), every_min=30, minutes=5, min_checks=5)
+    plain = auto_arm.picks_for_day(frames, day, auto_arm.AutoArmRule(**base))
+    strict = auto_arm.picks_for_day(frames, day, auto_arm.AutoArmRule(**base, stack=True, widen=30, third=50))
+    assert len(strict) <= len(plain)
+    for p in strict:
+        hh, mm = map(int, p["at"].split(":"))
+        read = auto_arm.strong_read(frames["S"], day, dt.time(hh, mm), 5, 9, 21, third=50)
+        assert read["widen_candles"] >= 30 and "stacked" in p["why"]
+    rule = auto_arm.AutoArmRule(**base, stack=True, widen=2, third=60)
+    import scalp_picks
+
+    back = scalp_picks.rule_from_dict(rule.as_dict(), 9, 21)
+    assert (back.stack, back.widen, back.third) == (True, 2, 60)
+
+
+def test_all_seven_checks_and_the_stack_are_the_defaults_and_old_files_move_to_them_once():
+    """Owner's choice (2 Dec): strong = all 7 checks and the three SMAs stacked, also for a file saved before."""
+    fresh = scalp_alerts.clean({})
+    assert fresh.strong_min_checks == 7 and fresh.arm_strong_stack is True
+    before = scalp_alerts.clean({"strong_min_checks": 6, "arm_strong_stack": False, "arm_strong_on": True})
+    assert before.strong_min_checks == 7 and before.arm_strong_stack is True and before.arm_strong_on is True
+    # A choice saved after the change is kept.
+    later = scalp_alerts.clean({"defaults_v": 2, "strong_min_checks": 6, "arm_strong_stack": False})
+    assert later.strong_min_checks == 6 and later.arm_strong_stack is False
+
+
+def test_most_active_replay_ignores_the_three_sma_stack_even_when_its_third_repeats_the_slow_sma():
+    """Owner's case, 4 Dec: Bot 1 on SMA 9 / 50 and the stack's third SMA 50 refused a "Most active only" replay."""
+    import datetime as dt
+    from types import SimpleNamespace
+
+    import pytest
+    from fastapi import HTTPException
+
+    import main
+    import scalp_alerts
+
+    alerts = scalp_alerts.clean({"arm_strong_stack": True, "arm_strong_third": 50})
+    cfg = SimpleNamespace(sma_fast=9, sma_slow=50)
+    body = SimpleNamespace()
+    t = dt.time
+    rule = main._auto_arm_rule(body, "ACTIVE", t(9, 30), t(14, 30), None, alerts, cfg)
+    assert rule.stack is False and rule.widen == 0
+    for source in ("TREND", "BOTH"):
+        with pytest.raises(HTTPException) as refused:
+            main._auto_arm_rule(body, source, t(9, 30), t(14, 30), None, alerts, cfg)
+        assert "third SMA (50)" in refused.value.detail and "Alerts tab" in refused.value.detail
+    ok = main._auto_arm_rule(SimpleNamespace(third=100), "TREND", t(9, 30), t(14, 30), None, alerts, cfg)
+    assert ok.stack and ok.third == 100
+
+
+def test_auto_arm_replay_reads_its_own_sma_periods_and_a_middle_third_sma():
+    """Owner's request, 5 Dec: an auto-arm backtest on SMA 5 / 9 / 13 while Bot 1 trades 9 / 21."""
+    import datetime as dt
+    from types import SimpleNamespace
+
+    import pytest
+    from fastapi import HTTPException
+
+    import main
+    import scalp_alerts
+    import scalp_picks
+
+    alerts = scalp_alerts.clean({"arm_strong_stack": True, "arm_strong_third": 50})
+    cfg = SimpleNamespace(sma_fast=9, sma_slow=21)
+    t = dt.time
+    rule = main._auto_arm_rule(SimpleNamespace(sma_fast=5, sma_slow=13, third=9), "TREND", t(9, 30), t(14, 30), None,
+                               alerts, cfg)
+    assert (rule.sma_fast, rule.sma_slow, rule.third, rule.stack) == (5, 13, 9, True)
+    # Saved with the run and played the same on Resume.
+    again = scalp_picks.rule_from_dict(rule.as_dict(), 9, 21)
+    assert (again.sma_fast, again.sma_slow, again.third) == (5, 13, 9)
+    # Left out = Bot 1's own, as before.
+    plain = main._auto_arm_rule(SimpleNamespace(), "TREND", t(9, 30), t(14, 30), None, alerts, cfg)
+    assert (plain.sma_fast, plain.sma_slow) == (9, 21)
+    for bad in ({"sma_fast": 13, "sma_slow": 5}, {"sma_fast": 5, "sma_slow": 0}):
+        with pytest.raises(HTTPException) as refused:
+            main._auto_arm_rule(SimpleNamespace(**bad), "TREND", t(9, 30), t(14, 30), None, alerts, cfg)
+        assert refused.value.status_code == 400
+    with pytest.raises(HTTPException) as same:
+        main._auto_arm_rule(SimpleNamespace(sma_fast=5, sma_slow=13, third=13), "TREND", t(9, 30), t(14, 30), None,
+                            alerts, cfg)
+    assert "SMA 5 and SMA 13" in same.value.detail
+
+
+def test_three_sma_read_puts_a_middle_third_sma_in_order():
+    import numpy as np
+    import pandas as pd
+
+    import chop_scan
+
+    closes = np.linspace(100, 130, 60)
+    bars = pd.DataFrame({"ts": np.arange(60) * 300, "open": closes, "high": closes + 0.5, "low": closes - 0.5,
+                         "close": closes})
+    read = chop_scan.three_read(bars, 5, 13, 9)
+    assert read["stack3"] == "BULLISH"

@@ -11,7 +11,10 @@ page from starving the bots during market hours:
 2. **Scans yield on a rate limit.** When a bot's Groww call is refused for the
    rate limit (`note_bot_rate_limit`), scans wait (`wait_for_bots`) until no
    bot has been refused for `HOLD_SEC`, then carry on. The scans check before
-   each stock, so a pass slows down instead of failing.
+   each stock, so a pass slows down instead of failing. Not while the scans run on
+   their own Groww key (Settings → Broker keys → "Groww (Scalp scans only)", another
+   Groww account with its own limit; `scans_on_own_key`): the bots' refusals say
+   nothing about that account, and waiting on them made one pass take an hour.
 
 Counters for /api/stall: rate limits seen by the bots and by scans, how long
 scans have waited, and how busy the bots' pool is. Read-only bookkeeping: no
@@ -63,18 +66,50 @@ def note_scan_rate_limit() -> None:
     _state["scan_rate_limits"] += 1
 
 
+OWN_KEY_RECHECK_SEC = 30.0
+_own_key = {"at": 0.0, "on": False}
+
+
+def _scan_key_logged_in() -> bool:
+    """The scans' own Groww key is logged in (the SMA side's scan session, or the desk's "groww_scan" client)."""
+    try:
+        import scan_session
+
+        if scan_session.scan_key_session() is not None:
+            return True
+    except Exception:  # noqa: BLE001 - no scan key, or the SMA side is not loaded
+        pass
+    try:
+        from app.api.routes_auth import _active_clients
+
+        return _active_clients.get("groww_scan") is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def scans_on_own_key(now: float | None = None) -> bool:
+    """The Scalp scans download with their own Groww key (another account), so they need not yield to the bots.
+    Read again at most every OWN_KEY_RECHECK_SEC."""
+    now = now if now is not None else time.monotonic()
+    if not _own_key["at"] or now - _own_key["at"] >= OWN_KEY_RECHECK_SEC:
+        _own_key["on"] = _scan_key_logged_in()
+        _own_key["at"] = now
+    return _own_key["on"]
+
+
 def bots_under_pressure(now: float | None = None) -> bool:
     last = _state["last_bot_rate_limit"]
     return bool(last) and (now if now is not None else time.monotonic()) - last < HOLD_SEC
 
 
 async def wait_for_bots(max_wait: float = MAX_WAIT_SEC) -> float:
-    """Before a scan's Groww call: wait while a bot was rate-limited lately. Returns seconds waited."""
-    if not bots_under_pressure():
+    """Before a scan's Groww call: wait while a bot was rate-limited lately. Returns seconds waited.
+    No wait while the scans run on their own Groww key (`scans_on_own_key`)."""
+    if not bots_under_pressure() or scans_on_own_key():
         return 0.0
     started = time.monotonic()
     _state["scan_waits"] += 1
-    while bots_under_pressure() and time.monotonic() - started < max_wait:
+    while bots_under_pressure() and not scans_on_own_key() and time.monotonic() - started < max_wait:
         await asyncio.sleep(1.0)
     waited = time.monotonic() - started
     _state["scan_wait_sec"] += waited
@@ -108,7 +143,8 @@ def snapshot() -> dict:
         "bot_rate_limits": _state["bot_rate_limits"],
         "feed_rate_limits": _state["feed_rate_limits"],
         "last_bot_rate_limit_s_ago": round(time.monotonic() - last, 1) if last else None,
-        "scans_yielding_now": bots_under_pressure(),
+        "scans_on_own_key": _own_key["on"],
+        "scans_yielding_now": bots_under_pressure() and not _own_key["on"],
         "scan_rate_limits": _state["scan_rate_limits"],
         "scan_waits": _state["scan_waits"],
         "scan_wait_sec": round(_state["scan_wait_sec"], 1),
@@ -118,3 +154,4 @@ def snapshot() -> dict:
 def reset_for_tests() -> None:
     for key in _state:
         _state[key] = 0.0 if isinstance(_state[key], float) else 0
+    _own_key.update(at=0.0, on=False)

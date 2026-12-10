@@ -68,6 +68,9 @@ class BotGrowwClient(GrowwClient):
     async def refresh_ltps(self, symbols) -> dict[str, float]:
         return await self._shared.refresh_ltps(symbols)
 
+    async def confirm_close(self, symbol: str, boundary: int):
+        return await self._shared.confirm_close(symbol, boundary)
+
     def anchor_price(self, symbol: str, price: float | None) -> None:
         self._shared.anchor_price(symbol, price)
 

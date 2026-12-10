@@ -80,3 +80,15 @@ def test_api_saves_late_entry(tmp_path, monkeypatch):
         own = client.put("/api/config/stock/SBIN", json={"late_entry_min": 15})
         assert own.status_code == 200 and own.json()["late_entry_min"] == 15
     database.reset_engine()
+
+
+def test_a_window_shorter_than_one_candle_still_gets_one_re_check():
+    """Owner's case: 15 min of late entry on 1-hour candles dropped the cross at its first re-check, 60 min later."""
+    t0 = 1_790_000_000
+    hour = 3600
+    assert late_entry.judge("LONG", t0, t0 + hour, 0.05, 15, 60)[0] == "try"  # the next 1-hour candle
+    assert late_entry.judge("LONG", t0, t0 + 2 * hour, 0.05, 15, 60)[0] == "drop"  # but only that one
+    assert late_entry.judge("LONG", t0, t0 + 2 * hour, 0.05, 120, 60)[0] == "try"  # a longer window keeps its minutes
+    assert late_entry.judge("LONG", t0, t0 + 900, 0.05, 15, 15)[0] == "try"
+    assert late_entry.judge("LONG", t0, t0 + 360, 0.05, 5, 1)[0] == "drop"  # 1-minute candles: minutes as before
+    assert late_entry.reach(0, 60) == 0  # 0 = off stays off

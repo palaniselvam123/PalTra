@@ -50,9 +50,14 @@ export default function StockChartPage() {
   const [replay, setReplay] = useState<ReplayInfo | null>(null);
   const [pin, setPin] = useState<Pin | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const params = useRef<{ symbol: string; date: string | null; runId: number | null; research: boolean; desk: Desk } | null>(
-    null
-  );
+  const params = useRef<{
+    symbol: string;
+    date: string | null;
+    runId: number | null;
+    research: boolean;
+    desk: Desk;
+    book: "LIVE" | "PAPER" | "RESEARCH" | null;
+  } | null>(null);
   const [desk, setDeskName] = useState<Desk>("live");
   useTitle(symbol ? `${symbol} · SMA chart · PalTra` : "SMA chart · PalTra");
   const following = useRef(false);
@@ -65,6 +70,8 @@ export default function StockChartPage() {
   // The replay is still on (loading, playing or paused) by its own status: a missed chart answer while it is
   // on keeps the last chart instead of switching to the "ended" view and back on the next poll.
   const replayOnRef = useRef(false);
+  // The day the run is replaying now, while that is not this page's day (null otherwise).
+  const [otherDay, setOtherDay] = useState<string | null>(null);
   // Chart answers that failed in a row; the page gives up on the live replay chart only after a few.
   const misses = useRef(0);
   const bars = useRef(400);
@@ -81,6 +88,7 @@ export default function StockChartPage() {
       runId: run && /^\d+$/.test(run) ? Number(run) : null,
       research: q.get("desk") === "research",
       desk: (DESKS as string[]).includes(q.get("desk") ?? "") ? (q.get("desk") as Desk) : "live",
+      book: (["LIVE", "PAPER", "RESEARCH"] as const).find((b) => b === (q.get("book") ?? "").toUpperCase()) ?? null,
     };
     params.current = p;
     setDesk(p.desk);
@@ -109,20 +117,26 @@ export default function StockChartPage() {
     const p = params.current;
     if (!p || !p.symbol) return;
     let follow = !p.date;
-    // Only the main desk follows a replay.
-    if (p.desk === "live") {
+    // Only the main desk follows a replay; a bot's own book on a day (`book`) never does.
+    if (p.desk === "live" && !p.book) {
       try {
         const info = await smaApi.replayInfo();
         setReplay(info);
         loadingRef.current = info.status === "LOADING";
         const routed = routedFor(info, p.runId, Boolean(p.date));
-        replayOnRef.current = routed;
-        if (p.date) follow = routed;
+        // A run of several days plays one day at a time: follow it only while it is on this page's day. Once
+        // it has moved to another day (a stock not picked that day has no candles there), show this day from
+        // Groww with the run's trades instead of a blank chart.
+        const sameDay = !p.date || !info.date || info.date === p.date;
+        const onDay = routed && sameDay;
+        replayOnRef.current = onDay;
+        setOtherDay(routed && !sameDay ? (info.date ?? null) : null);
+        if (p.date) follow = onDay;
         else follow = !routed; // a live chart while no replay is on
-        setReplayRouting(routed && Boolean(p.date));
+        setReplayRouting(onDay && Boolean(p.date));
         if (following.current && !follow && p.date) {
-          // The replay this page followed has ended: show its day from Groww with the run's trades.
-          setPin((prev) => ({ seq: (prev?.seq ?? 1) + 1, date: info.date ?? p.date, runId: p.runId, symbol: p.symbol }));
+          // The replay this page followed has ended or moved on: show its day from Groww with the run's trades.
+          setPin((prev) => ({ seq: (prev?.seq ?? 1) + 1, date: p.date, runId: p.runId, symbol: p.symbol }));
         }
         if (!following.current && follow && p.date) {
           // It is still playing: follow it live instead of the past view.
@@ -170,7 +184,10 @@ export default function StockChartPage() {
         setNote(err instanceof Error ? err.message : "The chart did not load.");
       }
     }
-    if (n % 3 === 0) smaApi.trades().then(setTrades).catch(() => {});
+    if (p.book && p.date) {
+      // A past day of a bot's own book: its trades are read once (the whole book, filtered below).
+      if (n === 0) smaApi.tradeBook(p.book).then((b) => setTrades(b.rows)).catch(() => {});
+    } else if (n % 3 === 0) smaApi.trades().then(setTrades).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -193,6 +210,11 @@ export default function StockChartPage() {
   const replayRun = p?.date ? replay : null;
   const chartTrades = trades.filter((t) => {
     const mode = (t.mode ?? "PAPER").toUpperCase();
+    if (p?.date && p.book) {
+      if (mode !== p.book || !(t.entry_time ?? "").startsWith(p.date)) return false;
+      const own = deskBot(desk);
+      return p.book === "RESEARCH" || own == null || (t.bot ?? 1) === own;
+    }
     if (p?.date) return mode === "REPLAY" && (p.runId == null || t.run_id === p.runId);
     if (research) return mode === "RESEARCH";
     const bot = deskBot(desk);
@@ -217,10 +239,14 @@ export default function StockChartPage() {
           </a>
           <span className="text-base font-semibold text-amber-300">{symbol || "—"}</span>
           <span className="rounded px-2 py-0.5 text-xs font-semibold ring-1 ring-inset ring-white/15 text-slate-300">
-            {p?.date
+            {p?.date && p.book
+              ? `${p.book === "LIVE" ? "NSE live" : p.book === "RESEARCH" ? "Research" : "Simulation"}${
+                  desk !== "live" && desk !== "research" ? ` · ${desk.replace("bot", "Bot ")}` : ""
+                } · ${p.date}`
+              : p?.date
               ? following.current
                 ? `Replay · ${replayRun?.clock ? new Date(replayRun.clock).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : p.date}`
-                : `Replay ${p.date}${p.runId != null ? ` · run ${p.runId}` : ""} · ended`
+                : `Replay ${p.date}${p.runId != null ? ` · run ${p.runId}` : ""} · ${otherDay ? `day done (run now on ${otherDay})` : "ended"}`
               : research
                 ? "Research desk"
                 : desk !== "live"
@@ -236,6 +262,7 @@ export default function StockChartPage() {
         <ThemeToggle />
       </header>
       <main className="mx-auto w-full min-w-0 space-y-3 px-3 py-3 sm:px-4">
+        <h1 className="sr-only">{symbol ? `${symbol} chart` : "Stock chart"}</h1>
         {note ? (
           <div role="status" className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
             {note}

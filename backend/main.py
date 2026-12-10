@@ -10,15 +10,18 @@ stop, P&L, bot status). REST lives under `/api`.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
+import time
 import datetime as dt
 import os
 import json
 import csv
 import io
 import re
+import types
 from contextlib import asynccontextmanager
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -38,10 +41,16 @@ import order_gate as order_gate_mod
 import auto_start
 import scalp_alerts
 import auto_arm
+import saved_picks
+import run_source
 import scan_trade_test
 import hold_test
 import trend_rank
 import scan_arm
+import target_net as target_net_mod
+import trade_loss as trade_loss_mod
+import day_target as day_target_mod
+import live_sma as live_sma_mod
 import turn_entry as turn_entry_mod
 import day_extreme as day_extreme_mod
 import backtest_compare
@@ -51,27 +60,42 @@ import fast_bot
 import tsl_calc as tsl_calc_mod
 import regime_study
 import second_candle
+import trend_hold
+import miss_follow
+import miss_tune
+import wait_agree
 import strategy_lab
+import skip_log
+import trend_log
+import candle_why
 import morning_study
 import trend_picks
+import backtest_queue
 import active_picks
 import trend_compare
 import stock_rank
+import stock_leaders
 import exit_join as exit_join_mod
 import strategy_presets
 import fast_move
 import fresh_entry
+import sideways_check
+import room_check
+import fibonacci
 import level_check
 import news_entry
 import arm_log
 import handoff_log
 import chop_auto
 import chop_scan
+import cross_scan
 import high52
 import morning_scan
 import first_candles
 import carry_scan
 import turn_scan
+import bot_scan
+import candles as candles_mod
 import groww_pressure
 import open_pnl_log
 import pnl_dashboard
@@ -86,6 +110,12 @@ import counter_candles
 import ema_filter
 import heikin_ashi
 import macd
+import index_check
+import pattern_check
+import loss_guard
+import setups as setups_mod
+import stack_entry as stack_entry_mod
+import arm_entry as arm_entry_mod
 import cum_delta
 import reverse_exit
 import supertrend
@@ -97,8 +127,10 @@ import slope_exit as slope_mod
 import stop_handoff as stop_handoff_mod
 import stop_plan as stop_plan_mod
 import decel_guard as decel_mod
+import open_lock
 import recovery as recovery_mod
 import fade_unarm
+import trend_trade
 import breakout as breakout_mod
 import opening_range
 import always_in
@@ -119,6 +151,9 @@ from replay import (
     close_orphan_replay_rows,
     resumable_runs,
     delete_run,
+    set_run_note as replay_set_run_note,
+    set_run_favorite as replay_set_run_favorite,
+    favorite_ids as replay_favorite_ids,
     get_run,
     run_market_reads,
     run_trades,
@@ -414,8 +449,12 @@ def boot_engine() -> asyncio.Task | None:
     _task = asyncio.create_task(engine.run())
     chop_autos.reload()
     chop_autos.start_loop(_chop_auto_start)
+    _start_bot_scan_loop()
+    _start_skip_save_loop()
     scan_arm_runner.start_loop(_scan_arm_scheduled, _scan_arm_can_scan)
     _start_trend_picks_loop()
+    if not server_role.is_scanner():
+        _start_backtest_queue()
     open_pnl_recorder.start(_open_pnl_desks)
     ensure_research_config()
     research_engine.restore_open_books()
@@ -482,9 +521,12 @@ def _boot_backtest_server() -> asyncio.Task:
     backtest_server.add_busy_check(lambda: regime_study.study().running)
     backtest_server.add_busy_check(lambda: strategy_lab.lab().running)
     backtest_server.add_busy_check(lambda: second_candle.test().running)
+    backtest_server.add_busy_check(lambda: trend_hold.test().running)
+    backtest_server.add_busy_check(lambda: wait_agree.test().running)
     backtest_server.add_busy_check(lambda: morning_study.study().running)
     backtest_server.add_busy_check(lambda: trend_compare.comparer().running)
     backtest_server.add_busy_check(lambda: stock_rank.jobs().running)
+    backtest_server.add_busy_check(backtest_queue.runner.busy)
     # The Trend quality auto re-scan runs here too, and keeps the machine awake while it is on in market hours,
     # so it does not stop itself between two passes.
     chop_autos.reload()
@@ -492,6 +534,7 @@ def _boot_backtest_server() -> asyncio.Task:
     backtest_server.add_busy_check(_auto_scans_due)
     scan_arm_runner.start_loop(_scan_arm_scheduled, _scan_arm_can_scan)
     _start_trend_picks_loop()
+    _start_backtest_queue()
     _task = asyncio.create_task(backtest_server.run(import_bot_settings, lambda: replays))
     if backtest_server.auto_resume_on() and replay_mod.cut_short_at_boot:
         global _auto_resume_task
@@ -526,7 +569,7 @@ async def _auto_resume_replays(run_ids: list[int], wait: float = 20.0) -> None:
             if not engine.broker.token:
                 auto_resume_notes.append(f"Run #{run_id}: not resumed, no Groww session yet.")
                 continue
-            await session.resume(engine.broker, run_id, AUTO_RESUME_SPEED)
+            await session.resume(_history_broker(), run_id, AUTO_RESUME_SPEED)
             auto_resume_notes.append(f"Run #{run_id} (Bot {bot}) resumed by itself after the restart.")
             logging.getLogger("sma.backtest").warning("resumed run #%s on bot %s after a restart", run_id, bot)
         except Exception as exc:  # noqa: BLE001
@@ -610,6 +653,12 @@ def stop_engine() -> None:
     if _trend_picks_task is not None and not _trend_picks_task.done():
         _trend_picks_task.cancel()
     open_pnl_recorder.stop()
+    try:
+        _save_live_skips()  # the day's missed entries survive a deploy or restart
+    except Exception:  # noqa: BLE001
+        logging.getLogger("sma.skiplog").exception("saving the live missed entries failed")
+    if _skip_save_task is not None and not _skip_save_task.done():
+        _skip_save_task.cancel()
     scan_checker.stop("Stopped: the app is shutting down.")
     scan_worker.shutdown()
     engine.stop()
@@ -746,6 +795,18 @@ class ConfigUpdate(BaseModel):
     macd_fast: int | None = Field(default=None, ge=1, le=macd.MAX_LEN)
     macd_slow: int | None = Field(default=None, ge=1, le=macd.MAX_LEN)
     macd_signal: int | None = Field(default=None, ge=1, le=macd.MAX_LEN)
+    use_macd_grow: bool | None = None
+    macd_grow_candles: int | None = Field(default=None, ge=1, le=macd.MAX_RUN)
+    macd_shrink_exit: bool | None = None
+    macd_shrink_candles: int | None = Field(default=None, ge=1, le=macd.MAX_RUN)
+    # Candle patterns as an entry check and an exit (pattern_check.py).
+    pc_entry: bool | None = None
+    pc_exit: bool | None = None
+    pc_minutes: Literal[0, 1, 3, 5, 10, 15, 30, 60] | None = None
+    pc_set: Literal["STRONG", "ALL"] | None = None
+    pc_within: int | None = Field(default=None, ge=1, le=pattern_check.WITHIN_MAX)
+    # Three-line mode: close on the fast / medium SMA cross (triple_exit.py).
+    triple_exit: bool | None = None
     use_cvd: bool | None = None
     cvd_lookback: int | None = Field(default=None, ge=1, le=cum_delta.MAX_LOOKBACK)
     cvd_div_exit: bool | None = None
@@ -766,6 +827,11 @@ class ConfigUpdate(BaseModel):
     exit_group: str | None = Field(default=None, max_length=120)
     exit_need: int | None = Field(default=None, ge=0, le=len(exit_join_mod.KEYS))
     exit_within: int | None = Field(default=None, ge=1, le=exit_join_mod.MAX_WITHIN)
+
+    @field_validator("room_levels", mode="before")
+    @classmethod
+    def _room_levels(cls, value):
+        return None if value is None else room_check.clean_levels(value)
 
     @field_validator("breakout_trend_checks", mode="before")
     @classmethod
@@ -817,11 +883,39 @@ class ConfigUpdate(BaseModel):
 
         return reverse_exit.clean_settings(value, check)
     ha_colours: bool | None = None
+    # Heikin Ashi colours for entries and exits, entries only or exits only (heikin_ashi.py).
+    ha_scope: Literal["BOTH", "ENTRY", "EXIT"] | None = None
     use_supertrend: bool | None = None
     use_level: bool | None = None
     use_fresh: bool | None = None
     fresh_rvol: float | None = Field(default=None, ge=0, le=fresh_entry.MAX_RVOL)
-    level_line: str | None = Field(default=None, pattern="^(BB_MIDDLE|BB_UPPER|PIVOT_P|PIVOT_R1)$")
+    # Skip sideways candles (sideways_check.py): no entry while the last N candles went nowhere.
+    use_sideways: bool | None = None
+    sideways_candles: int | None = Field(default=None, ge=sideways_check.MIN_CANDLES, le=sideways_check.MAX_CANDLES)
+    sideways_eff: float | None = Field(default=None, ge=sideways_check.MIN_EFF, le=sideways_check.MAX_EFF)
+    sideways_atr: float | None = Field(default=None, ge=0, le=sideways_check.MAX_ATR)
+    # Room and reward check (room_check.py): room to the nearest floor / ceiling and reward : risk before entering.
+    use_room: bool | None = None
+    room_min_atr: float | None = Field(default=None, ge=0, le=room_check.MAX_MIN_ATR)
+    room_min_rr: float | None = Field(default=None, ge=0, le=room_check.MAX_MIN_RR)
+    room_levels: str | None = Field(default=None, max_length=40)
+    room_swing_candles: int | None = Field(default=None, ge=room_check.MIN_SWING, le=room_check.MAX_SWING)
+    room_wait_min: int | None = Field(default=None, ge=0, le=room_check.MAX_WAIT)
+    # Fibonacci (fibonacci.py): the pullback-zone entry check, the wait-for-pullback order and the extension target.
+    use_fib: bool | None = None
+    fib_zone_from: float | None = Field(default=None, ge=0, le=100)
+    fib_zone_to: float | None = Field(default=None, ge=0, le=100)
+    fib_lookback: int | None = Field(default=None, ge=fibonacci.MIN_LOOKBACK, le=fibonacci.MAX_LOOKBACK)
+    fib_min_swing_pct: float | None = Field(default=None, ge=0, le=fibonacci.MAX_MIN_SWING)
+    fib_pull: bool | None = None
+    fib_pull_level: float | None = Field(default=None, ge=0, le=100)
+    fib_pull_candles: int | None = Field(default=None, ge=1, le=fibonacci.MAX_PULL_CANDLES)
+    fib_target: bool | None = None
+    fib_target_ext: float | None = Field(default=None, ge=fibonacci.MIN_TARGET_EXT, le=fibonacci.MAX_TARGET_EXT)
+    level_line: str | None = Field(default=None, pattern="^(BB_MIDDLE|BB_UPPER|PIVOT_P|PIVOT_R1|CPR|PREV_DAY)$")
+    # Nifty direction check (index_check.py): a buy only while Nifty is up, a sell only while it is down.
+    use_index: bool | None = None
+    index_rule: Literal["SMA", "DAY", "BOTH"] | None = None
     use_high52: bool | None = None
     high52_side: str | None = Field(default=None, pattern="^(LONG|SHORT|BOTH)$")
     high52_pct: float | None = Field(default=None, ge=0, le=high52.MAX_PCT)
@@ -854,6 +948,27 @@ class ConfigUpdate(BaseModel):
     turn_colour_exit: bool | None = None
     uturn_run: int | None = Field(default=None, ge=2, le=turn_entry_mod.MAX_U_RUN)
     uturn_min_pct: float | None = Field(default=None, ge=0, le=turn_entry_mod.MAX_U_MIN)
+    turn_gap_on: bool | None = None
+    turn_gap_long_min: float | None = Field(default=None, ge=-turn_entry_mod.MAX_GAP, le=turn_entry_mod.MAX_GAP)
+    turn_gap_long_max: float | None = Field(default=None, ge=-turn_entry_mod.MAX_GAP, le=turn_entry_mod.MAX_GAP)
+    turn_gap_short_min: float | None = Field(default=None, ge=-turn_entry_mod.MAX_GAP, le=turn_entry_mod.MAX_GAP)
+    turn_gap_short_max: float | None = Field(default=None, ge=-turn_entry_mod.MAX_GAP, le=turn_entry_mod.MAX_GAP)
+    live_sma_check: bool | None = None
+    live_sma_min_gap: float | None = Field(default=None, ge=0, le=5)
+    day_target: bool | None = None
+    day_target_min_pct: float | None = Field(default=None, ge=0, le=day_target_mod.MAX_MIN_PCT)
+    day_target_early_pct: float | None = Field(default=None, ge=0, le=day_target_mod.MAX_EARLY_PCT)
+    day_target_skip_min: int | None = Field(default=None, ge=0, le=day_target_mod.MAX_SKIP_MIN)
+    target_net: bool | None = None
+    target_net_keep: float | None = Field(default=None, ge=1, le=99)
+    target_net_keep2: float | None = Field(default=None, ge=1, le=99)
+    target_net_at2: float | None = Field(default=None, ge=0, le=target_net_mod.MAX_AT2)
+    target_net_start: Literal["TARGET", "PCT", "RS", "ATR"] | None = None
+    target_net_start_pct: float | None = Field(default=None, ge=0.01, le=20)
+    target_net_start_rs: float | None = Field(default=None, ge=1, le=10_000_000)
+    target_net_start_atr: float | None = Field(default=None, ge=0.05, le=20)
+    #: Loss limit per trade in ₹ before charges (trade_loss.py); 0 = off.
+    trade_loss_rs: float | None = Field(default=None, ge=0, le=trade_loss_mod.MAX_RS)
     day_extreme_guard: bool | None = None
     day_extreme_pct: float | None = Field(default=None, ge=0, le=day_extreme_mod.MAX_PCT)
     day_extreme_pull_pct: float | None = Field(default=None, ge=0, le=day_extreme_mod.MAX_PCT)
@@ -896,6 +1011,7 @@ class ConfigUpdate(BaseModel):
     og_entry_exec_pct: float | None = Field(default=None, ge=order_gate_mod.MIN_PCT, le=order_gate_mod.MAX_PCT)
     og_entry_wait: bool | None = None
     og_entry_wait_pct: float | None = Field(default=None, ge=order_gate_mod.MIN_PCT, le=order_gate_mod.MAX_PCT)
+    og_entry_wait_missing_pass: bool | None = None
     og_exit_exec: bool | None = None
     og_exit_exec_pct: float | None = Field(default=None, ge=order_gate_mod.MIN_PCT, le=order_gate_mod.MAX_PCT)
     og_exit_wait: bool | None = None
@@ -928,6 +1044,12 @@ class ConfigUpdate(BaseModel):
     recovery_atr_mult: float | None = Field(default=None, ge=0.5, le=20)
     recovery_max_candles: int | None = Field(default=None, ge=1, le=recovery_mod.MAX_CANDLES)
     recovery_handoff: bool | None = None
+    recovery_sma_target: bool | None = None
+    open_lock: bool | None = None
+    open_lock_start: float | None = Field(default=None, ge=0, le=1e9)
+    open_lock_keep: float | None = Field(default=None, ge=1, le=99)
+    open_lock_start2: float | None = Field(default=None, ge=0, le=1e9)
+    open_lock_keep2: float | None = Field(default=None, ge=1, le=99)
     breakout_handoff: bool | None = None
     breakout_atr_mult: float | None = Field(default=None, ge=0.5, le=10)
     breakout_gap_pct: float | None = Field(default=None, ge=0, le=5)
@@ -943,6 +1065,53 @@ class ConfigUpdate(BaseModel):
     fade_unarm: bool | None = None
     fade_unarm_rule: Literal["PHASE", "SCORE", "EITHER"] | None = None
     fade_unarm_min: int | None = Field(default=None, ge=5, le=240)
+    tq_entry: bool | None = None
+    tq_entry_score: int | None = Field(default=None, ge=0, le=100)
+    tq_entry_phase: bool | None = None
+    tq_only: bool | None = None
+    tq_exit: bool | None = None
+    tq_exit_score: int | None = Field(default=None, ge=0, le=100)
+    tq_exit_phase: bool | None = None
+    tq_all: bool | None = None
+    tq_skip_doji: bool | None = None
+    tq_doji_pct: int | None = Field(default=None, ge=1, le=90)
+    # Three SMAs stacked with widening gaps as an entry (stack_entry.py).
+    stack_entry: bool | None = None
+    stack_widen: int | None = Field(default=None, ge=1, le=stack_entry_mod.WIDEN_MAX)
+    stack_third: int | None = Field(default=None, ge=3, le=stack_entry_mod.THIRD_MAX)
+    stack_min_gap: float | None = Field(default=None, ge=0, le=5)
+    stack_only: bool | None = None
+    stack_fresh: bool | None = None
+    stack_fresh_candles: int | None = Field(default=None, ge=1, le=stack_entry_mod.FRESH_MAX)
+    stack_pairs: Literal["BOTH", "FAST"] | None = None
+    # Enter when the Trend quality auto-arm arms a stock (arm_entry.py).
+    arm_entry: bool | None = None
+    arm_entry_wait_min: int | None = Field(default=None, ge=0, le=arm_entry_mod.WAIT_MAX)
+    # Technical setups as entries (setups.py): a CSV of ORB / VWAP_PULL / SQUEEZE / BREAKOUT / INSIDE, "" = off.
+    setup_entry: str | None = Field(default=None, max_length=80)
+    setup_only: bool | None = None
+    setup_side: Literal["BOTH", "LONG", "SHORT"] | None = None
+    setup_trend: bool | None = None
+    setup_vol_mult: float | None = Field(default=None, ge=0, le=setups_mod.VOL_MAX)
+    setup_orb_minutes: int | None = Field(default=None, ge=setups_mod.ORB_MIN, le=setups_mod.ORB_MAX)
+    setup_break_candles: int | None = Field(default=None, ge=setups_mod.BREAK_MIN, le=setups_mod.BREAK_MAX)
+    setup_squeeze_candles: int | None = Field(default=None, ge=setups_mod.SQUEEZE_MIN, le=setups_mod.SQUEEZE_MAX)
+    # Loss guards (loss_guard.py): the time stop and the pause after losing trades in a row.
+    time_stop_candles: int | None = Field(default=None, ge=0, le=loss_guard.TIME_MAX_CANDLES)
+    time_stop_atr: float | None = Field(default=None, ge=loss_guard.TIME_ATR_MIN, le=loss_guard.TIME_ATR_MAX)
+    loss_streak_max: int | None = Field(default=None, ge=0, le=loss_guard.STREAK_MAX)
+    loss_streak_pause_min: int | None = Field(default=None, ge=0, le=loss_guard.PAUSE_MAX)
+
+    @field_validator("setup_entry")
+    @classmethod
+    def _setup_keys(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        asked = [p.strip().upper() for p in value.replace(";", ",").split(",") if p.strip()]
+        unknown = [p for p in asked if p not in setups_mod.KEYS]
+        if unknown:
+            raise ValueError(f"unknown setup(s): {', '.join(unknown)}. Choose from {', '.join(setups_mod.KEYS)}")
+        return setups_mod.clean(asked)
     use_or_volume: bool | None = None
     use_or_vwap: bool | None = None
     use_or_spread: bool | None = None
@@ -952,7 +1121,7 @@ class ConfigUpdate(BaseModel):
     join_after_min: int | None = Field(default=None, ge=0, le=JOIN_AFTER_MAX)
     entry_mode: Literal["SMA", "PATTERN", "COLOUR", "NTH_CANDLE", "FLOW"] | None = None
     pattern_tf: Literal[1, 3, 5, 10, 15, 30, 60] | None = None
-    candle_minutes: Literal[1, 2, 3, 5, 10, 15] | None = None
+    candle_minutes: Literal[1, 2, 3, 5, 10, 15, 30, 60] | None = None  # candles.CANDLE_MINUTES
     exit_candle_minutes: Literal[0, 1, 2, 3, 5, 10, 15, 30, 60] | None = None
     # Watch smaller candles while in a trade (small_candles.py): CSV of sizes, "" = off.
     small_exit_minutes: str | None = Field(default=None, max_length=32)
@@ -961,6 +1130,10 @@ class ConfigUpdate(BaseModel):
     small_exit_counter: int | None = Field(default=None, ge=0, le=small_candles.MAX_COUNTER)
     small_exit_loss_pct: float | None = Field(default=None, ge=0, le=50)
     small_exit_agree: int | None = Field(default=None, ge=1, le=small_candles.MAX_AGREE)
+    small_exit_when: Literal["ALWAYS", "TROUBLE"] | None = None
+    small_exit_giveback: float | None = Field(default=None, ge=1, le=100)
+    small_exit_upper: str | None = Field(default=None, max_length=32)
+    small_exit_upper_must: bool | None = None
     # Smaller-candle colours (small_colour.py): sizes (CSV, "" = off), N in a row, how sizes combine, and the two uses.
     sc_minutes: str | None = Field(default=None, max_length=32)
     sc_count: int | None = Field(default=None, ge=1, le=small_colour.MAX_COUNT)
@@ -1151,11 +1324,43 @@ def _chart_symbol(symbol: str | None) -> str | None:
     return name
 
 
+NOTE_LOOKBACK_SEC = 4 * 3600  # a saved note whose candle began this long before the chart's first candle is not read
+
+
+def _with_saved_notes(eng, out) -> None:
+    """The live chart's candles from before a deploy or restart keep the bot's notes: the desk's saved notes
+    (candle_why.save_live) under the ones in memory, for the candles shown. Replays keep their own. Display only."""
+    if getattr(eng, "is_backtest", False) or not isinstance(out, dict):
+        return
+    candles = out.get("candles")
+    view = str(out.get("symbol") or "").upper()
+    if not candles or not view:
+        return
+    first, last = int(candles[0]["time"]), int(candles[-1]["time"])
+    memory = out.get("candle_notes") or []
+    earliest = min((int(n.get("start") or 0) for n in memory), default=None)
+    if earliest is not None and earliest <= first:
+        return  # memory already covers every candle on the chart (no restart since then)
+    research = isinstance(eng, ResearchEngine)
+    key = candle_why.live_key(1 if research else eng.bot_id, research)
+    saved = [n for n in candle_why.for_run(key, view, first - NOTE_LOOKBACK_SEC, last + 86_400) if (n.get("end") or 0) > first]
+    if saved:
+        out["candle_notes"] = candle_why.plain(candle_why.merged(saved, memory, first - NOTE_LOOKBACK_SEC, last + 86_400))
+
+
 async def _chart(eng: StrategyEngine, limit: int = 240, symbol: str | None = None, interval: int | None = None):
     # The 5/15/30/60-minute views build their bars from more 1-minute candles.
     # `interval` draws the 1-minute tape in candles of that size (finer than the bot's own).
     # Off the event loop: building the chart must not hold up /api/state.
-    return await asyncio.to_thread(eng.chart_payload, max(30, min(int(limit), 2500)), _chart_symbol(symbol), interval)
+    def build():
+        out = eng.chart_payload(max(30, min(int(limit), 2500)), _chart_symbol(symbol), interval)
+        try:
+            _with_saved_notes(eng, out)
+        except Exception:  # noqa: BLE001 - display only
+            logging.getLogger("sma.candlewhy").exception("reading the saved candle notes failed")
+        return out
+
+    return await asyncio.to_thread(build)
 
 
 @app.get("/api/chart")
@@ -1179,9 +1384,23 @@ async def _history(eng: StrategyEngine, symbol: str, start: str, end: str, inter
         # marks only its own trades on them.
         book = "RESEARCH" if isinstance(eng, ResearchEngine) else None
         bot = None if isinstance(eng, ResearchEngine) else eng.bot_id
-        return await load_history(engine.broker, symbol, start, end, eng.load_config(), interval, run_id, book, bot)
+        out = await load_history(_history_broker(), symbol, start, end, eng.load_config(), interval, run_id, book, bot)
     except HistoryError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # A backtest's own note on each closed candle (candle_why.py), saved with the run: the chart's hover line.
+    candles = out.get("candles") if isinstance(out, dict) else None
+    if run_id is not None and candles:
+        first, last = int(candles[0]["time"]) - 86_400, int(candles[-1]["time"]) + 86_400
+        out["candle_notes"] = await asyncio.to_thread(candle_why.for_run, run_id, symbol, first, last)
+    elif candles:
+        # A live desk's own notes for those days: saved ones (candle_why.save_live) and the ones still in memory.
+        first, last = int(candles[0]["time"]), int(candles[-1]["time"])
+        research = isinstance(eng, ResearchEngine)
+        key = candle_why.live_key(1 if research else eng.bot_id, research)
+        saved = await asyncio.to_thread(candle_why.for_run, key, symbol, first - 86_400, last + 86_400)
+        memory = eng._candle_notes(symbol.upper(), candles)  # noqa: SLF001
+        out["candle_notes"] = candle_why.merged(saved, memory, first - 86_400, last + 86_400)
+    return out
 
 
 @app.get("/api/history")
@@ -1213,6 +1432,9 @@ class TradeSymbolUpdate(BaseModel):
     armed: bool
     # Where the arm came from, shown as a chip on the Stocks panel. Information only.
     source: str | None = Field(default=None, max_length=40)
+    # The practice wallet's auto quantity (paper_wallet.auto_qty): None follows the wallet's switch,
+    # False keeps the stock's quantity as it is (the person typed their own in the Arm prompt).
+    auto_qty: bool | None = None
 
 
 class TradeSymbolCopy(BaseModel):
@@ -1273,6 +1495,8 @@ async def _set_trade_symbol(eng: StrategyEngine, body: TradeSymbolUpdate):
                 raise HTTPException(409, f"Close {symbol} before taking it off the trade buttons")
             names = [name for name in names if name != symbol]
             source_update[symbol] = None
+        newly = body.armed and symbol not in trade_names(row)
+        paper = (row.trading_mode or "PAPER").upper() == "PAPER"
         row.trade_symbols = ",".join(names)
         row.trade_sources = apply_trade_sources(row, source_update, names)
         db.commit()
@@ -1280,7 +1504,46 @@ async def _set_trade_symbol(eng: StrategyEngine, body: TradeSymbolUpdate):
         payload = _config_dict(row)
         db.expunge(row)
     _reload(eng, payload)
+    if newly and paper and body.auto_qty is not False and getattr(eng, "uses_wallet", False):
+        sized = await _auto_size(eng, symbol)
+        if sized is not None:
+            payload = {**payload, "auto_qty": sized}
     return payload
+
+
+async def _arm_price(symbol: str) -> float | None:
+    """A last price for sizing an arm: the bots' own, else the desk's price lookup when it runs in this process."""
+    found = news_prices([symbol]).get(symbol)
+    if found:
+        return found
+    try:
+        from app.services import news_lists  # the desk, when the terminal runs inside it
+    except Exception:  # noqa: BLE001 - the terminal on its own
+        return None
+    try:
+        return (await news_lists.prices([symbol])).get(symbol)
+    except Exception:  # noqa: BLE001 - sized without a price is not sized
+        logging.getLogger("sma.wallet").info("auto quantity: no price for %s", symbol)
+        return None
+
+
+async def _auto_size(eng: StrategyEngine, symbol: str) -> dict | None:
+    """Set a stock just armed on a PAPER bot to the wallet's auto quantity. Arming never fails for it."""
+    plan = paper_wallet.auto_plan()
+    if plan is None:
+        return None
+    price = await _arm_price(symbol)
+    qty = paper_wallet.qty_for(price, plan)
+    out = {"price": price, "pct": plan["pct"], "free": plan["free"], "qty": qty or None}
+    if not price:
+        return {**out, "note": f"No price for {symbol} yet, so its quantity was not changed."}
+    if qty < 1:
+        return {**out, "note": f"{plan['pct']:g}% of the free balance does not buy one {symbol} share; quantity not changed."}
+    try:
+        await _put_stock_config(eng, symbol, StockConfigUpdate(qty=qty))
+    except HTTPException as exc:
+        return {**out, "qty": None, "note": f"Quantity not changed: {exc.detail}"}
+    return {**out, "note": f"{symbol} quantity set to {qty} ({plan['pct']:g}% of the free balance at {price:,.2f})."}
 
 
 @app.post("/api/trade-symbols")
@@ -1382,6 +1645,9 @@ COPY_SKIP = frozenset({
     "id", "symbol", "trade_symbols", "trade_sources", "trading_mode", "bot_name", "stock_settings",
     "second_ticks", "trade_count_reset_id", "trade_count_reset_date", "max_trades_bumped",
     "all_bots_target", "all_bots_stop", "all_bots_squareoff",
+    "all_bots_trail", "all_bots_trail_start", "all_bots_trail_keep", "all_bots_trail_start2", "all_bots_trail_keep2",
+    "all_bots_unit", "all_bots_target_pct", "all_bots_stop_pct", "all_bots_trail_start_pct", "all_bots_trail_start2_pct",
+    "all_bots_trail_mode", "all_bots_auto_loss",
     "pnl_alert_profit", "pnl_alert_loss", "pnl_alert_telegram", "pnl_alert_call", "pnl_alert_basis",
     "news_entry_bot", "news_entry_impact", "news_entry_scope", "news_entry_max_age_min", "news_entry_max_day",
     "auto_start",
@@ -1518,6 +1784,8 @@ def _import_desk(desk: str, data: dict, body: SettingsImport, dry: bool = False)
         checked["review_check_minutes"] = _as_check_minutes_csv(checked["review_check_minutes"])
     if "small_exit_minutes" in checked:
         checked["small_exit_minutes"] = small_candles.clean_sizes(checked["small_exit_minutes"])
+    if "small_exit_upper" in checked:
+        checked["small_exit_upper"] = small_candles.clean_upper(checked["small_exit_upper"])
     notes: list[str] = []
     with session_factory()() as db:
         row = db.get(BotConfig, eng.config_id)
@@ -1551,6 +1819,8 @@ def _import_desk(desk: str, data: dict, body: SettingsImport, dry: bool = False)
                         values["review_check_minutes"] = _as_check_minutes_csv(probe["review_check_minutes"])
                     if "small_exit_minutes" in values:
                         values["small_exit_minutes"] = small_candles.clean_sizes(values["small_exit_minutes"])
+                    if "small_exit_upper" in values:
+                        values["small_exit_upper"] = small_candles.clean_upper(values["small_exit_upper"])
                 except (ValidationError, ValueError, TypeError) as exc:
                     if not isinstance(exc, ValidationError):
                         raise HTTPException(400, f"{_desk_label(desk)}: {symbol} has a setting that is not valid") from exc
@@ -1679,6 +1949,8 @@ async def _put_config(eng: StrategyEngine, body: ConfigUpdate):
             data["review_check_minutes"] = _as_check_minutes_csv(data["review_check_minutes"])
         if "small_exit_minutes" in data:
             data["small_exit_minutes"] = small_candles.clean_sizes(data["small_exit_minutes"])
+        if "small_exit_upper" in data:
+            data["small_exit_upper"] = small_candles.clean_upper(data["small_exit_upper"])
         if "sma_fast" in data and "sma_slow" in data and data["sma_fast"] >= data["sma_slow"]:
             raise HTTPException(400, "Fast SMA period must be shorter than the slow period")
         for key, value in data.items():
@@ -1905,6 +2177,16 @@ def _gap_dict(row) -> dict:
         "macd_fast": macd.lengths(row)[0],
         "macd_slow": macd.lengths(row)[1],
         "macd_signal": macd.lengths(row)[2],
+        "use_macd_grow": macd.grow_on(row),
+        "macd_grow_candles": macd.grow_candles(row),
+        "macd_shrink_exit": macd.shrink_on(row),
+        "macd_shrink_candles": macd.shrink_candles(row),
+        "pc_entry": pattern_check.entry_on(row),
+        "pc_exit": pattern_check.exit_on(row),
+        "pc_minutes": int(getattr(row, "pc_minutes", 0) or 0),
+        "pc_set": pattern_check.pattern_set(row),
+        "pc_within": pattern_check.within(row),
+        "triple_exit": bool(getattr(row, "triple_exit", False)),
         "use_cvd": cum_delta.entry_on(row),
         "cvd_lookback": cum_delta.lookback(row),
         "cvd_div_exit": cum_delta.exit_on(row),
@@ -1917,14 +2199,37 @@ def _gap_dict(row) -> dict:
         "exit_need": int(getattr(row, "exit_need", 0) or 0),
         "exit_within": exit_join_mod.within(row),
         "ha_colours": heikin_ashi.on(row),
+        "ha_scope": heikin_ashi.scope(row),
         "use_supertrend": supertrend.entry_on(row),
         "use_level": bool(getattr(row, "use_level", False)),
         "use_fresh": fresh_entry.on(row),
         "fresh_rvol": fresh_entry.min_rvol(row),
+        "use_sideways": sideways_check.on(row),
+        "sideways_candles": sideways_check.candles(row),
+        "sideways_eff": sideways_check.min_eff(row),
+        "sideways_atr": sideways_check.min_atr(row),
+        "use_room": room_check.on(row),
+        "room_min_atr": room_check.min_atr(row),
+        "room_min_rr": room_check.min_rr(row),
+        "room_levels": room_check.clean_levels(getattr(row, "room_levels", None)),
+        "room_swing_candles": room_check.swing_candles(row),
+        "room_wait_min": int(getattr(row, "room_wait_min", room_check.DEFAULT_WAIT) or 0),
+        "use_fib": fibonacci.check_on(row),
+        "fib_zone_from": fibonacci.zone(row)[0],
+        "fib_zone_to": fibonacci.zone(row)[1],
+        "fib_lookback": fibonacci.lookback(row),
+        "fib_min_swing_pct": fibonacci.min_swing(row),
+        "fib_pull": fibonacci.pull_on(row),
+        "fib_pull_level": fibonacci.pull_level(row),
+        "fib_pull_candles": fibonacci.pull_candles(row),
+        "fib_target": fibonacci.target_on(row),
+        "fib_target_ext": fibonacci.target_ext(row),
         "use_high52": high52.on(row),
         "high52_side": high52.side_of(row),
         "high52_pct": high52.pct_of(row),
         "level_line": level_check.line_of(row),
+        "use_index": index_check.on(row),
+        "index_rule": index_check.rule(row),
         "st_exit": supertrend.exit_on(row),
         "st_period": supertrend.settings(row)[0],
         "st_mult": supertrend.settings(row)[1],
@@ -1954,6 +2259,26 @@ def _gap_dict(row) -> dict:
         "turn_colour_exit": turn_entry_mod.colour_exit_on(row),
         "uturn_run": turn_entry_mod.u_run(row),
         "uturn_min_pct": turn_entry_mod.u_min(row),
+        "turn_gap_on": turn_entry_mod.gap_on(row),
+        "turn_gap_long_min": turn_entry_mod.gap_range(row)["LONG"][0],
+        "turn_gap_long_max": turn_entry_mod.gap_range(row)["LONG"][1],
+        "turn_gap_short_min": turn_entry_mod.gap_range(row)["SHORT"][0],
+        "turn_gap_short_max": turn_entry_mod.gap_range(row)["SHORT"][1],
+        "live_sma_check": live_sma_mod.on(row),
+        "live_sma_min_gap": live_sma_mod.min_gap(row),
+        "day_target": day_target_mod.on(row),
+        "day_target_min_pct": day_target_mod.min_pct(row),
+        "day_target_early_pct": day_target_mod.early_pct(row),
+        "day_target_skip_min": day_target_mod.skip_min(row),
+        "target_net": target_net_mod.on(row),
+        "target_net_keep": target_net_mod.keep(row),
+        "target_net_keep2": target_net_mod.keep2(row),
+        "target_net_at2": target_net_mod.at2(row),
+        "target_net_start": target_net_mod.start(row),
+        "target_net_start_pct": target_net_mod.start_pct(row),
+        "target_net_start_rs": target_net_mod.start_rs(row),
+        "target_net_start_atr": target_net_mod.start_atr(row),
+        "trade_loss_rs": trade_loss_mod.limit(row),
         "day_extreme_guard": day_extreme_mod.on(row),
         "day_extreme_pct": day_extreme_mod.near_pct(row),
         "day_extreme_pull_pct": day_extreme_mod.pull_pct(row),
@@ -1990,6 +2315,7 @@ def _gap_dict(row) -> dict:
         "og_entry_exec_pct": order_gate_mod.entry_exec_pct(row),
         "og_entry_wait": order_gate_mod.entry_wait(row),
         "og_entry_wait_pct": order_gate_mod.entry_wait_pct(row),
+        "og_entry_wait_missing_pass": order_gate_mod.wait_missing_pass(row),
         "og_exit_exec": order_gate_mod.exit_exec(row),
         "og_exit_exec_pct": order_gate_mod.exit_exec_pct(row),
         "og_exit_wait": order_gate_mod.exit_wait(row),
@@ -2013,6 +2339,8 @@ def _gap_dict(row) -> dict:
         "recovery_atr_mult": recovery_mod.atr_mult(row),
         "recovery_max_candles": recovery_mod.max_candles(row),
         "recovery_handoff": recovery_mod.handoff_on(row),
+        "recovery_sma_target": recovery_mod.sma_target_on(row),
+        **open_lock.settings(row),
         "breakout_handoff": breakout_mod.on(row),
         "breakout_atr_mult": breakout_mod.atr_mult(row),
         "breakout_gap_pct": breakout_mod.gap_pct(row),
@@ -2028,6 +2356,38 @@ def _gap_dict(row) -> dict:
         "fade_unarm": fade_unarm.on(row),
         "fade_unarm_rule": fade_unarm.rule(row),
         "fade_unarm_min": fade_unarm.after_min(row),
+        "tq_entry": trend_trade.entry_on(row),
+        "tq_entry_score": trend_trade.entry_score(row),
+        "tq_entry_phase": trend_trade.entry_phase(row),
+        "tq_only": trend_trade.only_trend(row),
+        "tq_exit": trend_trade.exit_on(row),
+        "tq_exit_score": trend_trade.exit_score(row),
+        "tq_exit_phase": trend_trade.exit_phase(row),
+        "tq_all": trend_trade.every_stock(row),
+        "tq_skip_doji": trend_trade.skip_doji(row),
+        "tq_doji_pct": trend_trade.doji_pct(row),
+        "stack_entry": stack_entry_mod.enabled(row),
+        "stack_widen": stack_entry_mod.widen_need(row),
+        "stack_third": int(getattr(row, "stack_third", None) or stack_entry_mod.THIRD_DEFAULT),
+        "stack_min_gap": stack_entry_mod.min_gap(row),
+        "stack_only": bool(getattr(row, "stack_only", False)),
+        "stack_fresh": bool(getattr(row, "stack_fresh", False)),
+        "stack_fresh_candles": int(getattr(row, "stack_fresh_candles", None) or stack_entry_mod.FRESH_DEFAULT),
+        "stack_pairs": stack_entry_mod.pairs(row),
+        "arm_entry": arm_entry_mod.enabled(row),
+        "arm_entry_wait_min": arm_entry_mod.wait_min(row),
+        "setup_entry": setups_mod.clean(getattr(row, "setup_entry", "") or ""),
+        "setup_only": bool(getattr(row, "setup_only", False)),
+        "setup_side": setups_mod.side_rule(row),
+        "setup_trend": setups_mod.with_trend(row),
+        "setup_vol_mult": setups_mod.vol_mult(row),
+        "setup_orb_minutes": setups_mod.orb_minutes(row),
+        "setup_break_candles": setups_mod.break_candles(row),
+        "setup_squeeze_candles": setups_mod.squeeze_candles(row),
+        "time_stop_candles": loss_guard.time_candles(row),
+        "time_stop_atr": loss_guard.time_atr(row),
+        "loss_streak_max": loss_guard.streak_max(row),
+        "loss_streak_pause_min": loss_guard.pause_minutes(row),
         "use_or_volume": bool(getattr(row, "use_or_volume", False)),
         "use_or_vwap": bool(getattr(row, "use_or_vwap", False)),
         "use_or_spread": bool(getattr(row, "use_or_spread", False)),
@@ -2042,6 +2402,10 @@ def _gap_dict(row) -> dict:
         "small_exit_counter": small_candles.counter(row),
         "small_exit_loss_pct": small_candles.loss_pct(row),
         "small_exit_agree": small_candles.agree(row),
+        "small_exit_when": small_candles.when(row),
+        "small_exit_giveback": small_candles.giveback(row),
+        "small_exit_upper": ",".join(str(s) for s in small_candles.upper_sizes(row)),
+        "small_exit_upper_must": small_candles.upper_must(row),
         "sc_minutes": ",".join(str(s) for s in small_colour.sizes(row)),
         "sc_count": small_colour.count(row),
         "sc_join": small_colour.join(row),
@@ -2123,6 +2487,8 @@ async def _put_stock_config(eng: StrategyEngine, symbol: str, body: StockConfigU
             data["review_check_minutes"] = _as_check_minutes_csv(data["review_check_minutes"])
         if "small_exit_minutes" in data:
             data["small_exit_minutes"] = small_candles.clean_sizes(data["small_exit_minutes"])
+        if "small_exit_upper" in data:
+            data["small_exit_upper"] = small_candles.clean_upper(data["small_exit_upper"])
         for key, value in data.items():
             if value == getattr(row, key):
                 own.pop(key, None)
@@ -2309,9 +2675,14 @@ async def _start_bot(eng: StrategyEngine):
         # Halted by the all-bots target / stop loss: only once the limits no longer hit.
         closed = await asyncio.to_thread(all_bots_guard.closed_total, _all_bots())
         cfg = engine.load_config()
-        target, stop = all_bots_guard.limits(cfg)
+        now = engine._now()
+        usual = (await asyncio.to_thread(all_bots_guard.live_usual, now.date()))["usual"] if all_bots_guard.auto_mode(cfg) else None
+        target, stop = all_bots_guard.limits(cfg, usual=usual)
         amount = closed + all_bots_guard.open_total(_all_bots())
-        if all_bots_guard.verdict(amount, target, stop, engine._now(), all_bots_guard.squareoff_at(cfg)) is None:
+        peak = all_bots_guard.peak_today(now.date())
+        floor = all_bots_guard.trail_floor(max(peak if peak is not None else amount, amount),
+                                           all_bots_guard.trail_rule(cfg, usual=usual))
+        if all_bots_guard.verdict(amount, target, stop, now, all_bots_guard.squareoff_at(cfg), floor) is None:
             eng.status, eng.halt_reason = "STOPPED", ""
     if eng.status == "HALTED":
         raise HTTPException(423, eng.halt_reason or "Halted for the day")
@@ -2474,12 +2845,14 @@ async def research_start_bot():
 
 class ForceOrder(BaseModel):
     symbol: str = ""
+    # Auto-arm's "Force order when armed": the entry rule picks the side, a stopped bot is not started.
+    auto: bool = False
 
 
 async def _force_order(eng: StrategyEngine, body: ForceOrder):
     """Manual check order. Starts the bot. Does not wait for a cross."""
     try:
-        result = await eng.force_order(body.symbol)
+        result = await eng.force_order(body.symbol, auto=body.auto)
     except ForceRefused as exc:
         code = 423 if eng.status in ("HALTED", "DAY_COMPLETED") else 400
         raise HTTPException(code, str(exc)) from exc
@@ -2645,6 +3018,12 @@ class ReplayStart(BaseModel):
     #: Play the hand-offs (handoff_chain.py): a stock handed to Bot 2 / Bot 3 stays in the run and trades with
     #: that bot's settings, and the live Trade lists are not touched. Off = dropped from the run (and moved live).
     play_handoffs: bool = True
+    #: Where it was started (run_source.ORIGINS), saved on the run for the Backtests tab's source tag; display only.
+    origin: str | None = Field(default=None, max_length=32)
+    #: The completed run this one is started from (Run again / Queue again), shown as "from run #N"; display only.
+    from_run: int | None = Field(default=None, ge=1)
+    #: The person's own notes on the new run (editable later on the run detail); display only.
+    run_note: str | None = Field(default=None, max_length=2000)
 
 
 class ScalpPickStart(BaseModel):
@@ -2658,6 +3037,9 @@ class ScalpPickStart(BaseModel):
     min_value_cr: float = Field(default=5.0, ge=0, le=100000)
     require_bias: bool = True
     speed: int = 300
+    #: Last price (LTP) range in ₹ at the pick time; 0 = no bound (typed the wrong way round = swapped).
+    price_min: float = Field(default=0.0, ge=0, le=trend_picks.PRICE_LIMIT)
+    price_max: float = Field(default=0.0, ge=0, le=trend_picks.PRICE_LIMIT)
 
 
 class ReplayControl(BaseModel):
@@ -2731,9 +3113,10 @@ async def replay_scalp_picks(body: ScalpPickStart):
         min_atr_pct=body.min_atr_pct,
         min_value_cr=body.min_value_cr,
         require_bias=body.require_bias,
+        **dict(zip(("price_min", "price_max"), trend_picks.price_range(body.price_min, body.price_max))),
     )
     await replay.begin(
-        engine.broker,
+        _history_broker(),
         universe,
         day,
         pick_time,
@@ -2756,18 +3139,26 @@ class TrendPickStart(BaseModel):
     minutes: Literal[1, 3, 5, 10, 15] = 5
     #: NORMAL = real candles, HA = the Trend quality read on Heikin Ashi candles (as the card's "Candles" menu).
     candles: Literal["NORMAL", "HA"] = "NORMAL"
+    #: Today's first N candles left out of the trend read (the Trend quality card's "Skip today's first candles").
+    skip_candles: int = Field(default=0, ge=0, le=chop_scan.MAX_SKIP_CANDLES)
     #: Trade until this time each day ("HH:MM", 09:20-15:30; positions squared off there); None = 15:30.
     until: str | None = None
     bot: int = Field(default=1, ge=1, le=4)
     speed: int = 300
     #: Play Bot 1's hand-offs inside the run on Bot 2's / Bot 3's settings (handoff_chain.py), like the replay bar.
     play_handoffs: bool = True
+    #: Where it was started (run_source.ORIGINS), saved on the run for the Backtests tab's source tag; display only.
+    origin: str | None = Field(default=None, max_length=32)
+    #: Last price (LTP) range in ₹ at the pick time; 0 = no bound (typed the wrong way round = swapped).
+    price_min: float = Field(default=0.0, ge=0, le=trend_picks.PRICE_LIMIT)
+    price_max: float = Field(default=0.0, ge=0, le=trend_picks.PRICE_LIMIT)
 
 
 async def _start_trend_picks(
     bot: int, universe: list[str], day: dt.date, end_day: dt.date, pick_time: dt.time, top_n: int, direction: str,
     minutes: int, speed: int, play_handoffs: bool = True, active: dict | None = None, rule=None,
-    candles: str = "NORMAL", until: dt.time | None = None,
+    candles: str = "NORMAL", until: dt.time | None = None, cap: int | None = None, skip_candles: int = 0,
+    origin: str | None = None, price_min: float = 0.0, price_max: float = 0.0,
 ) -> dict:
     """Start a strong-trend pick backtest on `bot`'s replay player, or with `active` (rank, bias, min_value_cr) a Most
     active pick backtest (active_picks.py). Raises HTTPException on a refusal."""
@@ -2785,27 +3176,28 @@ async def _start_trend_picks(
             names.append(name)
     if not names:
         raise HTTPException(400, "Give at least one stock to pick from.")
-    names = names[: trend_picks.MAX_UNIVERSE]
+    names = names[: cap or trend_picks.MAX_UNIVERSE]
     if not engine.broker.token:
         engine.broker.adopt_saved_session()
     if not engine.broker.token:
         raise HTTPException(400, "Replay needs Groww candles. Log in to Groww on the Settings page first.")
+    lo, hi = trend_picks.price_range(price_min, price_max)
     if rule is not None:
         pass  # given by the caller (the auto-arm replay)
     elif active is not None:
         rule = active_picks.ActivePickRule(
             pick_time=pick_time, top_n=top_n, rank=active.get("rank", "rvol"), bias=active.get("bias", "BOTH"),
-            min_value_cr=float(active.get("min_value_cr", 5.0)), until=until,
+            min_value_cr=float(active.get("min_value_cr", 5.0)), until=until, price_min=lo, price_max=hi,
         )
     else:
         rule = trend_picks.TrendPickRule(
             pick_time=pick_time, top_n=top_n, direction=direction, minutes=minutes,
             sma_fast=int(cfg.sma_fast), sma_slow=int(cfg.sma_slow), candles=candles,
-            until=until,
+            skip_candles=skip_candles, until=until, price_min=lo, price_max=hi,
         )
     session = replays[bot]
     await session.begin(
-        engine.broker,
+        _history_broker(),
         names,
         day,
         pick_time,
@@ -2817,6 +3209,7 @@ async def _start_trend_picks(
             "bot": bot,
             "bot_name": bot_label,
             **({"play_handoffs": True} if play_handoffs else {}),
+            **({"origin": run_source.clean(origin)} if run_source.clean(origin) else {}),
         },
         rule=rule,
         bot=bot,
@@ -2840,7 +3233,8 @@ async def replay_trend_picks(body: TrendPickStart):
         raise HTTPException(400, str(exc)) from exc
     return await _start_trend_picks(
         body.bot, body.universe, day, end_day, pick_time, body.top_n, body.direction, body.minutes, body.speed,
-        play_handoffs=body.play_handoffs, candles=body.candles, until=until,
+        play_handoffs=body.play_handoffs, candles=body.candles, until=until, skip_candles=body.skip_candles,
+        origin=body.origin, price_min=body.price_min, price_max=body.price_max,
     )
 
 
@@ -2849,16 +3243,28 @@ class AutoArmStart(BaseModel):
     end_date: str | None = None
     #: The stocks the Trend quality rule reads (the card's scan lists); Most active hits are added to them.
     universe: list[str] = Field(default_factory=list)
-    source: Literal["TREND", "ACTIVE", "BOTH"] = "BOTH"
+    #: READY = the Bot-ready scan's backtest (auto_arm.READY): no scan rule, the bot's own entry and checks arm a stock.
+    source: Literal["TREND", "ACTIVE", "BOTH", "READY"] = "BOTH"
     first: str = "09:30"
     last: str = "14:30"
     every_min: Literal[1, 2, 3, 5, 10, 15, 30] = 5
     minutes: Literal[1, 3, 5, 10, 15] = 5
     #: NORMAL = real candles, HA = the Trend quality read on Heikin Ashi candles (as the card's "Candles" menu).
     candles: Literal["NORMAL", "HA"] = "NORMAL"
+    #: Today's first N candles left out of the trend read (the Trend quality card's "Skip today's first candles").
+    skip_candles: int = Field(default=0, ge=0, le=chop_scan.MAX_SKIP_CANDLES)
     #: None = the Scalp alerts' own thresholds (scalp_alerts.json), as the live auto-arm reads them.
     min_checks: int | None = Field(default=None, ge=5, le=7)
     side: Literal["BOTH", "UP", "DOWN"] | None = None
+    #: Trend quality picks need the three SMAs stacked the trend's way / both gaps widening N candles, with this third
+    #: SMA; None = the auto-arm's own (arm_strong_stack / arm_strong_widen / arm_strong_third).
+    stack: bool | None = None
+    widen: int | None = Field(default=None, ge=0, le=scalp_alerts.STACK_WIDEN_MAX)
+    third: int | None = Field(default=None, ge=2, le=200)
+    #: The SMA periods the Trend quality picks are read on (both or neither); None / 0 = the main desk's (Bot 1's), as
+    #: the live scan reads them. Only the picking: the replayed bot trades on its own settings.
+    sma_fast: int | None = Field(default=None, ge=0, le=200)
+    sma_slow: int | None = Field(default=None, ge=0, le=200)
     pct: float | None = Field(default=None, ge=50, le=99)
     pressure_side: Literal["BOTH", "BUY", "SELL"] | None = None
     min_value_cr: float | None = Field(default=None, ge=0, le=100000)
@@ -2871,11 +3277,19 @@ class AutoArmStart(BaseModel):
     #: Price range (₹, 0 = no bound); None = the auto-arm's own (arm_price_min / arm_price_max).
     price_min: float | None = Field(default=None, ge=0, le=1_000_000)
     price_max: float | None = Field(default=None, ge=0, le=1_000_000)
+    #: "Force order when armed" per source; None = the auto-arm's own (arm_strong_force / arm_pressure_force).
+    force_strong: bool | None = None
+    force_pressure: bool | None = None
+    #: Trend quality picks armed only once the replayed bot would trade them at once; None = the auto-arm's own
+    #: (arm_strong_ready).
+    ready_strong: bool | None = None
     #: Trade until this time each day ("HH:MM", 09:20-15:30; positions squared off there); None = 15:30.
     until: str | None = None
     bot: int = Field(default=1, ge=1, le=4)
     speed: int = 300
     play_handoffs: bool = True
+    #: Where it was started (run_source.ORIGINS), saved on the run for the Backtests tab's source tag; display only.
+    origin: str | None = Field(default=None, max_length=32)
 
 
 async def _auto_arm_scans(day: dt.date, rule: "auto_arm.AutoArmRule") -> tuple[list, str | None]:
@@ -2902,6 +3316,59 @@ async def _auto_arm_scans(day: dt.date, rule: "auto_arm.AutoArmRule") -> tuple[l
     return [], f"{day:%d %b}: no saved Most active scans."
 
 
+def _auto_arm_rule(body, source: str, first: dt.time, last: dt.time, until: dt.time | None, alerts, scan_cfg) -> "auto_arm.AutoArmRule":
+    """The auto-arm rule from a start body (the auto-arm replay's, or the Strategy lab's auto-arm picks): each value left
+    None takes the Scalp alerts' own (scalp_alerts.json), as the live auto-arm reads them. The Trend quality scan (and so
+    its History and the live auto-arm) reads the main desk's SMA periods whichever bot it arms (`scan_cfg`), so this does
+    too, unless the body names its own `sma_fast` / `sma_slow` (the auto-arm replay's "Moving averages" choice). Raises
+    HTTPException 400 for a bad SMA pair or when the third SMA repeats one of the two."""
+    def get(name: str):
+        return getattr(body, name, None)
+
+    try:
+        fast, slow = cross_scan.pick_smas(get("sma_fast"), get("sma_slow"), scan_cfg.sma_fast, scan_cfg.sma_slow)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+    rule = auto_arm.AutoArmRule(
+        source=source, first=first, last=last, every_min=get("every_min") or 5, minutes=get("minutes") or 5, until=until,
+        sma_fast=int(fast), sma_slow=int(slow), candles=get("candles") or "NORMAL",
+        skip_candles=get("skip_candles") or 0,
+        min_checks=get("min_checks") or alerts.strong_min_checks, side=get("side") or alerts.strong_side,
+        stack=alerts.arm_strong_stack if get("stack") is None else get("stack"),
+        widen=alerts.arm_strong_widen if get("widen") is None else get("widen"),
+        third=get("third") or alerts.arm_strong_third,
+        pct=get("pct") or alerts.pressure_pct, pressure_side=get("pressure_side") or alerts.pressure_side,
+        min_value_cr=alerts.pressure_min_value_cr if get("min_value_cr") is None else get("min_value_cr"),
+        min_rvol=alerts.pressure_min_rvol if get("min_rvol") is None else get("min_rvol"),
+        basis=get("basis") or alerts.pressure_basis,
+        flow_pct=get("flow_pct") or alerts.pressure_flow_pct,
+        max_day=get("max_day") or alerts.arm_max_day,
+        price_min=alerts.arm_price_min if get("price_min") is None else get("price_min"),
+        price_max=alerts.arm_price_max if get("price_max") is None else get("price_max"),
+        force_strong=alerts.arm_strong_force if get("force_strong") is None else get("force_strong"),
+        force_pressure=alerts.arm_pressure_force if get("force_pressure") is None else get("force_pressure"),
+        ready_strong=bool(getattr(alerts, "arm_strong_ready", False)) if get("ready_strong") is None else bool(get("ready_strong")),
+    )
+    if source == auto_arm.READY:
+        # The bot's own settings are the whole rule: none of the Trend quality / Most active thresholds is read.
+        rule.stack, rule.widen, rule.ready_strong = False, 0, False
+        rule.force_strong = rule.force_pressure = False
+        rule.side = get("side") or "BOTH"
+    if source == "ACTIVE":
+        # Most active picks come from the saved scans: the three-SMA stack is a Trend quality rule and is never read
+        # (owner's case, 4 Dec: a bot on SMA 9 / 50 with the stack's third SMA 50 refused every Most active replay).
+        rule.stack, rule.widen = False, 0
+    if (rule.stack or rule.widen) and rule.third in (rule.sma_fast, rule.sma_slow):
+        raise HTTPException(
+            400,
+            f"The third SMA ({rule.third}) must be a different length from SMA {rule.sma_fast} and SMA {rule.sma_slow}. "
+            "Pick another third SMA (the form's \"Third SMA\" or the Alerts tab's), untick \"Three SMAs stacked\", "
+            "or pick Most active only.",
+        )
+    return rule
+
+
 @app.post("/api/replay/auto-arm")
 async def replay_auto_arm(body: AutoArmStart):
     """Auto-arm replay (auto_arm.py): past days played like live ones, each stock armed at the minute the Scalp
@@ -2925,20 +3392,7 @@ async def replay_auto_arm(body: AutoArmStart):
     eng = engine if body.bot == 1 else bot_engines.get(body.bot)
     if eng is None:
         raise HTTPException(404, f"No bot {body.bot}")
-    cfg = eng.load_config()
-    rule = auto_arm.AutoArmRule(
-        source=body.source, first=first, last=last, every_min=body.every_min, minutes=body.minutes, until=until,
-        sma_fast=int(cfg.sma_fast), sma_slow=int(cfg.sma_slow), candles=body.candles,
-        min_checks=body.min_checks or alerts.strong_min_checks, side=body.side or alerts.strong_side,
-        pct=body.pct or alerts.pressure_pct, pressure_side=body.pressure_side or alerts.pressure_side,
-        min_value_cr=alerts.pressure_min_value_cr if body.min_value_cr is None else body.min_value_cr,
-        min_rvol=alerts.pressure_min_rvol if body.min_rvol is None else body.min_rvol,
-        basis=body.basis or alerts.pressure_basis,
-        flow_pct=body.flow_pct or alerts.pressure_flow_pct,
-        max_day=body.max_day or alerts.arm_max_day,
-        price_min=alerts.arm_price_min if body.price_min is None else body.price_min,
-        price_max=alerts.arm_price_max if body.price_max is None else body.price_max,
-    )
+    rule = _auto_arm_rule(body, body.source, first, last, until, alerts, engine.load_config())
     names = list(body.universe)
     notes: list[str] = []
     if body.source in ("ACTIVE", "BOTH"):
@@ -2954,15 +3408,273 @@ async def replay_auto_arm(body: AutoArmStart):
             d += dt.timedelta(days=1)
         if body.source == "ACTIVE" and not rule.active_hits:
             raise HTTPException(400, " ".join(notes[:3]) or "No saved Most active scans for those days.")
-    if body.source in ("TREND", "BOTH") and not body.universe:
-        raise HTTPException(400, "Pick the stocks the Trend quality rule should read (the scan lists).")
+    if body.source in ("TREND", "BOTH", "READY") and not body.universe:
+        raise HTTPException(400, "Pick the stocks to read (the scan lists).")
     if len(names) > auto_arm.MAX_UNIVERSE:
         names = names[: auto_arm.MAX_UNIVERSE]
     info = await _start_trend_picks(
         body.bot, names, day, end_day, first, rule.max_day, "BOTH", body.minutes, body.speed,
-        play_handoffs=body.play_handoffs, rule=rule,
+        play_handoffs=body.play_handoffs, rule=rule, origin=body.origin,
     )
     return {**info, "notes": notes[:10]}
+
+
+class SavedScanStart(BaseModel):
+    date: str
+    end_date: str | None = None
+    #: The asked time: each day's first saved Most active scan at or after it with enough usable stocks.
+    at: str = "09:15"
+    #: One or more ranking columns (saved_picks.COLUMNS); several = average place.
+    rank_by: list[str] = Field(default_factory=lambda: ["rvol"])
+    top_n: int = Field(default=24, ge=1, le=saved_picks.MAX_TOP_N)
+    #: Shares per picked stock, 0 = the bot's own quantity.
+    qty: int = Field(default=0, ge=0, le=1_000_000)
+    side: Literal["ANY", "BUYERS", "SELLERS"] = "ANY"
+    min_value_cr: float = Field(default=0.0, ge=0, le=100000)
+    min_rvol: float = Field(default=0.0, ge=0, le=100)
+    price_min: float = Field(default=0.0, ge=0, le=1_000_000)
+    price_max: float = Field(default=0.0, ge=0, le=1_000_000)
+    until: str | None = None
+    bot: int = Field(default=1, ge=1, le=4)
+    speed: int = 300
+    play_handoffs: bool = True
+    #: Where it was started (run_source.ORIGINS), saved on the run for the Backtests tab's source tag; display only.
+    origin: str | None = Field(default=None, max_length=32)
+
+
+async def _saved_scan_picks(day: dt.date, rule: "saved_picks.SavedScanRule") -> tuple[list[dict], str]:
+    """One day's saved-scan picks: this server's saved Most active scans, else (on the backtest server) the desk's."""
+    scans = await asyncio.to_thread(auto_arm.saved_scans, day)
+    if scans:
+        return await asyncio.to_thread(saved_picks.choose_for_day, scans, rule)
+    if server_role.is_backtest() and server_role.backtest_link_token():
+        from urllib.parse import urlencode
+
+        query = urlencode({"day": day.isoformat(), "rule": json.dumps(rule.query())})
+        try:
+            body = await backtest_server._desk_get(f"/api/link/backtest/saved-picks?{query}")
+        except Exception as exc:  # noqa: BLE001
+            return [], f"the desk's saved Most active scans could not be read ({exc})"
+        return [p for p in body.get("picks") or [] if isinstance(p, dict)], str(body.get("note") or "")
+    return [], "no saved Most active scans"
+
+
+@app.post("/api/replay/saved-scans")
+async def replay_saved_scans(body: SavedScanStart):
+    """Saved-scan backtest (saved_picks.py): each day's first saved Most active scan at or after the asked time, the
+    top N by the chosen columns, traded by the bot from the minute after the scan read them. Practice money; never
+    sends an order, never changes a Trade list."""
+    _refuse_desk_replay_in_market()
+    if body.speed not in SPEEDS:
+        raise HTTPException(400, f"Speed must be one of {', '.join(str(s) for s in SPEEDS)}.")
+    bad = [k for k in body.rank_by if k not in saved_picks.COLUMNS]
+    if bad or not body.rank_by:
+        raise HTTPException(400, f"Rank by one or more of: {', '.join(saved_picks.COLUMNS)}.")
+    try:
+        day, end_day = parse_replay_range(body.date, body.end_date, allow_today=_replay_today_ok())
+        at = parse_start(body.at)
+        _, until = trend_picks.parse_window(body.at, body.until)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not (dt.time(9, 15) <= at <= dt.time(15, 0)):
+        raise HTTPException(400, "Pick a time between 09:15 and 15:00 IST.")
+    lo, hi = sorted((body.price_min, body.price_max)) if body.price_min and body.price_max else (body.price_min, body.price_max)
+    rule = saved_picks.SavedScanRule(
+        pick_time=at, top_n=body.top_n, rank_by=saved_picks.clean_rank(body.rank_by), qty=body.qty, side=body.side,
+        min_value_cr=body.min_value_cr, min_rvol=body.min_rvol, price_min=lo, price_max=hi, until=until,
+    )
+    names: list[str] = []
+    d = day
+    while d <= end_day:
+        if d.weekday() < 5:
+            picks, note = await _saved_scan_picks(d, rule)
+            rule.notes[d.isoformat()] = note
+            if picks:
+                rule.chosen[d.isoformat()] = picks
+                names += [p["symbol"] for p in picks if p["symbol"] not in names]
+        d += dt.timedelta(days=1)
+    notes = [f"{k}: {v}" for k, v in rule.notes.items()]
+    if not rule.chosen:
+        raise HTTPException(400, " · ".join(notes[:5]) or "No saved Most active scans for those days.")
+    info = await _start_trend_picks(
+        body.bot, names[: saved_picks.MAX_UNIVERSE], day, end_day, at, body.top_n, "BOTH", 5, body.speed,
+        play_handoffs=body.play_handoffs, rule=rule, cap=saved_picks.MAX_UNIVERSE, origin=body.origin,
+    )
+    return {**info, "notes": notes, "days_with_picks": len(rule.chosen)}
+
+
+# ---- Backtest queue and schedule (backtest_queue.py): auto-arm backtests one after another, practice money ----
+
+_backtest_queue_task: asyncio.Task | None = None
+_backtest_wake_task: asyncio.Task | None = None
+
+
+async def _queue_start(body: dict, kind: str = "AUTOARM") -> None:
+    """Start one queued backtest through the ordinary route (every refusal applies): an auto-arm backtest, or a plain
+    replay (a run queued again from the Backtests tab)."""
+    if kind == "REPLAY":
+        fields = {k: v for k, v in body.items() if k in ReplayStart.model_fields}
+        await replay_start(ReplayStart(**{**fields, "speed": max(SPEEDS)}))
+        return
+    await replay_auto_arm(AutoArmStart(**{**body, "speed": max(SPEEDS)}))
+
+
+def _queue_run_status(run_id: int) -> str | None:
+    from models import ReplayRun
+
+    with session_factory()() as db:
+        run = db.get(ReplayRun, int(run_id))
+        return None if run is None else str(run.status)
+
+
+def _start_backtest_queue() -> None:
+    """The queue's loop (one per process, desk and backtest server); on the desk also the backtest server's wake-up."""
+    global _backtest_queue_task, _backtest_wake_task
+    if _backtest_queue_task is None or _backtest_queue_task.done():
+        _backtest_queue_task = asyncio.create_task(
+            backtest_queue.runner.run(_queue_start, lambda b: replays[b], _queue_run_status)
+        )
+    if server_role.is_desk() and server_role.backtest_url() and server_role.backtest_link_token():
+        if _backtest_wake_task is None or _backtest_wake_task.done():
+            _backtest_wake_task = asyncio.create_task(backtest_queue.wake_loop(scan_sync.http_fetch))
+
+
+class QueueAdd(AutoArmStart):
+    pass
+
+
+class QueueReplay(ReplayStart):
+    #: Replays play on bots 1-4 only (each has its own replay player).
+    bot: int = Field(default=1, ge=1, le=4)
+    #: Shown on the queue list, e.g. "again from run #12".
+    note: str = Field(default="", max_length=60)
+
+
+class QueueSchedule(BaseModel):
+    on: bool | None = None
+    at: str | None = None
+    bots: list[int] | None = Field(default=None, max_length=4)
+    #: The auto-arm form's choices (AutoArmStart without the days and the bot); checked like a start.
+    template: dict | None = None
+
+
+class QueuePause(BaseModel):
+    paused: bool
+
+
+@app.get("/api/backtest-queue")
+async def backtest_queue_get():
+    """The backtest queue and its daily schedule (backtest_queue.py). Practice money; nothing is ordered."""
+    return await asyncio.to_thread(backtest_queue.view)
+
+
+@app.post("/api/backtest-queue")
+async def backtest_queue_add(body: QueueAdd):
+    """Add one auto-arm backtest to the queue; it plays when no other replay is playing."""
+    if server_role.is_scanner():
+        raise HTTPException(409, "Backtests run on the main desk or the backtest server, not on the scanner.")
+    try:
+        parse_replay_range(body.date, body.end_date, allow_today=True)
+        parse_start(body.first)
+        parse_start(body.last)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    state = await asyncio.to_thread(backtest_queue.load)
+    try:
+        item = backtest_queue.add(state, body.model_dump(exclude={"speed"}))
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    await asyncio.to_thread(backtest_queue.save, state)
+    return {"added": item.id, **backtest_queue.view(state)}
+
+
+@app.post("/api/backtest-queue/replay")
+async def backtest_queue_add_replay(body: QueueReplay):
+    """Add one ordinary replay to the queue (the Backtests tab's Queue: a run's stocks and days again on its bot, with the
+    bot's settings as they are when it starts). Plays when no other replay is playing, at full speed. Practice money."""
+    if server_role.is_scanner():
+        raise HTTPException(409, "Backtests run on the main desk or the backtest server, not on the scanner.")
+    try:
+        parse_replay_range(body.date, body.end_date, allow_today=True)
+        parse_start(body.start)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not body.as_armed and not body.symbols:
+        raise HTTPException(400, "Pick the stocks to replay.")
+    state = await asyncio.to_thread(backtest_queue.load)
+    try:
+        item = backtest_queue.add(state, body.model_dump(exclude={"speed"}), kind="REPLAY")
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    await asyncio.to_thread(backtest_queue.save, state)
+    return {"added": item.id, **backtest_queue.view(state)}
+
+
+@app.delete("/api/backtest-queue/{item_id}")
+async def backtest_queue_remove(item_id: str):
+    """Take a waiting backtest off the queue, or a finished one off the list. A playing one is stopped on its replay
+    bar."""
+    state = await asyncio.to_thread(backtest_queue.load)
+    item = next((i for i in state.items if i.id == item_id), None)
+    if item is None:
+        raise HTTPException(404, "Not in the queue.")
+    if item.status == "PLAYING":
+        raise HTTPException(409, "It is playing: stop it on that bot's replay bar.")
+    state.items = [i for i in state.items if i.id != item_id]
+    await asyncio.to_thread(backtest_queue.save, state)
+    return backtest_queue.view(state)
+
+
+@app.post("/api/backtest-queue/clear")
+async def backtest_queue_clear():
+    """Remove the finished, failed and stopped items from the list (waiting and playing ones stay)."""
+    state = await asyncio.to_thread(backtest_queue.load)
+    state.items = [i for i in state.items if i.status in ("QUEUED", "PLAYING")]
+    await asyncio.to_thread(backtest_queue.save, state)
+    return backtest_queue.view(state)
+
+
+@app.put("/api/backtest-queue/pause")
+async def backtest_queue_pause(body: QueuePause):
+    """Pause / resume the queue: a paused queue starts nothing new (a playing backtest carries on)."""
+    state = await asyncio.to_thread(backtest_queue.load)
+    state.paused = bool(body.paused)
+    await asyncio.to_thread(backtest_queue.save, state)
+    return backtest_queue.view(state)
+
+
+@app.put("/api/backtest-queue/schedule")
+async def backtest_queue_schedule(body: QueueSchedule):
+    """The daily schedule: weekdays after `at` (15:31-23:59 IST), today's auto-arm backtest on each ticked bot."""
+    state = await asyncio.to_thread(backtest_queue.load)
+    s = state.schedule
+    if body.at is not None:
+        at = backtest_queue.hhmm(body.at)
+        if at is None:
+            raise HTTPException(422, "The daily run must be after the close: HH:MM between 15:31 and 23:59 IST.")
+        s.at = at
+    if body.bots is not None:
+        bots = backtest_queue._bots(body.bots)
+        if not bots:
+            raise HTTPException(422, "Tick at least one bot (1-4).")
+        s.bots = bots
+    if body.template is not None:
+        template = {k: v for k, v in body.template.items() if k not in backtest_queue.TEMPLATE_SKIP}
+        try:
+            checked = AutoArmStart(date=dt.date.today().isoformat(), **template)
+            parse_start(checked.first)
+            parse_start(checked.last)
+        except (ValidationError, ValueError, TypeError) as exc:
+            raise HTTPException(422, f"Those backtest settings are not valid: {exc}") from exc
+        if checked.source in ("TREND", "BOTH", "READY") and not checked.universe:
+            raise HTTPException(422, "Pick the stocks the Trend quality rule should read (the scan lists).")
+        s.template = checked.model_dump(exclude={"date", "end_date", "bot", "speed"})
+    if body.on is not None:
+        if body.on and not s.template:
+            raise HTTPException(422, "Save the backtest settings for the schedule first.")
+        s.on = bool(body.on)
+    await asyncio.to_thread(backtest_queue.save, state)
+    return backtest_queue.view(state)
 
 
 class ActivePickStart(BaseModel):
@@ -2979,6 +3691,11 @@ class ActivePickStart(BaseModel):
     bot: int = Field(default=1, ge=1, le=4)
     speed: int = 300
     play_handoffs: bool = True
+    #: Where it was started (run_source.ORIGINS), saved on the run for the Backtests tab's source tag; display only.
+    origin: str | None = Field(default=None, max_length=32)
+    #: Last price (LTP) range in ₹ at the pick time; 0 = no bound (typed the wrong way round = swapped).
+    price_min: float = Field(default=0.0, ge=0, le=trend_picks.PRICE_LIMIT)
+    price_max: float = Field(default=0.0, ge=0, le=trend_picks.PRICE_LIMIT)
 
 
 @app.post("/api/replay/active-picks")
@@ -2998,8 +3715,9 @@ async def replay_active_picks(body: ActivePickStart):
         raise HTTPException(409, "A comparison or stock ranking is using the replay players. Stop it first or wait for it.")
     return await _start_trend_picks(
         body.bot, body.universe, day, end_day, pick_time, body.top_n, "BOTH", 5, body.speed,
-        play_handoffs=body.play_handoffs, until=until,
+        play_handoffs=body.play_handoffs, until=until, origin=body.origin,
         active={"rank": body.rank, "bias": body.bias, "min_value_cr": body.min_value_cr},
+        price_min=body.price_min, price_max=body.price_max,
     )
 
 
@@ -3011,10 +3729,13 @@ class TrendPicksAuto(BaseModel):
     top_n: int | None = Field(default=None, ge=1, le=trend_picks.MAX_TOP_N)
     minutes: Literal[1, 3, 5, 10, 15] | None = None
     candles: Literal["NORMAL", "HA"] | None = None
+    skip_candles: int | None = Field(default=None, ge=0, le=12)
     until: str | None = None
     bot: int | None = Field(default=None, ge=1, le=4)
     lists: list[Literal["armed", "fno", "nifty50", "nifty100", "niftybank"]] | None = Field(default=None, max_length=5)
     play_handoffs: bool | None = None
+    price_min: float | None = Field(default=None, ge=0, le=trend_picks.PRICE_LIMIT)
+    price_max: float | None = Field(default=None, ge=0, le=trend_picks.PRICE_LIMIT)
 
 
 @app.get("/api/trend-picks/auto")
@@ -3045,7 +3766,8 @@ async def _trend_picks_daily(s: trend_picks.AutoSettings, day: dt.date) -> tuple
         start, until = trend_picks.parse_window(s.pick_time, s.until)
         await _start_trend_picks(
             s.bot, names, day, day, start, s.top_n, s.direction, s.minutes, max(SPEEDS),
-            play_handoffs=s.play_handoffs, candles=s.candles, until=until,
+            play_handoffs=s.play_handoffs, candles=s.candles, until=until, skip_candles=s.skip_candles,
+            origin="daily", price_min=s.price_min, price_max=s.price_max,
         )
     except HTTPException as exc:
         return None, f"not started: {exc.detail}"
@@ -3066,6 +3788,8 @@ class TrendCompareStart(BaseModel):
     minutes: Literal[1, 3, 5, 10, 15] = 5
     #: NORMAL = real candles, HA = the Trend quality read on Heikin Ashi candles (as the card's "Candles" menu).
     candles: Literal["NORMAL", "HA"] = "NORMAL"
+    #: Today's first N candles left out of the trend read (the Trend quality card's "Skip today's first candles").
+    skip_candles: int = Field(default=0, ge=0, le=chop_scan.MAX_SKIP_CANDLES)
     bot: int = Field(default=1, ge=1, le=4)
     lists: list[str] = Field(default_factory=list, max_length=5)
     play_handoffs: bool = True
@@ -3077,6 +3801,9 @@ class TrendCompareStart(BaseModel):
     min_value_cr: float = Field(default=5.0, ge=0, le=10000)
     #: Trade until this time each day ("HH:MM", 09:20-15:30; positions squared off there); None = 15:30.
     until: str | None = None
+    #: Last price (LTP) range in ₹ at the pick time; 0 = no bound (typed the wrong way round = swapped).
+    price_min: float = Field(default=0.0, ge=0, le=trend_picks.PRICE_LIMIT)
+    price_max: float = Field(default=0.0, ge=0, le=trend_picks.PRICE_LIMIT)
 
 
 @app.post("/api/trend-picks/compare")
@@ -3117,7 +3844,10 @@ async def trend_compare_start(body: TrendCompareStart):
     )
     item["play_handoffs"] = body.play_handoffs
     item["candles"] = body.candles
+    item["skip_candles"] = body.skip_candles
     item["until"] = until.strftime("%H:%M") if until else None
+    lo, hi = trend_picks.price_range(body.price_min, body.price_max)
+    item["price_min"], item["price_max"] = lo, hi
     active = (
         {"rank": body.rank, "bias": body.bias, "min_value_cr": body.min_value_cr} if body.source == "ACTIVE" else None
     )
@@ -3132,7 +3862,7 @@ async def trend_compare_start(body: TrendCompareStart):
         await _start_trend_picks(
             body.bot, names, day, end_day, dt.time(int(h), int(m)), body.top_n, body.direction, body.minutes,
             max(SPEEDS), play_handoffs=body.play_handoffs, active=active, candles=body.candles,
-            until=until,
+            until=until, skip_candles=body.skip_candles, origin="pick_compare", price_min=lo, price_max=hi,
         )
         # The run id is known once the candles are in; wait for it (or for the load to fail).
         while session.run_id is None and session.status == "LOADING":
@@ -3203,9 +3933,51 @@ class StockRankStart(BaseModel):
     #: The stocks to test (the card's scan lists), at most stock_rank.MAX_STOCKS.
     universe: list[str]
     bot: int = Field(default=1, ge=1, le=4)
-    batch: Literal[10, 15, 20, 25, 30, 40, 50] = 25
+    #: Stocks per backtest; the old 25-50 choices (a page loaded before) are cut to `stock_rank.MAX_BATCH`, a replay's
+    #: 24-stock limit.
+    batch: Literal[10, 15, 20, 24, 25, 30, 40, 50] = 24
     play_handoffs: bool = True
     lists: list[str] = Field(default_factory=list, max_length=5)
+    #: A finished backtest of fixed stocks (at most stock_rank.MAX_BATCH): batch 1 is exactly its stocks, every batch
+    #: plays that run's saved settings on its days, bot and start time, and batch 1's trades are matched against it.
+    fixed_run: int | None = None
+    #: Test only stocks whose last price (LTP) now is inside this ₹ range; 0 = no bound. The fixed run's stocks are
+    #: always kept (batch 1 must replay them).
+    price_min: float = Field(default=0.0, ge=0, le=trend_picks.PRICE_LIMIT)
+    price_max: float = Field(default=0.0, ge=0, le=trend_picks.PRICE_LIMIT)
+
+
+async def _rank_prices(names: list[str]) -> dict[str, float]:
+    """Last prices now for the stock ranking's price range: the bots' own, the desk's feed, else Groww's batched LTP
+    (100 a call). Read-only."""
+    from app.services import news_lists
+
+    out: dict[str, float] = {}
+    for i in range(0, len(names), 100):
+        try:
+            out.update(await news_lists.prices(names[i : i + 100]))
+        except Exception:  # noqa: BLE001 - a stock without a price is left out and counted
+            logging.getLogger("sma.stock_rank").exception("stock ranking: price read failed")
+    return out
+
+
+def _rank_reference(run_id: int) -> dict:
+    """The fixed-stock backtest a ranking reproduces: its stocks, days, bot, start time and saved settings (blocking)."""
+    run, saved, _pnl = _run_and_trades(run_id)
+    if run is None:
+        raise HTTPException(404, f"No backtest run #{run_id}")
+    if isinstance(saved.get("scalp_pick"), dict):
+        raise HTTPException(400, f"Run #{run_id} picked its stocks each day (a pick / auto-arm run). Pick a run of fixed stocks.")
+    if (run.status or "").upper() != "FINISHED":
+        raise HTTPException(400, f"Run #{run_id} did not finish ({(run.status or '').lower()}). Pick a finished run.")
+    names = [x.upper() for x in (run.symbols or "").split(",") if x]
+    if not names:
+        raise HTTPException(400, f"Run #{run_id} has no stocks saved.")
+    if len(names) > stock_rank.MAX_BATCH:
+        raise HTTPException(400, f"Run #{run_id} has {len(names)} stocks; a batch holds at most {stock_rank.MAX_BATCH}.")
+    return {"id": run_id, "symbols": names, "start_date": run.start_date, "end_date": run.end_date,
+            "start_time": run.start_time or "09:15", "bot": int(saved.get("bot") or 1),
+            "play_handoffs": bool(saved.get("play_handoffs")), "settings": saved}
 
 
 @app.post("/api/stock-rank")
@@ -3218,6 +3990,11 @@ async def stock_rank_start(body: StockRankStart):
         raise HTTPException(409, "A stock ranking is already running. Stop it first.")
     if trend_compare.comparer().running:
         raise HTTPException(409, "A pick-time comparison is running on the replay player. Stop it first or wait for it.")
+    ref = await asyncio.to_thread(_rank_reference, body.fixed_run) if body.fixed_run else None
+    if ref is not None:
+        # The reference run decides the days, the bot and hand-offs, so batch 1 can play exactly what it played.
+        body = body.model_copy(update={"date": ref["start_date"], "end_date": ref["end_date"], "bot": ref["bot"],
+                                       "play_handoffs": ref["play_handoffs"]})
     try:
         day, end_day = parse_replay_range(body.date, body.end_date, allow_today=_replay_today_ok())
     except ValueError as exc:
@@ -3229,25 +4006,81 @@ async def stock_rank_start(body: StockRankStart):
     if (cfg.trading_mode or "PAPER").upper() == "LIVE":
         raise HTTPException(409, f"Switch {getattr(cfg, 'bot_name', None) or f'Bot {body.bot}'} to PAPER first.")
     names = [n for n in dict.fromkeys((s or "").strip().upper() for s in body.universe) if is_nse_symbol(n)]
-    if not names:
+    if not names and ref is None:
         raise HTTPException(400, "Give at least one stock to test.")
+    lo, hi = trend_picks.price_range(body.price_min, body.price_max)
+    price_note = None
+    if lo or hi:
+        keep = set(ref["symbols"]) if ref else set()
+        others = [n for n in names if n not in keep]
+        got = await _rank_prices(others) if others else {}
+        if others and not got:
+            raise HTTPException(400, "Could not read the stocks' prices for the price range: log in to Groww on this "
+                                     "server's Settings page, or clear the range.")
+        inside = [n for n in others if trend_picks.price_ok(got.get(n), lo, hi)]
+        no_price = sum(1 for n in others if n not in got)
+        price_note = (f"{len(inside)} of {len(others)} stocks priced inside the range"
+                      + (f" ({no_price} without a price left out)" if no_price else ""))
+        names = [n for n in names if n in keep] + inside
+        if not names:
+            raise HTTPException(400, f"No stock is priced inside the range ({price_note}).")
+    if ref is not None:
+        names = ref["symbols"] + [n for n in names if n not in set(ref["symbols"])]
     names = names[: stock_rank.MAX_STOCKS]
     if not engine.broker.token:
         engine.broker.adopt_saved_session()
     if not engine.broker.token:
         raise HTTPException(400, "Replay needs Groww candles. Log in to Groww on the Settings page first.")
     item = stock_rank.new(
-        day.isoformat(), end_day.isoformat(), names, body.bot, body.batch, body.play_handoffs, lists=body.lists
+        day.isoformat(), end_day.isoformat(), names, body.bot, body.batch, body.play_handoffs, lists=body.lists,
+        fixed=ref["symbols"] if ref else None, ref_run=ref["id"] if ref else None,
+        start_time=ref["start_time"] if ref else "09:15",
     )
-    session = replays[body.bot]
+    if lo or hi:
+        item.update(price_min=lo, price_max=hi, price_note=price_note)
+        stock_rank.put(item)
+    _play_rank(item)
+    return item
+
+
+def _rank_batch_settings(item: dict, symbols: list[str], ref: dict) -> dict:
+    """A ranking batch's settings when it reproduces a fixed-stock run: that run's saved settings unchanged (played as
+    saved, like "Backtest these settings" with no change), tagged as the ranking's."""
+    settings = miss_tune.tuned_settings(ref["settings"], {}, int(ref["id"]))
+    settings["origin"] = "stock_rank"
+    mine = [s.upper() for s in symbols] == [s.upper() for s in item.get("fixed") or []]
+    settings["run_note"] = (f"Stock ranking #{item['id']}: " + ("your fixed stocks again" if mine else f"{len(symbols)} other stocks")
+                            + f" with run #{ref['id']}'s settings")
+    return settings
+
+
+def _play_rank(item: dict) -> None:
+    """Play a ranking job's WAITING batches one after another on its bot's replay player (new and resumed jobs)."""
+    jobs = stock_rank.jobs()
+    bot = int(item.get("bot") or 1)
+    session = replays[bot]
+    day, end_day = item["start_date"], item["end_date"]
+    play_handoffs = bool(item.get("play_handoffs"))
+
+    ref_run = item.get("ref_run")
 
     async def start(symbols: list[str]) -> int | None:
-        await replay_start(
-            ReplayStart(
-                date=day.isoformat(), end_date=end_day.isoformat(), symbols=symbols, bot=body.bot,
-                speed=max(SPEEDS), play_handoffs=body.play_handoffs,
+        if ref_run:
+            # Every batch plays the fixed-stock run's own saved settings (not the bot's row, which may have changed
+            # since), on its start time: batch 1 then reproduces that run, and every other stock meets the same strategy.
+            ref = await asyncio.to_thread(_rank_reference, int(ref_run))
+            settings = _rank_batch_settings(item, symbols, ref)
+            cfg = (engine if bot == 1 else bot_engines[bot]).load_config()
+            await session.begin(_history_broker(), symbols, dt.date.fromisoformat(day), parse_start(ref["start_time"]),
+                                max(SPEEDS), end_day=dt.date.fromisoformat(end_day), settings=settings, bot=bot,
+                                bot_name=getattr(cfg, "bot_name", None) or f"Bot {bot}")
+        else:
+            await replay_start(
+                ReplayStart(
+                    date=day, end_date=end_day, symbols=symbols, bot=bot,
+                    speed=max(SPEEDS), play_handoffs=play_handoffs, origin="stock_rank",
+                )
             )
-        )
         while session.run_id is None and session.status == "LOADING":
             await asyncio.sleep(1)
         if session.run_id is None:
@@ -3262,6 +4095,36 @@ async def stock_rank_start(body: StockRankStart):
             await session.stop("REPLAY_STOPPED")
 
     jobs.start(item, start, info, stop, key="symbols", save=stock_rank.put)
+
+
+@app.post("/api/stock-rank/{jid}/resume")
+async def stock_rank_resume(jid: int):
+    """Play the batches of a stopped or interrupted ranking that did not finish (each as a fresh run on the same days,
+    bot and settings); the finished batches stay. Practice money; never sends an order."""
+    _refuse_desk_replay_in_market()
+    jobs = stock_rank.jobs()
+    if jobs.running:
+        raise HTTPException(409, "A stock ranking is already running. Stop it first.")
+    if trend_compare.comparer().running:
+        raise HTTPException(409, "A pick-time comparison is running on the replay player. Stop it first or wait for it.")
+    item = stock_rank.get(jid)
+    if item is None:
+        raise HTTPException(404, "No such ranking")
+    if not stock_rank.resumable(item):
+        raise HTTPException(409, "This ranking has nothing left to play.")
+    bot = int(item.get("bot") or 1)
+    eng = engine if bot == 1 else bot_engines.get(bot)
+    if eng is None or bot not in replays:
+        raise HTTPException(404, f"No bot {bot}")
+    cfg = eng.load_config()
+    if (cfg.trading_mode or "PAPER").upper() == "LIVE":
+        raise HTTPException(409, f"Switch {getattr(cfg, 'bot_name', None) or f'Bot {bot}'} to PAPER first.")
+    if not engine.broker.token:
+        engine.broker.adopt_saved_session()
+    if not engine.broker.token:
+        raise HTTPException(400, "Replay needs Groww candles. Log in to Groww on the Settings page first.")
+    item = stock_rank.for_resume(item)
+    _play_rank(item)
     return item
 
 
@@ -3357,7 +4220,7 @@ async def replay_start(body: ReplayStart):
         raise HTTPException(400, "Replay needs Groww candles. Log in to Groww on the desk Settings page first.")
     session = _replay_for(body.bot)
     await session.begin(
-        engine.broker,
+        _history_broker(),
         symbols,
         day,
         start,
@@ -3370,6 +4233,9 @@ async def replay_start(body: ReplayStart):
             "bot_name": bot_label,
             **({"as_armed": True} if body.as_armed else {}),
             **({"play_handoffs": True} if body.play_handoffs else {}),
+            **({"origin": run_source.clean(body.origin)} if run_source.clean(body.origin) else {}),
+            **({"from_run": body.from_run} if body.from_run else {}),
+            **({"run_note": body.run_note.strip()} if body.run_note and body.run_note.strip() else {}),
         },
         bot=body.bot,
         bot_name=bot_label,
@@ -3416,7 +4282,7 @@ async def replay_resume(body: ReplayResume, bot: int = 1):
         raise HTTPException(400, "Replay needs Groww candles. Log in to Groww on the desk Settings page first.")
     session = _replay_for(run_bot)
     try:
-        await session.resume(engine.broker, body.run_id, body.speed)
+        await session.resume(_history_broker(), body.run_id, body.speed)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     return session.info()
@@ -3434,6 +4300,37 @@ async def replay_compare(runs: str, base: int | None = None, basis: Literal["gro
         return await asyncio.to_thread(backtest_compare.compare, ids, base, basis)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/replay/stock-leaders/options")
+async def replay_stock_leaders_options():
+    """Best stocks across backtests (stock_leaders.py): the filter choices (strategies, bots, sources, dates) and every
+    run, light. Read-only."""
+    runs = await asyncio.to_thread(stock_leaders.all_runs)
+    return {**stock_leaders.options(runs), "runs": runs}
+
+
+@app.get("/api/replay/stock-leaders")
+async def replay_stock_leaders(
+    start: str | None = None, end: str | None = None, bots: str = "", strategies: str = "", sources: str = "",
+    runs: str = "", starred: bool = False, basis: Literal["gross", "net"] = "gross", min_days: int = Query(0, ge=0, le=60),
+):
+    """Best stocks across backtests: every saved backtest the filters keep, one row per stock (days, green days, P&L,
+    in how many runs / strategies it made money, its day-by-day P&L, a verdict), best first. Read-only, no order."""
+    try:
+        first, last = stock_leaders.check_date(start), stock_leaders.check_date(end)
+    except ValueError as exc:
+        raise HTTPException(400, "Dates must be YYYY-MM-DD.") from exc
+    if first and last and last < first:
+        raise HTTPException(400, "The end date is before the start date.")
+    every = await asyncio.to_thread(stock_leaders.all_runs)
+    picked = stock_leaders.pick_runs(
+        every, start=first, end=last, bots=stock_leaders.parse_list(bots, int), strategies=stock_leaders.parse_list(strategies),
+        sources=stock_leaders.parse_list(sources), run_ids=stock_leaders.parse_list(runs, int), starred=starred,
+    )
+    trades = await asyncio.to_thread(stock_leaders.load_trades, [r["id"] for r in picked])
+    result = await asyncio.to_thread(stock_leaders.analyze, picked, trades, start=first, end=last, basis=basis, min_days=min_days)
+    return {**result, "runs": [r["id"] for r in picked]}
 
 
 def _run_ids(runs: str) -> list[int]:
@@ -3486,6 +4383,216 @@ async def replay_run(run_id: int):
     return run
 
 
+@app.get("/api/replay/runs/{run_id}/analysis")
+async def replay_run_analysis(run_id: int, basis: Literal["gross", "net"] = "gross"):
+    """One run looked at closely: day-wise and stock-wise P&L, each day's high / low, stocks that lost or made money on
+    every day. Read-only (run_analysis.py)."""
+    import run_analysis
+
+    out = await asyncio.to_thread(run_analysis.analyze, run_id, basis)
+    if out is None:
+        raise HTTPException(404, "No such replay run")
+    return out
+
+
+@app.get("/api/replay/runs/{run_id}/skips")
+async def replay_run_skips(run_id: int):
+    """A run's missed entries (skip_log.py): every signal the bot did not take, with the reasons, added up by reason,
+    stock, day and half hour, and what the price did afterwards. Read-only; nothing is replayed or ordered."""
+
+    def read() -> dict | None:
+        from models import ReplayRun, TradeLog
+
+        with session_factory()() as db:
+            run = db.get(ReplayRun, run_id)
+            if run is None:
+                return None
+            trades = db.query(TradeLog).filter(TradeLog.run_id == run_id).count()
+        return {"run_id": run_id, **skip_log.analyze(skip_log.for_run(run_id), trades)}
+
+    out = await asyncio.to_thread(read)
+    if out is None:
+        raise HTTPException(404, "No such replay run")
+    return out
+
+
+def _run_and_trades(run_id: int):
+    from models import ReplayRun, TradeLog
+    from replay import _run_settings
+
+    with session_factory()() as db:
+        run = db.get(ReplayRun, run_id)
+        if run is None:
+            return None, None, None
+        rows = db.query(TradeLog.gross_pnl, TradeLog.net_pnl, TradeLog.exit_reason).filter(TradeLog.run_id == run_id).all()
+        pnl = {"gross": sum(float(r[0] or 0) for r in rows if r[2] != "REPLAY_STOPPED"),
+               "net": sum(float(r[1] or 0) for r in rows if r[2] != "REPLAY_STOPPED"),
+               "trades": sum(1 for r in rows if r[2] != "REPLAY_STOPPED")}
+        return run, _run_settings(run), pnl
+
+
+def _run_trade_spans(run_id: int) -> list[dict]:
+    """The run's closed trades as {id, symbol, day, entry_ts, exit_ts, gross, net} (miss_tune: one trade per stock at a
+    time). Times are saved as IST wall time."""
+    from models import TradeLog
+
+    def ts(when):
+        if when is None:
+            return None
+        return int((when if when.tzinfo else when.replace(tzinfo=IST)).timestamp())
+
+    out = []
+    with session_factory()() as db:
+        q = db.query(TradeLog.id, TradeLog.symbol, TradeLog.entry_time, TradeLog.exit_time, TradeLog.gross_pnl,
+                     TradeLog.net_pnl, TradeLog.exit_reason).filter(TradeLog.run_id == run_id)
+        for tid, symbol, entry, exit_, gross, net, why in q.all():
+            if why == "REPLAY_STOPPED" or entry is None:
+                continue
+            start = ts(entry)
+            out.append({"id": tid, "symbol": symbol, "day": dt.datetime.fromtimestamp(start, IST).date().isoformat(),
+                        "entry_ts": start, "exit_ts": ts(exit_) or start, "gross": float(gross or 0),
+                        "net": float(net or 0)})
+    return out
+
+
+@app.get("/api/replay/runs/{run_id}/skips/tune")
+async def replay_run_skips_tune(run_id: int):
+    """Find better settings from the run's missed entries (miss_tune.py): loosen the checks one change at a time and keep
+    the combination whose let-through trades would have made the most, held to the day's end, after charges. An
+    estimate; nothing is saved, replayed or ordered."""
+
+    def work() -> dict | None:
+        run, settings, pnl = _run_and_trades(run_id)
+        if run is None:
+            return None
+        rows = skip_log.analyze(skip_log.for_run(run_id), pnl["trades"])["rows"]
+        miss_follow.follow_all(rows, settings)  # the run's stop / target / square-off on cached candles; no download
+        return {"run_id": run_id, **miss_tune.tune(rows, settings, pnl, _run_trade_spans(run_id))}
+
+    out = await asyncio.to_thread(work)
+    if out is None:
+        raise HTTPException(404, "No such replay run")
+    return out
+
+
+class TuneBacktest(BaseModel):
+    changes: dict
+    speed: int = 300
+
+
+#: The fields "Backtest these settings" may change, and their types (miss_tune.KNOBS plus the RSI range).
+_TUNE_FIELDS: dict[str, type] = {
+    **{name: bool for k in miss_tune.KNOBS for name, v in k.off.items() if isinstance(v, bool)},
+    **{k.level: float for k in miss_tune.KNOBS if k.level},
+    **{f"rsi_{s}_{e}": float for s in ("long", "short") for e in ("min", "max")},
+}
+
+
+@app.post("/api/replay/runs/{run_id}/tune-backtest")
+async def replay_run_tune_backtest(run_id: int, body: TuneBacktest):
+    """Play the run's days again with its saved settings plus the changes found from its missed entries. Only this new
+    run uses them: the bot's own settings are not touched. Practice money; never sends an order."""
+    _refuse_desk_replay_in_market()
+    changes: dict = {}
+    for name, value in (body.changes or {}).items():
+        if name == "pressure_entry":
+            if str(value).upper() != "OFF":
+                raise HTTPException(400, "pressure_entry can only be turned OFF here.")
+            changes[name] = "OFF"
+            continue
+        kind = _TUNE_FIELDS.get(name)
+        if kind is None:
+            raise HTTPException(400, f"{name} cannot be changed from the missed entries.")
+        if kind is bool:
+            changes[name] = bool(value)
+        else:
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                raise HTTPException(400, f"{name} must be a number.") from None
+            if not 0 <= number <= 100:
+                raise HTTPException(400, f"{name} must be between 0 and 100.")
+            changes[name] = number
+    if not changes:
+        raise HTTPException(400, "No change to test.")
+    if body.speed not in SPEEDS:
+        raise HTTPException(400, f"Speed must be one of {', '.join(str(s) for s in SPEEDS)}.")
+    run, saved, _pnl = await asyncio.to_thread(_run_and_trades, run_id)
+    if run is None:
+        raise HTTPException(404, "No such replay run")
+    bot = int(saved.get("bot") or 1)
+    eng = engine if bot == 1 else bot_engines.get(bot)
+    if eng is None:
+        raise HTTPException(404, f"No bot {bot}")
+    cfg = eng.load_config()
+    bot_label = getattr(cfg, "bot_name", None) or f"Bot {bot}"
+    if (cfg.trading_mode or "PAPER").upper() == "LIVE":
+        raise HTTPException(409, f"Switch {bot_label} to PAPER before replaying its settings.")
+    session = _replay_for(bot)
+    if session.status in ("LOADING", "PLAYING", "PAUSED"):
+        raise HTTPException(409, f"{bot_label} is already playing a backtest: stop it first.")
+    days = [dt.date.fromisoformat(d) for d in (run.days or "").split(",") if d]
+    if not days:
+        raise HTTPException(400, f"Run #{run_id} has no days saved.")
+    settings = miss_tune.tuned_settings(saved, changes, run_id)
+    pick = settings.get("scalp_pick") if isinstance(settings.get("scalp_pick"), dict) else None
+    rule = None
+    symbols = [x for x in (run.symbols or "").split(",") if x]
+    if pick is not None:
+        from scalp_picks import resumable as pick_resumable, rule_from_dict
+
+        if not pick_resumable(pick):
+            raise HTTPException(400, f"Run #{run_id} did not save the stocks it picks from, so it cannot be played again.")
+        symbols = [x for x in pick.get("universe_symbols") or [] if isinstance(x, str) and x]
+        rule = rule_from_dict(pick, int(settings.get("sma_fast") or 9), int(settings.get("sma_slow") or 21))
+    if not symbols:
+        raise HTTPException(400, f"Run #{run_id} has no stocks saved.")
+    if not engine.broker.token:
+        engine.broker.adopt_saved_session()
+    if not engine.broker.token:
+        raise HTTPException(400, "Replay needs Groww candles. Log in to Groww on the desk Settings page first.")
+    lines = [f"{k} → {v}" for k, v in changes.items()]
+    settings["run_note"] = f"Best settings test from run #{run_id}: " + ", ".join(lines)
+    start = parse_start(run.start_time or "09:15")
+    await session.begin(_history_broker(), symbols, days[0], start, body.speed, end_day=days[-1], settings=settings,
+                        rule=rule, bot=bot, bot_name=bot_label)
+    return session.info()
+
+
+@app.get("/api/replay/runs/{run_id}/square-off/best")
+async def replay_run_square_off_best(run_id: int, basis: Literal["gross", "net"] = "gross"):
+    """Auto calculate: every combination of day target, loss limit, profit safety net and time drawn from the run's own
+    day highs / lows, ranked (holding up in both halves of the run first). Read-only, an estimate on the minute log."""
+    import run_analysis
+
+    out = await asyncio.to_thread(run_analysis.best_rules, run_id, basis)
+    if out is None:
+        raise HTTPException(404, "No such replay run")
+    return out
+
+
+@app.get("/api/replay/runs/{run_id}/square-off")
+async def replay_run_square_off(
+    run_id: int,
+    basis: Literal["gross", "net"] = "gross",
+    target: float = Query(0, ge=0, le=1e9),
+    loss: float = Query(0, ge=0, le=1e9),
+    at: str | None = Query(None, pattern=r"^\d{1,2}:\d{2}$"),
+    net_start: float = Query(0, ge=0, le=1e9),
+    net_keep: float = Query(70, ge=1, le=100),
+    net_start2: float = Query(0, ge=0, le=1e9),
+    net_keep2: float = Query(75, ge=1, le=100),
+):
+    """The auto square-off calculator: each day stopped at the first logged minute that reaches the day target, the
+    loss limit or the time. An estimate on the minute P&L log; nothing is replayed or ordered."""
+    import run_analysis
+
+    out = await asyncio.to_thread(run_analysis.square_off, run_id, basis, target, loss, at, net_start, net_keep, net_start2, net_keep2)
+    if out is None:
+        raise HTTPException(404, "No such replay run")
+    return out
+
+
 @app.get("/api/replay/runs/{run_id}/trades")
 async def replay_run_trades(run_id: int, symbol: str | None = None):
     """One run's trades with each one's best and worst move from entry (rupees per share)."""
@@ -3502,6 +4609,77 @@ async def replay_run_market_reads(run_id: int):
     if reads is None:
         raise HTTPException(404, "No such replay run")
     return reads
+
+
+@app.get("/api/replay/runs/{run_id}/trend-reads")
+async def replay_run_trend_reads(run_id: int, symbol: str = "", day: str = "", work_out: bool = False):
+    """The trend reading the backtest made at each candle close of its Trend quality stocks, and what the bot did
+    (trend_log.py). A run saved before readings were kept has none: with `work_out`, one stock and day are read again
+    from the cached 1-minute candles with the run's own settings (no positions, so only what the trend rule would have
+    said). Read-only."""
+    from models import ReplayRun
+    from replay import _run_settings
+
+    def run_row():
+        with session_factory()() as db:
+            run = db.get(ReplayRun, run_id)
+            return None if run is None else (_run_settings(run), [d for d in (run.days or "").split(",") if d])
+
+    found = await asyncio.to_thread(run_row)
+    if found is None:
+        raise HTTPException(404, "No such replay run")
+    settings, days = found
+    name = symbol.strip().upper()
+    # Only one stock's rows at a time (a run of 100 stocks over days holds tens of thousands); without a stock just the picker.
+    rows = await asyncio.to_thread(trend_log.for_run, run_id, name, day or None) if name else []
+    stocks = await asyncio.to_thread(trend_log.summary, run_id)
+    if rows or not work_out or not name:
+        return {"run_id": run_id, "source": "saved" if rows else "none", "rows": rows, "stocks": stocks, "days": days}
+    if not name or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day or ""):
+        raise HTTPException(400, "Pick one stock and one day to work the readings out.")
+    when = dt.date.fromisoformat(day)
+    colour = str(settings.get("entry_mode") or "SMA").upper() in ("COLOUR", "PATTERN")
+    minutes = int((settings.get("pattern_tf") if colour else settings.get("candle_minutes")) or (1 if colour else 1))
+    fast, slow = int(settings.get("sma_fast") or 9), int(settings.get("sma_slow") or 21)
+    cfg = types.SimpleNamespace(**{k: v for k, v in settings.items() if k.startswith("tq_")})
+
+    async def fetch(sym, start, end):
+        return await fetch_frame(_scan_broker(), sym, start, end)
+
+    await groww_pressure.wait_for_bots()
+    frame = await strategy_lab.load_tape(name, when - dt.timedelta(days=7), when, fetch)
+    if frame is None or frame.empty:
+        raise HTTPException(404, f"No 1-minute candles for {name} on {day}.")
+    out = await asyncio.to_thread(trend_log.work_out, frame, when, cfg, minutes, fast, slow)
+    for row in out:
+        row["symbol"] = name
+    return {"run_id": run_id, "source": "after", "rows": out, "stocks": stocks, "days": days}
+
+
+class RunNote(BaseModel):
+    note: str = Field(default="", max_length=2000)
+
+
+@app.put("/api/replay/runs/{run_id}/note")
+async def replay_run_note(run_id: int, body: RunNote):
+    """Save the person's notes on a backtest run (blank clears them). Display only; the run is not replayed."""
+    out = await asyncio.to_thread(replay_set_run_note, run_id, body.note)
+    if out is None:
+        raise HTTPException(404, "No such replay run")
+    return out
+
+
+class RunFavorite(BaseModel):
+    favorite: bool = True
+
+
+@app.put("/api/replay/runs/{run_id}/favorite")
+async def replay_run_favorite(run_id: int, body: RunFavorite):
+    """Star or un-star a backtest run (Backtests list and P&L dashboard filters). Display only."""
+    out = await asyncio.to_thread(replay_set_run_favorite, run_id, body.favorite)
+    if out is None:
+        raise HTTPException(404, "No such replay run")
+    return out
 
 
 @app.delete("/api/replay/runs/{run_id}")
@@ -3524,6 +4702,19 @@ class RunApply(BaseModel):
     stock_settings: bool = True
     # The bot trades real money: the page asked first.
     confirm_live: bool = False
+    # Which settings of the run: "run" = the replayed bot's strategy; "bot5" = the Bot 5 settings the run's
+    # fast-mover hand-off played with (its `fast_bot` snapshot: Bot 5's strategy fields and per-stock settings).
+    source: Literal["run", "bot5"] = "run"
+
+
+def bot5_saved(saved: dict) -> dict | None:
+    """A run's Bot 5 snapshot (fast_bot.replay_snapshot) in the shape `run_apply_data` reads, or None when the run
+    did not play the fast-mover hand-off."""
+    snap = saved.get("fast_bot")
+    if not isinstance(snap, dict) or not isinstance(snap.get("bot5"), dict) or not snap["bot5"]:
+        return None
+    stocks = snap.get("bot5_stocks")
+    return {**snap["bot5"], "stock_settings": stocks if isinstance(stocks, dict) else {}}
 
 
 def run_apply_data(saved: dict, reset: bool, with_stocks: bool) -> tuple[dict, list[str]]:
@@ -3578,6 +4769,10 @@ async def replay_run_apply(run_id: int, body: RunApply):
     saved = await asyncio.to_thread(_saved)
     if saved is None:
         raise HTTPException(404, "No such replay run")
+    if body.source == "bot5":
+        saved = bot5_saved(saved)
+        if saved is None:
+            raise HTTPException(400, f"Run #{run_id} did not play the fast-mover hand-off, so it kept no Bot 5 settings")
     if not any(k in saved for k in ConfigUpdate.model_fields):
         raise HTTPException(400, f"Run #{run_id} did not save its strategy settings")
     if body.to_desk != "research":
@@ -3683,13 +4878,28 @@ async def replay_bot_kill(bot: int = 1):
 
 
 def _scan_broker():
-    """The Groww session the Scalp scans download with: the bots' one, or on the backtest server its
-    own login (scan_session.py), so a scan there never shares the desk's rate limit with the bots."""
-    if server_role.is_backtest():
-        import scan_session
+    """The Groww session the Scalp scans download with: the scans' own key when one is saved (Settings → Broker keys →
+    "Groww (Scalp scans only)", scan_session.scan_key_session), else the bots' one, or on the backtest server its own
+    login (scan_session.py), so a scan never shares the live bots' session. Candles only."""
+    import scan_session
 
+    own_key = scan_session.scan_key_session()
+    if own_key is not None:
+        return own_key
+    if server_role.is_backtest():
         return scan_session.own_session()
     return engine.broker
+
+
+def _history_broker():
+    """The Groww session backtests read past candles with (replays, stock ranking, pick backtests, resumes, a chart's
+    past days): the scans' own key when one is logged in, so a long backtest never uses up the live bots' and price
+    feed's Groww limit on the main key (owner's case: "too many requests" while backtests downloaded). Candles only:
+    replays fill locally and never order. Falls back to the main login like the scans."""
+    broker = _scan_broker()
+    if broker is not engine.broker and not getattr(broker, "token", ""):
+        return engine.broker
+    return broker
 
 
 def _scan_job(fn, sma_fast: int, sma_slow: int, minutes: int, extra: tuple = (), cached: bool = False):
@@ -3709,8 +4919,17 @@ def _scan_job(fn, sma_fast: int, sma_slow: int, minutes: int, extra: tuple = (),
 
 class CrossScanStart(BaseModel):
     symbols: list[str] = Field(default_factory=list, max_length=CROSS_SCAN_MAX)
-    minutes: Literal[1, 2, 3, 5, 10, 15] = 5
+    minutes: Literal[1, 2, 3, 5, 10, 15, 30, 60] = 5
+    # The SMA periods to read (owner's request: 20 / 50 or his own numbers); 0 / 0 = the main desk's.
+    sma_fast: int = Field(default=0, ge=0, le=cross_scan.SMA_MAX)
+    sma_slow: int = Field(default=0, ge=0, le=cross_scan.SMA_MAX)
     force: bool = False
+
+
+def _scan_smas(fast: int = 0, slow: int = 0) -> tuple[int, int]:
+    """The SMA periods a Scalp scan reads: the ones asked for, else the main desk's. ValueError in plain words."""
+    cfg = engine.load_config()
+    return cross_scan.pick_smas(fast, slow, int(cfg.sma_fast), int(cfg.sma_slow))
 
 
 # Scalp page "Pause scans" (memory only: a restart resumes). Refuses new Cross / Trend quality
@@ -3743,6 +4962,7 @@ async def scans_pause(body: ScanPause):
         high52_scanner.stop("Stopped: scans are paused.")
         carry_scanner.stop("Stopped: scans are paused.")
         turn_scanner.stop("Stopped: scans are paused.")
+        bot_scanner.stop("Stopped: scans are paused.")
         first_candle_scanner.stop("Stopped: scans are paused.")
         scan_checker.stop("Stopped: scans are paused.")
     return {"paused": _scans_paused}
@@ -3779,20 +4999,20 @@ def _refuse_when_paused() -> None:
 async def cross_scan_start(body: CrossScanStart):
     """Start a cross scan (read-only: candles only, no order). Returns at once; poll GET /api/cross-scan.
 
-    Uses the main desk's SMA periods. The same candle (and the same stocks) is
+    Uses the SMA periods asked for, else the main desk's. The same candle (and the same stocks) is
     not scanned twice, and a rescan waits a minute.
     """
     _refuse_when_paused()
-    cfg = engine.load_config()
     try:
+        fast, slow = _scan_smas(body.sma_fast, body.sma_slow)
         return cross_scanner.start(
             body.symbols,
             lambda symbol, start, end: fetch_frame(_scan_broker(), symbol, start, end),
             minutes=body.minutes,
-            sma_fast=int(cfg.sma_fast),
-            sma_slow=int(cfg.sma_slow),
+            sma_fast=fast,
+            sma_slow=slow,
             force=body.force,
-            job=_scan_job(scan_worker.cross_job, int(cfg.sma_fast), int(cfg.sma_slow), body.minutes, cached=True),
+            job=_scan_job(scan_worker.cross_job, fast, slow, body.minutes, cached=True),
             meta={"stocks": len(body.symbols), "source": "manual"},
         )
     except ValueError as exc:
@@ -3806,14 +5026,22 @@ async def cross_scan_status():
 
 class ChopScanStart(BaseModel):
     symbols: list[str] = Field(default_factory=list, max_length=CROSS_SCAN_MAX)
-    minutes: Literal[1, 2, 3, 5, 10, 15] = 5
+    minutes: Literal[1, 2, 3, 5, 10, 15, 30, 60] = 5
+    # The SMA periods to read (owner's request: 20 / 50 or his own numbers); 0 / 0 = the main desk's.
+    sma_fast: int = Field(default=0, ge=0, le=cross_scan.SMA_MAX)
+    sma_slow: int = Field(default=0, ge=0, le=cross_scan.SMA_MAX)
+    # A third, longer SMA (0 = off): the rows then say whether the three lines are stacked and both gaps widening.
+    sma_third: int = Field(default=0, ge=0, le=cross_scan.SMA_MAX)
     quiet_min: int = Field(default=chop_scan.QUIET_MIN_DEFAULT, ge=1, le=375)
     alert_on_quiet: bool = False
     # Quiet-runner alerts only for stocks priced inside this range (₹; 0 = no bound).
     price_min: float = Field(default=0.0, ge=0)
     price_max: float = Field(default=0.0, ge=0)
-    # NORMAL = the real candles; HA = read everything on Heikin Ashi candles (prices shown stay real).
-    candles: Literal["NORMAL", "HA"] = "NORMAL"
+    # NORMAL = the real candles (SMA cross); COLOUR = the real candles read by colour; HA = Heikin Ashi candles
+    # (read by colour too). Prices shown stay real.
+    candles: Literal["NORMAL", "COLOUR", "HA"] = "NORMAL"
+    # Today's first N candles of the chosen size left out of the trend read (0 = off; chop_scan.analyze `skip`).
+    skip_candles: int = Field(default=0, ge=0, le=chop_scan.MAX_SKIP_CANDLES)
     force: bool = False
 
 
@@ -3846,26 +5074,45 @@ def _start_chop(
     force: bool,
     source: str = "manual",
     candles: str = chop_scan.NORMAL,
+    skip_candles: int = 0,
+    sma_fast: int = 0,
+    sma_slow: int = 0,
+    sma_third: int = 0,
 ):
-    cfg = engine.load_config()
+    fast, slow = _scan_smas(sma_fast, sma_slow)
+    if not sma_third and candles != getattr(chop_scan, "COLOUR", "COLOUR"):
+        # The Trend quality auto-arm asks for the three-SMA stack: read it on every pass, so its condition can pass.
+        alerts = scalp_alerts.load()
+        if alerts.arm_strong_on and scalp_alerts.stack_needed(alerts) and alerts.arm_strong_third not in (fast, slow):
+            sma_third = alerts.arm_strong_third
+    try:
+        third = chop_scan.pick_third(sma_third, slow, fast)
+    except ValueError:
+        if source == "manual":
+            raise
+        third = 0  # a saved third SMA that no longer fits the desk's own periods: the automatic scan runs without it
     return chop_scanner.start(
         symbols,
         lambda symbol, start, end: fetch_frame(_scan_broker(), symbol, start, end),
         minutes=minutes,
-        sma_fast=int(cfg.sma_fast),
-        sma_slow=int(cfg.sma_slow),
+        sma_fast=fast,
+        sma_slow=slow,
         quiet_min=quiet_min,
         alert_on_quiet=alert_on_quiet,
         alert_cb=_chop_alert if alert_on_quiet else None,
         force=force,
         price_min=price_min,
         price_max=price_max,
-        job=_scan_job(scan_worker.chop_job, int(cfg.sma_fast), int(cfg.sma_slow), minutes, extra=(quiet_min, candles == chop_scan.HEIKIN_ASHI), cached=True),
+        job=_scan_job(scan_worker.chop_job, fast, slow, minutes, extra=(quiet_min, chop_scan.candle_kind(candles), chop_scan.skip_minutes(skip_candles, minutes), third), cached=True),
         candles=candles,
+        skip_candles=skip_candles,
+        sma_third=third,
         meta={
+            "sma_third": third,
             "stocks": len(symbols),
             "source": source,
             "candles": candles,
+            "skip_candles": skip_candles,
             "alert_on_quiet": alert_on_quiet,
             "price_min": price_min,
             "price_max": price_max,
@@ -3894,6 +5141,10 @@ async def chop_scan_start(body: ChopScanStart):
             price_max=body.price_max,
             force=body.force,
             candles=body.candles,
+            skip_candles=body.skip_candles,
+            sma_fast=body.sma_fast,
+            sma_slow=body.sma_slow,
+            sma_third=body.sma_third,
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -3957,20 +5208,29 @@ async def _chop_auto_start(s: chop_auto.AutoSettings) -> None:
         force=True,
         source="auto",
         candles=s.candles,
+        skip_candles=s.skip_candles,
+        sma_fast=s.sma_fast,
+        sma_slow=s.sma_slow,
+        sma_third=s.sma_third,
     )
 
 
 class ChopAutoUpdate(BaseModel):
     on: bool | None = None
     every_min: Literal[1, 2, 3, 4, 5, 10, 15, 20, 30, 45, 60] | None = None
-    minutes: Literal[1, 2, 3, 5, 10, 15] | None = None
+    minutes: Literal[1, 2, 3, 5, 10, 15, 30, 60] | None = None
+    # The card's SMA periods; 0 / 0 = the main desk's. Sent together.
+    sma_fast: int | None = Field(default=None, ge=0, le=cross_scan.SMA_MAX)
+    sma_slow: int | None = Field(default=None, ge=0, le=cross_scan.SMA_MAX)
+    sma_third: int | None = Field(default=None, ge=0, le=cross_scan.SMA_MAX)
     armed_only: bool | None = None
     quiet_min: int | None = Field(default=None, ge=1, le=375)
     alert_on_quiet: bool | None = None
     price_min: float | None = Field(default=None, ge=0)
     price_max: float | None = Field(default=None, ge=0)
     lists: list[Literal["armed", "fno", "nifty50", "nifty100", "niftybank"]] | None = None
-    candles: Literal["NORMAL", "HA"] | None = None
+    candles: Literal["NORMAL", "COLOUR", "HA"] | None = None
+    skip_candles: int | None = Field(default=None, ge=0, le=chop_scan.MAX_SKIP_CANDLES)
 
 
 @app.put("/api/chop-scan/auto")
@@ -3978,6 +5238,11 @@ async def chop_scan_auto(body: ChopAutoUpdate):
     """Turn the server's Trend quality re-scan on/off, set how often, and the choices it scans with."""
     if body.on and not server_role.scans_enabled():
         raise HTTPException(409, server_role.SCANS_OFF_TEXT)
+    if body.sma_fast is not None or body.sma_slow is not None:
+        try:
+            cross_scan.pick_smas(body.sma_fast, body.sma_slow, 9, 21)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
     chop_autos.update(**body.model_dump())
     return chop_autos.snapshot()
 
@@ -4039,10 +5304,19 @@ class ScalpAlertUpdate(BaseModel):
     arm_strong_bot: int | None = Field(default=None, ge=1, le=5)
     arm_pressure_on: bool | None = None
     arm_pressure_bot: int | None = Field(default=None, ge=1, le=5)
+    # Force order when armed: the bot enters at once on each auto-armed stock (its entry rule picks the side).
+    arm_strong_force: bool | None = None
+    arm_pressure_force: bool | None = None
     arm_max_day: int | None = Field(default=None, ge=1, le=50)
     # Auto-arm price range (₹, 0 = no bound).
     arm_price_min: float | None = Field(default=None, ge=0, le=1_000_000)
     arm_price_max: float | None = Field(default=None, ge=0, le=1_000_000)
+    # Trend quality auto-arm: the three SMAs stacked the trend's way / both gaps widening N candles (third SMA).
+    arm_strong_stack: bool | None = None
+    arm_strong_widen: int | None = Field(default=None, ge=0, le=scalp_alerts.STACK_WIDEN_MAX)
+    arm_strong_third: int | None = Field(default=None, ge=3, le=200)
+    # Trend quality auto-arm: only stocks the bot would trade at once (its signal and every entry check).
+    arm_strong_ready: bool | None = None
     # Auto-arm a LIVE bot too (real Groww orders on its next signal); turning it on needs confirm_live.
     arm_live: bool | None = None
     arm_live_max_day: int | None = Field(default=None, ge=1, le=10)
@@ -4063,14 +5337,29 @@ async def scalp_alerts_put(body: ScalpAlertUpdate):
     bot" needs confirm_live (409 without): auto-armed stocks on a LIVE bot are traded with real Groww orders."""
     raw = body.model_dump(exclude_none=True)
     confirm = bool(raw.pop("confirm_live", False))
-    if raw.get("arm_live") and not confirm:
-        current = await asyncio.to_thread(scalp_alerts.load)
-        if not current.arm_live:
-            raise HTTPException(
-                409,
-                "Auto-arming a LIVE bot means real Groww orders on its next signal. Confirm it on the page "
-                "(confirm_live) to turn it on.",
-            )
+    current = await asyncio.to_thread(scalp_alerts.load)
+    if raw.get("arm_live") and not confirm and not current.arm_live:
+        raise HTTPException(
+            409,
+            "Auto-arming a LIVE bot means real Groww orders on its next signal. Confirm it on the page "
+            "(confirm_live) to turn it on.",
+        )
+    # With a LIVE bot allowed, "Force order when armed" sends a real Groww order the moment a stock is armed.
+    live_after = bool(raw.get("arm_live", current.arm_live))
+    force_new = any(raw.get(k) and not getattr(current, k) for k in ("arm_strong_force", "arm_pressure_force"))
+    force_after = any(bool(raw.get(k, getattr(current, k))) for k in ("arm_strong_force", "arm_pressure_force"))
+    if live_after and not confirm and (force_new or (force_after and raw.get("arm_live") and not current.arm_live)):
+        raise HTTPException(
+            409,
+            "With \"Also arm a LIVE bot\" on, \"Force order when armed\" places a real Groww order the moment a stock "
+            "is auto-armed. Confirm it on the page (confirm_live) to turn it on.",
+        )
+    third = raw.get("arm_strong_third")
+    if third is not None:
+        cfg = engine.load_config() if engine is not None else None
+        fast, slow = (int(cfg.sma_fast), int(cfg.sma_slow)) if cfg is not None else (9, 21)
+        if third in (fast, slow):
+            raise HTTPException(400, f"The third SMA must be a different length from SMA {fast} and SMA {slow}.")
     await asyncio.to_thread(scalp_alerts.save, raw)
     return await asyncio.to_thread(scalp_alerts.view)
 
@@ -4187,6 +5476,66 @@ async def _auto_arm_arm(bot: int, symbol: str, source: str, live: bool = False) 
     return await _scan_arm_arm(bot, symbol, source, live, remote=_auto_arm_remote())
 
 
+async def _auto_arm_force(bot: int, symbol: str, live: bool = False) -> tuple[bool, str]:
+    """Auto-arm's "Force order when armed": the bot enters at once on a stock it was just armed with (its entry rule
+    picks the side: colour mode the last closed colour candle, else the SMA side). (placed, note)."""
+    if _auto_arm_remote():
+        from app.api import routes_link
+
+        try:
+            res = await routes_link._to_desk(
+                "POST", routes_link.FORCE_PATH, {"target": str(bot), "symbol": symbol, "confirm_live": live}
+            )
+        except HTTPException as exc:
+            return False, str(exc.detail)
+        try:
+            data = json.loads(res.body)
+        except (ValueError, AttributeError):
+            data = {}
+        if res.status_code == 200:
+            return True, str(data.get("last_signal") or "ordered")
+        return False, str(data.get("detail") or f"the desk answered {res.status_code}")
+    eng = _bot_engine_for(bot)
+    try:
+        result = await eng.force_order(symbol, auto=True)
+    except ForceRefused as exc:
+        return False, str(exc)
+    # A check can still say no inside the order path (cap, loss lock, one LIVE bot per stock): placed = now held.
+    return symbol.upper() in eng.positions, str(result)
+
+
+async def arm_ready(bot: int, symbol: str, side: str) -> str | None:
+    """Would `bot` trade `symbol` on `side` at once? None = yes, else why not (StrategyEngine.ready_refusal: its own
+    entry signal and every ticked entry check on the stock's candles). Read-only, no order."""
+    try:
+        eng = _bot_engine_for(int(bot))
+    except KeyError:
+        return f"Bot {bot} was not found"
+    return await eng.ready_refusal(symbol, side)
+
+
+async def _auto_arm_ready(bot: int, symbol: str, side: str) -> str | None:
+    """Auto-arm's "only when the bot would trade it now": asked on the server whose bots are armed (the desk's over
+    the link from the scanner / a backtest server arming the desk)."""
+    if _auto_arm_remote():
+        from app.api import routes_link
+
+        try:
+            res = await routes_link._to_desk(
+                "POST", routes_link.READY_PATH, {"target": str(bot), "symbol": symbol, "side": str(side or "UP")}
+            )
+        except HTTPException as exc:
+            return f"the desk could not be asked ({exc.detail})"
+        try:
+            data = json.loads(res.body)
+        except (ValueError, AttributeError):
+            data = {}
+        if res.status_code != 200:
+            return f"the desk could not be asked ({data.get('detail') or res.status_code})"
+        return data.get("why") or None
+    return await arm_ready(bot, symbol, side)
+
+
 async def _auto_arm_notify(message: str) -> None:
     from app.services.alert_notifier import alert_notifier
 
@@ -4204,7 +5553,10 @@ def pressure_note(snapshot: dict) -> int:
 
 async def auto_arm_after(kind: str, snapshot: dict) -> dict | None:
     """Auto-arm after a finished Trend quality pass (`strong`) or Most active scan (`pressure`). Never raises."""
-    return await auto_arm.after_scan(kind, snapshot, bots=_auto_arm_bots, arm=_auto_arm_arm, notify=_auto_arm_notify)
+    return await auto_arm.after_scan(
+        kind, snapshot, bots=_auto_arm_bots, arm=_auto_arm_arm, notify=_auto_arm_notify, force=_auto_arm_force,
+        ready=_auto_arm_ready,
+    )
 
 
 def _scan_arm_hooks() -> dict:
@@ -4523,6 +5875,160 @@ async def turn_scan_status():
     return {**turn_scanner.snapshot(), "alert": _turn_alert["on"], "paused": _scans_paused}
 
 
+# ---- Bot-ready scan (bot_scan.py): which stocks would this bot trade right now? -------------------------------
+bot_scanner = bot_scan.BotScanner()
+_bot_scan_last = {"started": 0.0}
+_bot_scan_loop_task: asyncio.Task | None = None
+
+
+def _bot_scan_reader(eng: StrategyEngine, cfg, hours: bool):
+    """One stock's verdict for the Bot-ready scan: its 1-minute candles (a bot's own tape when one watches it, else
+    the day cache plus today's download on the scans' Groww login, paced, after the bots), then the bot's own reading
+    (StrategyEngine.ready_read). Read-only."""
+    own = _cfg_for(cfg, "")
+    need_days = candles_mod.history_need(
+        int(getattr(own, "candle_minutes", 1) or 1),
+        max(int(own.sma_slow or 21), stack_entry_mod.longest(own)),
+    )[0]
+    today = dt.datetime.now(IST).date()
+    first = today - dt.timedelta(days=max(5, int(need_days)))
+
+    async def fetch(symbol, start, end):
+        await groww_pressure.wait_for_bots()
+        try:
+            return await fetch_frame(_scan_broker(), symbol, start, end)
+        finally:
+            await asyncio.sleep(scan_worker.MIN_GAP_SEC)
+
+    async def read(symbol: str) -> dict:
+        tape, ltp = _tape_for(symbol), None
+        if tape is not None:
+            for e in [engine, *bot_engines.values()]:
+                ltp = getattr(e, "_ltps", {}).get(symbol) or ltp
+        else:
+            tape = await strategy_lab.load_tape(symbol, first, today, fetch)
+        verdict = eng.ready_read(symbol, tape, ltp, None, cfg, hours)
+        await asyncio.sleep(0)  # let the bots' own pass run between two stocks
+        return verdict
+
+    return read
+
+
+async def _bot_scan_start(source: str = "manual", symbols: list[str] | None = None) -> dict:
+    if server_role.is_scanner():
+        raise HTTPException(400, "The Bot-ready scan reads a bot's own settings, so it runs where the bots are: open it on the desk.")
+    _refuse_when_paused()
+    s = await asyncio.to_thread(bot_scan.load)
+    try:
+        eng = _bot_engine_for(int(s.bot))
+    except KeyError:
+        raise HTTPException(400, f"Bot {s.bot} is not on this server.") from None
+    cfg = eng.load_config()
+    names = symbols or await _auto_symbols(False, s.lists)
+    try:
+        return bot_scanner.start(
+            names, _bot_scan_reader(eng, cfg, market_is_open()), bot=int(s.bot),
+            bot_name=(getattr(cfg, "bot_name", None) or f"Bot {s.bot}"),
+            mode=(cfg.trading_mode or "PAPER").upper(), rules=bot_scan.rules(_cfg_for(cfg, "")), source=source,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+async def _bot_scan_arm(bot: int, symbol: str, source: str) -> str | None:
+    return await _scan_arm_arm(bot, symbol, source, False, remote=False)
+
+
+async def _bot_scan_done(rows: list[dict], bot: int) -> None:
+    async def bots():
+        return await _scan_arm_bots(remote=False)
+
+    await bot_scan.after_scan(rows, bot, bots=bots, arm=_bot_scan_arm, notify=_auto_arm_notify)
+
+
+bot_scanner.on_done = _bot_scan_done
+
+
+async def _bot_scan_loop() -> None:
+    """The Bot-ready scan by itself every `every_min` minutes while NSE is open (settings: `auto`)."""
+    while True:
+        await asyncio.sleep(bot_scan.CHECK_SEC)
+        try:
+            if _scans_paused or not server_role.scans_enabled() or server_role.is_scanner() or not market_is_open():
+                continue
+            s = await asyncio.to_thread(bot_scan.load)
+            if bot_scanner.running or not bot_scan.due(s, _bot_scan_last["started"], time.monotonic()):
+                continue
+            _bot_scan_last["started"] = time.monotonic()
+            await _bot_scan_start("auto")
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - the loop never dies on one bad pass
+            logging.getLogger("sma.bot_scan").exception("auto bot-ready scan failed")
+
+
+def _start_bot_scan_loop() -> None:
+    global _bot_scan_loop_task
+    if _bot_scan_loop_task is None or _bot_scan_loop_task.done():
+        _bot_scan_loop_task = asyncio.create_task(_bot_scan_loop())
+
+
+class BotScanSettings(BaseModel):
+    bot: int | None = Field(default=None, ge=1, le=5)
+    lists: list[Literal["armed", "fno", "nifty50", "nifty100", "niftybank"]] | None = None
+    side: Literal["BOTH", "LONG", "SHORT"] | None = None
+    auto: bool | None = None
+    every_min: Literal[1, 2, 3, 5, 10, 15, 30] | None = None
+    arm: bool | None = None
+    arm_max_day: int | None = Field(default=None, ge=1, le=bot_scan.MAX_DAY)
+
+
+def _bot_scan_view() -> dict:
+    s = bot_scan.load()
+    out = {**bot_scanner.snapshot(), "settings": dataclasses.asdict(s), "paused": _scans_paused,
+           "every_choices": list(bot_scan.EVERY_CHOICES), "recent": bot_scan.recent[:10],
+           "armed_today": list(bot_scan.armed_today(dt.datetime.now(IST)))}
+    try:
+        # What the picked bot asks for right now, even before the first scan.
+        cfg = _bot_engine_for(int(s.bot)).load_config()
+        out["bot_rules"] = bot_scan.rules(_cfg_for(cfg, ""))
+        out["bot_mode"] = (cfg.trading_mode or "PAPER").upper()
+    except Exception:  # noqa: BLE001
+        out["bot_rules"], out["bot_mode"] = None, None
+    return out
+
+
+@app.get("/api/bot-scan")
+async def bot_scan_status():
+    """The Bot-ready scan (bot_scan.py): the last pass's rows, its settings and what the picked bot asks for."""
+    return await asyncio.to_thread(_bot_scan_view)
+
+
+@app.put("/api/bot-scan/settings")
+async def bot_scan_settings(body: BotScanSettings):
+    """Save the Bot-ready scan's bot, stock lists, side, auto scan and auto-arm. Nothing is ordered."""
+    await asyncio.to_thread(bot_scan.save, body.model_dump(exclude_none=True))
+    return await asyncio.to_thread(_bot_scan_view)
+
+
+class BotScanStart(BaseModel):
+    symbols: list[str] = Field(default_factory=list, max_length=CROSS_SCAN_MAX)
+
+
+@app.post("/api/bot-scan/start")
+async def bot_scan_start(body: BotScanStart):
+    """Start one Bot-ready pass (read-only: candles and the bot's own checks, no order). Poll GET /api/bot-scan."""
+    _bot_scan_last["started"] = time.monotonic()
+    await _bot_scan_start("manual", [s for s in body.symbols if is_nse_symbol((s or "").strip().upper())] or None)
+    return await asyncio.to_thread(_bot_scan_view)
+
+
+@app.post("/api/bot-scan/stop")
+async def bot_scan_stop():
+    bot_scanner.stop("Stopped.")
+    return await asyncio.to_thread(_bot_scan_view)
+
+
 class High52ScanStart(BaseModel):
     symbols: list[str] = Field(default_factory=list, max_length=CROSS_SCAN_MAX)
     force: bool = False
@@ -4613,6 +6119,87 @@ async def open_pnl(
         "every_sec": open_pnl_log.EVERY_SEC,
         "keep_days": open_pnl_log.keep_days(),
     }
+
+
+# ---- Missed entries of the live desks (skip_log.py; display only) ------------------------------------------------------
+_skip_save_task: asyncio.Task | None = None
+
+
+def _skip_desk_bot(desk: str, eng) -> int:
+    return 1 if desk == "research" else int(desk)
+
+
+def _save_live_why() -> None:
+    """Every live desk's candle notes since the last save go to candle_why.db (the chart of a past live day reads them)."""
+    for desk, eng in _open_pnl_desks():
+        rows, eng.why_live = list(getattr(eng, "why_live", []) or []), []
+        if rows:
+            candle_why.save_live(candle_why.live_key(_skip_desk_bot(desk, eng), desk == "research"), rows)
+
+
+def _save_live_skips() -> None:
+    try:
+        _save_live_why()
+    except Exception:  # noqa: BLE001 - bookkeeping only
+        logging.getLogger("sma.candlewhy").exception("saving the live candle notes failed")
+    for desk, eng in _open_pnl_desks():
+        book = getattr(eng, "skips", None)
+        if book is not None and book.rows:
+            skip_log.save_live(_skip_desk_bot(desk, eng), book, eng._tapes)  # noqa: SLF001
+
+
+async def _skip_save_loop() -> None:
+    """Every few minutes the live desks' missed entries go to skip_log.db, so a restart keeps the day's list."""
+    while True:
+        await asyncio.sleep(180)
+        try:
+            await asyncio.to_thread(_save_live_skips)
+        except Exception:  # noqa: BLE001 - bookkeeping only
+            logging.getLogger("sma.skiplog").exception("saving the live missed entries failed")
+
+
+def _start_skip_save_loop() -> None:
+    global _skip_save_task
+    if _skip_save_task is None or _skip_save_task.done():
+        _skip_save_task = asyncio.create_task(_skip_save_loop())
+
+
+@app.get("/api/skips")
+async def live_skips(
+    desk: Literal["1", "2", "3", "4", "5", "research"] = "1",
+    day: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    mode: Literal["LIVE", "PAPER", "RESEARCH"] | None = None,
+):
+    """A live desk's missed entries on one IST day (today when none): every signal the bot did not take, with the
+    reasons, added up like a backtest run's (skip_log.analyze). `mode` = which book (default the desk's mode now).
+    Read-only: nothing is changed or ordered."""
+    eng = _desk_engine(desk)
+    pick = day or dt.datetime.now(IST).date().isoformat()
+    if mode is None:
+        mode = "RESEARCH" if desk == "research" else ((eng.load_config().trading_mode or "PAPER").upper())
+        if mode not in skip_log.BOOKS:
+            mode = "PAPER"
+    bot = _skip_desk_bot(desk, eng)
+
+    def read() -> dict:
+        from models import TradeLog
+        from strategy_engine import _mode_filter, bot_rows
+
+        book = getattr(eng, "skips", None)
+        if book is not None and book.rows and book.day == pick:
+            skip_log.save_live(bot, book, eng._tapes)  # noqa: SLF001
+        rows = skip_log.for_day(skip_log.live_key(bot, mode), pick)
+        start = dt.datetime.fromisoformat(pick)
+        with session_factory()() as db:
+            q = db.query(TradeLog).filter(_mode_filter(mode), TradeLog.entry_time >= start,
+                                          TradeLog.entry_time < start + dt.timedelta(days=1))
+            if desk != "research":
+                q = q.filter(bot_rows(bot))
+            trades = q.count()
+        days = skip_log.live_days(skip_log.live_key(bot, mode))
+        return {**skip_log.analyze(rows, trades), "desk": desk, "day": pick, "mode": mode, "saved_days": days}
+
+    return await asyncio.to_thread(read)
 
 
 @app.get("/api/arm-log")
@@ -4752,9 +6339,10 @@ async def pnl_dashboard_options():
             }
 
     info = await asyncio.to_thread(names)
+    stars = await asyncio.to_thread(replay_favorite_ids)
     market = await asyncio.to_thread(open_pnl_log.days, None, 400)
     return {
-        "runs": [{**r, **info.get(r["run_id"], {})} for r in runs],
+        "runs": [{**r, **info.get(r["run_id"], {}), "favorite": r["run_id"] in stars} for r in runs],
         "market_days": [d["day"] for d in market],
         "desks": list(OPEN_PNL_DESKS),
         "steps": list(pnl_dashboard.STEPS),
@@ -4815,7 +6403,7 @@ async def scan_history_list(
 async def scan_history_across(
     days: str = Query(..., description="Comma-separated YYYY-MM-DD days, at most 10"),
     minutes: int | None = Query(None, ge=1, le=60),
-    candles: Literal["NORMAL", "HA"] | None = None,
+    candles: Literal["NORMAL", "COLOUR", "HA"] | None = None,
 ):
     """Every saved Trend quality scan of one or more days with the rows the History tab's "Across days" filter
     reads (scan_history.chop_rows). Read-only."""
@@ -4964,8 +6552,9 @@ async def trades():
 
 
 @app.get("/api/trades/book")
-async def trades_book(mode: str = "PAPER", limit: int = BOOK_LIMIT, bot: int | None = None):
-    """One book's newest trades, up to 20,000, for the blotter. `bot` keeps one SMA bot's PAPER/LIVE trades."""
+async def trades_book(mode: str = "PAPER", limit: int = BOOK_LIMIT, bot: int | None = None, run: int | None = None):
+    """One book's newest trades, up to 20,000, for the blotter. `bot` keeps one SMA bot's PAPER/LIVE trades;
+    `run` keeps one backtest run's trades (the Replay blotter's Run # filter), however old the run."""
     book = (mode or "PAPER").upper()
     if book not in BOOKS:
         raise HTTPException(status_code=422, detail=f"mode must be one of {', '.join(BOOKS)}")
@@ -4977,7 +6566,7 @@ async def trades_book(mode: str = "PAPER", limit: int = BOOK_LIMIT, bot: int | N
     only = bot if book in ("PAPER", "LIVE") else None
 
     def build() -> tuple[bytes, dict[str, str]]:
-        data = src.book(book, limit, only)
+        data = src.book(book, limit, only, run)
         rows, strategies = pack_strategies(attach_market_prices(src.with_open_extremes(data["rows"]), ltps))
         payload = json.dumps({"mode": book, "total": data["total"], "rows": rows, "strategies": strategies}).encode()
         # Compress in this same thread when it is worth it, so the gzip middleware
@@ -5428,6 +7017,26 @@ async def regime_study_stop():
 # ---------------------------------------------------------------------------
 
 
+class LabAutoArm(BaseModel):
+    """The Trend quality auto-arm rule for the Strategy lab's picks; a value left None takes the live auto-arm's own
+    (the Scalp alerts' settings), as `_auto_arm_rule` reads them."""
+
+    first: str = "09:30"
+    last: str = "14:30"
+    every_min: Literal[1, 2, 3, 5, 10, 15, 30] = 5
+    minutes: Literal[1, 3, 5, 10, 15] = 5
+    candles: Literal["NORMAL", "HA"] = "NORMAL"
+    skip_candles: int = Field(default=0, ge=0, le=chop_scan.MAX_SKIP_CANDLES)
+    min_checks: int | None = Field(default=None, ge=5, le=7)
+    side: Literal["BOTH", "UP", "DOWN"] | None = None
+    stack: bool | None = None
+    widen: int | None = Field(default=None, ge=0, le=scalp_alerts.STACK_WIDEN_MAX)
+    third: int | None = Field(default=None, ge=3, le=200)
+    max_day: int | None = Field(default=None, ge=1, le=auto_arm.MAX_DAY)
+    price_min: float | None = Field(default=None, ge=0, le=1_000_000)
+    price_max: float | None = Field(default=None, ge=0, le=1_000_000)
+
+
 class StrategyLabStart(BaseModel):
     symbols: list[str] = Field(default_factory=list, max_length=strategy_lab.MAX_STOCKS)
     date: str
@@ -5436,6 +7045,27 @@ class StrategyLabStart(BaseModel):
     label: str = ""
     # The candle to read every stock on (0 / None = the bot's own).
     minutes: Literal[0, 1, 2, 3, 5, 10, 15] | None = None
+    # The Numbers panel: rule numbers for this read only (every stock, the bot's Settings untouched).
+    numbers: dict[str, Any] | None = None
+    #: Pick the stocks the way the Trend quality auto-arm would have (`symbols` = the stocks the rule reads): each day
+    #: only the stocks it armed count, and only their trades after the arm minute, as live. None = every stock, all day.
+    auto_arm: LabAutoArm | None = None
+
+
+def _lab_numbers(raw: dict | None) -> dict:
+    """The Numbers panel's values, checked like Save (ConfigUpdate bounds); only strategy_lab.NUMBER_FIELDS."""
+    raw = {k: v for k, v in (raw or {}).items() if v is not None and v != ""}
+    bad = sorted(k for k in raw if k not in strategy_lab.NUMBER_NAMES)
+    if bad:
+        raise HTTPException(400, f"Not a lab number: {', '.join(bad)}")
+    if not raw:
+        return {}
+    try:
+        checked = ConfigUpdate(**raw)
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        raise HTTPException(400, f"{'.'.join(str(x) for x in first.get('loc', []))}: {first.get('msg')}") from exc
+    return {k: getattr(checked, k) for k in raw}
 
 
 class StrategyLabChoice(BaseModel):
@@ -5446,6 +7076,22 @@ class StrategyLabChoice(BaseModel):
     entry_from: str = "09:20"
     entry_to: str = "15:30"
     qty: int = Field(default=0, ge=0, le=1_000_000)
+    #: Only these stocks count (the Stocks tab's tick boxes); empty = every stock of the run.
+    symbols: list[str] = Field(default_factory=list, max_length=strategy_lab.MAX_STOCKS)
+    #: Intraday margin % of a trade's value, for the capital it needs (20 = Groww MIS 5x).
+    margin_pct: float = Field(default=strategy_lab.DEFAULT_MARGIN_PCT, ge=1, le=100)
+    #: What opens trades: CROSS (the SMA cross) or STACK (three SMAs stacked, both gaps widening, each gap at least
+    #: `stack_gap` %, one of strategy_lab.STACK_GAPS).
+    source: Literal["CROSS", "STACK"] = "CROSS"
+    stack_gap: float = Field(default=0.05, ge=0, le=5)
+    #: Both gaps widened this many candles in a row (one of strategy_lab.STACK_WIDENS); None = the bot's own count.
+    stack_widen: int | None = Field(default=None, ge=1, le=10)
+    #: Only a fresh line-up: the lines stacked at most this many candles before the entry (0 = not checked).
+    stack_fresh: int = Field(default=0, ge=0, le=stack_entry_mod.FRESH_MAX)
+    #: Loss limit per trade in ₹ (trade_loss.py): that trade closes once its open loss reaches it; 0 = off.
+    trade_loss_rs: float = Field(default=0, ge=0, le=trade_loss_mod.MAX_RS)
+    #: Wait for a Fibonacci pullback (fibonacci.py): trades enter at the level instead of the next open.
+    fib_pull: bool = False
 
 
 def _lab_job_or_404(job_id: str) -> tuple[dict, list[dict]]:
@@ -5470,7 +7116,23 @@ def _lab_rules() -> dict:
         "exits": [{"name": k, "label": v} for k, v in strategy_lab.EXIT_RULES.items()],
         "stops": [{"name": k, "label": strategy_lab.STOP_LABELS[k]} for k in strategy_lab.STOPS],
         "targets": [{"name": k, "label": v} for k, v in strategy_lab.TARGETS.items()],
+        "pulls": [{"name": k, "label": v} for k, v in strategy_lab.PULLS.items()],
+        "numbers": strategy_lab.NUMBER_FIELDS,
+        "sources": [{"name": k, "label": v} for k, v in strategy_lab.ENTRY_SOURCES.items()],
+        "stack_gaps": list(strategy_lab.STACK_GAPS),
+        "stack_widens": list(strategy_lab.STACK_WIDENS),
     }
+
+
+def _lab_not_played(cfg, symbols: list[str]) -> list[dict]:
+    """The bot's settings in use (shared, and the picked stocks' own) that the Strategy lab does not play."""
+    wanted = {str(s).strip().upper() for s in symbols}
+    own = {name: fields for name, fields in stock_settings(cfg).items() if name.upper() in wanted}
+    try:
+        return strategy_lab.not_played_all(_strategy_fields(_config_dict(cfg)), own, strategy_defaults(), backtest_compare.in_use)
+    except Exception:  # noqa: BLE001 - a note for the page; never stops a run
+        logging.getLogger("sma.strategy_lab").exception("could not list the settings the lab does not play")
+        return []
 
 
 @app.post("/api/strategy-lab/start")
@@ -5487,23 +7149,41 @@ async def strategy_lab_start(body: StrategyLabStart):
         last = dt.date.fromisoformat(body.end_date) if body.end_date else first
     except ValueError as exc:
         raise HTTPException(400, "Dates must be YYYY-MM-DD.") from exc
-    if last >= dt.datetime.now(IST).date():
-        raise HTTPException(400, "The lab reads finished days only: pick an end date before today.")
+    now_ist = dt.datetime.now(IST)
+    today_closed = now_ist.time() >= dt.time(15, 30)  # after the close today is a finished day too (not cached)
+    if last > now_ist.date() or (last == now_ist.date() and not today_closed):
+        raise HTTPException(400, "The lab reads finished days only: today counts once the market closes at 15:30.")
     bot_engine = _bots_by_number().get(body.bot)
     if bot_engine is None:
         raise HTTPException(400, "Bot must be 1-4.")
     cfg = bot_engine.load_config()
+    numbers = _lab_numbers(body.numbers)
 
     def cfg_for(symbol: str):
-        return _cfg_for(cfg, symbol)
+        return strategy_lab.apply_numbers(_cfg_for(cfg, symbol), numbers)
 
     async def fetch(name, start, end):
         return await fetch_frame(_scan_broker(), name, start, end)
 
+    rule = None
+    if body.auto_arm is not None:
+        try:
+            arm_first = parse_start(body.auto_arm.first)
+            arm_last = parse_start(body.auto_arm.last)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if not (dt.time(9, 15) <= arm_first <= arm_last <= dt.time(15, 25)):
+            raise HTTPException(400, "Arm between 09:15 and 15:25 IST, the first time before the last.")
+        alerts = await asyncio.to_thread(scalp_alerts.load)
+        rule = _auto_arm_rule(body.auto_arm, "TREND", arm_first, arm_last, None, alerts, engine.load_config())
     try:
         job = strategy_lab.lab().start(
-            body.symbols, first, last, body.bot, cfg_for, fetch, wait=groww_pressure.wait_for_bots, label=body.label, minutes=body.minutes or None
+            body.symbols, first, last, body.bot, cfg_for, fetch, wait=groww_pressure.wait_for_bots, label=body.label,
+            minutes=body.minutes or None, pick_rule=rule, not_played=_lab_not_played(cfg, body.symbols),
+            numbers=numbers, fields=strategy_lab.numbers_of(strategy_lab.apply_numbers(cfg, numbers)),
         )
+        if body.auto_arm is not None:  # kept so the Numbers panel's re-read picks the stocks the same way
+            job["arm_body"] = body.auto_arm.model_dump(mode="json")
     except RuntimeError as exc:
         raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
@@ -5517,13 +7197,35 @@ async def strategy_lab_stop():
     return strategy_lab.lab().stop()
 
 
+def _lab_not_played_now(job: dict) -> list[dict] | None:
+    """What the run's bot has on NOW that the lab does not play (owner's case: the list saved when the days were read
+    still showed settings the bot no longer had after a reset). None when the bot cannot be read."""
+    try:
+        cfg = _desk_engine(str(int(job.get("bot") or 1))).load_config()
+    except Exception:  # noqa: BLE001 - fall back to the list saved with the run
+        return None
+    return _lab_not_played(cfg, list(job.get("symbols") or []))
+
+
 @app.get("/api/strategy-lab/{job_id}")
 async def strategy_lab_job(job_id: str):
-    """One run: its settings, the bot's own switches as the starting choice, and that choice evaluated."""
+    """One run: its settings, the bot's own switches as the starting choice, and that choice evaluated. `not_played`
+    is worked out from the bot's settings now, not when the days were read."""
     job, rows = _lab_job_or_404(job_id)
     choice = job.get("choice") or {}
     result = await asyncio.to_thread(strategy_lab.evaluate, rows, choice, job.get("settings"))
+    now = await asyncio.to_thread(_lab_not_played_now, job)
+    if now is not None:
+        job = {**job, "not_played": now}
     return {"job": job, "result": result, "rules": _lab_rules()}
+
+
+@app.get("/api/strategy-lab/{job_id}/not-played")
+async def strategy_lab_not_played(job_id: str):
+    """The bot's settings in use now that the lab does not play (after "Backtest this" or a reset). Read-only."""
+    job, _rows = _lab_job_or_404(job_id)
+    now = await asyncio.to_thread(_lab_not_played_now, job)
+    return {"not_played": now if now is not None else list(job.get("not_played") or [])}
 
 
 @app.post("/api/strategy-lab/{job_id}/evaluate")
@@ -5533,11 +7235,76 @@ async def strategy_lab_evaluate(job_id: str, body: StrategyLabChoice):
     return await asyncio.to_thread(strategy_lab.evaluate, rows, body.model_dump(), job.get("settings"))
 
 
+class StrategyLabRecommend(StrategyLabChoice):
+    #: NET = the most P&L after charges; ROC = the best return on capital (net ÷ the most margin in use at once).
+    judge: Literal["NET", "ROC"] = "NET"
+
+
 @app.post("/api/strategy-lab/{job_id}/recommend")
-async def strategy_lab_recommend(job_id: str, body: StrategyLabChoice):
-    """What each rule adds on top of this choice, and the best combination a greedy search finds."""
+async def strategy_lab_recommend(job_id: str, body: StrategyLabRecommend):
+    """What each rule adds on top of this choice, and the best combination a greedy search finds (judged by net P&L
+    or by return on capital)."""
     job, rows = _lab_job_or_404(job_id)
-    return await asyncio.to_thread(strategy_lab.recommend, rows, body.model_dump(), job.get("settings"))
+    return await asyncio.to_thread(strategy_lab.recommend, rows, body.model_dump(), job.get("settings"), body.judge)
+
+
+class StrategyLabApply(StrategyLabChoice):
+    #: Every other strategy setting back to its default first, then the lab's switches and numbers (the replay then
+    #: trades only what the lab tested). Off = only the lab's switches change; everything else stays as the bot has it.
+    reset: bool = False
+    #: That bot's backtest is loading / playing / paused and the page asked to stop it first.
+    stop_replay: bool = False
+    confirm_live: bool = False
+    #: The bot to put it on (1-5); none = the run's own bot ("Numbers from"). "Apply to bot" picks it.
+    to_bot: int | None = Field(default=None, ge=1, le=5)
+
+
+#: Fields "Reset the bot's other settings first" leaves as the bot has them: its own daily limits.
+LAB_RESET_KEEPS = ("max_daily_loss", "max_trades_per_day")
+
+
+@app.post("/api/strategy-lab/{job_id}/apply")
+async def strategy_lab_apply(job_id: str, body: StrategyLabApply):
+    """Put the lab's choice on a bot (the run's own, or `to_bot`; "Backtest this in the replay" and "Apply to bot"): the switches of `settings_for_choice`
+    and, with `reset`, every other strategy field back at its default with the lab's numbers on top. One write, checked
+    like Save (dry run first). The Trade list, PAPER/LIVE, name and per-stock settings stay. No order is placed."""
+    job, _rows = _lab_job_or_404(job_id)
+    bot = int(body.to_bot or job.get("bot") or 1)
+    desk = str(bot)
+    eng = _desk_engine(desk)
+    if (eng.load_config().trading_mode or "PAPER").upper() == "LIVE" and not body.confirm_live:
+        raise HTTPException(409, f"{_desk_label(desk)} is LIVE: confirm before changing its settings")
+    session = replays.get(bot)
+    if session is not None and session.status in ("LOADING", "PLAYING", "PAUSED"):
+        if not body.stop_replay:
+            raise HTTPException(409, f"Bot {bot}'s backtest is playing: stop it or let it finish first")
+        await session.stop()
+    choice = strategy_lab.clean_choice(body.model_dump())
+    settings = dict(job.get("settings") or {})
+    if job.get("fields"):  # the bot's numbers as read (with the panel's changes), not the first stock's own
+        settings["fields"] = job["fields"]
+    # The Numbers panel's changes go with the switches, reset or not.
+    fields = {**(job.get("numbers") or {}), **strategy_lab.settings_for_choice(choice, settings)}
+    if body.reset:
+        defaults = {k: v for k, v in strategy_defaults().items() if v is not None}
+        fields = {**defaults, **strategy_lab.numbers_for_bot(settings, choice), **fields}
+        # The bot's own daily limits stay: the lab tests no loss limit or day cap, so a reset to the defaults
+        # (max loss ₹5,000) used to halt the replay that was meant to prove the lab's result.
+        row = eng.load_config()
+        for name in LAB_RESET_KEEPS:
+            if getattr(row, name, None) is not None:
+                fields[name] = getattr(row, name)
+    allowed = set(ConfigUpdate.model_fields) - COPY_SKIP
+    fields = {k: v for k, v in fields.items() if k in allowed}
+    if isinstance(fields.get("review_check_minutes"), str):
+        fields["review_check_minutes"] = [int(x) for x in fields["review_check_minutes"].split(",") if x.strip().isdigit()] or None
+        if fields["review_check_minutes"] is None:
+            fields.pop("review_check_minutes")
+    data = {"settings": fields, "stock_settings": {}}
+    write = SettingsImport(file={}, stock_settings=False, confirm_live=body.confirm_live)
+    await asyncio.to_thread(_import_desk, desk, data, write, True)
+    result = await asyncio.to_thread(_import_desk, desk, data, write)
+    return {**result, "bot": bot, "reset": body.reset}
 
 
 @app.delete("/api/strategy-lab/{job_id}")
@@ -5742,6 +7509,169 @@ async def hold_test_run(body: HoldTest):
     return await hold_test.run(rows, load, days=body.days, target_pct=body.target_pct)
 
 
+class TrendHoldStart(BaseModel):
+    symbols: list[str] = Field(default_factory=list, max_length=trend_hold.MAX_STOCKS)
+    date: str
+    end_date: str | None = None
+    #: The bot whose SMA periods (and, with minutes 0, candle size) the trend is read on; 0 qty = that bot's qty.
+    bot: int = Field(default=1, ge=1, le=5)
+    kind: Literal["TREND", "PHASE", "EITHER", "BOTH"] = "TREND"
+    min_checks: int = Field(default=6, ge=1, le=7)
+    strong_only: bool = True
+    phase_min: int = Field(default=5, ge=1, le=60)
+    side: Literal["BOTH", "UP", "DOWN"] = "BOTH"
+    minutes: Literal[0, 1, 3, 5, 10, 15] = 0
+    candles: Literal["NORMAL", "HA"] = "NORMAL"
+    first: str = "10:00"
+    last: str = "14:00"
+    every_min: Literal[1, 2, 3, 5, 10, 15, 30] = 5
+    square_off: str = "15:15"
+    qty: int = Field(default=0, ge=0, le=1_000_000)
+    price_min: float = Field(default=0, ge=0)
+    price_max: float = Field(default=0, ge=0)
+    max_day: int = Field(default=20, ge=1, le=trend_hold.MAX_DAY)
+
+
+def _hhmm_time(text: str, what: str) -> dt.time:
+    try:
+        hh, mm = text.split(":")
+        return dt.time(int(hh), int(mm))
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise HTTPException(400, f"{what} must be HH:MM.") from exc
+
+
+@app.get("/api/trend-hold")
+async def trend_hold_get(rows: bool = True):
+    """Trend hold test (trend_hold.py): progress, the last report and its picks. Read-only."""
+    return trend_hold.test().view(with_rows=rows)
+
+
+@app.post("/api/trend-hold/start")
+async def trend_hold_start(body: TrendHoldStart):
+    """Does a strong trend / strong phase keep going to the end of the day? Past days of the picked stocks on cached
+    Groww 1-minute candles, read on a bot's SMA periods. Arithmetic only: no order, nothing armed. Same hours rule as
+    the Second candle test."""
+    _refuse_when_paused()
+    if server_role.is_desk() and market_is_open() and not desk_market_hours_free():
+        raise HTTPException(409, "During market hours run the Trend hold test on the backtest server, so it never shares the bots' Groww limit.")
+    try:
+        first_day, last_day = parse_replay_range(body.date, body.end_date)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    days = [first_day + dt.timedelta(days=i) for i in range((last_day - first_day).days + 1)]
+    days = [d for d in days if d.weekday() < 5][: trend_hold.MAX_DAYS]
+    times = {k: _hhmm_time(getattr(body, k), k.replace("_", " ").capitalize()) for k in ("first", "last", "square_off")}
+    if not dt.time(9, 15) <= times["first"] <= dt.time(15, 25) or not dt.time(9, 15) <= times["last"] <= dt.time(15, 25):
+        raise HTTPException(400, "Read times must be between 09:15 and 15:25.")
+    if not dt.time(9, 20) <= times["square_off"] <= dt.time(15, 30):
+        raise HTTPException(400, "Square-off must be between 09:20 and 15:30.")
+    if min(times["first"], times["last"]) >= times["square_off"]:
+        raise HTTPException(400, "The first read must be before the square-off.")
+    eng = engine if body.bot == 1 else bot_engines.get(body.bot)
+    if eng is None:
+        raise HTTPException(404, f"No bot {body.bot}")
+    cfg = eng.load_config()
+    rule = trend_hold.Rule(
+        kind=body.kind, min_checks=body.min_checks, strong_only=body.strong_only, phase_min=body.phase_min, side=body.side,
+        minutes=body.minutes or int(cfg.candle_minutes or 5), sma_fast=int(cfg.sma_fast), sma_slow=int(cfg.sma_slow),
+        candles=body.candles, first=times["first"], last=times["last"], every_min=body.every_min,
+        square_off=times["square_off"], qty=body.qty or int(cfg.qty or 1), price_min=body.price_min,
+        price_max=body.price_max, max_day=body.max_day, bot=body.bot,
+    )
+
+    async def fetch(name, start, end):
+        return await fetch_frame(_scan_broker(), name, start, end)
+
+    try:
+        out = trend_hold.test().start(body.symbols, fetch, days, rule, wait=groww_pressure.wait_for_bots)
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    out["params"]["bot_name"] = getattr(cfg, "bot_name", None) or f"Bot {body.bot}"
+    return out
+
+
+class WaitAgreeStart(BaseModel):
+    days: int = Field(default=10, ge=1, le=wait_agree.MAX_DAYS)
+    window: int = Field(default=15, ge=1, le=60)
+    top: int = Field(default=40, ge=1, le=wait_agree.MAX_TOP)
+    every_min: int = Field(default=15, ge=1, le=120)
+    level: float = Field(default=60.0, ge=51, le=95)
+
+
+@app.get("/api/wait-agree")
+async def wait_agree_get(rows: bool = True):
+    """Waiting vs executed test (wait_agree.py): progress, the last report and its readings. Read-only."""
+    return wait_agree.test().view(with_rows=rows)
+
+
+@app.post("/api/wait-agree/start")
+async def wait_agree_start(body: WaitAgreeStart):
+    """Do the executed buy / sell split from candles and the saved waiting orders point the same way? Saved Most active
+    scans of the last finished days against cached Groww 1-minute candles. Arithmetic only: no order, nothing armed.
+    Same hours rule as the Trend hold test."""
+    _refuse_when_paused()
+    if server_role.is_desk() and market_is_open() and not desk_market_hours_free():
+        raise HTTPException(409, "During market hours run this test on the backtest server, so it never shares the bots' Groww limit.")
+
+    async def fetch(name, start, end):
+        return await fetch_frame(_scan_broker(), name, start, end)
+
+    rule = wait_agree.Rule(days=body.days, window=body.window, top=body.top, every_min=body.every_min, level=body.level)
+    try:
+        return wait_agree.test().start(rule, fetch, wait=groww_pressure.wait_for_bots)
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/wait-agree/stop")
+async def wait_agree_stop():
+    """Stop after the stock being read; the report covers what was read so far."""
+    return wait_agree.test().stop()
+
+
+@app.post("/api/trend-hold/stop")
+async def trend_hold_stop():
+    """Stop after the stock being read; the report covers the stocks read so far."""
+    return trend_hold.test().stop()
+
+
+@app.get("/api/trend-hold/chart")
+async def trend_hold_chart(symbol: str, day: str, start: str = "09:15", end: str = "15:30", seconds: bool = False):
+    """One stock's price on one day, by minute (cached 1-minute candles) and, with `seconds`, by second where the bots
+    recorded them (tick_store, last 10 days). Read-only."""
+    try:
+        d = dt.date.fromisoformat(day)
+    except ValueError as exc:
+        raise HTTPException(400, "day must be YYYY-MM-DD.") from exc
+    _hhmm_time(start, "Start")
+    _hhmm_time(end, "End")
+    name = symbol.strip().upper()
+
+    async def fetch(n, a, b):
+        return await fetch_frame(_scan_broker(), n, a, b)
+
+    await groww_pressure.wait_for_bots()
+    try:
+        tape = await strategy_lab.load_tape(name, d, d, fetch)
+    except Exception as exc:  # noqa: BLE001 - no Groww login, a refused download: say so, never a bare 500
+        raise HTTPException(409, f"Could not load {name}'s candles for {day}: {str(exc)[:200]}") from exc
+    out = {"symbol": name, "day": day, "minutes": trend_hold.chart_points(tape, d, start, end), "seconds": []}
+    if seconds:
+        sh, sm = start.split(":")
+        eh, em = end.split(":")
+        lo = int(dt.datetime.combine(d, dt.time(int(sh), int(sm)), tzinfo=trend_hold.IST).timestamp())
+        hi = int(dt.datetime.combine(d, dt.time(int(eh), int(em)), tzinfo=trend_hold.IST).timestamp())
+        try:
+            out["seconds"] = await asyncio.to_thread(tick_store.between, name, lo, hi)
+        except Exception:  # noqa: BLE001 - seconds are a bonus
+            out["seconds"] = []
+    return out
+
+
 def _tape_for(symbol: str):
     for eng in [engine, *bot_engines.values(), research_engine]:
         tape = getattr(eng, "_tapes", {}).get(symbol)
@@ -5825,6 +7755,19 @@ class WalletMargin(BaseModel):
     margin_pct: float = Field(ge=1, le=100)
 
 
+class WalletLock(BaseModel):
+    locked: bool
+
+
+class WalletFit(BaseModel):
+    on: bool
+
+
+class WalletAutoQty(BaseModel):
+    on: bool
+    pct: float | None = Field(default=None, ge=paper_wallet.MIN_AUTO_PCT, le=paper_wallet.MAX_AUTO_PCT)
+
+
 def _wallet_call(fn, *args):
     try:
         return fn(*args)
@@ -5870,6 +7813,37 @@ async def wallet_loans(limit: int = 500):
     return paper_wallet.loans(limit)
 
 
+@app.put("/api/wallet/lock")
+async def wallet_lock(body: WalletLock):
+    """Lock: no more loans; a PAPER entry the free balance cannot cover is refused. Unlock: borrow again."""
+    return _wallet_call(paper_wallet.set_lock, body.locked)
+
+
+@app.put("/api/wallet/fit-qty")
+async def wallet_fit_qty(body: WalletFit):
+    """While locked: buy fewer shares when the free balance is short (on, the default) or refuse the entry."""
+    return _wallet_call(paper_wallet.set_fit, body.on)
+
+
+@app.put("/api/wallet/auto-qty")
+async def wallet_auto_qty(body: WalletAutoQty):
+    """Auto quantity on arming: a stock armed on a PAPER bot gets `pct` % of the free balance as its quantity."""
+    return _wallet_call(paper_wallet.set_auto_qty, body.on, body.pct)
+
+
+@app.get("/api/wallet/size")
+async def wallet_size(symbols: str = "", pct: float | None = None):
+    """What auto quantity would set for these stocks now (read-only; for the Arm dialogs)."""
+    w = paper_wallet.summary()
+    plan = {"free": w["available"], "pct": float(pct or w["auto_qty_pct"]), "margin_pct": w["margin_pct"]}
+    names = [n for n in dict.fromkeys(x.strip().upper() for x in symbols.split(",")) if is_nse_symbol(n)][:50]
+    rows = []
+    for name in names:
+        price = await _arm_price(name)
+        rows.append({"symbol": name, "price": price, "qty": paper_wallet.qty_for(price, plan) if w["active"] else 0})
+    return {"active": w["active"], "auto_qty": w["auto_qty"], "locked": w["locked"], **plan, "rows": rows}
+
+
 @app.put("/api/wallet/margin")
 async def wallet_margin(body: WalletMargin):
     return _wallet_call(paper_wallet.set_margin, body.margin_pct)
@@ -5886,22 +7860,97 @@ class AllBotsGuard(BaseModel):
     stop: float = Field(ge=0, le=all_bots_guard.MAX_AMOUNT)
     # "HH:MM" IST between 09:15 and 15:30; empty = off. Left out = unchanged.
     squareoff: str | None = None
+    # The profit safety net (all_bots_guard.trail_rule). Left out = unchanged.
+    trail: bool | None = None
+    trail_start: float | None = Field(default=None, ge=0, le=all_bots_guard.MAX_AMOUNT)
+    trail_keep: float | None = Field(default=None, ge=1, le=99)
+    trail_start2: float | None = Field(default=None, ge=0, le=all_bots_guard.MAX_AMOUNT)
+    trail_keep2: float | None = Field(default=None, ge=1, le=99)
+    # Save only the safety net (its own card): target / stop / square-off left as they are.
+    trail_only: bool = False
+    # Levels as % of the wallet's money (all_bots_guard.in_pct): "RS" / "PCT", and the % fields. Left out = unchanged.
+    unit: Literal["RS", "PCT"] | None = None
+    target_pct: float | None = Field(default=None, ge=0, le=1000)
+    stop_pct: float | None = Field(default=None, ge=0, le=1000)
+    trail_start_pct: float | None = Field(default=None, ge=0, le=1000)
+    trail_start2_pct: float | None = Field(default=None, ge=0, le=1000)
+    # "AUTO" = the safety net's numbers worked out from the bots' own recent days, "STEPS" = the ones typed.
+    trail_mode: Literal["STEPS", "AUTO"] | None = None
+    # The automatic loss quit (AUTO only): 4 × a usual good day.
+    auto_loss: bool | None = None
+
+
+def _auto_view(info: dict) -> dict:
+    """The automatic net's numbers now, for the Settings card (all_bots_guard.auto_rule)."""
+    usual = info.get("usual")
+    rule = all_bots_guard.auto_rule(usual)
+    return {
+        "usual": usual,
+        "ready": rule is not None,
+        "days": info.get("days") or [],
+        "start": rule[0] if rule else None,
+        "start2": rule[2] if rule else None,
+        "keep2": all_bots_guard.AUTO_BIG_KEEP,
+        "loss": round(all_bots_guard.AUTO_LOSS_X * usual, 2) if usual else None,
+        "start_x": all_bots_guard.AUTO_START_X,
+        "big_x": all_bots_guard.AUTO_BIG_X,
+        "loss_x": all_bots_guard.AUTO_LOSS_X,
+        "window": all_bots_guard.AUTO_DAYS,
+        "need_days": all_bots_guard.AUTO_MIN_DAYS,
+        "up_days": sum(1 for d in (info.get("days") or []) if d["best"] > 0),
+    }
 
 
 async def _guard_view() -> dict:
     bots = _all_bots()
     cfg = engine.load_config()
-    target, stop = all_bots_guard.limits(cfg)
+    cap = await asyncio.to_thread(all_bots_guard.capital)
+    now = engine._now()
+    info = await asyncio.to_thread(all_bots_guard.live_usual, now.date())
+    auto = all_bots_guard.auto_mode(cfg)
+    usual = info["usual"] if auto else None
+    target, stop = all_bots_guard.limits(cfg, cap, usual)
     at = all_bots_guard.squareoff_at(cfg)
     closed = await asyncio.to_thread(all_bots_guard.closed_total, bots)
     amount = round(closed + all_bots_guard.open_total(bots), 2)
     halted = [eng.bot_id for eng in bots if all_bots_guard.is_guard_halt(eng)]
+    rule = all_bots_guard.trail_rule(cfg, cap, usual)
+    peak = all_bots_guard.peak_today(now.date())
+    if peak is None:
+        peak = await asyncio.to_thread(all_bots_guard.seed_peak, now.date())
+    best = max(peak if peak is not None else amount, amount)
+    floor = all_bots_guard.trail_floor(best, rule)
     return {
-        "target": target,
-        "stop": stop,
+        # The ₹ fields as saved (the levels in force are under "effective": ₹ or % of capital).
+        "target": all_bots_guard._amount(getattr(cfg, "all_bots_target", 0)),  # noqa: SLF001
+        "stop": all_bots_guard._amount(getattr(cfg, "all_bots_stop", 0)),  # noqa: SLF001
         "squareoff": at.strftime("%H:%M") if at else "",
+        "trail": bool(getattr(cfg, "all_bots_trail", False)),
+        "trail_start": float(getattr(cfg, "all_bots_trail_start", None) or 5000.0),
+        "trail_keep": float(getattr(cfg, "all_bots_trail_keep", None) or 70.0),
+        "trail_start2": float(getattr(cfg, "all_bots_trail_start2", None) or 0.0),
+        "trail_keep2": float(getattr(cfg, "all_bots_trail_keep2", None) or 75.0),
+        # Capital (the wallet's money loaded) and the levels both ways: the ₹ each one is now, the % fields.
+        "capital": round(cap, 2),
+        "unit": "PCT" if all_bots_guard.in_pct(cfg) else "RS",
+        "target_pct": float(getattr(cfg, "all_bots_target_pct", 0) or 0),
+        "stop_pct": float(getattr(cfg, "all_bots_stop_pct", 0) or 0),
+        "trail_start_pct": float(getattr(cfg, "all_bots_trail_start_pct", 0) or 0),
+        "trail_start2_pct": float(getattr(cfg, "all_bots_trail_start2_pct", 0) or 0),
+        "trail_mode": "AUTO" if auto else "STEPS",
+        "auto_loss": all_bots_guard.auto_loss_on(cfg),
+        "auto": _auto_view(info),
+        "effective": {
+            "target": target,
+            "stop": stop,
+            "auto_loss": all_bots_guard.auto_loss(cfg, usual),
+            "trail_start": rule[0] if rule else all_bots_guard.level(cfg, "all_bots_trail_start", cap),
+            "trail_start2": rule[2] if rule else all_bots_guard.level(cfg, "all_bots_trail_start2", cap),
+        },
+        "peak": round(best, 2),
+        "floor": floor,
         "total": amount,
-        "hit": all_bots_guard.verdict(amount, target, stop, engine._now(), at),
+        "hit": all_bots_guard.verdict(amount, target, stop, now, at, floor),
         "halted_bots": halted,
         "reason": next((eng.halt_reason for eng in bots if all_bots_guard.is_guard_halt(eng)), ""),
     }
@@ -5920,9 +7969,30 @@ async def all_bots_guard_put(body: AllBotsGuard):
         row = db.get(BotConfig, 1)
         if row is None:
             raise HTTPException(500, "BotConfig missing")
-        row.all_bots_target = float(body.target)
+        if not body.trail_only:
+            row.all_bots_target = float(body.target)
         row.all_bots_stop = float(body.stop)
-        if body.squareoff is not None:
+        if body.trail is not None:
+            row.all_bots_trail = bool(body.trail)
+        for field in ("trail_start", "trail_keep", "trail_start2", "trail_keep2"):
+            value = getattr(body, field)
+            if value is not None:
+                setattr(row, f"all_bots_{field}", float(value))
+        if body.unit is not None:
+            row.all_bots_unit = body.unit
+        if body.trail_mode is not None:
+            row.all_bots_trail_mode = body.trail_mode
+        if body.auto_loss is not None:
+            row.all_bots_auto_loss = bool(body.auto_loss)
+        for field in ("target_pct", "stop_pct", "trail_start_pct", "trail_start2_pct"):
+            value = getattr(body, field)
+            if value is not None:
+                setattr(row, f"all_bots_{field}", float(value))
+        if (body.trail_start2_pct or 0) and body.trail_start_pct is not None and body.trail_start2_pct <= body.trail_start_pct:
+            raise HTTPException(422, "The second step must start above the first (or 0 for none).")
+        if (body.trail_start2 or 0) and body.trail_start is not None and body.trail_start2 <= body.trail_start:
+            raise HTTPException(422, "The second step must start above the first (or 0 for none).")
+        if body.squareoff is not None and not body.trail_only:
             text = body.squareoff.strip()
             if text and all_bots_guard.parse_time(text) is None:
                 raise HTTPException(422, "Square-off time must be HH:MM between 09:15 and 15:30, or empty for off.")
@@ -5930,6 +8000,46 @@ async def all_bots_guard_put(body: AllBotsGuard):
         db.commit()
     engine.load_config()
     return await _guard_view()
+
+
+@app.get("/api/bots/guard/try")
+async def all_bots_guard_try(
+    source: Literal["market", "replay"] = "market",
+    run: int | None = Query(None, ge=1, description="Backtest run id (source=replay)"),
+    days: int = Query(30, ge=5, le=pnl_dashboard.MAX_DAYS, description="Market days to read (source=market)"),
+    mode: Literal["AUTO", "STEPS"] = "AUTO",
+    start: float = Query(0, ge=0, le=all_bots_guard.MAX_AMOUNT),
+    keep: float = Query(70, ge=0, le=99),
+    start2: float = Query(0, ge=0, le=all_bots_guard.MAX_AMOUNT),
+    keep2: float = Query(75, ge=0, le=99),
+    stop: float = Query(0, ge=0, le=all_bots_guard.MAX_AMOUNT),
+    auto_loss: bool = True,
+):
+    """The profit safety net played on past days (all_bots_guard.try_days): each day's P&L curve, minute by minute,
+    with the automatic numbers (each day sized from the days before it) or the numbers given, against holding to the
+    close. The bots' market days (Bots 1-4 added up) or one backtest run. Read-only: nothing is saved or ordered."""
+    if source == "replay":
+        if run is None:
+            raise HTTPException(400, "Pick a backtest run.")
+        built = await asyncio.to_thread(_dash_replay_days, [run], "gross", None, 0)
+    else:
+        built = await asyncio.to_thread(_dash_market_days, ["1", "2", "3", "4"], None, None, "gross", None, 0)
+        # The market days the log kept before it saved closed trades read only their open trades (the day "ends" at
+        # ₹0 whatever it made): those days would test nothing real.
+        kept = await asyncio.to_thread(open_pnl_log.closed_days)
+        built = [d for d in built if d["key"] in kept][-days:]
+    curves = []
+    for d in built:
+        first, last = pnl_dashboard.GRID.index(d["first"]), pnl_dashboard.GRID.index(d["last"])
+        curves.append({"day": d["key"].split(":", 1)[-1], "curve": d["curve"][first: last + 1],
+                       "times": pnl_dashboard.GRID[first: last + 1]})
+    steps = None
+    if mode == "STEPS":
+        if start <= 0:
+            raise HTTPException(400, "Set the profit that switches the net on.")
+        steps = (start, max(0.0, keep), start2 if start2 > start else 0.0, max(0.0, keep2))
+    out = await asyncio.to_thread(all_bots_guard.try_days, curves, mode == "AUTO", steps, stop, auto_loss)
+    return {"source": source, "run": run, "mode": mode, **out}
 
 
 class PnlAlertSettings(BaseModel):

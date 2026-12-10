@@ -204,6 +204,14 @@ def days(desk: str | None = None, limit: int = 120) -> list[dict]:
     return [{"day": r["day"], "points": r["points"], "held_points": r["held"] or 0} for r in out]
 
 
+def closed_days() -> set[str]:
+    """The market days whose points kept the closed P&L too. Days logged before it was saved read only the open
+    trades: their "day P&L" falls back to ₹0 as each trade closes, whatever the day made."""
+    with _lock, _connect() as con:
+        out = con.execute("SELECT DISTINCT day FROM open_pnl WHERE closed_gross IS NOT NULL").fetchall()
+    return {r["day"] for r in out}
+
+
 def points(day: str, desk: str) -> list[dict]:
     with _lock, _connect() as con:
         out = con.execute(
@@ -347,6 +355,56 @@ def replay_points(run_id: int, day: str) -> list[dict]:
     return [_point(r, "REPLAY") for r in out]
 
 
+def replay_swings(run_id: int) -> dict[str, dict]:
+    """Each replayed day's highest and lowest P&L (closed + open, at each logged minute), with when and which came
+    first: the run detail's day rows. Before charges (`high` / `low`) and after (`high_net` / `low_net`). Never raises."""
+    try:
+        with _lock, _connect() as con:
+            rows = con.execute(
+                "SELECT day, minute, gross, net, closed_gross, closed_net FROM replay_pnl WHERE run_id = ?"
+                " ORDER BY day, minute",
+                (int(run_id),),
+            ).fetchall()
+    except Exception:  # noqa: BLE001
+        log.exception("could not read replay %s's P&L log", run_id)
+        return {}
+    out: dict[str, dict] = {}
+    for r in rows:
+        g = round(float(r["closed_gross"] or 0.0) + float(r["gross"] or 0.0), 2)
+        n = round(float(r["closed_net"] or 0.0) + float(r["net"] or 0.0), 2)
+        t = str(r["minute"])[11:16]
+        d = out.get(r["day"])
+        if d is None:
+            out[r["day"]] = {"high": g, "high_at": t, "low": g, "low_at": t, "high_net": n, "high_net_at": t,
+                             "low_net": n, "low_net_at": t, "last": g, "last_at": t, "points": 1}
+            continue
+        d["points"] += 1
+        d["last"], d["last_at"] = g, t
+        if g > d["high"]:
+            d["high"], d["high_at"] = g, t
+        if g < d["low"]:
+            d["low"], d["low_at"] = g, t
+        if n > d["high_net"]:
+            d["high_net"], d["high_net_at"] = n, t
+        if n < d["low_net"]:
+            d["low_net"], d["low_net_at"] = n, t
+    for d in out.values():
+        d["first"] = _first(d["high"], d["high_at"], d["low"], d["low_at"])
+        d["first_net"] = _first(d["high_net"], d["high_net_at"], d["low_net"], d["low_net_at"])
+    return out
+
+
+def _first(high: float, high_at: str, low: float, low_at: str) -> str | None:
+    """HIGH / LOW: which of the day's extremes came first (None when the P&L never left 0)."""
+    if high <= 0 and low >= 0:
+        return None
+    if high <= 0:
+        return "LOW"
+    if low >= 0:
+        return "HIGH"
+    return "HIGH" if high_at < low_at else "LOW" if low_at < high_at else None
+
+
 class ReplayRecorder:
     """Collects one point per replayed minute and saves them in batches, off the event loop."""
 
@@ -358,6 +416,10 @@ class ReplayRecorder:
         self._last: str | None = None
         self._buffer: list[tuple[dt.datetime, dict]] = []
         self._tasks: set = set()
+        # The day's best P&L (closed + open, before charges) over the points kept, and whether it ever left 0:
+        # the automatic profit safety net sizes the next days from it (all_bots_guard.usual_day).
+        self.best = 0.0
+        self.active = False
 
     def note(self, engine, clock: dt.datetime) -> None:
         """Called after each replay tick: keeps the first tick of each new replay minute."""
@@ -368,10 +430,14 @@ class ReplayRecorder:
             return
         self._last = key
         try:
-            self._buffer.append((clock, sample(engine)))
+            point = sample(engine)
         except Exception:  # noqa: BLE001
             log.exception("could not read the replay's open P&L")
             return
+        self._buffer.append((clock, point))
+        total = float(point.get("closed_gross") or 0.0) + float(point.get("gross") or 0.0)
+        self.active = self.active or abs(total) > 1e-9
+        self.best = max(self.best, total)
         if len(self._buffer) >= self.BATCH:
             self.flush()
 

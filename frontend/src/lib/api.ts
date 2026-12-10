@@ -1358,6 +1358,25 @@ export type CourseStatus = {
   error: string | null;
 };
 
+/** The automatic morning Groww login (backend app/services/auto_login.py). Times are IST ISO strings. */
+export type AutoLoginView = {
+  on: boolean;
+  at: string;
+  done_today: boolean;
+  last_ok: string | null;
+  last_ok_source: string | null;
+  last_try: string | null;
+  last_error: string | null;
+  fails: number;
+  next_at: string | null;
+  running: boolean;
+  /** The Scalp scans' own key (broker "groww_scan"), logged in on the same morning run. */
+  scan_keys?: boolean;
+  scan_done_today?: boolean;
+  scan_last_ok?: string | null;
+  scan_last_error?: string | null;
+};
+
 export const api = {
   health: () => request<{ status: string; mode: string }>("/api/health"),
 
@@ -1427,6 +1446,10 @@ export const api = {
   getCredentialStatus: (broker: string) => request<any>(`/api/auth/credentials/${broker}`),
   login: (broker: string) => request<any>(`/api/auth/login/${broker}`, { method: "POST" }),
   testTotp: (broker: string) => request<any>(`/api/auth/test-totp/${broker}`, { method: "POST" }),
+  autoLogin: () => request<AutoLoginView>("/api/auth/auto-login"),
+  saveAutoLogin: (body: { on?: boolean; at?: string }) =>
+    request<AutoLoginView>("/api/auth/auto-login", { method: "PUT", body: JSON.stringify(body) }),
+  autoLoginNow: () => request<AutoLoginView>("/api/auth/auto-login/now", { method: "POST" }),
 
   getReport: (filters: ReportFilters = {}) => request<FullReport>(`/api/reports/full${queryString(filters)}`),
   getReportOptions: () =>
@@ -1550,7 +1573,7 @@ export const api = {
     ),
   /** Scanner server only: arm a stock on a desk bot. LIVE needs confirmLive (asked in the page first). */
   deskArm: (
-    body: { target: number | "research"; symbol: string; source?: string | null; confirm_live: boolean },
+    body: { target: number | "research"; symbol: string; source?: string | null; confirm_live: boolean; auto_qty?: boolean },
     server: LinkServer = "desk"
   ) =>
     request<unknown>(

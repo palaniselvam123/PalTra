@@ -65,10 +65,11 @@ export const STYLES: TradeStyle[] = [
     title: "Candle colour & patterns",
     what: "Trade the candles themselves: green buys, red sells; or candle patterns; or the day's second candle.",
     best: "Fast scalps on active stocks. Needs a body-size floor so tiny candles do not flip the trade.",
-    shows: "Candle direction check, Heikin Ashi colours, smaller-candle rules, counter candles, entry-candle check",
+    shows: "Candle direction check, Heikin Ashi colours, smaller-candle rules, counter candles, entry-candle check, candle-pattern check and exit",
     on: (f) =>
       ["COLOUR", "PATTERN", "NTH_CANDLE"].includes(txt(f.entry_mode)) || yes(f.use_candle_dir) || yes(f.ha_colours) ||
-      txt(f.sc_minutes) !== "" || txt(f.small_exit_minutes) !== "" || num(f.counter_exit_count) > 0 || yes(f.entry_candle_confirm) || yes(f.extreme_entry),
+      txt(f.sc_minutes) !== "" || txt(f.small_exit_minutes) !== "" || txt(f.small_exit_upper) !== "" || num(f.counter_exit_count) > 0 || yes(f.entry_candle_confirm) || yes(f.extreme_entry) ||
+      yes(f.pc_entry) || yes(f.pc_exit),
   },
   {
     id: "turn",
@@ -88,7 +89,7 @@ export const STYLES: TradeStyle[] = [
     shows: "VWAP, volume, RSI, Bollinger, MACD, CVD, EMA, Supertrend checks and their exits",
     on: (f) =>
       yes(f.use_vwap) || yes(f.use_volume) || yes(f.use_density) || yes(f.use_rsi) || yes(f.use_bollinger) || yes(f.use_macd) ||
-      yes(f.use_cvd) || yes(f.use_adx_filter) || picked(f.bb_exit) || yes(f.macd_exit) || yes(f.cvd_div_exit),
+      yes(f.use_cvd) || yes(f.use_adx_filter) || picked(f.bb_exit) || yes(f.macd_exit) || yes(f.use_macd_grow) || yes(f.macd_shrink_exit) || yes(f.cvd_div_exit),
   },
   {
     id: "bots",
@@ -311,6 +312,14 @@ function sidewaysSteps(f: SmaConfig): Step[] {
       fill: { use_adx_filter: true, adx_threshold: String(Math.max(adx, 20)) },
     },
     {
+      id: "sideways",
+      title: "Skip signals while the candles go nowhere",
+      why: "The averages keep saying up or down after the price has gone flat. This reads the last 6 candles themselves and skips the signal when they went back and forth.",
+      now: yes(f.use_sideways) ? `on, last ${num(f.sideways_candles) || 6} candles` : "off",
+      done: yes(f.use_sideways),
+      fill: { use_sideways: true },
+    },
+    {
       id: "cap",
       title: "Stop trading a stock after 3 trades in a day",
       why: "A stock that keeps giving signals is going back and forth. After three tries the bot leaves it alone until tomorrow.",
@@ -352,7 +361,7 @@ export function SidewaysGuard({ form, onFill }: { form: SmaConfig; onFill: (valu
         <span className={clsx("rounded-full px-2 py-0.5 text-[11px] font-semibold", coreDone === core.length ? "bg-emerald-500/15 text-emerald-300" : "bg-amber-500/15 text-amber-300")}>
           {coreDone} of {core.length} on
         </span>
-        <span className="text-xs font-normal text-slate-400">— three settings that skip weak signals and leave earlier. Click to open.</span>
+        <span className="text-xs font-normal text-slate-400">— settings that skip weak signals and leave earlier. Click to open.</span>
       </summary>
       <div className="px-3 pb-3">
         <p className="text-xs leading-relaxed text-slate-300">

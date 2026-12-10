@@ -5,6 +5,8 @@ import { CardHeader } from "@/components/Settings/SettingsCard";
 import { CheckCircle2, XCircle, Loader2, LogIn } from "lucide-react";
 import { api } from "@/lib/api";
 import { istStamp, markIst } from "@/lib/format";
+import { AutoLoginRow } from "./AutoLoginRow";
+import { NewTag } from "@/components/ui/NewTag";
 
 type CredentialStatus = {
   broker: string;
@@ -13,7 +15,7 @@ type CredentialStatus = {
   token_expires_at: string | null;
 };
 
-const BROKERS = ["groww", "zerodha", "angelone"] as const;
+const BROKERS = ["groww", "groww_scan", "zerodha", "angelone"] as const;
 
 export function ApiKeyForm() {
   const [broker, setBroker] = useState<(typeof BROKERS)[number]>("groww");
@@ -76,7 +78,10 @@ export function ApiKeyForm() {
       const res = await api.login(broker);
       setLoginResult({
         ok: true,
-        message: `Connected. Token valid until ${markIst(istStamp(res.token_expires_at, true))}. You can now switch the data source to LIVE NSE.`,
+        message:
+          broker === "groww_scan"
+            ? `Scans key connected. Token valid until ${markIst(istStamp(res.token_expires_at, true))}. The Scalp scans now download with it.`
+            : `Connected. Token valid until ${markIst(istStamp(res.token_expires_at, true))}. You can now switch the data source to LIVE NSE.`,
       });
       await refreshSaved(broker);
     } catch (e: any) {
@@ -122,8 +127,8 @@ export function ApiKeyForm() {
         <div className="text-[11px] text-slate-400 bg-base border border-border rounded-md px-3 py-2 space-y-0.5">
           <div>
             Credentials for <span className="text-slate-200">{saved.broker}</span> are stored and encrypted. The
-            fields below stay blank on purpose — a saved key is never sent back to the browser. Fill them in only
-            to replace it.
+            fields below stay blank on purpose — a saved key is never sent back to the browser. Fill in only the
+            ones you want to replace: a box left empty keeps what is saved.
           </div>
           <div>
             Broker session:{" "}
@@ -144,7 +149,9 @@ export function ApiKeyForm() {
 
       <div className="grid grid-cols-2 gap-3">
         <label className="text-xs text-slate-400 flex flex-col gap-1">
-          Broker
+          <span className="inline-flex items-center gap-1">
+            Broker <NewTag id="set-scan-key" />
+          </span>
           <select
             value={broker}
             onChange={(e) => setBroker(e.target.value as any)}
@@ -152,12 +159,29 @@ export function ApiKeyForm() {
           >
             {BROKERS.map((b) => (
               <option key={b} value={b}>
-                {b === "groww" ? "Groww" : b === "zerodha" ? "Zerodha (KiteConnect)" : "Angel One (SmartAPI)"}
+                {b === "groww"
+                  ? "Groww (live trading: SMA terminal, prices, orders)"
+                  : b === "groww_scan"
+                    ? "Groww (Scalp scans only)"
+                    : b === "zerodha"
+                      ? "Zerodha (KiteConnect)"
+                      : "Angel One (SmartAPI)"}
               </option>
             ))}
           </select>
         </label>
-        <div />
+        <div className="text-xs text-slate-400 self-end">
+          {broker === "groww_scan" ? (
+            <>
+              A second Groww API key just for the Scalp page&apos;s scans (Most active, Trend quality, Cross scan and the
+              rest) and the backtests&apos; past candles (replays, stock ranking, pick backtests). The bots, prices and LIVE
+              orders keep the main Groww key. With none saved or not logged in, they use the main key. Needs no static IP
+              (it never places orders).
+            </>
+          ) : broker === "groww" ? (
+            <>The main key: the SMA terminal&apos;s bots, prices, balance and LIVE orders (needs the static IP on Groww).</>
+          ) : null}
+        </div>
         <label className="text-xs text-slate-400 flex flex-col gap-1">
           API Key
           <input
@@ -220,6 +244,8 @@ export function ApiKeyForm() {
           <span>{loginResult.message}</span>
         </div>
       )}
+
+      {(broker === "groww" || broker === "groww_scan") && saved?.configured ? <AutoLoginRow onLoggedIn={() => refreshSaved(broker)} /> : null}
 
       {testResult && (
         <div className={`flex items-center gap-1.5 text-xs ${testOk ? "text-profit" : "text-loss"}`}>

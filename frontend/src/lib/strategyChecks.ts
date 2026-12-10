@@ -41,16 +41,23 @@ export function noExitOn(cfg: Partial<SmaConfig> | null | undefined): boolean {
     !(Number(cfg.counter_exit_count ?? 0) > 0) &&
     !cfg.ema_exit &&
     !cfg.macd_exit &&
+    !cfg.macd_shrink_exit &&
+    !cfg.pc_exit &&
+    !(cfg.triple_exit && cfg.sma_medium != null) &&
     !cfg.cvd_div_exit &&
     !cfg.st_exit &&
     !cfg.slope_exit &&
     !cfg.vturn_exit &&
     !cfg.decel_exit &&
     !(cfg.pivot_target === "R1" || cfg.pivot_target === "R2") &&
+    !cfg.day_target &&
+    !cfg.fib_target &&
+    !cfg.target_net &&
     !(cfg.flow_exit && String(cfg.flow_exit_mode ?? "EXIT").toUpperCase() !== "CONFIRM") &&
     !cfg.og_exit_exec &&
     !cfg.og_exit_wait &&
-    !cfg.slow_sma_exit
+    !cfg.slow_sma_exit &&
+    !cfg.tq_exit
   );
 }
 
@@ -208,13 +215,20 @@ export function exitOrder(cfg: Partial<SmaConfig> | null | undefined): ExitStep[
     out.push({ name: `Counter candles (${cfg.counter_exit_count} against the trade)`, when: candle, code: "COUNTER_CANDLES" });
   if (cfg.ema_exit) out.push({ name: `EMA cross exit (${cfg.ema_fast ?? 9}/${cfg.ema_slow ?? 200})`, when: candle, code: "EMA_CROSS" });
   if (cfg.macd_exit) out.push({ name: `MACD cross exit (${cfg.macd_fast ?? 12}/${cfg.macd_slow ?? 26}/${cfg.macd_signal ?? 9})`, when: candle, code: "MACD_CROSS" });
+  if (cfg.macd_shrink_exit) out.push({ name: `MACD histogram exit (${cfg.macd_shrink_candles ?? 2} candles against)`, when: candle, code: "MACD_SHRINK" });
+  if (cfg.triple_exit && cfg.sma_medium != null)
+    out.push({ name: `Fast / medium SMA cross (${cfg.sma_fast ?? 9} / ${cfg.sma_medium})`, when: candle, code: "FAST_MEDIUM_CROSS" });
+  if (cfg.pc_exit) out.push({ name: `Candle pattern against the trade`, when: candle, code: "PATTERN_EXIT" });
   if (cfg.cvd_div_exit) out.push({ name: `Cumulative delta divergence (${cfg.cvd_div_lookback ?? 10} candles)`, when: candle, code: "CVD_DIVERGENCE" });
   const exitCandle = num(cfg.exit_candle_minutes, 0);
   const ownCandle = num(cfg.candle_minutes, 1);
   const mixed = crossExitOn(cfg) && exitCandle > 0 && exitCandle !== ownCandle;
   if (mixed) out.push({ name: `SMA cross on the ${exitCandle}-minute candle`, when: candle, code: "EXIT_CANDLE_CROSS" });
-  const small = String(cfg.small_exit_minutes ?? "").split(",").map((s) => Number(s.trim())).filter((n) => n > 0 && n < ownCandle);
-  if (small.length) out.push({ name: `Smaller candles turned (${small.join(" / ")}-min)`, when: candle, code: "SMALL_CANDLE_EXIT" });
+  const small = [
+    ...String(cfg.small_exit_minutes ?? "").split(",").map((s) => Number(s.trim())).filter((n) => n > 0 && n < ownCandle),
+    ...String(cfg.small_exit_upper ?? "").split(",").map((s) => Number(s.trim())).filter((n) => n > ownCandle),
+  ];
+  if (small.length) out.push({ name: `Smaller / bigger candles turned (${small.join(" / ")}-min)${cfg.small_exit_when === "TROUBLE" ? ", only in a loss or giving back profit" : ""}`, when: candle, code: "SMALL_CANDLE_EXIT" });
   if (cfg.st_exit) out.push({ name: "Supertrend flip (candle closes beyond it)", when: candle, code: "SUPERTREND" });
   if (cfg.slope_exit) out.push({ name: "SMA 9 slope turn / bend", when: candle, code: "SMA9_TURN / SMA9_BEND" });
   if (cfg.vturn_exit) out.push({ name: "SMA 9 V-turn", when: candle, code: "SMA9_VTURN" });
@@ -237,6 +251,12 @@ export function exitOrder(cfg: Partial<SmaConfig> | null | undefined): ExitStep[
       code: "GAP_FADE",
     });
   if (cfg.pivot_target === "R1" || cfg.pivot_target === "R2") out.push({ name: `Pivot target (${cfg.pivot_target})`, when: price, code: "PIVOT_TARGET" });
+  if (cfg.day_target) out.push({ name: "Day high / low target (today's or yesterday's)", when: price, code: "DAY_LEVEL_TARGET" });
+  if (cfg.fib_target) out.push({ name: `Fibonacci target (${cfg.fib_target_ext ?? 161.8}% extension of the last swing)`, when: price, code: "FIB_TARGET" });
+  if (Number(cfg.trade_loss_rs ?? 0) > 0)
+    out.push({ name: `Loss limit per trade: the trade is down ₹${Number(cfg.trade_loss_rs).toLocaleString("en-IN")}`, when: price, code: "TRADE_LOSS_LIMIT" });
+  if (cfg.target_net)
+    out.push({ name: "Profit safety net on every trade (keeps part of the best profit)", when: price, code: "TARGET_NET" });
   if (cfg.flow_exit && String(cfg.flow_exit_mode ?? "EXIT").toUpperCase() !== "CONFIRM")
     out.push({ name: `Executed volume: the other side did ${cfg.flow_exit_pct ?? 60}% of the shares traded`, when: Number(cfg.flow_exit_window ?? 3) === 0 ? candle : "each closed minute", code: "FLOW_EXIT" });
   if (cfg.og_exit_exec || cfg.og_exit_wait)
@@ -244,6 +264,12 @@ export function exitOrder(cfg: Partial<SmaConfig> | null | undefined): ExitStep[
       name: `Order-flow check: own side ${[cfg.og_exit_exec ? `executed ≤ ${cfg.og_exit_exec_pct ?? 45}%` : "", cfg.og_exit_wait ? `waiting ≤ ${cfg.og_exit_wait_pct ?? 45}%` : ""].filter(Boolean).join(" and ")}`,
       when: candle,
       code: "ORDER_FLOW_EXIT",
+    });
+  if (cfg.tq_exit)
+    out.push({
+      name: `Trend quality: ${cfg.tq_exit_phase === false ? "" : "phase turns or "}trend score under ${cfg.tq_exit_score ?? 40}`,
+      when: "each closed candle",
+      code: "TREND_FADE",
     });
   if (cfg.pressure_exit) out.push({ name: `Most active stocks: buyers / sellers fade to ${cfg.pressure_exit_pct ?? 55}%`, when: "each Most active scan", code: "PRESSURE_FADE" });
   out.push({ name: `Square-off at ${cfg.square_off_time ?? "15:15"}`, when: "time", code: "EOD_SQUARE_OFF" });

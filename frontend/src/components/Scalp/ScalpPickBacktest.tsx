@@ -7,6 +7,7 @@ import { History, Loader2 } from "lucide-react";
 import { replayActive, smaApi } from "@/lib/smaApi";
 import { lastClosedWeekdays } from "@/lib/tradingDays";
 import { ResumePickRuns } from "@/components/Scalp/ResumePickRuns";
+import { PickPriceRange, priceRangeText, usePriceRange } from "./PickPriceRange";
 
 /** 1 to 30, one at a time: trading days back, and picks per day. */
 const ONE_TO_30 = Array.from({ length: 30 }, (_, i) => i + 1);
@@ -33,6 +34,7 @@ export function ScalpPickBacktest({ universe, minAtr, minValue }: Props) {
   const [pickTime, setPickTime] = useState("09:45");
   const [topN, setTopN] = useState(3);
   const [requireBias, setRequireBias] = useState(true);
+  const [price, setPrice] = usePriceRange("sma.scalppick.price");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -57,10 +59,12 @@ export function ScalpPickBacktest({ universe, minAtr, minValue }: Props) {
         min_atr_pct: minAtr,
         min_value_cr: minValue,
         require_bias: requireBias,
+        price_min: price[0],
+        price_max: price[1],
       });
       setNote({
         ok: true,
-        text: `Started: ${range[0]} → ${range[range.length - 1]}, top ${topN} of ${pool.length} stocks at ${pickTime} each day. Downloading candles takes a few minutes, then each day replays; results build up in the SMA terminal's Backtests tab with the day's picks.`,
+        text: `Started: ${range[0]} → ${range[range.length - 1]}, top ${topN} of ${pool.length} stocks${priceRangeText(price) ? ` (${priceRangeText(price)})` : ""} at ${pickTime} each day. Downloading candles takes a few minutes, then each day replays; results build up in the SMA terminal's Backtests tab with the day's picks.`,
       });
     } catch (e: unknown) {
       setNote({ ok: false, text: e instanceof Error ? e.message : "Could not start the backtest" });
@@ -113,6 +117,7 @@ export function ScalpPickBacktest({ universe, minAtr, minValue }: Props) {
             ))}
           </select>
         </label>
+        <PickPriceRange value={price} onChange={setPrice} />
         <label className="flex min-h-9 cursor-pointer items-center gap-1.5 self-end">
           <input type="checkbox" checked={requireBias} onChange={(e) => setRequireBias(e.target.checked)} className="accent-bot" />
           Only stocks with a LONG/SHORT bias

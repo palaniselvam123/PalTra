@@ -143,4 +143,106 @@ def test_api_refuses_and_lists(tmp_path, monkeypatch):
         assert client.get("/api/stock-rank").json()["items"] == []
         assert client.get("/api/stock-rank/9").status_code == 404
         assert client.post("/api/stock-rank/stop").json() == {"stopped": False}
+        assert client.post("/api/stock-rank/9/resume").status_code == 404
     database.reset_engine()
+
+
+def test_a_batch_is_never_bigger_than_a_replay_takes(store):
+    """Owner's case: 25-stock batches were all refused ("Replay at most 24 stocks at once."); only the short last one ran."""
+    from strategy_engine import MAX_TRADE_SYMBOLS
+
+    assert sr.MAX_BATCH == MAX_TRADE_SYMBOLS
+    assert max(sr.BATCH_CHOICES) <= MAX_TRADE_SYMBOLS
+    item = sr.new("2026-10-01", "2026-10-10", [f"S{i}" for i in range(218)], 1, 25, False)
+    assert item["batch"] == MAX_TRADE_SYMBOLS
+    assert all(len(r["symbols"]) <= MAX_TRADE_SYMBOLS for r in item["runs"])
+    assert sum(len(r["symbols"]) for r in item["runs"]) == 218
+    assert len(item["runs"]) == 10
+
+
+@pytest.mark.asyncio
+async def test_a_restart_marks_the_job_interrupted_and_resume_plays_the_rest(store):
+    """A deploy cancels the task: the job reads INTERRUPTED (not stopped), the replay is left alone, and Resume plays
+    only the unfinished batches (owner's case: every batch read 'stopped' after a deploy, with no way to go on)."""
+    import asyncio
+
+    item = sr.new("2026-10-01", "2026-10-10", ["A", "B", "C", "D"], 1, 2, False)
+    stopped = []
+
+    class Slow(Player):
+        async def start(self, symbols):
+            await super().start(symbols)
+            self.status = "PLAYING"
+            return self.run_id
+
+    p = Slow()
+
+    async def stop():
+        stopped.append(True)
+
+    task = asyncio.create_task(sr.play(item, p.start, p.info, stop_fn=stop, poll=0.01))
+    await asyncio.sleep(0.05)
+    task.cancel()  # the server shutting down
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    saved = sr.get(item["id"])
+    assert saved["status"] == "INTERRUPTED" and "restarted" in saved["note"]
+    assert [r["status"] for r in saved["runs"]] == ["INTERRUPTED", "INTERRUPTED"]
+    assert stopped == []  # the replay is not stopped by the ranking
+    assert sr.resumable(saved)
+
+    saved["runs"][0].update(status="DONE")  # say the first batch had finished
+    resumed = sr.for_resume(saved)
+    assert resumed["status"] == "RUNNING" and resumed["resumed"] == 1
+    assert [(r["status"], r["run_id"]) for r in resumed["runs"]] == [("DONE", 1), ("WAITING", None)]
+    q = Player()
+    done = await sr.play(resumed, q.start, q.info, poll=0)
+    assert q.started == [["C", "D"]] and done["status"] == "DONE"
+    assert not sr.resumable(sr.get(item["id"]))
+
+
+@pytest.mark.asyncio
+async def test_the_stop_button_still_reads_stopped(store):
+    import asyncio
+
+    import trend_compare
+
+    item = sr.new("2026-10-01", "2026-10-10", ["A", "B"], 1, 1, False)
+    p = Player()
+    p.status = "PLAYING"  # someone else's replay: the job waits
+    comp = trend_compare.Comparer()
+    comp.start(item, p.start, p.info, key="symbols", save=sr.put)
+    await asyncio.sleep(0.02)
+    comp.stop()
+    await asyncio.wait_for(comp.task, 5)
+    saved = sr.get(item["id"])
+    assert saved["status"] == "STOPPED" and sr.resumable(saved)
+
+
+def test_each_stock_carries_its_day_by_day_figures():
+    trades = [_t("SBIN", "2026-10-02", 300), _t("SBIN", "2026-10-01", -100), _t("SBIN", "2026-10-01", 250),
+              _t("SBIN", "2026-10-02", -50, run=0)]  # an older run's trade on a day the newer run played: left out
+    row = sr.rank(trades)[0]
+    assert list(row["by_day"]) == ["2026-10-01", "2026-10-02"]
+    assert row["by_day"]["2026-10-01"] == {"trades": 2, "wins": 1, "won": 250.0, "lost": -100.0, "gross": 150.0, "net": 140.0}
+    assert row["by_day"]["2026-10-02"] == {"trades": 1, "wins": 1, "won": 300.0, "lost": 0.0, "gross": 300.0, "net": 295.0}
+
+
+def test_each_stock_names_its_biggest_trade_in_percent():
+    trades = [
+        {**_t("PAGEIND", "2026-11-12", 435000, price=36250.0, qty=100), "side": "SHORT", "entry_time": "13:45"},
+        {**_t("PAGEIND", "2026-11-09", -9500, price=36340.0, qty=100), "side": "LONG", "entry_time": "12:05"},
+        {**_t("CHEAP", "2026-11-12", 6000, price=500.0, qty=100), "side": "LONG", "entry_time": "10:00"},
+    ]
+    rows = {r["symbol"]: r for r in sr.rank(trades)}
+    p = rows["PAGEIND"]
+    assert p["best_points"] == 4350 and p["best_rs"] == 435000 and p["best_pct"] == 12.0
+    assert p["best_date"] == "2026-11-12" and p["best_side"] == "SHORT" and p["best_entry"] == "13:45"
+    assert rows["CHEAP"]["best_pct"] == 12.0 and rows["CHEAP"]["best_points"] == 60
+
+
+def test_each_stock_carries_its_latest_entry_price():
+    trades = [{**_t("SBIN", "2026-11-03", 10, price=800.0), "entry_time": "10:00"},
+              {**_t("SBIN", "2026-11-05", 10, price=820.0), "entry_time": "09:40"},
+              {**_t("SBIN", "2026-11-05", 10, price=830.0), "entry_time": "13:10"}]
+    assert sr.rank(trades)[0]["last_price"] == 830.0

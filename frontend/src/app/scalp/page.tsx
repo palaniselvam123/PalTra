@@ -25,8 +25,10 @@ import { MorningScan } from "@/components/Scalp/MorningScan";
 import { CarryScan } from "@/components/Scalp/CarryScan";
 import { CloseOrders } from "@/components/Scalp/CloseOrders";
 import { TurnScan } from "@/components/Scalp/TurnScan";
+import { BotScan } from "@/components/Scalp/BotScan";
 import { MorningStudy } from "@/components/Scalp/MorningStudy";
 import { SecondCandle } from "@/components/Scalp/SecondCandle";
+import { TrendHold } from "@/components/Scalp/TrendHold";
 import { High52Scan } from "@/components/Scalp/High52Scan";
 import { RegimeStudy } from "@/components/Scalp/RegimeStudy";
 import type { ScanStatus } from "@/components/Scalp/scanStatus";
@@ -91,12 +93,14 @@ const TABS = [
   { id: "morning", group: "open", label: "09:30 Morning", ask: "Which stocks started the day strongly?", use: "Run once at 09:30. Five quick checks on the first 15 minutes; 4 of 5 passed = a likely runner.", next: "Arm the runners, or watch them in During the day." },
   { id: "carry", group: "open", label: "Carry-over", ask: "Is yesterday's trend still going today?", use: "Run in the first hour. Shows stocks that kept yesterday's direction and the ones that turned.", next: "Arm the ones marked Continued if you trade with the trend." },
   { id: "active", group: "now", label: "Most active", ask: "Where is the money and the volume right now?", use: "The busiest stocks today: most money traded, volume far above normal. Scans by itself every few minutes.", next: "Tick the busy ones that also trend, then Arm ticked." },
+  { id: "botready", group: "now", label: "Bot-ready", ask: "Which stocks would my bot trade right now?", use: "Reads the bot's own saved settings (its entry and every check you ticked) and lists the stocks that pass them all at this moment. No conditions are set here.", next: "Arm the ready ones, or let it arm them by itself." },
   { id: "trend", group: "now", label: "Trend quality", ask: "Is this stock trending cleanly or just chopping around?", use: "Marks each stock Trending, Mixed or Choppy and flags a strong up or down trend.", next: "Trade the trending ones; skip or hand off the choppy ones." },
   { id: "cross", group: "now", label: "Cross scan", ask: "Which stocks are about to give the bot a signal?", use: "Lists stocks whose two average lines are about to cross (the bot's entry signal), soonest first.", next: "Arm them before the cross so the bot catches it." },
   { id: "turning", group: "now", label: "Turning", ask: "Which stocks are starting to reverse?", use: "Finds candles going against the current trend before the averages cross: an early warning.", next: "Watch them; arm if you trade reversals." },
   { id: "high52", group: "now", label: "52-week high", ask: "Which stocks are at their highest price of the year?", use: "Stocks breaking, or close to, their 52-week high or low.", next: "A new high with volume is a strong-trend candidate to arm." },
   { id: "monitor", group: "now", label: "Monitor", ask: "Which stocks are easy and cheap to scalp right now?", use: "Live score of every stock: moves enough each minute, tight spread, plenty of money flowing.", next: "Arm the ones marked Scalp-ready." },
   { id: "second", group: "test", label: "Second candle", ask: "Does buying a green second candle (selling a red one) work?", use: "Tests on past days one simple opening rule: read the day's 2nd candle, trade its colour.", next: "If the numbers look good, switch the bot to 'Enter on: Second candle' in Settings." },
+  { id: "trendhold", group: "test", label: "Trend hold", ask: "Does a strong trend or strong phase keep going to the end of the day?", use: "Picks stocks the moment Trend quality reads them strong (7 of 7, 6 of 7…) or in a strong phase on past days, holds them to the close and shows how far they went, as a table and price lines.", next: "If strong reads keep going, arm them on a trend bot and hold; if they fade, book early." },
   { id: "backtest", group: "test", label: "Backtest", ask: "Would my bot have made money on these stocks?", use: "Replays past days with your bot's real settings on the stocks a scan would have picked, and ranks the stocks.", next: "Keep the stocks and pick times that won; drop the rest." },
   { id: "lab", group: "test", label: "Strategy lab", ask: "Which checks and exits actually help?", use: "Switch each rule on and off and see at once how the profit changes. Much faster than a backtest.", next: "Use the best set, then prove it with a Backtest." },
   { id: "sideways", group: "test", label: "Sideways test", ask: "Which stocks trend and which stay sideways?", use: "Reads past days per stock and suggests the right bot: trend bot, chop bot or the main one.", next: "Arm each stock on the bot it suggests." },
@@ -157,6 +161,8 @@ export default function ScalpPage() {
   const onMorningTestStatus = useCallback((st: ScanStatus) => setMorningTestStatus(st), []);
   const [secondStatus, setSecondStatus] = useState<ScanStatus | null>(null);
   const onSecondStatus = useCallback((st: ScanStatus) => setSecondStatus(st), []);
+  const [trendHoldStatus, setTrendHoldStatus] = useState<ScanStatus | null>(null);
+  const onTrendHoldStatus = useCallback((st: ScanStatus) => setTrendHoldStatus(st), []);
   const onActiveStatus = useCallback((st: ScanStatus) => setActiveStatus(st), []);
   const cols = useColumnOrder<MonitorCol>("scalp.cols.monitor", MONITOR_COLUMNS);
   const [error, setError] = useState<string | null>(null);
@@ -328,7 +334,7 @@ export default function ScalpPage() {
         const ok = window.confirm("A replay is already running. Stop it and start this backtest instead?");
         if (!ok) return;
       }
-      await smaApi.replayStart(days[0], "09:15", 300, days[days.length - 1], symbols);
+      await smaApi.replayStart(days[0], "09:15", 300, days[days.length - 1], symbols, 1, false, true, "scalp_arm");
       setBtNote({
         ok: true,
         text: `Backtest started: ${symbols.join(", ")} · ${days.length === 1 ? days[0] : `${days[0]} → ${days[days.length - 1]}`}. It replays your SMA settings (each stock's own, if set) on Groww's past candles — practice money, no orders. A day takes a few minutes; results build up in the SMA terminal's Backtests tab.`,
@@ -392,6 +398,7 @@ export default function ScalpPage() {
     cross: crossStatus,
     morning: morningStatus,
     turning: turnStatus,
+    botready: null,
     carry: carryStatus,
     trend: trendStatus,
     high52: high52Status,
@@ -401,6 +408,7 @@ export default function ScalpPage() {
     sideways: sidewaysStatus,
     morningtest: morningTestStatus,
     second: secondStatus,
+    trendhold: trendHoldStatus,
     afterclose: null,
     history: null,
     alerts: alerts?.last_run ? { when: alerts.last_run, running: false } : null,
@@ -765,6 +773,9 @@ export default function ScalpPage() {
         <div hidden={tab !== "morning"}>
           <MorningScan armed={armed} arming={arming} onArm={(s) => arm(s, "09:30 Morning")} onArmMany={(list) => armSeveral(list, "09:30 Morning")} paused={paused} onStatus={onMorningStatus} />
         </div>
+        <div hidden={tab !== "botready"}>
+          <BotScan armed={armed} arming={arming} onArm={(s) => arm(s, "Bot-ready scan")} onArmMany={(list) => armSeveral(list, "Bot-ready scan")} paused={paused} />
+        </div>
         <div hidden={tab !== "turning"}>
           <TurnScan armed={armed} arming={arming} onArm={(s) => arm(s, "Turning")} onArmMany={(list) => armSeveral(list, "Turning")} paused={paused} onStatus={onTurnStatus} />
         </div>
@@ -798,13 +809,16 @@ export default function ScalpPage() {
           </div>
         </div>
         <div hidden={tab !== "lab"}>
-          <StrategyLab armed={armed} />
+          <StrategyLab armed={armed} onArmMany={(list) => armSeveral(list, "Strategy lab")} />
         </div>
         <div hidden={tab !== "sideways"}>
           <RegimeStudy armed={armed} arming={arming} onArm={(s) => arm(s, "Sideways test")} onArmMany={(list) => armSeveral(list, "Sideways test")} paused={paused} onStatus={onSidewaysStatus} />
         </div>
         <div hidden={tab !== "second"}>
           <SecondCandle armed={armed} arming={arming} onArm={(s) => arm(s, "Second candle test")} onArmMany={(list) => armSeveral(list, "Second candle test")} paused={paused} onStatus={onSecondStatus} />
+        </div>
+        <div hidden={tab !== "trendhold"}>
+          <TrendHold armed={armed} onArm={(s) => arm(s, "Trend hold test")} onArmMany={(list) => armSeveral(list, "Trend hold test")} onStatus={onTrendHoldStatus} />
         </div>
         <div hidden={tab !== "morningtest"}>
           <MorningStudy armed={armed} arming={arming} onArm={(s) => arm(s, "Morning test")} onArmMany={(list) => armSeveral(list, "Morning test")} paused={paused} onStatus={onMorningTestStatus} />

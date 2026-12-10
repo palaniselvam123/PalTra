@@ -993,10 +993,16 @@ def test_a_fresh_price_does_not_download_candles_again():
     assert float(client._quotes["SUNTV"][0]) == 610.0
 
 
-def test_real_tape_does_not_open_a_position_after_the_close(monkeypatch):
+def test_real_tape_does_not_open_a_position_after_the_close(monkeypatch, tmp_path):
     import asyncio
 
+    import database
     from groww_client import GrowwClient
+
+    # Its own database: run alone (or first on a test worker) it found no bot_config table.
+    monkeypatch.setenv("SMA_DATABASE_URL", f"sqlite:///{tmp_path}/close.db")
+    database.reset_engine()
+    database.init_db()
     from strategy_engine import StrategyEngine
 
     monkeypatch.setattr("strategy_engine.market_is_open", lambda now=None: False)
@@ -1022,6 +1028,7 @@ def test_real_tape_does_not_open_a_position_after_the_close(monkeypatch):
     assert called["entry"] is False
     # 19:00 is past square-off, so the practice day is complete; no entry either way.
     assert engine.status == "DAY_COMPLETED"
+    database.reset_engine()
 
 
 def test_day_change_uses_the_previous_close(monkeypatch):
@@ -1921,12 +1928,13 @@ def test_a_loss_halt_stays_locked_when_the_trade_cap_is_raised(api):
     assert "max_daily_loss" in blocked.json()["detail"]
 
 
-def test_restart_remembers_how_many_live_trades_were_taken(api):
+def test_restart_remembers_how_many_live_trades_were_taken(api, monkeypatch):
     from database import session_factory
     from models import BotConfig, TradeLog
     from main import engine
 
-    engine._session_date = "2026-10-01"
+    # The engine is shared by every test file in this process: put its day back afterwards.
+    monkeypatch.setattr(engine, "_session_date", "2026-10-01")
     with session_factory()() as db:
         row = db.get(BotConfig, 1)
         row.trading_mode = "LIVE"

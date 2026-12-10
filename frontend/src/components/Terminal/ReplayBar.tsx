@@ -1,10 +1,10 @@
 "use client";
 
+import { NewTag } from "@/components/ui/NewTag";
 import { useEffect, useState, type FormEvent } from "react";
 import { ChevronsLeft, ChevronsRight, History, Loader2, Pause, Play, RotateCcw, Square } from "lucide-react";
 import clsx from "clsx";
 import { money } from "@/lib/format";
-import { NewTag } from "@/components/ui/NewTag";
 import { smaApi, replayActive, type ReplayInfo, type ResumableRun } from "@/lib/smaApi";
 
 const HIDE_KEY = "replay.resumeHidden";
@@ -252,34 +252,40 @@ function Pnl({ value }: { value: number }) {
 }
 
 /**
- * The run's closed P&L per stock (every day played so far, before charges), from the run detail. Re-read every 15 s
- * while the replay plays, once more when it pauses or ends.
+ * The run's closed P&L per stock on the days played before the one on screen (before charges), from the run detail.
+ * Read once per replayed day (and once when the replay pauses or ends), never on a timer: the run detail is a heavy
+ * call and every request on the backtest server shares the replay's event loop. Today's part comes from the live
+ * books (`pnl[].day`), so the run figure follows the screen without polling.
  */
-function useRunClosed(info: ReplayInfo | null): Record<string, number> | null {
-  const [closed, setClosed] = useState<Record<string, number> | null>(null);
+function useEarlierDays(info: ReplayInfo | null): { closed: Record<string, number>; live: boolean } | null {
+  const [earlier, setEarlier] = useState<Record<string, number> | null>(null);
   const runId = info?.run_id ?? null;
+  const date = info?.date ?? null;
   const playing = info?.status === "PLAYING";
+  // Once the run has ended the books no longer stand for "this day", so the run detail gives every day, this one too.
+  const live = info?.status === "PLAYING" || info?.status === "PAUSED";
   useEffect(() => {
-    if (runId == null) {
-      setClosed(null);
+    if (runId == null || !date) {
+      setEarlier(null);
       return;
     }
     let gone = false;
-    const load = () =>
-      smaApi
-        .replayRun(runId)
-        .then((run) => {
-          if (!gone) setClosed(Object.fromEntries((run.stocks ?? []).map((s) => [s.symbol, s.totals.gross])));
-        })
-        .catch(() => undefined);
-    void load();
-    const timer = playing ? window.setInterval(load, 15_000) : undefined;
+    smaApi
+      .replayRun(runId)
+      .then((run) => {
+        if (gone) return;
+        setEarlier(
+          Object.fromEntries(
+            (run.stocks ?? []).map((s) => [s.symbol, (s.days ?? []).filter((d) => (live ? d.date < date : d.date <= date)).reduce((sum, d) => sum + d.gross, 0)]),
+          ),
+        );
+      })
+      .catch(() => undefined);
     return () => {
       gone = true;
-      if (timer) window.clearInterval(timer);
     };
-  }, [runId, playing, info?.date]);
-  return closed;
+  }, [runId, date, playing, live]);
+  return earlier == null ? null : { closed: earlier, live };
 }
 
 /** Practise on a past day's real Groww candles. Never sends an order. */
@@ -288,7 +294,7 @@ function useRunClosed(info: ReplayInfo | null): Record<string, number> | null {
  * bar lists the stocks armed by the replay clock (with that minute and why) and counts the ones still to come.
  */
 function AutoArmLine({ info, notes, pnl }: { info: ReplayInfo | null; notes?: Record<string, string>; pnl?: Record<string, StockPnl> }) {
-  const runClosed = useRunClosed(info);
+  const earlier = useEarlierDays(info);
   if (!info || info.status === "LOADING") {
     return <span>Stocks are armed one by one at their own minute as the day plays · practice only — no orders reach Groww</span>;
   }
@@ -303,11 +309,12 @@ function AutoArmLine({ info, notes, pnl }: { info: ReplayInfo | null; notes?: Re
   };
   const armed = picks.filter((p) => minute(p.at) <= now);
   const waiting = picks.filter((p) => minute(p.at) > now).sort((a, b) => minute(a.at) - minute(b.at));
-  // Run so far = closed trades of every day played (run detail, includes today's closed) + today's open trade.
-  const runOf = (symbol: string) => (runClosed?.[symbol] ?? 0) + (pnl?.[symbol]?.open ?? 0);
+  // Run so far = closed trades of the days played before this one (run detail) + this day's closed and open (books).
+  const today = (symbol: string) => (earlier?.live ? (pnl?.[symbol]?.day ?? 0) : 0);
+  const runOf = (symbol: string) => (earlier?.closed[symbol] ?? 0) + today(symbol);
   const dayTotal = armed.reduce((sum, p) => sum + (pnl?.[p.symbol]?.day ?? 0), 0);
-  const openTotal = Object.values(pnl ?? {}).reduce((sum, p) => sum + (p.open ?? 0), 0);
-  const runTotal = runClosed ? Object.values(runClosed).reduce((sum, v) => sum + v, 0) + openTotal : null;
+  const todayTotal = earlier?.live ? Object.values(pnl ?? {}).reduce((sum, p) => sum + (p.day ?? 0), 0) : 0;
+  const runTotal = earlier ? Object.values(earlier.closed).reduce((sum, v) => sum + v, 0) + todayTotal : null;
   const multi = (info.days?.length ?? 0) > 1;
   return (
     <div className="w-full">
@@ -342,7 +349,7 @@ function AutoArmLine({ info, notes, pnl }: { info: ReplayInfo | null; notes?: Re
                   <Pnl value={pnl[p.symbol].day} />
                 </>
               ) : null}
-              {multi && runClosed ? (
+              {multi && earlier ? (
                 <span className="text-violet-200/70">
                   {" "}
                   (run <Pnl value={runOf(p.symbol)} />)
@@ -428,7 +435,8 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
         undefined,
         bot,
         asArmed,
-        playHandoffs
+        playHandoffs,
+        "replay"
       )
     );
   };
@@ -444,8 +452,9 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
         >
           <History size={16} aria-hidden />
           <span className="font-semibold">Replay past days</span>
+          <NewTag id="replay-90-days" link={false} />
           <span className="hidden text-xs text-white sm:inline">
-            — practise on real Groww candles from one day or a range up to 45 days. Practice money only.
+            — practise on real Groww candles from one day or a range up to 90 days. Practice money only.
           </span>
           <span className="ml-auto text-xs text-white/90 underline-offset-2 hover:underline">{open ? "Hide help" : "How it works"}</span>
         </button>
@@ -540,8 +549,8 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
               {open ? (
                 <>
               The bot trades each day as it would live (crosses, filters, stop, target, 15:00 cut-off, 15:15
-              square-off), then moves to the next trading day; weekends and holidays are skipped. A range is up to 45
-              days (about 30 trading days). Each run, with the settings it used, is saved in the Backtests tab of the trade blotter.
+              square-off), then moves to the next trading day; weekends and holidays are skipped. A range is up to 90
+              days (about 60 trading days). Each run, with the settings it used, is saved in the Backtests tab of the trade blotter.
               Replay trades go to a separate REPLAY book and never touch today’s PAPER or LIVE results. Needs a Groww
               login for the candles; nothing is ever sent to Groww.
                 </>
@@ -615,7 +624,7 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
             {info.pick_rule?.kind !== "AUTOARM"
               ? `Loading Groww candles… ${info.loaded}/${info.total} stocks`
               : info.finding
-                ? `Finding the minute each stock would have been armed — ${info.finding} (stops once the day's picks are full) — none is armed yet`
+                ? `Finding the minute each stock would have been armed — ${info.finding} (stops once the day's picks are full). Trading starts once every arm minute is found; each stock then trades from its own minute`
                 : `Downloading the candles of ${info.loaded}/${info.total} stocks to find the minute each one would have been armed — none is armed yet`}
           </span>
         ) : (

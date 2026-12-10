@@ -14,6 +14,7 @@ const ENTRY_SHORT: Record<string, string> = {
   NTH_CANDLE: "Second candle",
   BREAKOUT_ARRIVAL: "Breakout",
   FORCE_ORDER: "Force order",
+  AUTO_ARM_FORCE: "Auto-arm force",
   NEWS: "News",
   MOST_ACTIVE: "Most active",
   EXECUTED_VOLUME: "Executed volume",
@@ -23,6 +24,14 @@ const ENTRY_SHORT: Record<string, string> = {
   EXIT_REVERSE: "Reversed on exit",
   MANUAL_REVERSE: "Reversed by hand",
   AUTO_REVIEW_REVERSE: "Reversed on review",
+  TREND_QUALITY: "Trend quality",
+  AUTO_ARM_TREND: "Trend quality arm",
+  STACK_WIDEN: "3 SMAs widening",
+  SETUP_ORB: "Opening-range breakout",
+  SETUP_VWAP_PULL: "VWAP pullback",
+  SETUP_SQUEEZE: "Squeeze breakout",
+  SETUP_BREAKOUT: "High / low breakout",
+  SETUP_INSIDE: "Inside-bar breakout",
 };
 
 const ENTRY_LONG: Record<string, string> = {
@@ -40,6 +49,7 @@ const ENTRY_LONG: Record<string, string> = {
   NTH_CANDLE: "Second candle: the day's Nth candle closed green (buy) or red (sell)",
   BREAKOUT_ARRIVAL: "Breakout handed over from Bot 2",
   FORCE_ORDER: "Force order pressed on the terminal",
+  AUTO_ARM_FORCE: "Entered at once when auto-armed (Force order when armed): SMA side, or the last closed colour candle in candle colour mode",
   NEWS: "News entry: a strong, fresh headline (good news buys, bad news shorts), no SMA cross or pattern read",
   MOST_ACTIVE: "Most active entry: bought (buyers hold) or sold (sellers hold) at once from the Most active scan's read, no SMA cross or pattern read",
   EXECUTED_VOLUME: "Executed volume entry: buyers (buy) / sellers (sell) did the set % of the shares traded, and held the set % of the waiting orders",
@@ -49,6 +59,14 @@ const ENTRY_LONG: Record<string, string> = {
   EXIT_REVERSE: "Reverse on exit: a V-turn, turn or counter-candle exit closed the other side and this one opened at once",
   MANUAL_REVERSE: "Reverse button: the open trade was closed and this side opened at once",
   AUTO_REVIEW_REVERSE: "1-minute review, default answer Exit and reverse: the uncertain trade was closed and this side opened at once",
+  TREND_QUALITY: "Trend quality entry: the trend score (and the phase) on the bot's candles agreed with this side, no SMA cross needed",
+  AUTO_ARM_TREND: "Entered on the Trend quality arm: the stock was armed on its strong trend and every entry check agreed on the SMAs' side",
+  STACK_WIDEN: "Three-SMA entry: the three moving averages were stacked this way and both gaps had widened for the set number of candles",
+  SETUP_ORB: "Technical setup: the first candle that closed beyond the high or low of the day's opening range",
+  SETUP_VWAP_PULL: "Technical setup: in a trend, the price came back to the day's average price (VWAP) and closed back its way",
+  SETUP_SQUEEZE: "Technical setup: the Bollinger bands had gone narrow and this candle closed outside them",
+  SETUP_BREAKOUT: "Technical setup: the first close beyond the high or low of the last candles",
+  SETUP_INSIDE: "Technical setup: a candle inside the one before it, then a close beyond that bigger candle",
 };
 
 /** How a waiting limit was filled (the part after ":"). */

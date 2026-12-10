@@ -246,9 +246,9 @@ async def scalp_alerts_preview():
 
 
 def _groww_session():
-    from app.services.groww_funds import groww_client
+    from app.services.groww_funds import scan_client
 
-    return groww_client()
+    return scan_client()
 
 
 _history_tasks: set = set()

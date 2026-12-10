@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+import candles
 import server_role
 from config import get_settings
 from groww_pressure import run_bot_call
@@ -43,6 +44,9 @@ _ORDER_TIMEOUT_SEC = 8
 # and letting the displayed price drift from Groww. History is refreshed once
 # a minute. The last trade is fetched on the normal quote interval.
 _CANDLE_REFRESH_SEC = 55.0
+# Confirmed close (confirm_close): the last minutes asked for at a bot candle's close, and how long to wait for them.
+_CONFIRM_MINUTES = 6
+_CONFIRM_TIMEOUT_SEC = 3.0
 # While the market is open the last trade of every watched stock comes from
 # one batched call per second (refresh_ltps), so the bot and the second-by-
 # second record see each move. Groww takes up to 50 symbols per call.
@@ -179,7 +183,7 @@ def desk_session_token() -> str:
     return remote_token()
 
 
-def _read_desk_token() -> str:
+def _read_desk_token(broker: str = "groww") -> str:
     path = os.environ.get("DESK_TRADING_DB", "/data/trading.db")
     key = os.environ.get("ENCRYPTION_KEY", "").strip()
     if not key or not os.path.isfile(path):
@@ -190,7 +194,7 @@ def _read_desk_token() -> str:
             row = con.execute(
                 "select access_token_encrypted, token_expires_at "
                 "from broker_credentials where broker = ? limit 1",
-                ("groww",),
+                (broker,),
             ).fetchone()
         if not row or not row[0] or not row[1]:
             return ""
@@ -395,9 +399,15 @@ class GrowwClient:
         self._quotes: dict[str, tuple[float, pd.DataFrame, float]] = {}
         self._candle_frames: dict[str, pd.DataFrame] = {}
         self._candle_at: dict[str, float] = {}
+        # Candles older than the five-day download, for stocks on 30-minute / 1-hour candles (_older_candles).
+        self._older: dict[str, tuple[tuple, pd.DataFrame]] = {}
         # When each stock's minute history was last asked for. A stock whose
         # download failed is asked again once a minute (see refresh()).
         self._history_tried: dict[str, float] = {}
+        # confirm_close: the candle boundary each stock was last confirmed for (one Groww call per boundary, shared by
+        # every bot that quotes through this client), and the closes it corrected (newest last).
+        self._confirmed: dict[str, int] = {}
+        self.close_fixes: list[dict] = []
         # When refresh_ltps last updated each stock's price, and last tried.
         self._batch_at: dict[str, float] = {}
         self._batch_tried = 0.0
@@ -590,6 +600,66 @@ class GrowwClient:
             raise RuntimeError(self.last_error or "NSE quote unavailable")
         return self._simulator_quote(symbol)
 
+    async def confirm_close(self, symbol: str, boundary: int) -> pd.DataFrame | None:
+        """The stock's 1-minute tape with the minutes before `boundary` (a bot candle's close, epoch seconds) as Groww
+        recorded them, or None (no Groww session, market closed, no history held, already asked for this boundary,
+        Groww slow or the closing minute not in its answer: the caller judges on the tape it has).
+
+        Between the 55-second history downloads the forming minute follows the once-a-second price, so at a candle's
+        close its last minute ends on the last price fetched, not on Groww's close (owner's TATAELXSI case: judged green
+        at 4,093.00, Groww closed it red at 4,090.00). Read-only: candles, no order."""
+        symbol = (symbol or "").upper()
+        boundary = int(boundary)
+        if not self.token or not market_is_open() or self._confirmed.get(symbol) == boundary:
+            return None
+        held = self._candle_frames.get(symbol)
+        if held is None or held.empty:
+            return None
+        self._confirmed[symbol] = boundary
+        try:
+            raw = await asyncio.wait_for(run_bot_call(self._load_recent, symbol, boundary), timeout=_CONFIRM_TIMEOUT_SEC)
+        except Exception:  # noqa: BLE001
+            return None
+        recent = _parse_candles(raw, limit=None)
+        if recent is None or recent.empty or "ts" not in recent:
+            return None
+        recent = recent[recent["ts"] < boundary]
+        last_minute = boundary - 60
+        if recent.empty or int(recent["ts"].iloc[-1]) != last_minute:
+            return None
+        current = self._candle_frames.get(symbol)
+        if current is None or current.empty:
+            return None
+        before = current[current["ts"] == last_minute]
+        merged = (
+            pd.concat([current[~current["ts"].isin(recent["ts"])], recent[list(current.columns.intersection(recent.columns))]])
+            .sort_values("ts").reset_index(drop=True)
+        )
+        if not before.empty:
+            old, new = float(before["close"].iloc[-1]), float(recent["close"].iloc[-1])
+            if abs(old - new) > 1e-9:
+                self.close_fixes.append({"symbol": symbol, "minute": last_minute, "was": old, "now": new})
+                del self.close_fixes[:-50]
+        self._candle_frames[symbol] = merged
+        cached = self._quotes.get(symbol)
+        if cached is not None:
+            self._quotes[symbol] = (cached[0], merged, cached[2])
+        return merged
+
+    def _load_recent(self, symbol: str, boundary: int):
+        sdk = self._require_sdk()
+        end = dt.datetime.now(IST).replace(tzinfo=None)
+        start = dt.datetime.fromtimestamp(int(boundary) - _CONFIRM_MINUTES * 60, IST).replace(tzinfo=None)
+        return sdk.get_historical_candle_data(
+            trading_symbol=symbol,
+            exchange="NSE",
+            segment="CASH",
+            start_time=start.strftime("%Y-%m-%d %H:%M:%S"),
+            end_time=end.strftime("%Y-%m-%d %H:%M:%S"),
+            interval_in_minutes=1,
+            timeout=_SDK_TIMEOUT_SEC,
+        )
+
     async def refresh_ltps(self, symbols) -> dict[str, float]:
         """One Groww call for the last trade of every watched stock, once a second.
 
@@ -678,7 +748,7 @@ class GrowwClient:
             return float(ltp), frame
         self._history_tried[symbol] = time.monotonic()
         end = dt.datetime.now(IST).replace(tzinfo=None)
-        start = end - dt.timedelta(days=5)
+        start = end - dt.timedelta(days=candles.BASE_HISTORY_DAYS)
         frame = pd.DataFrame()
         try:
             raw = sdk.get_historical_candle_data(
@@ -693,6 +763,15 @@ class GrowwClient:
             frame = _parse_candles(raw)
         except Exception:
             frame = pd.DataFrame()
+        # A stock a bot trades on 30-minute or 1-hour candles needs more days for its slow SMA (candles.need_of).
+        days, bars = candles.need_of(symbol)
+        if not frame.empty and days > candles.BASE_HISTORY_DAYS:
+            older = self._older_candles(sdk, symbol, start, days)
+            if older is not None and not older.empty:
+                frame = (
+                    pd.concat([older, frame]).drop_duplicates("ts", keep="last").sort_values("ts")
+                    .tail(bars).reset_index(drop=True)
+                )
         if frame.empty:
             # Keep the candles built from this stock's own prices so far rather
             # than starting again from one bar.
@@ -703,6 +782,38 @@ class GrowwClient:
             self._candle_at[symbol] = time.monotonic()
         self._quotes[symbol] = (float(ltp), frame, time.monotonic())
         return float(ltp), frame
+
+    def _older_candles(self, sdk, symbol: str, before: dt.datetime, days: int) -> pd.DataFrame | None:
+        """The stock's 1-minute candles from `days` calendar days ago up to `before` (where the usual five-day
+        download begins), read once per stock, day and length and kept in memory: closed days do not change, so
+        the minute-by-minute refresh still downloads only the last five days. None when Groww did not answer
+        (asked again at the next refresh). Read-only: candles, no order."""
+        key = (before.date(), int(days))
+        held = self._older.get(symbol)
+        if held is not None and held[0] == key:
+            return held[1]
+        first = (before - dt.timedelta(days=int(days) - candles.BASE_HISTORY_DAYS)).replace(hour=9, minute=0, second=0, microsecond=0)
+        parts, cursor = [], first
+        try:
+            while cursor < before:
+                stop = min(cursor + dt.timedelta(days=_OLDER_CHUNK_DAYS), before)
+                raw = sdk.get_historical_candle_data(
+                    trading_symbol=symbol,
+                    exchange="NSE",
+                    segment="CASH",
+                    start_time=cursor.strftime("%Y-%m-%d %H:%M:%S"),
+                    end_time=stop.strftime("%Y-%m-%d %H:%M:%S"),
+                    interval_in_minutes=1,
+                    timeout=_SDK_TIMEOUT_SEC,
+                )
+                parts.append(_parse_candles(raw, limit=None))
+                cursor = stop
+        except Exception:  # noqa: BLE001
+            return None
+        parts = [p for p in parts if not p.empty]
+        frame = pd.concat(parts).drop_duplicates("ts").sort_values("ts").reset_index(drop=True) if parts else pd.DataFrame()
+        self._older[symbol] = (key, frame)
+        return frame
 
     async def place_entry(self, symbol: str, side: str, qty: int, ltp: float) -> OrderAck:
         """side is BUY or SELL. PAPER fills at the candle close / LTP."""
@@ -846,7 +957,18 @@ class GrowwClient:
                 if isinstance(data, dict):
                     if _remark(data):
                         self.order_remarks[order_id] = _remark(data)
-                    return _status_and_price(data)
+                    status, price = _status_and_price(data)
+                    if price is None and status.upper() in TERMINAL_FILLED and hasattr(sdk, "get_order_detail"):
+                        # Groww's status answer carries no fill price: a filled order's average comes from its detail
+                        # (owner's ADANIENSOL / SYRMA case of 8 Dec: stop fills were booked from the positions book).
+                        try:
+                            detail = sdk.get_order_detail(groww_order_id=order_id, segment="CASH", timeout=_ORDER_TIMEOUT_SEC)
+                            body = detail.get("payload", detail) if isinstance(detail, dict) else detail
+                            if isinstance(body, dict):
+                                price = _status_and_price(body)[1]
+                        except Exception:  # noqa: BLE001
+                            pass
+                    return status, price
             raw = sdk.get_order_list(segment="CASH", timeout=_ORDER_TIMEOUT_SEC)
             orders = raw.get("payload", raw) if isinstance(raw, dict) else raw
             for o in orders or []:
@@ -921,7 +1043,10 @@ class GrowwClient:
     async def closed_price(self, symbol: str, direction: str) -> float | None:
         """Groww's average closing price today for a `direction` MIS position (read-only).
 
-        A long is closed by sells (Groww's `credit_price`), a short by buys (`debit_price`).
+        A long is closed by sells, a short by buys. In Groww's positions book `debit_*` is the sold side and
+        `credit_*` the bought side (shares debited from / credited to the account; owner's ADANIENSOL case of 8 Dec:
+        `debit_price` 1,324.90 was the short's own sell while the price stood at 1,331-1,339, so the stop's buy
+        was booked at the entry's price and a loss showed as +0.10). The plain buy / sell names are read first.
         Used to book an exit someone else made (Groww's own square-off, a sell in the app)
         at its real price. None when the book cannot be read or has no such leg.
         """
@@ -933,8 +1058,8 @@ class GrowwClient:
             self.last_error = str(exc)[:200]
             return None
         want = (symbol or "").upper()
-        keys = ("credit_price", "sell_price", "sell_average_price") if direction == "LONG" else (
-            "debit_price", "buy_price", "buy_average_price")
+        keys = ("sell_price", "sell_average_price", "debit_price") if direction == "LONG" else (
+            "buy_price", "buy_average_price", "credit_price")
         for row in rows if isinstance(rows, list) else []:
             if not isinstance(row, dict):
                 continue
@@ -1143,6 +1268,7 @@ def _one_bar(ltp: float, ohlc: dict | None = None) -> pd.DataFrame:
 # Five sessions of 1-minute bars is enough for SMA 21 and the day change.
 # A larger download, walked with iterrows on the request path, froze the site.
 _MAX_CANDLES = 2500
+_OLDER_CHUNK_DAYS = 7  # days per request for the older candles (candle_history.CHUNK_DAYS)
 _CANDLE_READ_CAP = 20000
 
 

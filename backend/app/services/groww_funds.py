@@ -102,3 +102,11 @@ def groww_client():
     from app.api.routes_auth import _active_clients
 
     return _active_clients.get("groww")
+
+
+def scan_client():
+    """The Scalp scans' Groww session on the desk (the Most active scan): the scans' own key when it is logged in
+    (broker "groww_scan"), else the main login. Market data only."""
+    from app.api.routes_auth import _active_clients
+
+    return _active_clients.get("groww_scan") or _active_clients.get("groww")

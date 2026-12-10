@@ -392,10 +392,18 @@ export function DivergingBars({
   items,
   onPick,
   picked,
+  ticked,
+  onTick,
+  tags,
 }: {
   items: { key: string; value: number; note?: string }[];
   onPick?: (key: string) => void;
   picked?: string[];
+  /** With `onTick`, each row gets a tick box (e.g. to arm or unarm several stocks). */
+  ticked?: string[];
+  onTick?: (key: string) => void;
+  /** A short tag after the name, e.g. the bots a stock is armed on. */
+  tags?: Record<string, string>;
 }) {
   if (!items.length) return <div className="grid h-24 place-items-center text-sm text-slate-500">No stocks</div>;
   const max = Math.max(1, ...items.map((i) => Math.abs(i.value)));
@@ -404,18 +412,23 @@ export function DivergingBars({
       {items.map((it) => {
         const pct = (Math.abs(it.value) / max) * 50;
         const on = picked?.includes(it.key);
-        return (
+        const tag = tags?.[it.key];
+        const bar = (
           <button
             key={it.key}
             type="button"
             onClick={() => onPick?.(it.key)}
             title={it.note}
             className={clsx(
-              "grid w-full grid-cols-[88px_1fr_80px] items-center gap-2 rounded px-1 py-0.5 text-left text-xs hover:bg-white/5",
+              "grid w-full items-center gap-2 rounded px-1 py-0.5 text-left text-xs hover:bg-white/5",
+              tag ? "grid-cols-[120px_1fr_80px]" : "grid-cols-[88px_1fr_80px]",
               on && "bg-sky-500/10 ring-1 ring-inset ring-sky-400/40"
             )}
           >
-            <span className="truncate font-semibold text-slate-200">{it.key}</span>
+            <span className="truncate font-semibold text-slate-200">
+              {it.key}
+              {tag ? <span className="ml-1 rounded bg-sky-500/15 px-1 text-[10px] font-medium text-accentSky">{tag}</span> : null}
+            </span>
             <span className="relative h-3">
               <span className="absolute inset-y-0 left-1/2 w-px bg-slate-500/60" />
               <span
@@ -429,6 +442,19 @@ export function DivergingBars({
             </span>
             <span className={clsx("text-right font-mono tabular-nums", it.value >= 0 ? "text-profit" : "text-loss")}>{money(it.value)}</span>
           </button>
+        );
+        if (!onTick) return bar;
+        return (
+          <div key={it.key} className="flex items-center gap-1.5">
+            <input
+              type="checkbox"
+              aria-label={`Tick ${it.key}`}
+              checked={Boolean(ticked?.includes(it.key))}
+              onChange={() => onTick(it.key)}
+              className="h-4 w-4 shrink-0 accent-sky-500"
+            />
+            <div className="min-w-0 flex-1">{bar}</div>
+          </div>
         );
       })}
     </div>

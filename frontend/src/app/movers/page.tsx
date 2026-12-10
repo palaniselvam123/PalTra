@@ -327,8 +327,9 @@ export default function MoversPage() {
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-2 text-sm">
             <CalendarDays size={14} className="text-slate-500" />
-            <label className="text-slate-400">Day</label>
+            <label htmlFor="movers-day" className="text-slate-400">Day</label>
             <input
+              id="movers-day"
               type="date"
               value={day}
               onChange={(e) => {

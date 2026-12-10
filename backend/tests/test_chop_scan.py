@@ -205,7 +205,7 @@ def test_crosses_are_counted_on_every_candle_size_for_the_no_cross_filter():
     """A steady rise all day crosses on no candle size; a wobbling one crosses on the short ones."""
     import math
 
-    from candles import CANDLE_MINUTES
+    CANDLE_MINUTES = (1, 2, 3, 5, 10, 15)  # the sizes two days of candles can form SMA 21 on
 
     yesterday = [100 + i * 0.05 for i in range(375)]
     steady = _minutes(yesterday, dt.date(2026, 10, 7)).pipe(
@@ -213,7 +213,9 @@ def test_crosses_are_counted_on_every_candle_size_for_the_no_cross_filter():
     )
     row = chop_scan.analyze(steady, 9, 21, 5, _at(12, 40), symbol="UP")
     assert row is not None
-    assert set(row.crosses_by_minutes) == set(CANDLE_MINUTES)
+    # Every scan size has a place (30 minutes and 1 hour too); two days are too few for an hour candle's SMA 21.
+    assert set(row.crosses_by_minutes) == set(chop_scan.SCAN_MINUTES)
+    assert row.crosses_by_minutes[60] is None and row.side_by_minutes[60] is None
     assert all(row.crosses_by_minutes[m] == 0 for m in CANDLE_MINUTES)
     assert all(row.side_by_minutes[m] == "BULLISH" for m in CANDLE_MINUTES)
     assert row.as_dict()["crosses_by_minutes"][5] == row.crosses_today == 0
@@ -248,7 +250,7 @@ def test_a_single_cross_today_carries_its_time_and_direction_on_each_size():
         assert row.last_cross_side_by_minutes[m] == "BULLISH"
         when = _dt.datetime.fromtimestamp(row.last_cross_ts_by_minutes[m], IST).time()
         assert _dt.time(10, 30) <= when <= _dt.time(12, 15), (m, when)  # longer candles cross later
-    assert set(row.last_cross_ts_by_minutes) == set(CANDLE_MINUTES)
+    assert set(row.last_cross_ts_by_minutes) == set(chop_scan.SCAN_MINUTES)
     assert row.minutes_since_last_cross is not None  # the 5-minute candle is the card's own
 
 
@@ -426,3 +428,189 @@ def test_a_heikin_ashi_scan_reads_the_candles_not_the_smas_and_says_which_candle
     assert row["trend_mode"] == "HEIKIN_ASHI" and row["score"] == chop_scan.CHOPPY
     assert row["crosses_today"] >= 5  # colour flips today, not SMA crosses
     assert row["ltp"] == normal["rows"][0]["ltp"] == round(last, 2)
+
+
+def test_candle_kind_and_read_flags():
+    assert chop_scan.candle_kind("colour") == chop_scan.COLOUR and chop_scan.candle_kind("x") == chop_scan.NORMAL
+    assert chop_scan.read_flags("NORMAL") == (False, False)
+    assert chop_scan.read_flags("COLOUR") == (False, True)
+    assert chop_scan.read_flags("HA") == (True, True)
+    assert chop_scan.read_flags(True) == (True, True) and chop_scan.read_flags(False) == (False, False)
+
+
+def test_colour_mode_reads_the_real_candles_by_colour():
+    # Five-minute candles that turn colour every candle: flips pile up, and the SMA cross count stays low.
+    tape: list[float] = []
+    for i in range(300):  # 09:15 to 14:15
+        block = i // 5
+        tape.append(100 + 0.02 * (i % 5) * (1 if block % 2 == 0 else -1) + (0.1 if block % 2 == 0 else 0.0))
+    frame = _minutes(tape)
+    now = _at(14, 20)
+    normal = chop_scan.analyze(frame, 9, 21, 5, now, symbol="X")
+    colour = chop_scan.analyze(frame, 9, 21, 5, now, symbol="X", colour=True)
+    ha = chop_scan.analyze(frame, 9, 21, 5, now, symbol="X", ha=True)
+    assert normal is not None and colour is not None and ha is not None
+    assert colour.trend_mode == chop_scan.COLOUR_MODE and ha.trend_mode == "HEIKIN_ASHI"
+    assert normal.trend_mode != chop_scan.COLOUR_MODE
+    assert colour.crosses_today >= 5 and colour.score == chop_scan.CHOPPY  # colour flips, not SMA crosses
+    assert colour.crosses_by_minutes[5] == colour.crosses_today
+
+
+def test_a_holiday_scan_reads_the_last_session_not_an_empty_day():
+    """Owner's case (24 Nov holiday): with no candles on the calendar day every stock read TRENDING with 0 crosses.
+    The read now uses the session of the last closed candle."""
+    tape = [100 + ((i // 10) % 2) * 2 for i in range(360)]  # a choppy session, 09:15 to 15:15
+    frame = _minutes(tape)
+    same_day = chop_scan.analyze(frame, 9, 21, 5, _at(15, 20), symbol="CHOP")
+    holiday = chop_scan.analyze(frame, 9, 21, 5, _at(13, 30, DAY + dt.timedelta(days=1)), symbol="CHOP")
+    assert holiday is not None and same_day is not None
+    assert holiday.crosses_today == same_day.crosses_today >= chop_scan.CHOP_MIN_CROSSES
+    assert holiday.score == chop_scan.CHOPPY
+    assert holiday.crosses_by_minutes[5] == same_day.crosses_by_minutes[5]
+    # Minutes since the last cross count to the session's last candle, not across the night.
+    assert holiday.minutes_since_last_cross is not None and holiday.minutes_since_last_cross < 60
+
+
+def _drop_then_flat() -> pd.DataFrame:
+    """Yesterday quiet at 100; today a 6-point fall in the first 15 minutes, then flat around 94."""
+    import math
+
+    def day(d, closes):
+        start = dt.datetime.combine(d, dt.time(9, 15), tzinfo=IST)
+        rows, prev, run = [], closes[0], 0
+        for i, c in enumerate(closes):
+            run += 1000 * (5 if i < 15 else 1)
+            rows.append({"ts": int((start + dt.timedelta(minutes=i)).timestamp()), "open": prev,
+                         "high": max(prev, c) + 0.05, "low": min(prev, c) - 0.05, "close": c, "volume": run})
+            prev = c
+        return rows
+
+    rows = day(DAY - dt.timedelta(days=1), [100 + 0.05 * math.sin(i / 7) for i in range(375)])
+    rows += day(DAY, [100 - 6 * i / 15 for i in range(15)] + [94 + 0.1 * ((i // 3) % 2) for i in range(120)])
+    return pd.DataFrame(rows)
+
+
+def test_skipping_the_opening_candles_drops_a_trend_made_only_by_them():
+    frame = _drop_then_flat()
+    plain = chop_scan.analyze(frame, 9, 21, 5, _at(9, 55), symbol="GAP")
+    skipped = chop_scan.analyze(frame, 9, 21, 5, _at(9, 55), symbol="GAP", skip=chop_scan.skip_minutes(3, 5))
+    assert plain.trend == "STRONG_BEARISH"  # the opening fall alone reads as a strong down trend
+    assert skipped.trend is None and skipped.trend_skip_min == 15
+    assert "not a trend" in skipped.trend_notes["skip"]
+    assert skipped.vwap is not None and plain.vwap is not None and skipped.vwap < plain.vwap  # VWAP after the skip
+    assert skipped.trend_by_minutes[5] is None
+    assert chop_scan.skip_minutes(99, 5) == chop_scan.MAX_SKIP_CANDLES * 5 and chop_scan.skip_minutes(None, 5) == 0
+
+
+def test_the_pick_backtests_read_the_trend_with_the_opening_candles_skipped():
+    """Old days can be backtested with the skip: the strong-trend pick read and the auto-arm read follow the card."""
+    import auto_arm
+    import trend_picks
+
+    frame = _drop_then_flat()
+    at = dt.time(9, 55)
+    plain = trend_picks.read_at(frame, DAY, trend_picks.TrendPickRule(pick_time=at, minutes=5), "GAP")
+    skipped = trend_picks.read_at(frame, DAY, trend_picks.TrendPickRule(pick_time=at, minutes=5, skip_candles=3), "GAP")
+    assert plain["trend"] == "STRONG_BEARISH" and skipped["trend"] is None
+    assert trend_picks.TrendPickRule(skip_candles=3).as_dict()["skip_candles"] == 3
+
+    read = auto_arm.strong_read(frame, DAY, at, 5, 9, 21)
+    read_skip = auto_arm.strong_read(frame, DAY, at, 5, 9, 21, skip=15)
+    assert read["trend"] == "STRONG_BEARISH"
+    assert read_skip["trend"] is None and read_skip["trend_skip_min"] == 15 and "skip" in read_skip["trend_notes"]
+
+    import scalp_picks
+
+    rule = scalp_picks.rule_from_dict({"kind": "AUTOARM", "skip_candles": 3, "candles": "NORMAL"})
+    assert rule.skip_candles == 3
+    assert scalp_picks.rule_from_dict({"kind": "TREND", "skip_candles": 2}).skip_candles == 2
+
+
+# 30-minute and 1-hour candles, and the scan's own SMA periods (owner's request).
+def _days(n: int, step: float = 0.02, last_minutes: int = 375) -> pd.DataFrame:
+    """`n` sessions ending on DAY (weekends skipped), one steady rise; the last one `last_minutes` long."""
+    days, day = [], DAY
+    while len(days) < n:
+        if day.weekday() < 5:
+            days.append(day)
+        day -= dt.timedelta(days=1)
+    frames, price = [], 100.0
+    for i, d in enumerate(reversed(days)):
+        count = last_minutes if i == n - 1 else 375
+        closes = [price + (k + 1) * step for k in range(count)]
+        price = closes[-1]
+        frames.append(_minutes(closes, d))
+    return pd.concat(frames, ignore_index=True)
+
+
+def test_an_hour_candle_scan_reads_a_steady_rise_as_trending():
+    row = chop_scan.analyze(_days(6), 9, 21, 60, _at(15, 40), symbol="UP")
+    assert row is not None and row.minutes == 60
+    assert row.crosses_today == 0 and row.score == chop_scan.TRENDING
+    assert row.side_by_minutes[60] == "BULLISH" and row.side_by_minutes[30] == "BULLISH"
+
+
+def test_the_days_last_short_candle_closes_at_1530():
+    """The 15:15 candle of 30 minutes or 1 hour is only 15 minutes long: it is closed once the session has ended."""
+    from cross_scan import closed_bars
+
+    frame = _days(1)
+    for size, count in ((30, 13), (60, 7)):
+        assert len(closed_bars(frame, size, _at(15, 29))) == count - 1
+        assert len(closed_bars(frame, size, _at(15, 30))) == count
+    # A size that divides the session is unchanged: 15:15-15:30 closes at 15:30 as before.
+    assert len(closed_bars(frame, 15, _at(15, 29))) == 24 and len(closed_bars(frame, 15, _at(15, 30))) == 25
+
+
+def test_the_windows_grow_with_the_candle_and_the_sma():
+    from cross_scan import WARMUP_DAYS, download_days, window_days
+
+    # SMA 21 on candles up to 15 minutes reads the same four days as always.
+    assert all(window_days(m, 21) == WARMUP_DAYS for m in (1, 2, 3, 5, 10, 15))
+    assert window_days(60, 21) > window_days(30, 21) >= WARMUP_DAYS
+    assert window_days(60, 50) > window_days(60, 21)
+    assert window_days(60, 200) == 29  # never more than one download allows
+    # A 5-minute pass downloads enough for a row's 1-hour read, up to 15 days.
+    assert download_days(5, 21, chop_scan.SCAN_MINUTES) == window_days(60, 21)
+    assert download_days(5, 200, chop_scan.SCAN_MINUTES) == 15
+    assert download_days(60, 200, chop_scan.SCAN_MINUTES) == 29
+
+
+def test_a_longer_download_does_not_change_the_scans_own_read():
+    """The pass downloads more days for the 1-hour read; the 5-minute read keeps its own window."""
+    now = _at(12, 40)
+    wide = _days(9, last_minutes=205)
+    frame, same = chop_scan.scan_frames(wide, 5, 50, now)
+    assert same is wide and len(frame) < len(wide)
+    plain = chop_scan.analyze(frame, 20, 50, 5, now, symbol="UP")
+    with_wide = chop_scan.analyze(frame, 20, 50, 5, now, symbol="UP", wide=wide)
+    assert plain is not None and with_wide is not None
+    for m in (1, 2, 3, 5, 10, 15):
+        assert plain.side_by_minutes[m] == with_wide.side_by_minutes[m] == "BULLISH"
+        assert plain.gap_pct_by_minutes[m] == with_wide.gap_pct_by_minutes[m]
+    assert plain.trend == with_wide.trend and plain.rvol == with_wide.rvol
+    # Only the longer download has the 51 hour candles SMA 50 needs.
+    assert plain.side_by_minutes[60] is None and with_wide.side_by_minutes[60] == "BULLISH"
+
+
+def test_sma_periods_asked_for_or_the_desks():
+    from cross_scan import pick_smas
+
+    assert pick_smas(0, 0, 9, 21) == (9, 21)
+    assert pick_smas(None, None, 5, 13) == (5, 13)
+    assert pick_smas(20, 50, 9, 21) == (20, 50)
+    for fast, slow in ((50, 20), (20, 20), (20, 0), (0, 50), (1, 50), (20, 201)):
+        with pytest.raises(ValueError):
+            pick_smas(fast, slow, 9, 21)
+
+
+def test_a_scan_on_20_and_50_reads_those_averages():
+    """A long fall then a rise: SMA 9 is over SMA 21 long before SMA 20 is over SMA 50."""
+    fall = [200 - i * 0.05 for i in range(375)]
+    rise = [fall[-1] + i * 0.05 for i in range(15)]
+    frame = pd.concat([_minutes(fall, dt.date(2026, 10, 7)), _minutes(rise)], ignore_index=True)
+    now = _at(9, 30)
+    quick = chop_scan.analyze(frame, 9, 21, 1, now, symbol="TURN")
+    slow = chop_scan.analyze(frame, 20, 50, 1, now, symbol="TURN")
+    assert quick is not None and slow is not None
+    assert quick.side_by_minutes[1] == "BULLISH" and slow.side_by_minutes[1] == "BEARISH"

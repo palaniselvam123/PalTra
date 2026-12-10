@@ -45,6 +45,7 @@ BASELINE_OFF = {
     "candle_minutes": 1,
     "exit_candle_minutes": 0,
     "small_exit_minutes": "",
+    "small_exit_upper": "",
     "slope_minutes": 0,
     "review_on": False,
     "counter_exit_count": 0,
@@ -63,6 +64,11 @@ BASELINE_OFF = {
     "exit_within": 3,
     "use_level": False,
     "use_fresh": False,
+    "use_sideways": False,
+    "use_room": False,
+    "use_fib": False,
+    "fib_pull": False,
+    "fib_target": False,
     "use_high52": False,
     "tall_pullback": False,
     "extreme_entry": False,
@@ -72,6 +78,10 @@ BASELINE_OFF = {
     "turn_entry": False,
     "uturn_on": False,
     "turn_toward_cross": False,
+    "turn_gap_on": False,
+    "live_sma_check": False,
+    "day_target": False,
+    "target_net": False,
     "turn_exit_candle": False,
     "turn_colour_exit": False,
     "day_extreme_guard": False,
@@ -89,6 +99,9 @@ BASELINE_OFF = {
     "use_or_spread": False,
     "use_or_break": False,
     "st_exit": False,
+    "setup_entry": "",
+    "time_stop_candles": 0,
+    "loss_streak_max": 0,
     "stock_settings": "{}",
 }
 
@@ -106,6 +119,7 @@ class ResearchEngine(ReplayEngine):
 
     uses_wallet = False  # offline research never touches the practice wallet
     day_guard = False  # the all-bots target / stop / time is the desk's, not the research baseline's
+    notes_candles = False  # no chart: the per-candle notes (candle_why.py) are not written
 
     def __init__(self, feed: ReplayFeed, symbol: str, settings: dict, arm_windows: dict | None = None):
         self._settings = dict(settings)

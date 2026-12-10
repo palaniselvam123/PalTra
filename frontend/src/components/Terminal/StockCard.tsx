@@ -58,7 +58,7 @@ export function RegimeChip({ regime }: { regime: StockRegime | null | undefined 
     <span className="inline-flex flex-col items-start gap-0.5" title={title}>
       <Badge color={up ? "sky" : down ? "violet" : early ? "slate" : "amber"}>
         {label}
-        {phase_since && (up || down) ? <span className="font-mono normal-case opacity-80">{phase_since}</span> : null}
+        {phase_since && (up || down) ? <span className="font-mono normal-case">{phase_since}</span> : null}
       </Badge>
       <span
         className={clsx(
@@ -240,7 +240,7 @@ export function StockCard({
             type="button"
             disabled={busy || onChart}
             onClick={onShowOnChart}
-            aria-label={onChart ? `${symbol} is on the chart` : `Show ${symbol} on the chart`}
+            aria-label={onChart ? `On chart: ${symbol}` : `Show on chart: ${symbol}`}
             title={onChart ? "On the chart" : "Show on the chart"}
             className={clsx(
               "flex min-h-10 min-w-10 shrink-0 items-center justify-center whitespace-nowrap rounded-md text-xs font-semibold sm:px-2.5",

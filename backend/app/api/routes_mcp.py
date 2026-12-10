@@ -410,7 +410,7 @@ async def start_backtest(args: dict) -> Any:
     current = await _call("GET", "/api/replay", params={"bot": bot})
     if current.get("status") in REPLAY_BUSY:
         raise ToolError(f"Bot {bot} already has a backtest {current['status'].lower()}. Wait for it to finish.")
-    body = {"bot": bot, "date": date, "end_date": args.get("end_date") or None, "start": "09:15",
+    body = {"bot": bot, "origin": "mcp", "date": date, "end_date": args.get("end_date") or None, "start": "09:15",
             "speed": BACKTEST_SPEED, "symbols": symbols}
     info = await _call("POST", "/api/replay/start", json=body)
     log.info("mcp.start_backtest bot=%s date=%s end=%s symbols=%s", bot, date, body["end_date"], len(symbols or []))
@@ -735,7 +735,7 @@ TOOLS: dict[str, dict] = {
         "fn": start_backtest,
         "description": (
             "Start a practice backtest (replay of past days' Groww candles) with one PAPER bot's current settings. "
-            "date and optional end_date are YYYY-MM-DD (a range up to about 30 trading days); symbols defaults to "
+            "date and optional end_date are YYYY-MM-DD (a range up to about 60 trading days); symbols defaults to "
             "the bot's armed stocks. Never sends an order. Refused on a LIVE bot, while that bot already has a "
             "backtest running, and during market hours (09:00-15:45 IST, Mon-Fri)."
         ),

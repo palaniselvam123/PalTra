@@ -83,10 +83,12 @@ export function TrendPickCompare({
   direction,
   minutes,
   candles = "NORMAL",
+  skipCandles = 0,
   until = DAY_CLOSE,
   bot,
   playHandoffs,
   active,
+  price = [0, 0],
 }: {
   armed: Map<string, string[]>;
   lists: string[];
@@ -96,12 +98,16 @@ export function TrendPickCompare({
   minutes: number;
   /** NORMAL = real candles, HA = the trend read on Heikin Ashi candles (strong-trend picks only). */
   candles?: "NORMAL" | "HA";
+  /** Today's first N candles left out of the trend read (strong-trend picks only, 0 = none). */
+  skipCandles?: number;
   /** Each run stops trading here ("HH:MM"); 15:30 = the usual close. Times at or after it are left out. */
   until?: string;
   bot: number;
   playHandoffs: boolean;
   /** Compare the Most active picks (active_picks.py) instead of the strong-trend ones. */
   active?: ActivePickParams;
+  /** Last price (LTP) range in ₹ at each pick time, from the form above; 0 = no bound. */
+  price?: [number, number];
 }) {
   const source = active ? "ACTIVE" : "TREND";
   const [times, setTimes] = useState<string[]>(DEFAULT_TIMES);
@@ -179,10 +185,13 @@ export function TrendPickCompare({
         direction,
         minutes,
         candles,
+        skip_candles: skipCandles,
         until,
         bot,
         lists,
         play_handoffs: playHandoffs,
+        price_min: price[0],
+        price_max: price[1],
         source,
         ...(active ?? {}),
       });

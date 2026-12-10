@@ -3,6 +3,9 @@ import "./globals.css";
 import { ChatWidget } from "@/components/Chat/ChatWidget";
 import { NotificationProvider } from "@/components/Notifications/NotificationProvider";
 import { ServerAccent } from "@/components/ServerAccent";
+import { ServerStatus } from "@/components/Layout/ServerStatus";
+import { SkipLink } from "@/components/Layout/SkipLink";
+import { TableResizer } from "@/components/Layout/TableResizer";
 
 export const metadata: Metadata = {
   // Each route's layout names the page ("Scalp · PalTra"); the dashboard is plain "PalTra". The terminal's
@@ -41,10 +44,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
       <body className="bg-base text-slate-200 min-h-screen">
+        <SkipLink />
         <ServerAccent />
+        <TableResizer />
         <NotificationProvider>
           {children}
           <ChatWidget />
+          <ServerStatus />
         </NotificationProvider>
       </body>
     </html>

@@ -495,6 +495,7 @@ export function AdvancedChart({
           strip that reflowed unpredictably as the window narrowed. */}
       <div className="flex items-center gap-2.5 overflow-x-auto border-b border-border px-3 py-2">
         <select
+          aria-label="Stock"
           value={symbol}
           onChange={(e) => onSymbolChange(e.target.value)}
           className="shrink-0 rounded-md border border-border bg-base px-2 py-1 text-body font-semibold text-slate-100 focus:border-bot/60 focus:outline-none"

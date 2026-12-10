@@ -30,7 +30,7 @@ log = logging.getLogger("sma.chop_auto")
 
 EVERY_CHOICES = (1, 2, 3, 4, 5, 10, 15, 20, 30, 45, 60)
 DEFAULT_EVERY = 30
-CANDLE_CHOICES = (1, 2, 3, 5, 10, 15)
+CANDLE_CHOICES = (1, 2, 3, 5, 10, 15, 30, 60)  # cross_scan.SCAN_MINUTES
 CHECK_SEC = 20
 
 
@@ -46,8 +46,15 @@ class AutoSettings:
     price_max: float = 0.0
     # The card's scan lists ("armed", "fno", "nifty50", "nifty100", "niftybank"); empty = armed_only decides.
     lists: list = field(default_factory=list)
-    # The card's candle kind: NORMAL (real candles) or HA (Heikin Ashi).
+    # The card's candle kind: NORMAL (real candles, SMA cross), COLOUR (real candles read by colour) or HA (Heikin Ashi).
     candles: str = "NORMAL"
+    # Today's first N candles left out of the trend read (chop_scan.analyze `skip`; 0 = off).
+    skip_candles: int = 0
+    # The card's SMA periods (owner's request: 20 / 50 or his own numbers); 0 / 0 = the main desk's.
+    sma_fast: int = 0
+    sma_slow: int = 0
+    # A third, longer SMA for the three-SMA read (stacked lines, gaps widening); 0 = off.
+    sma_third: int = 0
 
 
 SCAN_LISTS = ("armed", "fno", "nifty50", "nifty100", "niftybank")
@@ -82,7 +89,23 @@ def _clean(raw: dict) -> AutoSettings:
     base.every_min = int(base.every_min) if int(base.every_min) in EVERY_CHOICES else DEFAULT_EVERY
     base.minutes = int(base.minutes) if int(base.minutes) in CANDLE_CHOICES else 5
     base.quiet_min = min(375, max(1, int(base.quiet_min)))
-    base.candles = "HA" if str(base.candles).upper() == "HA" else "NORMAL"
+    base.candles = str(base.candles).upper() if str(base.candles).upper() in ("NORMAL", "COLOUR", "HA") else "NORMAL"
+    try:
+        base.skip_candles = max(0, min(12, int(base.skip_candles or 0)))
+    except (TypeError, ValueError):
+        base.skip_candles = 0
+    try:
+        fast, slow = int(base.sma_fast or 0), int(base.sma_slow or 0)
+    except (TypeError, ValueError):
+        fast, slow = 0, 0
+    # Both or neither, the fast one shorter (cross_scan.pick_smas checks the same at a start).
+    base.sma_fast, base.sma_slow = (fast, slow) if 2 <= fast < slow <= 200 else (0, 0)
+    try:
+        third = int(base.sma_third or 0)
+    except (TypeError, ValueError):
+        third = 0
+    # Any length 2-200 other than the scan's own SMAs (chop_scan.pick_third checks the desk's own ones at the start).
+    base.sma_third = third if 2 <= third <= 200 and third not in (base.sma_fast, base.sma_slow) else 0
     base.price_min = max(0.0, float(base.price_min))
     base.price_max = max(0.0, float(base.price_max))
     raw_lists = base.lists if isinstance(base.lists, (list, tuple)) else []

@@ -27,6 +27,8 @@ import {
   type CompareStockDay,
 } from "@/lib/smaApi";
 import { strategyLabel, type Settings } from "./BacktestRuns";
+import { CompareCandles, runCandle } from "./CompareCandles";
+import { CompareRunRules } from "./CompareRunRules";
 import { REASON_SHORT } from "./TradeHistoryTable";
 import { pnlTone } from "./ui";
 
@@ -36,6 +38,20 @@ type Basis = "gross" | "net";
 const colorOf = (i: number) => `var(--s${(i % 8) + 1})`;
 const OPEN_MIN = 9 * 60 + 15;
 const CLOSE_MIN = 15 * 60 + 30;
+/** The scatter plots' entry time range: every quarter hour of the session, and quick picks. */
+const RANGE_TIMES = Array.from({ length: (CLOSE_MIN - OPEN_MIN) / 15 + 1 }, (_, i) => OPEN_MIN + i * 15);
+/** Profit bubbles' radius range in px (loss triangles stay small). */
+const MIN_BUBBLE = 3;
+const MAX_BUBBLE = 14;
+/** Owner's choice: the morning in short slices, where most entries are. */
+const QUICK_RANGES: [string, number, number][] = [
+  ["All day", OPEN_MIN, CLOSE_MIN],
+  ["09:15-09:30", OPEN_MIN, 9 * 60 + 30],
+  ["09:30-09:45", 9 * 60 + 30, 9 * 60 + 45],
+  ["09:45-10:00", 9 * 60 + 45, 10 * 60],
+  ["10:00-11:00", 10 * 60, 11 * 60],
+  ["11:00-12:00", 11 * 60, 12 * 60],
+];
 
 const mins = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
 const clock = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(Math.round(m % 60)).padStart(2, "0")}`;
@@ -333,7 +349,7 @@ function setupRows(run: Run): [string, string][] {
     ["Strategy", strategyLabel(run.settings as unknown as Settings)],
     ["Enters on", ENTRY_MODE[mode] ?? mode],
     ["Candle size", candle ? `${candle} min` : "1 min"],
-    ["Heikin Ashi colours (bot)", onOff(s.ha_colours)],
+    ["Heikin Ashi colours (bot)", s.ha_colours ? (s.ha_scope === "ENTRY" ? "Entries only" : s.ha_scope === "EXIT" ? "Exits only" : "On") : "Off"],
     ["SMA fast / slow", `${s.sma_fast ?? 9} / ${s.sma_slow ?? 21}`],
     ["Stop-loss", s.use_stop === false ? "Off" : STOP_TYPE[String(s.stop_type ?? "ATR").toUpperCase()] ?? String(s.stop_type)],
     ["Quantity", s.qty == null ? "—" : String(s.qty)],
@@ -802,12 +818,16 @@ function StockByStock({ detail, runs, tag }: { detail: Detail; runs: Run[]; tag:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, picked, theDay]);
 
-  if (!stocks.length) return null;
   const shown = find.trim() ? stocks.filter((s) => s.symbol.includes(find.trim().toUpperCase())) : stocks;
-  const rows = mine.filter((t) => t.date === theDay).sort((a, b) => a.entry_ts - b.entry_ts || a.run_id - b.run_id);
+  const dayTrades = useMemo(() => mine.filter((t) => t.date === theDay).sort((a, b) => a.entry_ts - b.entry_ts || a.run_id - b.run_id), [mine, theDay]);
+  const candleRuns = useMemo(() => runs.map((r, i) => ({ id: r.id, place: i })), [runs]);
+  const ruleRuns = useMemo(() => runs.map((r, i) => ({ id: r.id, place: i, settings: r.settings as unknown as Record<string, unknown> })), [runs]);
+  const baseSize = runCandle((runs.find((r) => r.id === detail.base) ?? runs[0])?.settings);
   const lines = chart && chart.symbol === picked && chart.day === theDay ? chart.runs.map((r) => lineOf(r, colorOf(place.get(r.run_id) ?? 0))) : [];
   const anyLogged = lines.some((l) => l.logged);
   const totals = stocks.find((s) => s.symbol === picked);
+  if (!stocks.length) return null;
+  const rows = dayTrades;
 
   return (
     <Card
@@ -898,6 +918,13 @@ function StockByStock({ detail, runs, tag }: { detail: Detail; runs: Run[]; tag:
             ))}
           </div>
           <p className="mb-1 hidden text-xs text-slate-400 print:block">{dayShort(theDay)}</p>
+          {picked && theDay ? (
+            <>
+              <CompareCandles symbol={picked} day={theDay} runs={candleRuns} trades={dayTrades} defaultSize={baseSize} exitWord={exitWord} entryWord={entryWord} />
+              <CompareRunRules symbol={picked} runs={ruleRuns} />
+            </>
+          ) : null}
+          <p className="mb-1 text-xs font-semibold text-slate-200">Each run&apos;s P&amp;L on {picked} through the day</p>
           {lines.length ? (
             <>
               <StockChart day={chart!} lines={lines} />
@@ -992,13 +1019,18 @@ function Scatter({
 }) {
   const [ref, w] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<Dot | null>(null);
-  const h = 250;
+  // Zoom: drag a box over the chart; "Reset zoom" goes back. Full page: the same chart over the whole window.
+  const [zoom, setZoom] = useState<{ x0: number; x1: number; y0: number; y1: number } | null>(null);
+  const [drag, setDrag] = useState<{ sx: number; sy: number; ex: number; ey: number } | null>(null);
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    if (!full) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setFull(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [full]);
+  const h = full ? Math.max(360, (typeof window !== "undefined" ? window.innerHeight : 800) - 260) : 250;
   const pad = { l: 52, r: 12, t: 10, b: 34 };
-  // At most 2,500 dots are drawn (evenly thinned); the reading under the chart uses them all.
-  const drawn = useMemo(() => {
-    const step = Math.ceil(dots.length / 2500);
-    return step <= 1 ? dots : dots.filter((_, i) => i % step === 0);
-  }, [dots]);
   if (dots.length < 3) {
     return (
       <div className="rounded-lg border border-white/10 p-3">
@@ -1009,25 +1041,110 @@ function Scatter({
   }
   const xs = dots.map((d) => d.x).sort((a, b) => a - b);
   // The x axis stops at the 98th percentile, so one all-day trade does not squeeze the rest.
-  const x0 = xDomain ? xDomain[0] : Math.min(0, xs[0]);
-  const x1 = xDomain ? xDomain[1] : xs[Math.min(xs.length - 1, Math.floor(xs.length * 0.98))] || 1;
-  const ys = dots.map((d) => d.y);
-  const yt = ticks(Math.min(...ys), Math.max(...ys), 5);
-  const lo = yt[0];
-  const hi = yt[yt.length - 1];
+  const bx0 = xDomain ? xDomain[0] : Math.min(0, xs[0]);
+  const bx1 = xDomain ? xDomain[1] : xs[Math.min(xs.length - 1, Math.floor(xs.length * 0.98))] || 1;
+  const x0 = zoom ? zoom.x0 : bx0;
+  const x1 = zoom ? zoom.x1 : bx1;
+  // The trades inside the view (all of them until zoomed): the dots drawn and the reading under the chart.
+  const shown = zoom ? dots.filter((d) => d.x >= zoom.x0 && d.x <= zoom.x1 && d.y >= zoom.y0 && d.y <= zoom.y1) : dots;
+  const ys = (shown.length ? shown : dots).map((d) => d.y);
+  const yt = zoom ? ticks(zoom.y0, zoom.y1, 5) : ticks(Math.min(...ys), Math.max(...ys), 5);
+  const lo = zoom ? zoom.y0 : yt[0];
+  const hi = zoom ? zoom.y1 : yt[yt.length - 1];
   const X = (x: number) => pad.l + ((Math.min(x1, Math.max(x0, x)) - x0) / (x1 - x0 || 1)) * (w - pad.l - pad.r);
-  const Y = (y: number) => pad.t + (1 - (y - lo) / (hi - lo || 1)) * (h - pad.t - pad.b);
+  const Y = (y: number) => pad.t + (1 - (Math.min(hi, Math.max(lo, y)) - lo) / (hi - lo || 1)) * (h - pad.t - pad.b);
+  const fromX = (px: number) => x0 + ((px - pad.l) / (w - pad.l - pad.r || 1)) * (x1 - x0);
+  const fromY = (py: number) => lo + (1 - (py - pad.t) / (h - pad.t - pad.b || 1)) * (hi - lo);
   const xt = [0, 0.25, 0.5, 0.75, 1].map((f) => x0 + f * (x1 - x0));
-  const mid = xs[Math.floor(xs.length / 2)];
-  const low = dots.filter((d) => d.x <= mid);
-  const high = dots.filter((d) => d.x > mid);
-  const avg = (list: Dot[]) => (list.length ? list.reduce((s, d) => s + d.y, 0) / list.length : null);
-  const won = (list: Dot[]) => (list.length ? (100 * list.filter((d) => d.y > 0).length) / list.length : null);
+  // At most 2,500 dots are drawn (evenly thinned); the reading under the chart uses them all.
+  const step = Math.ceil(shown.length / 2500);
+  const drawn = step <= 1 ? shown : shown.filter((_, i) => i % step === 0);
+  const bestWin = Math.max(1, ...shown.map((d) => d.y));
+  const sx = shown.map((d) => d.x).sort((a, b) => a - b);
+  const mid = sx[Math.floor(sx.length / 2)] ?? 0;
+  const low = shown.filter((d) => d.x <= mid);
+  const high = shown.filter((d) => d.x > mid);
+  const total = (list: Dot[]) => list.reduce((acc, d) => acc + d.y, 0);
+  const avg = (list: Dot[]) => (list.length ? total(list) / list.length : null);
+  const wins = (list: Dot[]) => list.filter((d) => d.y > 0).length;
+  const losses = (list: Dot[]) => list.filter((d) => d.y < 0).length;
+  const won = (list: Dot[]) => (list.length ? (100 * wins(list)) / list.length : null);
+  const at = (e: React.MouseEvent<SVGSVGElement>) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    return { x: e.clientX - box.left, y: e.clientY - box.top };
+  };
+  const finish = () => {
+    if (drag && Math.abs(drag.ex - drag.sx) > 8 && Math.abs(drag.ey - drag.sy) > 8) {
+      const [ax, bx] = [fromX(Math.min(drag.sx, drag.ex)), fromX(Math.max(drag.sx, drag.ex))];
+      const [ay, by] = [fromY(Math.max(drag.sy, drag.ey)), fromY(Math.min(drag.sy, drag.ey))];
+      setZoom({ x0: ax, x1: bx, y0: ay, y1: by });
+      setHover(null);
+    }
+    setDrag(null);
+  };
+  const half = (words: string, list: Dot[]) => (
+    <>
+      {words} ({list.length} trades, {wins(list)} won / {losses(list)} lost): {won(list)?.toFixed(0) ?? "—"}% won, average{" "}
+      <span className={clsx("whitespace-nowrap font-mono", pnlTone(avg(list)))}>{money(avg(list))}</span>, result{" "}
+      <span className={clsx("whitespace-nowrap font-mono font-semibold", pnlTone(total(list)))}>{money(total(list))}</span>.
+    </>
+  );
+  const button = "cmp-noprint min-h-7 rounded border border-white/10 px-2 text-[11px] text-slate-300 hover:bg-white/5";
   return (
-    <div className="rounded-lg border border-white/10 p-3">
-      <h3 className="text-xs font-semibold text-slate-200">{title}</h3>
+    <div
+      className={clsx(
+        "rounded-lg border border-white/10 p-3",
+        full && "fixed inset-3 z-50 overflow-auto bg-surface shadow-card sm:inset-6",
+      )}
+      role={full ? "dialog" : undefined}
+      aria-modal={full ? true : undefined}
+      aria-label={full ? title : undefined}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className={clsx("font-semibold text-slate-200", full ? "text-sm" : "text-xs")}>{title}</h3>
+        <span className="text-[11px] text-slate-400">
+          {shown.length} trade{shown.length === 1 ? "" : "s"}
+          {zoom ? ` in view (of ${dots.length})` : ""} · {wins(shown)} won / {losses(shown)} lost · result{" "}
+          <span className={clsx("font-mono font-semibold", pnlTone(total(shown)))}>{money(total(shown))}</span>
+        </span>
+        <span className="ml-auto flex items-center gap-1">
+          {zoom ? (
+            <button type="button" onClick={() => setZoom(null)} className={button}>
+              Reset zoom
+            </button>
+          ) : (
+            <span className="cmp-noprint text-[11px] text-slate-500">Drag over the chart to zoom</span>
+          )}
+          <button type="button" onClick={() => setFull((f) => !f)} className={button}>
+            {full ? "Close full page" : "Open full page"}
+          </button>
+          <NewTag id="cmp-scatter-zoom" />
+        </span>
+      </div>
       <div ref={ref} className="relative mt-1">
-        <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} role="img" aria-label={`${title}: one dot per trade`} onMouseLeave={() => setHover(null)}>
+        <svg
+          width={w}
+          height={h}
+          viewBox={`0 0 ${w} ${h}`}
+          role="img"
+          aria-label={`${title}: one dot per trade`}
+          className="cursor-crosshair select-none"
+          onMouseDown={(e) => {
+            const p = at(e);
+            setDrag({ sx: p.x, sy: p.y, ex: p.x, ey: p.y });
+          }}
+          onMouseMove={(e) => {
+            if (!drag) return;
+            const p = at(e);
+            setDrag((cur) => (cur ? { ...cur, ex: p.x, ey: p.y } : cur));
+          }}
+          onMouseUp={finish}
+          onMouseLeave={() => {
+            setHover(null);
+            setDrag(null);
+          }}
+          onDoubleClick={() => setZoom(null)}
+        >
           {yt.map((t) => (
             <g key={t}>
               <line x1={pad.l} x2={w - pad.r} y1={Y(t)} y2={Y(t)} stroke={t === 0 ? C.axis : C.grid} strokeWidth={t === 0 ? 1 : 0.6} strokeDasharray={t === 0 ? undefined : "3 4"} />
@@ -1044,19 +1161,44 @@ function Scatter({
           <text x={(pad.l + w - pad.r) / 2} y={h - 3} textAnchor="middle" fontSize="10.5" fill={C.axis}>
             {xLabel}
           </text>
-          {drawn.map((d) => (
-            <circle
-              key={d.t.id}
-              cx={X(d.x)}
-              cy={Y(d.y)}
-              r={hover?.t.id === d.t.id ? 6 : 3.5}
-              fill={d.color}
-              fillOpacity={0.6}
-              stroke={d.color}
-              strokeWidth={1}
-              onMouseEnter={() => setHover(d)}
+          {drawn.map((d) => {
+            const on = hover?.t.id === d.t.id;
+            const enter = () => !drag && setHover(d);
+            if (d.y > 0) {
+              // A profit is a bubble: its area grows with the profit (the biggest profit on view gets MAX_BUBBLE).
+              const r = (MIN_BUBBLE + (MAX_BUBBLE - MIN_BUBBLE) * Math.sqrt(d.y / bestWin)) * (full ? 1.25 : 1) + (on ? 2 : 0);
+              return (
+                <circle key={d.t.id} cx={X(d.x)} cy={Y(d.y)} r={r} fill={d.color} fillOpacity={0.35} stroke={d.color} strokeWidth={on ? 2 : 1} onMouseEnter={enter} />
+              );
+            }
+            // A loss (or nothing) is a small triangle pointing down.
+            const k = (full ? 4.5 : 3.5) + (on ? 2 : 0);
+            const cx = X(d.x);
+            const cy = Y(d.y);
+            return (
+              <polygon
+                key={d.t.id}
+                points={`${cx - k},${cy - k * 0.8} ${cx + k},${cy - k * 0.8} ${cx},${cy + k}`}
+                fill={d.color}
+                fillOpacity={0.75}
+                stroke={d.color}
+                strokeWidth={on ? 2 : 1}
+                onMouseEnter={enter}
+              />
+            );
+          })}
+          {drag ? (
+            <rect
+              x={Math.min(drag.sx, drag.ex)}
+              y={Math.min(drag.sy, drag.ey)}
+              width={Math.abs(drag.ex - drag.sx)}
+              height={Math.abs(drag.ey - drag.sy)}
+              fill={C.axis}
+              fillOpacity={0.12}
+              stroke={C.axis}
+              strokeDasharray="4 3"
             />
-          ))}
+          ) : null}
         </svg>
         {hover ? (
           <div
@@ -1076,10 +1218,13 @@ function Scatter({
           </div>
         ) : null}
       </div>
-      <p className="mt-1 text-xs leading-5 text-slate-300">
-        {split[0]} ({low.length} trades): {won(low)?.toFixed(0)}% won, average <span className={clsx("whitespace-nowrap font-mono", pnlTone(avg(low)))}>{money(avg(low))}</span>.{" "}
-        {split[1]} ({high.length}): {won(high)?.toFixed(0) ?? "—"}% won, average <span className={clsx("whitespace-nowrap font-mono", pnlTone(avg(high)))}>{money(avg(high))}</span>.
-      </p>
+      {shown.length ? (
+        <p className="mt-1 text-xs leading-5 text-slate-300">
+          {half(split[0], low)} {half(split[1], high)}
+        </p>
+      ) : (
+        <p className="mt-1 text-xs text-slate-400">No trade in this box. Reset zoom.</p>
+      )}
     </div>
   );
 }
@@ -1087,7 +1232,21 @@ function Scatter({
 function Scatters({ detail, runs }: { detail: Detail; runs: Run[] }) {
   const place = useMemo(() => new Map(runs.map((r, i) => [r.id, i])), [runs]);
   const [only, setOnly] = useState<number | null>(null);
-  const trades = useMemo(() => (only == null ? detail.trades : detail.trades.filter((t) => t.run_id === only)), [detail.trades, only]);
+  // Entry time range (owner's request): only trades entered from `from` up to `to` (both minutes of the day).
+  const [from, setFrom] = useState(OPEN_MIN);
+  const [to, setTo] = useState(CLOSE_MIN);
+  const trades = useMemo(
+    () =>
+      detail.trades.filter((t) => {
+        if (only != null && t.run_id !== only) return false;
+        const m = mins(t.entry_at);
+        return m >= from && (to >= CLOSE_MIN ? m <= to : m < to);
+      }),
+    [detail.trades, only, from, to],
+  );
+  const ranged = from > OPEN_MIN || to < CLOSE_MIN;
+  const won = trades.filter((t) => t.pnl > 0).length;
+  const total = trades.reduce((a, t) => a + t.pnl, 0);
   const dot = (t: CmpTrade, x: number): Dot => ({ x, y: t.pnl, color: colorOf(place.get(t.run_id) ?? 0), t });
   const byHold = useMemo(() => trades.map((t) => dot(t, t.hold_min)), [trades]); // eslint-disable-line react-hooks/exhaustive-deps
   const byTime = useMemo(() => trades.map((t) => dot(t, mins(t.entry_at))), [trades]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1102,7 +1261,7 @@ function Scatters({ detail, runs }: { detail: Detail; runs: Run[] }) {
     <Card
       accent="rose"
       title="Every trade as a dot"
-      hint="One dot per trade, in its run's colour; above the zero line it made money. Hover a dot for the trade. The line under each chart splits the trades in two halves and says which half did better."
+      hint="One mark per trade, in its run's colour: a bubble for a profit (the bigger the profit, the bigger the bubble) and a small triangle for a loss. Hover a dot for the trade. The line under each chart splits the trades in two halves and says which half did better. Entry time keeps only the trades entered in that range, in all four charts."
       right={
         <div role="group" aria-label="Runs shown" className="cmp-noprint inline-flex flex-wrap overflow-hidden rounded-md border border-white/10 text-xs">
           <button type="button" aria-pressed={only == null} onClick={() => setOnly(null)} className={clsx("min-h-8 px-2.5", only == null ? "bg-white/10 font-semibold text-slate-100" : "text-slate-400 hover:bg-white/5")}>
@@ -1116,6 +1275,39 @@ function Scatters({ detail, runs }: { detail: Detail; runs: Run[] }) {
         </div>
       }
     >
+      <div className="cmp-noprint mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-slate-300">
+        <span className="inline-flex items-center gap-1.5 font-semibold text-slate-200">
+          Entry time <NewTag id="term-compare-entry-range" />
+        </span>
+        <label className="inline-flex items-center gap-1">
+          from
+          <select value={from} onChange={(e) => setFrom(Math.min(Number(e.target.value), to - 15))} className="min-h-8 rounded-md border border-white/10 bg-surface px-1.5 text-xs text-slate-200">
+            {RANGE_TIMES.filter((m) => m < CLOSE_MIN).map((m) => (
+              <option key={m} value={m}>{clock(m)}</option>
+            ))}
+          </select>
+        </label>
+        <label className="inline-flex items-center gap-1">
+          to
+          <select value={to} onChange={(e) => setTo(Math.max(Number(e.target.value), from + 15))} className="min-h-8 rounded-md border border-white/10 bg-surface px-1.5 text-xs text-slate-200">
+            {RANGE_TIMES.filter((m) => m > OPEN_MIN).map((m) => (
+              <option key={m} value={m}>{m >= CLOSE_MIN ? "15:30 (close)" : clock(m)}</option>
+            ))}
+          </select>
+        </label>
+        <div role="group" aria-label="Quick entry time ranges" className="inline-flex flex-wrap overflow-hidden rounded-md border border-white/10">
+          {QUICK_RANGES.map(([label, a, b]) => (
+            <button key={label} type="button" aria-pressed={from === a && to === b} onClick={() => { setFrom(a); setTo(b); }} className={clsx("min-h-8 px-2", from === a && to === b ? "bg-white/10 font-semibold text-slate-100" : "text-slate-400 hover:bg-white/5")}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <span className="text-slate-400">
+          {trades.length} trade{trades.length === 1 ? "" : "s"}
+          {ranged ? ` entered ${clock(from)}-${to >= CLOSE_MIN ? "close" : clock(to)}` : ""} · won {won} · <span className={clsx("font-mono", pnlTone(total))}>{money(total)}</span>
+        </span>
+      </div>
+      {ranged ? <p className="mb-2 hidden text-xs text-slate-400 print:block">Trades entered {clock(from)}-{clock(to)} only.</p> : null}
       <div className="grid gap-3 lg:grid-cols-2">
         <Scatter
           title="Time in the trade vs result"
@@ -1129,7 +1321,7 @@ function Scatters({ detail, runs }: { detail: Detail; runs: Run[] }) {
           xLabel="time of the entry"
           dots={byTime}
           xFmt={clock}
-          xDomain={[OPEN_MIN, CLOSE_MIN]}
+          xDomain={[from, to]}
           split={[`Entered by ${clock(midOf(byTime))}`, "Entered later"]}
         />
         <Scatter
