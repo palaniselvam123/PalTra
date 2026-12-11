@@ -540,6 +540,10 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   the basis); the browser groups it into weeks (Monday start, `weekOf`) and draws lines (optionally a running total) or
   stacked bars (runs stacked, gains up / losses down, a mark at all runs added), before, after charges or both (dashed /
   lighter after).
+  **Stock-wise P&L of a clicked day** (display only; `components/Terminal/CompareDayStocks.tsx`): clicking a day on the
+  running total, or a day / week on the day-wise / week-wise chart (lines or bars), opens a bar chart under that chart with
+  each stock's P&L that day (or week), one bar per run in its colour, each run's total, before / after charges, made /
+  lost money, sorted; `analyze` gives `day_stock_pnl` (day → symbol → run id → [before, after charges], common ground).
   **Trade by trade** (`backend/backtest_detail.py`, read-only; `GET /api/replay/compare/trades?runs=&base=&basis=` → `detail`,
   `GET /api/replay/compare/stock?runs=&symbol=&day=` → `stock_day`; `components/Terminal/CompareDetail.tsx`,
   `useCompareDetail` / `CompareDetailTop` / `CompareDetailRest`): every closed trade of each run (`load`; entry / exit time

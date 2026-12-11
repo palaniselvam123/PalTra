@@ -27,6 +27,7 @@ import { gateBacktest, gateNote } from "@/lib/backtestGate";
 import { useTitle } from "@/lib/useTitle";
 import { strategyLabel, type Settings } from "./BacktestRuns";
 import { CompareDetailRest, CompareDetailTop, useCompareDetail } from "./CompareDetail";
+import { DayStockBars } from "./CompareDayStocks";
 import { DayWeekCharts } from "./CompareDayWeek";
 import { ThemeToggle } from "./Header";
 import { SortTh, useSort } from "./sortable";
@@ -823,6 +824,7 @@ function Ranking({ data, meta }: { data: Compare; meta: Map<number, { run: Run; 
 function RunningTotals({ data }: { data: Compare }) {
   const [ref, w] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
+  const [picked, setPicked] = useState<number | null>(null);
   const days = data.curve.days;
   const series = data.runs.map((r, i) => {
     const raw = data.curve.runs[String(r.id)] ?? [];
@@ -866,11 +868,20 @@ function RunningTotals({ data }: { data: Compare }) {
         width={w}
         height={height}
         role="img"
-        aria-label="Each run's running total, day by day"
-        className="block touch-none select-none"
+        aria-label="Each run's running total, day by day. Click a day for its stock-wise P&L."
+        className="block cursor-pointer touch-none select-none"
         onPointerMove={move}
         onPointerLeave={() => setHover(null)}
+        onClick={(e) => {
+          const box = e.currentTarget.getBoundingClientRect();
+          const rel = ((e.clientX - box.left) / box.width) * w - pad.l;
+          const k = Math.max(0, Math.min(n - 1, Math.round((rel / iw) * (n - 1))));
+          setPicked((p) => (p === k ? null : k));
+        }}
       >
+        {picked != null && picked < n ? (
+          <line x1={px(picked)} x2={px(picked)} y1={pad.t} y2={pad.t + ih} stroke="rgb(var(--c-sky))" strokeWidth={2} strokeDasharray="4 3" />
+        ) : null}
         {ys.map((v) => (
           <g key={v}>
             <line x1={pad.l} x2={w - pad.r} y1={py(v)} y2={py(v)} stroke={C.grid} strokeWidth={v === 0 ? 1.5 : 1} />
@@ -923,8 +934,20 @@ function RunningTotals({ data }: { data: Compare }) {
                 <span className="font-mono tabular-nums">{money(s.values[hover])}</span>
               </div>
             ))}
+          <div className="mt-1 text-[10px] text-slate-500">Click for this day&apos;s stock-wise P&amp;L</div>
         </Tip>
       ) : null}
+      {picked != null && picked < n ? (
+        <DayStockBars
+          key={days[picked]}
+          data={data}
+          basis={data.basis === "net" ? "net" : "gross"}
+          pick={{ days: [days[picked]], label: dayLabel(days[picked]) }}
+          onClose={() => setPicked(null)}
+        />
+      ) : (
+        <p className="mt-1 text-[11px] text-slate-500">Click a day on the chart to see each stock&apos;s P&amp;L that day.</p>
+      )}
     </div>
   );
 }
