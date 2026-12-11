@@ -45,6 +45,9 @@ class InstrumentMaster:
         self._fno: set[str] = set()
         # Options per underlying (stocks and indices): expiry (YYYY-MM-DD) -> lot size.
         self._options: dict[str, dict[str, int]] = {}
+        # MCX futures per underlying (GOLDM, CRUDEOIL…): (expiry YYYY-MM-DD, trading symbol, lot size). The MCX desk
+        # picks the month to trade from these (mcx_contracts.pick).
+        self._mcx: dict[str, list[tuple[str, str, int]]] = {}
         self._fetched_at: float = 0.0
         self._error: str | None = None
 
@@ -67,7 +70,19 @@ class InstrumentMaster:
         by_symbol: dict[str, Instrument] = {}
         fno: set[str] = set()
         options: dict[str, dict[str, int]] = {}
+        mcx: dict[str, list[tuple[str, str, int]]] = {}
         for row in csv.DictReader(io.StringIO(raw)):
+            if row.get("exchange") == "MCX" and row.get("instrument_type") == "FUT":
+                under = row.get("underlying_symbol", "").strip().upper()
+                expiry = row.get("expiry_date", "").strip()[:10]
+                trading_symbol = row.get("trading_symbol", "").strip()
+                if under and expiry and trading_symbol:
+                    try:
+                        lot = int(float(row.get("lot_size") or 0))
+                    except ValueError:
+                        lot = 0
+                    mcx.setdefault(under, []).append((expiry, trading_symbol, lot))
+                continue
             if row.get("segment") == "FNO" and row.get("instrument_type") in ("CE", "PE"):
                 under = row.get("underlying_symbol", "").strip().upper()
                 expiry = row.get("expiry_date", "").strip()[:10]
@@ -104,6 +119,7 @@ class InstrumentMaster:
 
         self._by_symbol = by_symbol
         self._options = options
+        self._mcx = {k: sorted(v) for k, v in mcx.items()}
         # Index futures (NIFTY, BANKNIFTY…) have no cash-market stock; keep stocks only.
         self._fno = {s for s in fno if s in by_symbol and by_symbol[s].series == "EQ"}
         self._fetched_at = time.monotonic()
@@ -134,6 +150,11 @@ class InstrumentMaster:
         """Every underlying with options (indices and stocks), sorted."""
         self.ensure_loaded()
         return sorted(self._options)
+
+    def mcx_futures(self, underlying: str) -> list[tuple[str, str, int]]:
+        """MCX futures of an underlying (GOLDM, CRUDEOIL…): (expiry, trading symbol, lot size), nearest first."""
+        self.ensure_loaded()
+        return list(self._mcx.get(underlying.upper(), []))
 
     def get(self, symbol: str) -> Instrument | None:
         self.ensure_loaded()

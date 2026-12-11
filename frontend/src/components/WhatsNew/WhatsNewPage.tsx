@@ -20,6 +20,7 @@ const AREA_TONE: Record<FeatureArea, string> = {
   active: "bg-amber-500/15 text-amber-300 ring-amber-400/30",
   terminal: "bg-sky-500/15 text-sky-300 ring-sky-400/30",
   settings: "bg-violet-500/15 text-violet-300 ring-violet-400/30",
+  markets: "bg-orange-500/15 text-orange-300 ring-orange-400/30",
 };
 
 function longDay(day: string): string {
@@ -98,7 +99,7 @@ export function WhatsNewPage() {
         </p>
       </header>
 
-      <section aria-label="Features by area" className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+      <section aria-label="Features by area" className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
         {AREAS.map((a) => {
           const all = FEATURES.filter((f) => f.area === a.id);
           const recent = all.filter(fresh).length;

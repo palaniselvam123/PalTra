@@ -1,5 +1,6 @@
 /**
- * Every feature of the Trend quality card, the Most active card, the SMA terminal and the Settings page, with the day
+ * Every feature of the Trend quality card, the Most active card, the SMA terminal, the Settings page and the other
+ * markets' practice desks (MCX, US, options), with the day
  * it was added (the IST day its pull request was merged), the pull request, a link to it in the app and what it is
  * for. The What's new page (`/whats-new`) lists them, and `<NewTag id>` (components/ui/NewTag.tsx) marks a feature
  * "New" next to its control while it is recent.
@@ -8,13 +9,14 @@
  * next to its control. Display only; nothing in the trading code reads this.
  */
 
-export type FeatureArea = "trend" | "active" | "terminal" | "settings";
+export type FeatureArea = "trend" | "active" | "terminal" | "settings" | "markets";
 
 export const AREAS: { id: FeatureArea; label: string; href: string; hint: string }[] = [
   { id: "trend", label: "Trend quality", href: "/scalp/#trend", hint: "Scalp page: which stocks trend cleanly, and the scans around it" },
   { id: "active", label: "Most active", href: "/scalp/#active", hint: "Scalp page: where the money and volume are now, and its tests" },
   { id: "terminal", label: "SMA terminal", href: "/terminal/", hint: "The bots' desk: chart, replays, backtests, trades" },
   { id: "settings", label: "Settings", href: "/settings/", hint: "How each bot enters, exits and stops, and the all-bots rules" },
+  { id: "markets", label: "Markets", href: "/mcx/", hint: "Practice desks for other markets: MCX commodities, US stocks, options" },
 ];
 
 export type Feature = {
@@ -903,6 +905,8 @@ export const FEATURES: Feature[] = [
     purpose: "Choose which gaps the three-SMA entry reads. Both pairs (as before): SMA 9 vs 21 and SMA 21 vs 50 must both widen and both be at least the smallest gap. SMA 9 vs 21 only: just the first gap is read, so a trade can start while SMA 21 and SMA 50 are still close together (the three lines must still be in order). It enters earlier and more often, with more false starts; backtests replay it, so compare both on the same days." },
   { id: "auto-safety-net", area: "settings", added: "2026-12-09", pr: 652, href: "/settings/#all-bots-profit-net", where: "Settings → Bots → All bots: profit safety net and loss quit → Automatic (recommended), and Try it on past days", title: "Profit safety net: automatic numbers, and a test on past days",
     purpose: "No numbers to pick: the safety net works them out every morning from your bots' own last 10 days. A usual good day is the middle of those days' best P&L. Up to 2 × that the day runs untouched; from 2 × it may no longer end in a loss (every bot closes if the P&L falls back to ₹0); from 8 × half the best is kept; a tick adds a loss quit at 4 ×. Backtests size each day from the run's own earlier days. Try it on past days plays any setting on a backtest run or the bots' market days and shows what it would have made against holding to the close." },
+  { id: "mcx-desk", area: "markets", added: "2026-12-10", href: "/mcx/", where: "Menu → Markets → MCX", title: "MCX commodities desk: auto-trades gold, silver, crude oil (practice)",
+    purpose: "Auto-trades MCX futures (gold, silver, crude oil, natural gas, base metals and their minis) with practice money: the nearest contract with a roll before expiry, an entry rule (average cross, Supertrend or breakout) with trend, ADX, VWAP, Supertrend and higher-timeframe checks, lots sized from the rupees at risk, an ATR stop that moves to breakeven and trails, an R target, a pause around US data releases, a day loss limit and a square-off before the MCX close. Groww's MCX prices when logged in, else simulated; a test on past days; no order path." },
 ];
 
 /** Today in IST, YYYY-MM-DD. */

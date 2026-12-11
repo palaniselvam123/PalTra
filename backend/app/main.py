@@ -27,6 +27,7 @@ from app.api import (
     routes_scanner,
     routes_movers,
     routes_link,
+    routes_mcx,
     routes_options,
     routes_us,
     routes_scalp,
@@ -322,6 +323,11 @@ async def lifespan(app: FastAPI):
 
     if server_role.is_desk():
         us_desk.start()
+    # MCX practice desk (practice fills only; Groww's MCX prices or the simulator). Desk only.
+    from app.services.mcx_desk import mcx_desk
+
+    if server_role.is_desk():
+        mcx_desk.start()
     await broadcaster.publish("log", {"level": "INFO", "message": "Backend started in PAPER TRADING mode."})
     yield
     if scanner_worker.running:
@@ -345,6 +351,7 @@ async def lifespan(app: FastAPI):
     active_scanner.stop_background()
     news_watcher.stop()
     us_desk.stop()
+    mcx_desk.stop()
     for task in loops:
         task.cancel()
 
@@ -379,6 +386,7 @@ app.include_router(routes_options.router)
 app.include_router(routes_news.router)
 app.include_router(routes_results.router)
 app.include_router(routes_us.router)
+app.include_router(routes_mcx.router)
 app.include_router(routes_link.router)
 app.include_router(routes_mcp.router)
 # Optional routers that are not in this repository. Skipping a missing module
