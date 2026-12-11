@@ -2977,6 +2977,22 @@ spinning top), body and range) / Matched / Call columns
   days or a backtest run; one day's P&L, the stop and the P&L with the stop after it closed the bots (‹ › day picker), the
   running total held to the close against with the stop (click a day to chart it), and the days it closed. The P&L
   dashboard's `TimeChart` draws a null value as a gap.
+- `backend/stock_net.py` – **Stock-wise safety net: best numbers** (read-only; owner's request: the all-bots "Find the best
+  numbers" per stock, from past backtest records; nothing in the strategy reads it, no order path). Each stock's own
+  P&L per past day (closed trades + open trade per minute, before charges: the P&L dashboard's built days' `stocks`
+  curves, `stock_days`; a day played in several runs counts once, the newest run's) is played through
+  `all_bots_guard.best_numbers(days, judge, options=False)` (loss quit, net start, keep %, a second step; the net's two
+  all-bots options are left out, about 0.4 s a stock) and `best_time` (closing it at one fixed time every day, every
+  `TIME_STEP_MIN` 15 from `TIME_FROM` 10:00), against holding to the close. `one` → verdict `NET` / `TIME` / `HOLD` /
+  `AVOID` (lost even on its best choice) / `FEW` (under `MIN_DAYS` 5 days), `analyze` → rows (at most `MAX_STOCKS` 80),
+  totals, plain-words `answer`. `GET /api/stock-net/best?source=replay|market&runs=&last=&days=&bot=&scope=ARMED|ALL&
+  judge=` (`main._stock_net_days`; no runs named = the bot's latest `last` runs with a P&L log; ARMED = the stocks armed
+  on `bot` now). Settings → Bots, "Stock-wise safety net: best numbers" (`components/Settings/StockSafetyNet.tsx`, anchor
+  `#stock-safety-net`): the table, and **Use on this stock** (PAPER bots only, asks first) saves the pick as the stock's
+  own per-trade settings through the usual stock settings route: `target_net` on, `target_net_start` RS /
+  `target_net_start_rs`, `target_net_keep`, `target_net_at2` (second step ÷ start) / `target_net_keep2` and
+  `trade_loss_rs`. The numbers are found on the stock's whole day and applied per trade (the same when the stock trades
+  once a day); the best exit time is information only (a bot has one square-off time).
 - `backend/pnl_alerts.py` – all-bots P&L alerts (off by default; alerts only, never trades): `pnl_alert_profit` /
   `pnl_alert_loss` ₹ on `BotConfig` row 1 (0 = off), `pnl_alert_telegram` / `pnl_alert_call` (both on by default) and
   `pnl_alert_basis` (`GROSS` before charges, as the screens; `NET` after). While NSE is open `run` (started in
