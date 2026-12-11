@@ -339,6 +339,13 @@ export type SmaConfig = {
   target_net_start_atr?: number;
   /** Loss limit per trade in ₹ before charges (trade_loss.py); 0 = off. */
   trade_loss_rs?: number;
+  /** Per-stock day net / day loss (stock_day_net.py): the stock closes and stops for the day. */
+  stock_day_net?: boolean;
+  stock_day_net_start?: number;
+  stock_day_net_keep?: number;
+  stock_day_net_start2?: number;
+  stock_day_net_keep2?: number;
+  stock_day_loss?: number;
   entry_candle_pct?: number;
   entry_candle_max?: number;
   handoff_candle?: "OFF" | "WAIT" | "FOLLOW" | string;
