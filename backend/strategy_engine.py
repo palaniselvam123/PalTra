@@ -299,6 +299,8 @@ class OpenPosition:
     # Supertrend stop (supertrend.py, stop_type SUPERTREND): the stop follows the line, tighter only;
     # st_stop_bar is the last closed candle read.
     st_stop: bool = False
+    # The stop was last moved by the profit safety net (target_net): its fill is booked as target_net.STOP_REASON.
+    net_stop: bool = False
     st_stop_bar: int | None = None
     # VWAP + ATR buffer stop (vwap_stop.py, stop_type VWAP): the stop follows VWAP ∓ k × ATR, tighter only;
     # vwap_stop_bar is the last closed candle read.
@@ -6041,6 +6043,8 @@ class StrategyEngine:
                 self.last_error = f"{label} not moved ({exc}). The stop at {pos.sl_trigger} is still live."
                 return False
         pos.sl_trigger = moved
+        # Who moved it last names the exit when it fills: the net's floor, or the stop's own rule.
+        pos.net_stop = label == target_net.MOVE_LABEL
         # Saved so a restart keeps the trailed stop, not the entry one.
         with session_factory()() as db:
             row = db.get(TradeLog, pos.trade_id)
@@ -7253,7 +7257,7 @@ class StrategyEngine:
         if pos.stop_active and pos.sl_trigger is not None:
             tighter = level > float(pos.sl_trigger) if pos.direction == "LONG" else level < float(pos.sl_trigger)
             if tighter:
-                await self._move_stop(pos, symbol, level, "safety-net stop")
+                await self._move_stop(pos, symbol, level, target_net.MOVE_LABEL)
 
     async def _watch_pressure_fade(self, cfg: BotConfig) -> None:
         """Most active stocks: close once the buyers (a buy) or sellers (a sell) fade to the set % (pressure_exit.py)."""
@@ -7502,6 +7506,7 @@ class StrategyEngine:
                     "GAP_SL_HIT": "moving stop hit — flat",
                     "TSL_HIT": "trailing stop hit — flat",
                     "ST_SL_HIT": "Supertrend stop hit — flat",
+                    target_net.STOP_REASON: "profit safety net (its stop) — flat",
                     "BB_TARGET": "Bollinger band target — flat",
                     "BB_MIDDLE": "Bollinger middle band exit — flat",
                     "GAP_FADE": "SMA gap faded — flat",
@@ -9359,6 +9364,7 @@ _ALERT_REASON = {
     "GAP_SL_HIT": "moving stop (SMA gap)",
     "TSL_HIT": "trailing stop",
     "ST_SL_HIT": "Supertrend stop",
+    target_net.STOP_REASON: "profit safety net (the stop it moved to the kept profit)",
     "PLAN_SL_HIT": "stop plan stop (breakeven / Supertrend)",
     "PLAN_STOP": "stop plan level reached",
     "STOP_LOST": "Groww dropped the stop, closed at the market",
@@ -9859,12 +9865,14 @@ STOP_SOLD_OUTSIDE = "SOLD_ON_GROWW"
 #: an exit that skipped the cancel left the stop working on Groww, where it could later open the other side.
 _STOP_FILLS = frozenset({
     "ATR_SL_HIT", "TSL_HIT", "ST_SL_HIT", "GAP_SL_HIT", "VWAP_SL_HIT", "PLAN_SL_HIT", smart_stop.HIT_REASON,
-    "SOLD_ON_GROWW", "STOP_LOST",
+    target_net.STOP_REASON, "SOLD_ON_GROWW", "STOP_LOST",
 })
 
 
 def _stop_reason(pos: "OpenPosition") -> str:
     """The exit reason for a stop of this position that filled."""
+    if pos.net_stop:
+        return target_net.STOP_REASON
     if pos.plan_stage:
         return stop_plan.HIT_REASON
     if pos.trailing:

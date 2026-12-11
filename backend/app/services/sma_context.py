@@ -140,6 +140,7 @@ STRATEGY_GUIDE = {
         "GAP_SL_HIT": "SMA-gap moving stop",
         "TSL_HIT": "trailing stop",
         "ST_SL_HIT": "Supertrend stop",
+        "NET_SL_HIT": "profit safety net (its stop)",
         "TARGET_HIT": "target",
         "BB_TARGET": "Bollinger band target",
         "BB_MIDDLE": "Bollinger middle band exit",
