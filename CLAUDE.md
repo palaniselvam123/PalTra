@@ -521,6 +521,11 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   page: the answer in plain words, the ranking (common ground / everything), the running total chart (one colour per run
   by its place, `.cmp-series` in globals.css, end labels up to 4 runs), the differences, by stock (filters, search, CSV), by
   day (CSV), by exit reason; base picker and before / after charges. Nothing is changed or ordered.
+  **Day-wise / week-wise P&L charts** (display only; `components/Terminal/CompareDayWeek.tsx`, under the running total):
+  `analyze` also gives `day_pnl` (each run's [before, after charges] per day of `curve.days`, null = not played, whatever
+  the basis); the browser groups it into weeks (Monday start, `weekOf`) and draws lines (optionally a running total) or
+  stacked bars (runs stacked, gains up / losses down, a mark at all runs added), before, after charges or both (dashed /
+  lighter after).
   **Trade by trade** (`backend/backtest_detail.py`, read-only; `GET /api/replay/compare/trades?runs=&base=&basis=` → `detail`,
   `GET /api/replay/compare/stock?runs=&symbol=&day=` → `stock_day`; `components/Terminal/CompareDetail.tsx`,
   `useCompareDetail` / `CompareDetailTop` / `CompareDetailRest`): every closed trade of each run (`load`; entry / exit time
