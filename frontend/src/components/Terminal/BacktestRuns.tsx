@@ -307,6 +307,10 @@ export function pickRuleRows(run: { settings: Settings; days_total?: number; sta
       const which = r.force_strong && r.force_pressure ? "every armed stock" : r.force_strong ? "Trend quality stocks" : "Most active stocks";
       rows.push(["Force order when armed", `on (${which}): entered at once at the arm minute, side from the bot's entry rule`]);
     }
+    if (r.source === "READY") {
+      rows.push(["Signal", n("ready_cross") ? `the bot's own; a plain SMA signal needs a cross within ${n("ready_cross")} closed candle(s)` : "the bot's own entry signal and every entry check ticked on it"]);
+      rows.push(["When armed", r.ready_enter ? "entered at once, on the side the bot's own reading gave" : "waits for the bot's own next signal"]);
+    }
     if (r.ready_strong) {
       const missed = r.not_ready && typeof r.not_ready === "object"
         ? Object.values(r.not_ready as Record<string, unknown[]>).reduce((n, v) => n + (Array.isArray(v) ? v.length : 0), 0)

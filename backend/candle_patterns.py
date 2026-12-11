@@ -316,6 +316,16 @@ class PatternCall:
     note: str
 
 
+def last_closed_cut(frame: pd.DataFrame | None, tf: int) -> pd.DataFrame | None:
+    """`frame` (1-minute rows, the forming minute last) cut just after the last minute that closed a `tf`-minute
+    candle, with one row kept after it, so `pattern_call` / `colour_call` read that candle as if it had just closed."""
+    if frame is None or len(frame) < 2:
+        return frame
+    closed = frame.iloc[:-1]
+    ends = [i for i, ts in enumerate(closed["ts"].astype("int64")) if tf <= 1 or closes_bucket(int(ts), tf)]
+    return frame.iloc[: ends[-1] + 2] if ends else frame.iloc[:1]
+
+
 def breakeven_pct(price: float, qty: int) -> float:
     """Round-trip charges of one trade as % of what it trades."""
     if price <= 0 or qty <= 0:

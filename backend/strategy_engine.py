@@ -58,7 +58,7 @@ from indicators import (
     sma_gap_signed,
 )
 from candle_patterns import colour_count as _colour_count, colour_min_body as _colour_min_body
-from candle_patterns import closes_bucket, colour_call, pattern_call, per_candle, setting as pattern_setting, uses_colour, uses_nth, uses_patterns
+from candle_patterns import closes_bucket, colour_call, last_closed_cut, pattern_call, per_candle, setting as pattern_setting, uses_colour, uses_nth, uses_patterns
 import nth_candle
 import candles as candles_mod
 from candles import bucket_start, candle_minutes, last_prices, resample
@@ -228,6 +228,7 @@ ENTRY_REASONS = (
     "BREAKOUT_ARRIVAL",
     "FORCE_ORDER",
     "AUTO_ARM_FORCE",
+    "BOT_READY",
     "NEWS",
     "HANDOFF",
     "SMA9_TURN",
@@ -3765,7 +3766,7 @@ class StrategyEngine:
 
         return adx_blocks_entry, entry_block
 
-    async def ready_verdict(self, symbol: str, side: str | None = None, cfg=None) -> dict:
+    async def ready_verdict(self, symbol: str, side: str | None = None, cfg=None, cross_within: int = 0) -> dict:
         """`ready_read` on the stock's candles from the bot's quote client (`side` None = the bot's own signal's)."""
         symbol = (symbol or "").upper()
         try:
@@ -3773,7 +3774,26 @@ class StrategyEngine:
         except Exception as exc:  # noqa: BLE001
             return {"side": None, "ready": False, "signal": None, "price": None,
                     "why": f"could not read {symbol}'s candles ({str(exc).strip() or type(exc).__name__})"[:200]}
-        return self.ready_read(symbol, tape, ltp, side=side, cfg=cfg)
+        return self.ready_read(symbol, tape, ltp, side=side, cfg=cfg, cross_within=cross_within)
+
+    async def ready_order(self, symbol: str, cross_within: int = 0, why: str = "BOT_READY") -> str:
+        """The Bot-ready scan's "Enter as soon as it is armed" (bot_scan.py): read the stock once more on the bot's own
+        quotes (`ready_verdict`: its entry signal and every ticked entry check, market hours, cut-off, trade cap) and,
+        only when it is still ready, enter at once on the signal's side through `direct_order` (the flip setting
+        applies, as on the bot's own signal). Refused (ForceRefused, the stock stays armed for the bot's own signal)
+        when the bot is not RUNNING, already holds the stock, or a check no longer agrees."""
+        name = (symbol or "").upper().strip()
+        if self.status != "RUNNING":
+            raise ForceRefused(f"the bot is {self.status.lower()}, so no order (the stock stays armed)")
+        if name in self.positions:
+            raise ForceRefused(f"{name} is already held")
+        verdict = await self.ready_verdict(name, None, cross_within=cross_within)
+        if not verdict.get("ready") or verdict.get("side") not in ("LONG", "SHORT"):
+            raise ForceRefused(f"no longer ready — {verdict.get('why') or 'no signal'}")
+        signal = "BULLISH" if verdict["side"] == "LONG" else "BEARISH"
+        return await self.direct_order(
+            name, signal, why=why, note=f"every entry check passed ({verdict.get('signal') or 'signal'})", flip=True,
+        )
 
     async def ready_refusal(self, symbol: str, side: str) -> str | None:
         """Would this bot trade `symbol` on `side` (LONG / SHORT) right now? None = yes, else why not. A dry check, no
@@ -3789,12 +3809,17 @@ class StrategyEngine:
         return self.ready_read(symbol, tape, ltp, side=side)["why"]
 
     def ready_read(self, symbol: str, tape, ltp: float | None = None, side: str | None = None, cfg=None,
-                   hours: bool = True) -> dict:
+                   hours: bool = True, cross_within: int = 0) -> dict:
         """The bot's own verdict on `symbol` from its 1-minute candles `tape` (no Groww call, no order): {"side",
         "ready", "why", "signal", "price"}. `side` None = the side the bot's entry signal points to; given, the signal
         must point that way. `cfg` = the bot's settings row already loaded (the Bot-ready scan loads it once per pass).
         `hours` False leaves the market-hours / cut-off / trade-cap lines out (a scan after hours still reads the
-        candles). Read-only: nothing is kept, changed or ordered."""
+        candles). The signal follows the bot's entry mode: candle colour = the last closed colour candle
+        (colour_force.side: candles in a row, body, Heikin Ashi), candle pattern = a trading pattern on the last closed
+        pattern candle, second candle = the day's Nth candle just closed, three-SMA entry = the stack widening, else
+        the SMAs' side; `cross_within` N > 0 (plain SMA signal only) also asks that the SMAs crossed to that side within
+        the last N closed candles (`cross_age` in the answer). Gap mode and executed-volume-only bots are not read.
+        Read-only: nothing is kept, changed or ordered."""
         symbol = (symbol or "").upper()
         out = {"side": None, "ready": False, "why": None, "signal": None, "price": None}
 
@@ -3817,11 +3842,11 @@ class StrategyEngine:
                 return no("past the bot's entry cut-off")
             if self.trades_today >= int(cfg.max_trades_per_day or 0) > 0:
                 return no("the bot's trade cap for the day is reached")
-        if uses_gap_mode(cfg) or per_candle(cfg) or flow_exit.only_mode(cfg):
+        if uses_gap_mode(cfg) or flow_exit.only_mode(cfg):
             if want is not None:
                 out["ready"] = True  # these modes open trades on their own trigger, not read here: the arm goes ahead
                 return out
-            return no("this bot's entry mode (gap mode / candle colour / pattern / second candle / executed volume only) is not read by this check")
+            return no("this bot's entry mode (gap mode / executed volume only) is not read by this check")
         if tape is None or getattr(tape, "empty", True):
             return no(f"no candles for {symbol} yet")
         frame = resample(tape, candle_minutes(cfg, stock_overrides(cfg, symbol)))
@@ -3832,7 +3857,38 @@ class StrategyEngine:
         out["price"] = _finite(float(ltp)) if ltp else _finite(curr.get("close"))
         if _finite(curr.get("atr_14")) is None:
             return no("ATR not ready")
-        if stack_entry.enabled(cfg):
+
+        def against(got: str, what: str) -> dict:
+            return no(f"{what} points {'up' if got == 'LONG' else 'down'}, the trend {'up' if want == 'LONG' else 'down'}")
+
+        if uses_colour(cfg):
+            # Candle colour entries: the last closed colour candle (candles in a row, body, Heikin Ashi all apply).
+            called, note = colour_force.side(enriched, cfg)
+            got = {"BULLISH": "LONG", "BEARISH": "SHORT"}.get(called)
+            out["signal"] = f"candle colour: {note}"
+            if got is None:
+                return no(f"no candle colour to enter on: {note}")
+            if want is not None and got != want:
+                return against(got, "the candle colour")
+        elif uses_patterns(cfg):
+            # Candle pattern entries: a trading pattern on the last closed pattern candle.
+            call = pattern_call(last_closed_cut(enriched, int(pattern_setting(cfg, "pattern_tf"))), cfg)
+            got = call.side
+            out["signal"] = f"candle pattern: {call.note}"
+            if got is None:
+                return no(f"no candle pattern to enter on: {call.note}")
+            if want is not None and got != want:
+                return against(got, "the candle pattern")
+        elif uses_nth(cfg):
+            # Second candle entries: only while the day's Nth candle is the last closed one.
+            call = nth_candle.call(enriched, cfg, self._nth_done.get(symbol))
+            got = call.side
+            out["signal"] = f"second candle: {call.note}"
+            if got is None:
+                return no(call.note)
+            if want is not None and got != want:
+                return against(got, "the day's candle")
+        elif stack_entry.enabled(cfg):
             got, _run, note = stack_entry.call(frame, cfg)
             out["signal"] = f"three-SMA entry: {note}"
             if got is None:
@@ -3846,6 +3902,15 @@ class StrategyEngine:
                 return no(note)
             if want is not None and got != want:
                 return no(f"SMA fast is {'above' if got == 'LONG' else 'below'} slow, against the trend")
+            if int(cross_within or 0) > 0:
+                # "Only a fresh cross": the SMAs went to this side within the last N closed candles.
+                age = arm_entry.side_age(enriched)
+                out["cross_age"] = age
+                if age is None:
+                    return no(f"{note}, but no cross is on the candles read")
+                out["signal"] = f"{note}, crossed {age} candle(s) ago"
+                if age > int(cross_within):
+                    return no(f"the SMAs crossed {age} candles ago (asked: within {int(cross_within)})")
         want = got
         out["side"] = want
         signal = "BULLISH" if want == "LONG" else "BEARISH"
@@ -4990,7 +5055,7 @@ class StrategyEngine:
         return await self.direct_order(symbol, signal, why="NEWS", note=note)
 
     @_own_view()
-    async def direct_order(self, symbol: str, signal: str, why: str, note: str = "") -> str:
+    async def direct_order(self, symbol: str, signal: str, why: str, note: str = "", flip: bool = False) -> str:
         """Enter at once, `signal` BULLISH buys and BEARISH shorts (a news entry, or a hand-off arrival).
 
         No SMA cross, candle pattern or entry filter is read, and no pullback / candle wait:
@@ -5044,7 +5109,9 @@ class StrategyEngine:
             return text
         enriched, price, reference, atr = await self._manual_ready(name, cfg)
         own = _cfg_for(cfg, name)
-        own.flip_orders = False
+        if not flip:
+            # `flip` (the Bot-ready scan's entry, ready_order): `signal` is the bot's own signal, so its flip applies.
+            own.flip_orders = False
         # A cross already on the tape must not turn the news trade straight round.
         self.hold_for_next_cross([name])
         self.ltp = price

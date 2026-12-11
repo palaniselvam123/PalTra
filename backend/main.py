@@ -3313,6 +3313,10 @@ class AutoArmStart(BaseModel):
     #: Trend quality picks armed only once the replayed bot would trade them at once; None = the auto-arm's own
     #: (arm_strong_ready).
     ready_strong: bool | None = None
+    #: Bot-ready backtest (source READY) only: enter at once when a stock is armed, and (plain SMA signal) only a
+    #: cross within this many closed candles (0 = the SMAs' side is enough).
+    ready_enter: bool | None = None
+    ready_cross: int | None = Field(default=None, ge=0, le=bot_scan.CROSS_MAX)
     #: Trade until this time each day ("HH:MM", 09:20-15:30; positions squared off there); None = 15:30.
     until: str | None = None
     bot: int = Field(default=1, ge=1, le=4)
@@ -3385,6 +3389,7 @@ def _auto_arm_rule(body, source: str, first: dt.time, last: dt.time, until: dt.t
         rule.stack, rule.widen, rule.ready_strong = False, 0, False
         rule.force_strong = rule.force_pressure = False
         rule.side = get("side") or "BOTH"
+        rule.ready_enter, rule.ready_cross = bool(get("ready_enter")), int(get("ready_cross") or 0)
     if source == "ACTIVE":
         # Most active picks come from the saved scans: the three-SMA stack is a Trend quality rule and is never read
         # (owner's case, 4 Dec: a bot on SMA 9 / 50 with the stack's third SMA 50 refused every Most active replay).
@@ -5911,7 +5916,7 @@ _bot_scan_last = {"started": 0.0}
 _bot_scan_loop_task: asyncio.Task | None = None
 
 
-def _bot_scan_reader(eng: StrategyEngine, cfg, hours: bool):
+def _bot_scan_reader(eng: StrategyEngine, cfg, hours: bool, cross_within: int = 0):
     """One stock's verdict for the Bot-ready scan: its 1-minute candles (a bot's own tape when one watches it, else
     the day cache plus today's download on the scans' Groww login, paced, after the bots), then the bot's own reading
     (StrategyEngine.ready_read). Read-only."""
@@ -5937,7 +5942,7 @@ def _bot_scan_reader(eng: StrategyEngine, cfg, hours: bool):
                 ltp = getattr(e, "_ltps", {}).get(symbol) or ltp
         else:
             tape = await strategy_lab.load_tape(symbol, first, today, fetch)
-        verdict = eng.ready_read(symbol, tape, ltp, None, cfg, hours)
+        verdict = eng.ready_read(symbol, tape, ltp, None, cfg, hours, cross_within=cross_within)
         await asyncio.sleep(0)  # let the bots' own pass run between two stocks
         return verdict
 
@@ -5957,9 +5962,9 @@ async def _bot_scan_start(source: str = "manual", symbols: list[str] | None = No
     names = symbols or await _auto_symbols(False, s.lists)
     try:
         return bot_scanner.start(
-            names, _bot_scan_reader(eng, cfg, market_is_open()), bot=int(s.bot),
+            names, _bot_scan_reader(eng, cfg, market_is_open(), int(s.cross_within)), bot=int(s.bot),
             bot_name=(getattr(cfg, "bot_name", None) or f"Bot {s.bot}"),
-            mode=(cfg.trading_mode or "PAPER").upper(), rules=bot_scan.rules(_cfg_for(cfg, "")), source=source,
+            mode=(cfg.trading_mode or "PAPER").upper(), rules=bot_scan.rules(_cfg_for(cfg, ""), int(s.cross_within)), source=source,
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -5969,11 +5974,29 @@ async def _bot_scan_arm(bot: int, symbol: str, source: str) -> str | None:
     return await _scan_arm_arm(bot, symbol, source, False, remote=False)
 
 
+async def _bot_scan_enter(bot: int, symbol: str, cross_within: int = 0) -> tuple[bool, str]:
+    """The Bot-ready scan's "Enter as soon as it is armed": the bot reads the stock once more and, still ready, enters
+    at once (StrategyEngine.ready_order). PAPER bots only: a LIVE bot is never ordered from here."""
+    if server_role.is_scanner():
+        return False, "no bots on the scanner server"
+    try:
+        eng = _bot_engine_for(int(bot))
+    except KeyError:
+        return False, f"Bot {bot} is not on this server"
+    if (eng.load_config().trading_mode or "PAPER").upper() != "PAPER":
+        return False, "the bot is LIVE: the Bot-ready scan only enters on PAPER bots"
+    try:
+        result = await eng.ready_order(symbol, cross_within=cross_within)
+    except ForceRefused as exc:
+        return False, str(exc)
+    return result.startswith(("opened", "reversed")), result
+
+
 async def _bot_scan_done(rows: list[dict], bot: int) -> None:
     async def bots():
         return await _scan_arm_bots(remote=False)
 
-    await bot_scan.after_scan(rows, bot, bots=bots, arm=_bot_scan_arm, notify=_auto_arm_notify)
+    await bot_scan.after_scan(rows, bot, bots=bots, arm=_bot_scan_arm, notify=_auto_arm_notify, enter=_bot_scan_enter)
 
 
 bot_scanner.on_done = _bot_scan_done
@@ -6011,6 +6034,8 @@ class BotScanSettings(BaseModel):
     every_min: Literal[1, 2, 3, 5, 10, 15, 30] | None = None
     arm: bool | None = None
     arm_max_day: int | None = Field(default=None, ge=1, le=bot_scan.MAX_DAY)
+    enter: bool | None = None
+    cross_within: int | None = Field(default=None, ge=0, le=bot_scan.CROSS_MAX)
 
 
 def _bot_scan_view() -> dict:
@@ -6021,7 +6046,7 @@ def _bot_scan_view() -> dict:
     try:
         # What the picked bot asks for right now, even before the first scan.
         cfg = _bot_engine_for(int(s.bot)).load_config()
-        out["bot_rules"] = bot_scan.rules(_cfg_for(cfg, ""))
+        out["bot_rules"] = bot_scan.rules(_cfg_for(cfg, ""), int(s.cross_within))
         out["bot_mode"] = (cfg.trading_mode or "PAPER").upper()
     except Exception:  # noqa: BLE001
         out["bot_rules"], out["bot_mode"] = None, None
