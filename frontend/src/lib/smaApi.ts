@@ -2399,6 +2399,8 @@ export interface BestNumbers<R> {
   /** some set made more than holding every trade to the close */
   beats_hold: boolean;
   note: string | null;
+  /** The safety net only: the best plain set as is, then its option combinations, best first (null = none tried). */
+  options?: { base: BestSet<R>; rows: BestSet<R>[]; tried: number } | null;
 }
 /** The safety net's numbers; `from` / `strong_*` are its two options ("" / 0 = not set). */
 export type SafetyNetRule = {

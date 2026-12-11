@@ -5,7 +5,7 @@ import clsx from "clsx";
 import { Loader2, Wand2 } from "lucide-react";
 import { NewTag } from "@/components/ui/NewTag";
 import type { ReactNode } from "react";
-import { inr, smaApi, type BestNumbers, type DayTslRuleSet, type SafetyNetJudge, type SafetyNetRule } from "@/lib/smaApi";
+import { inr, smaApi, type BestNumbers, type BestSet, type DayTslRuleSet, type SafetyNetJudge, type SafetyNetRule } from "@/lib/smaApi";
 
 const JUDGES: { key: SafetyNetJudge; title: string; text: string }[] = [
   { key: "MOST", title: "Most profit", text: "The most P&L over all the days." },
@@ -53,6 +53,11 @@ export function SafetyNetBest({ source, run, onUse }: { source: "market" | "repl
           cell: (r) => (r.strong_at && (r.strong_rs ?? 0) > 0 ? `+${inr(r.strong_rs ?? 0)} by ${r.strong_at} → ${r.strong_keep} %` : "—"),
         },
       ]}
+      optionColumns={[
+        { head: "Close nothing before", cell: (r) => r.from || "any time" },
+        { head: "Strong start: best by", cell: (r) => (r.strong_at && (r.strong_rs ?? 0) > 0 ? `+${inr(r.strong_rs ?? 0)} by ${r.strong_at}` : "off") },
+        { head: "then keep", cell: (r) => (r.strong_at && (r.strong_rs ?? 0) > 0 ? `${r.strong_keep} %` : "—") },
+      ]}
       onUse={onUse}
     />
   );
@@ -90,6 +95,7 @@ function BestNumbersPanel<R>({
   load,
   describe,
   columns,
+  optionColumns,
   onUse,
 }: {
   tag: string;
@@ -98,6 +104,8 @@ function BestNumbersPanel<R>({
   load: (judge: SafetyNetJudge) => Promise<BestNumbers<R>>;
   describe: (rule: R) => string;
   columns: Column<R>[];
+  /** Columns for the options table (the safety net only). */
+  optionColumns?: Column<R>[];
   onUse: (rule: R) => void;
 }) {
   const [judge, setJudge] = useState<SafetyNetJudge>("BALANCED");
@@ -209,51 +217,28 @@ function BestNumbersPanel<R>({
             })}
           </div>
           {best.rows.length > 0 ? (
-            <div className="mt-3 overflow-x-auto">
-              <table className="w-full min-w-[720px] text-left text-xs">
-                <caption className="pb-1 text-left text-slate-400">The best {best.rows.length} sets by {JUDGES.find((j) => j.key === best.judge)?.title.toLowerCase()}</caption>
-                <thead className="text-slate-400">
-                  <tr>
-                    {columns.map((c, i) => (
-                      <th key={i} className="py-1 pr-3 font-medium">
-                        {c.head}
-                      </th>
-                    ))}
-                    <th className="py-1 pr-3 font-medium">With these</th>
-                    <th className="py-1 pr-3 font-medium">vs holding</th>
-                    <th className="py-1 pr-3 font-medium">Worst day</th>
-                    <th className="py-1 pr-3 font-medium">Losing days</th>
-                    <th className="py-1 pr-3 font-medium">Both halves</th>
-                    <th className="py-1 pr-3 font-medium">
-                      <span className="sr-only">Use</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="font-mono text-slate-200">
-                  {best.rows.map((r, i) => (
-                    <tr key={i} className="border-t border-white/5">
-                      {columns.map((c, k) => (
-                        <td key={k} className="py-1 pr-3">
-                          {c.cell(r.rule)}
-                        </td>
-                      ))}
-                      <td className="py-1 pr-3">{inr(r.with_net)}</td>
-                      <td className={clsx("py-1 pr-3", r.diff > 0 ? "text-emerald-300" : r.diff < 0 ? "text-rose-300" : "")}>
-                        {r.diff >= 0 ? "+" : ""}
-                        {inr(r.diff)}
-                      </td>
-                      <td className="py-1 pr-3">{inr(r.worst)}</td>
-                      <td className="py-1 pr-3">{r.losing_days}</td>
-                      <td className="py-1 pr-3 font-sans">{r.holds ? "yes" : "no"}</td>
-                      <td className="py-1 pr-3 font-sans">
-                        <button type="button" onClick={() => onUse(r.rule)} className="text-emerald-300 hover:underline">
-                          Use these
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <SetTable
+              caption={`The best ${best.rows.length} sets by ${JUDGES.find((j) => j.key === best.judge)?.title.toLowerCase()}`}
+              columns={columns}
+              rows={best.rows}
+              onUse={onUse}
+            />
+          ) : null}
+          {best.options && optionColumns ? (
+            <div className="mt-4">
+              <h5 className="text-xs font-semibold text-slate-100">The options on the best set</h5>
+              <p className="mt-0.5 text-xs text-slate-400">
+                The best set above ({describe(best.options.base.rule)}) as it is, then {best.options.tried} combinations of
+                &quot;close nothing before&quot; and strong-start played on it, best first. Each row is that set with only the options changed;
+                compare its total and worst day with the first row.
+              </p>
+              <SetTable
+                caption="The best set with each option combination"
+                columns={optionColumns}
+                rows={[best.options.base, ...best.options.rows]}
+                first="as is"
+                onUse={onUse}
+              />
             </div>
           ) : null}
           <p className="mt-2 text-[11px] text-slate-500">
@@ -262,6 +247,71 @@ function BestNumbersPanel<R>({
           </p>
         </>
       ) : null}
+    </div>
+  );
+}
+
+/** One table of sets: the rule's columns, the result columns and "Use these". `first` labels the first row. */
+function SetTable<R>({
+  caption,
+  columns,
+  rows,
+  first,
+  onUse,
+}: {
+  caption: string;
+  columns: Column<R>[];
+  rows: BestSet<R>[];
+  first?: string;
+  onUse: (rule: R) => void;
+}) {
+  return (
+    <div className="mt-3 overflow-x-auto">
+      <table className="w-full min-w-[720px] text-left text-xs">
+        <caption className="pb-1 text-left text-slate-400">{caption}</caption>
+        <thead className="text-slate-400">
+          <tr>
+            {columns.map((c, i) => (
+              <th key={i} className="py-1 pr-3 font-medium">
+                {c.head}
+              </th>
+            ))}
+            <th className="py-1 pr-3 font-medium">With these</th>
+            <th className="py-1 pr-3 font-medium">vs holding</th>
+            <th className="py-1 pr-3 font-medium">Worst day</th>
+            <th className="py-1 pr-3 font-medium">Losing days</th>
+            <th className="py-1 pr-3 font-medium">Both halves</th>
+            <th className="py-1 pr-3 font-medium">
+              <span className="sr-only">Use</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody className="font-mono text-slate-200">
+          {rows.map((r, i) => (
+            <tr key={i} className={clsx("border-t border-white/5", first && i === 0 && "bg-white/5")}>
+              {columns.map((c, k) => (
+                <td key={k} className="py-1 pr-3">
+                  {c.cell(r.rule)}
+                  {first && i === 0 && k === 0 ? <span className="ml-1 font-sans text-slate-400">({first})</span> : null}
+                </td>
+              ))}
+              <td className="py-1 pr-3">{inr(r.with_net)}</td>
+              <td className={clsx("py-1 pr-3", r.diff > 0 ? "text-emerald-300" : r.diff < 0 ? "text-rose-300" : "")}>
+                {r.diff >= 0 ? "+" : ""}
+                {inr(r.diff)}
+              </td>
+              <td className="py-1 pr-3">{inr(r.worst)}</td>
+              <td className="py-1 pr-3">{r.losing_days}</td>
+              <td className="py-1 pr-3 font-sans">{r.holds ? "yes" : "no"}</td>
+              <td className="py-1 pr-3 font-sans">
+                <button type="button" onClick={() => onUse(r.rule)} className="text-emerald-300 hover:underline">
+                  Use these
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
