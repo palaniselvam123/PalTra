@@ -2905,8 +2905,13 @@ spinning top), body and range) / Matched / Call columns
   once, simplest first. Picks: MOST (most P&L), SAFEST (best worst day), BALANCED (beats holding overall and in both halves
   of the days, worst day no worse than holding; None when no set does); `rows` = the best `BEST_TOP` by `judge`; picks and
   rows are played again through `try_days`, so their figures are exact; `beats_hold` says whether any set beat holding.
-  The card's "Find the best numbers" box (`components/Settings/SafetyNetBest.tsx`, inside Try it on past days): Best by,
-  Work it out, three pick cards and the table, "Use these" fills My own numbers in ₹ (Save applies). The Backtests runs list's
+  The card's "Find the best numbers" box (`components/Settings/SafetyNetBest.tsx`, generic `BestNumbersPanel`, inside Try
+  it on past days): Best by, Work it out, three pick cards and the table; "Use these" fills My own numbers in ₹ and plays
+  that set at once, so its "Day by day" table shows next to holding (Save applies). **The day trailing stop too**
+  (`all_bots_guard.best_tsl`, `GET /api/bots/guard/tsl-best?source=&run=&days=&judge=`, read-only): start under ₹0 from the
+  days' usual lows and `TSL_SL_X` × the median best, step `TSL_STEP_X` × it, move `TSL_MOVE_X` of the step; same picks and
+  ranking (`_best_out`, exact replays through `try_tsl`); `DayTslBest` inside the card's "See it on a chart", "Use these"
+  fills the three boxes in ₹ and the chart replays it. The Backtests runs list's
   last-but-one column is **Capital** (the run's `capital.peak_value` × the wallet's margin %, with its P&L in %) in place of
   Max DD (still in its tooltip).
   **Trailing stop on the day's P&L** (`all_bots_tsl`, off by default; `all_bots_tsl_sl` ₹5,000, `all_bots_tsl_step` ₹1,000,

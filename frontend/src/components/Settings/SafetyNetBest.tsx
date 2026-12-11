@@ -4,9 +4,8 @@ import { useState } from "react";
 import clsx from "clsx";
 import { Loader2, Wand2 } from "lucide-react";
 import { NewTag } from "@/components/ui/NewTag";
-import { inr, smaApi, type SafetyNetBest as Best, type SafetyNetJudge, type SafetyNetSet } from "@/lib/smaApi";
-
-type Rule = SafetyNetSet["rule"];
+import type { ReactNode } from "react";
+import { inr, smaApi, type BestNumbers, type DayTslRuleSet, type SafetyNetJudge, type SafetyNetRule } from "@/lib/smaApi";
 
 const JUDGES: { key: SafetyNetJudge; title: string; text: string }[] = [
   { key: "MOST", title: "Most profit", text: "The most P&L over all the days." },
@@ -15,20 +14,87 @@ const JUDGES: { key: SafetyNetJudge; title: string; text: string }[] = [
 ];
 
 /** The numbers in plain words: "quit at -₹4,000 · from +₹5,000 keep 70 % · from +₹10,000 keep 75 %". */
-export function ruleText(r: Rule): string {
+export function ruleText(r: SafetyNetRule): string {
   const parts = [r.stop > 0 ? `quit at -${inr(r.stop)}` : "no loss quit", `from +${inr(r.start)} keep ${r.keep} %`];
   if (r.start2 > 0) parts.push(`from +${inr(r.start2)} keep ${r.keep2} %`);
   return parts.join(" · ");
 }
 
+/** The day trailing stop's numbers in plain words: "starts -₹5,000 · up ₹1,000 for each ₹1,000 the best gains". */
+export function tslText(r: DayTslRuleSet): string {
+  return `starts -${inr(r.sl)} · up ${inr(r.move)} for each ${inr(r.step)} the best gains`;
+}
+
+type Column<R> = { head: string; cell: (rule: R) => ReactNode };
+
 /**
- * "Find the best numbers" (backend all_bots_guard.best_numbers): many sets of loss quit, start, keep % and a second
- * step played on the same past days as "Try it", with three picks (most profit, smallest loss, good and steady) and
- * the best sets by the chosen judge. "Use these" only fills the form; Save applies them. Read-only.
+ * "Find the best numbers" for the profit safety net (all_bots_guard.best_numbers): loss quit, start, keep % and a
+ * second step. "Use these" fills the form (and plays that set day by day); Save applies. Read-only.
  */
-export function SafetyNetBest({ source, run, onUse }: { source: "market" | "replay"; run: number | null; onUse: (rule: Rule) => void }) {
+export function SafetyNetBest({ source, run, onUse }: { source: "market" | "replay"; run: number | null; onUse: (rule: SafetyNetRule) => void }) {
+  return (
+    <BestNumbersPanel<SafetyNetRule>
+      tag="safety-net-best"
+      what="the loss quit, the profit that starts the net, the % kept, a second step or none"
+      ready={source === "market" || Boolean(run)}
+      load={(judge) => smaApi.findProfitNet({ source, run: source === "replay" ? (run ?? undefined) : undefined, judge })}
+      describe={ruleText}
+      columns={[
+        { head: "Loss quit", cell: (r) => (r.stop > 0 ? `-${inr(r.stop)}` : "none") },
+        { head: "Net from", cell: (r) => inr(r.start) },
+        { head: "Keep", cell: (r) => `${r.keep} %` },
+        { head: "Then from", cell: (r) => (r.start2 > 0 ? inr(r.start2) : "—") },
+        { head: "Keep", cell: (r) => (r.start2 > 0 ? `${r.keep2} %` : "—") },
+      ]}
+      onUse={onUse}
+    />
+  );
+}
+
+/**
+ * "Find the best numbers" for the trailing stop on the day's P&L (all_bots_guard.best_tsl): the start under ₹0, the
+ * step and the move, in ₹. "Use these" fills the form; its chart plays the set at once; Save applies. Read-only.
+ */
+export function DayTslBest({ source, run, days, onUse }: { source: "market" | "replay"; run: number | null; days: number; onUse: (rule: DayTslRuleSet) => void }) {
+  return (
+    <BestNumbersPanel<DayTslRuleSet>
+      tag="day-tsl-best"
+      what="where the stop starts under ₹0, how much the best must gain, and how far the stop moves up"
+      ready={source === "market" || Boolean(run)}
+      load={(judge) =>
+        smaApi.findDayTsl({ source, run: source === "replay" ? (run ?? undefined) : undefined, days: source === "market" ? days : undefined, judge })
+      }
+      describe={tslText}
+      columns={[
+        { head: "Starts under ₹0", cell: (r) => `-${inr(r.sl)}` },
+        { head: "Each time the best gains", cell: (r) => inr(r.step) },
+        { head: "Move up by", cell: (r) => inr(r.move) },
+      ]}
+      onUse={onUse}
+    />
+  );
+}
+
+/** The shared panel: Best by, Work it out, the three picks and the best sets, with "Use these" on each. */
+function BestNumbersPanel<R>({
+  tag,
+  what,
+  ready,
+  load,
+  describe,
+  columns,
+  onUse,
+}: {
+  tag: string;
+  what: string;
+  ready: boolean;
+  load: (judge: SafetyNetJudge) => Promise<BestNumbers<R>>;
+  describe: (rule: R) => string;
+  columns: Column<R>[];
+  onUse: (rule: R) => void;
+}) {
   const [judge, setJudge] = useState<SafetyNetJudge>("BALANCED");
-  const [best, setBest] = useState<Best | null>(null);
+  const [best, setBest] = useState<BestNumbers<R> | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -36,7 +102,7 @@ export function SafetyNetBest({ source, run, onUse }: { source: "market" | "repl
     setBusy(true);
     setError(null);
     try {
-      setBest(await smaApi.findProfitNet({ source, run: source === "replay" ? (run ?? undefined) : undefined, judge: j }));
+      setBest(await load(j));
     } catch (err: unknown) {
       setBest(null);
       setError(err instanceof Error ? err.message : "Could not work it out");
@@ -50,7 +116,7 @@ export function SafetyNetBest({ source, run, onUse }: { source: "market" | "repl
     <div className="mt-3 rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3">
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <span className="inline-flex items-center gap-1 text-sm font-semibold text-slate-100">
-          Find the best numbers <NewTag id="safety-net-best" link={false} />
+          Find the best numbers <NewTag id={tag} link={false} />
         </span>
         <label className="inline-flex items-center gap-1 text-slate-400">
           Best by
@@ -73,15 +139,16 @@ export function SafetyNetBest({ source, run, onUse }: { source: "market" | "repl
         <button
           type="button"
           onClick={() => void find()}
-          disabled={busy || (source === "replay" && !run)}
+          disabled={busy || !ready}
           className="inline-flex min-h-9 items-center gap-1.5 rounded-md px-3 font-semibold text-emerald-300 ring-1 ring-inset ring-emerald-400/40 hover:bg-emerald-500/10 disabled:opacity-50"
         >
           {busy ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />} {best ? "Work it out again" : "Work it out"}
         </button>
       </div>
       <p className="mt-1 text-xs text-slate-400">
-        Tries many sets of the numbers (loss quit, the profit that starts the net, the % kept, a second step or none) on the same days as above,
-        minute by minute, and shows the best. Sets that would never have switched on are left out: they are the same as holding. &quot;Use these&quot; fills the form; press Save to apply.
+        Tries many sets of the numbers ({what}) on the same days as above,
+        minute by minute, and shows the best. Sets that would never have switched on are left out: they are the same as holding. &quot;Use these&quot; fills the form and shows that set day by day below,
+        next to holding every trade to the close; press Save to apply.
       </p>
       {error ? <p className="mt-2 text-xs text-rose-300">{error}</p> : null}
       {best?.note ? <p className="mt-2 text-xs text-amber-200">{best.note}</p> : null}
@@ -94,8 +161,8 @@ export function SafetyNetBest({ source, run, onUse }: { source: "market" | "repl
           </p>
           {!best.beats_hold ? (
             <p className="mt-1 rounded-md border border-amber-400/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-100">
-              On these days no safety net made more than holding every trade to the close: every set that closed a day early gave money
-              back. The picks below still show which numbers cost the least, and &quot;Smallest loss&quot; how much a loss quit would have
+              On these days no set of numbers made more than holding every trade to the close: every set that closed a day early gave
+              money back. The picks below still show which numbers cost the least, and &quot;Smallest loss&quot; how much would have been
               saved on the worst day.
             </p>
           ) : null}
@@ -108,7 +175,7 @@ export function SafetyNetBest({ source, run, onUse }: { source: "market" | "repl
                   <div className="text-[11px] text-slate-500">{j.text}</div>
                   {p ? (
                     <>
-                      <div className="mt-1 text-slate-300">{ruleText(p.rule)}</div>
+                      <div className="mt-1 text-slate-300">{describe(p.rule)}</div>
                       <div className="mt-1 font-mono text-slate-200">
                         {inr(p.with_net)}{" "}
                         <span className={clsx("font-semibold", p.diff > 0 ? "text-emerald-300" : p.diff < 0 ? "text-rose-300" : "text-slate-400")}>
@@ -140,12 +207,12 @@ export function SafetyNetBest({ source, run, onUse }: { source: "market" | "repl
                 <caption className="pb-1 text-left text-slate-400">The best {best.rows.length} sets by {JUDGES.find((j) => j.key === best.judge)?.title.toLowerCase()}</caption>
                 <thead className="text-slate-400">
                   <tr>
-                    <th className="py-1 pr-3 font-medium">Loss quit</th>
-                    <th className="py-1 pr-3 font-medium">Net from</th>
-                    <th className="py-1 pr-3 font-medium">Keep</th>
-                    <th className="py-1 pr-3 font-medium">Then from</th>
-                    <th className="py-1 pr-3 font-medium">Keep</th>
-                    <th className="py-1 pr-3 font-medium">With the net</th>
+                    {columns.map((c, i) => (
+                      <th key={i} className="py-1 pr-3 font-medium">
+                        {c.head}
+                      </th>
+                    ))}
+                    <th className="py-1 pr-3 font-medium">With these</th>
                     <th className="py-1 pr-3 font-medium">vs holding</th>
                     <th className="py-1 pr-3 font-medium">Worst day</th>
                     <th className="py-1 pr-3 font-medium">Losing days</th>
@@ -158,11 +225,11 @@ export function SafetyNetBest({ source, run, onUse }: { source: "market" | "repl
                 <tbody className="font-mono text-slate-200">
                   {best.rows.map((r, i) => (
                     <tr key={i} className="border-t border-white/5">
-                      <td className="py-1 pr-3">{r.rule.stop > 0 ? `-${inr(r.rule.stop)}` : "none"}</td>
-                      <td className="py-1 pr-3">{inr(r.rule.start)}</td>
-                      <td className="py-1 pr-3">{r.rule.keep} %</td>
-                      <td className="py-1 pr-3">{r.rule.start2 > 0 ? inr(r.rule.start2) : "—"}</td>
-                      <td className="py-1 pr-3">{r.rule.start2 > 0 ? `${r.rule.keep2} %` : "—"}</td>
+                      {columns.map((c, k) => (
+                        <td key={k} className="py-1 pr-3">
+                          {c.cell(r.rule)}
+                        </td>
+                      ))}
                       <td className="py-1 pr-3">{inr(r.with_net)}</td>
                       <td className={clsx("py-1 pr-3", r.diff > 0 ? "text-emerald-300" : r.diff < 0 ? "text-rose-300" : "")}>
                         {r.diff >= 0 ? "+" : ""}
