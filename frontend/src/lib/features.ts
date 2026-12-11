@@ -44,7 +44,7 @@ const TERM = "/terminal/";
 const S = (anchor: string) => `/settings/#${anchor}`;
 
 export const FEATURES: Feature[] = [
-  { id: "bots-overview", area: "settings", added: "2026-12-11", pr: 671, href: "/settings/#bots-overview", where: "Settings → Bots, at the top: What's switched on for all bots", title: "Bots tab: what's switched on, and solid Save buttons",
+  { id: "bots-overview", area: "settings", added: "2026-12-11", pr: 672, href: "/settings/#bots-overview", where: "Settings → Bots, at the top: What's switched on for all bots", title: "Bots tab: what's switched on, and solid Save buttons",
     purpose: "The top of the Bots tab lists every all-bots rule (day target, stop loss, square-off time, profit safety net, day trailing stop, fast movers, hand-offs back, news entries) as On or Off with its numbers in plain words; click one to go to its card. Each card's Save is now a solid blue button so it is easy to find." },
   { id: "stock-net-use-ticked", area: "settings", added: "2026-12-11", pr: 670, href: "/settings/#stock-safety-net", where: "Settings → Bots → Stock-wise safety net: best numbers, tick boxes and \"Use on all ticked stocks\"", title: "Stock-wise safety net: use on all ticked stocks",
     purpose: "Tick the stocks in the stock-wise safety net table (or tick all that beat holding, or only the \"Use a net\" ones) and save each stock's own net and loss limit in one go, after one question that lists every stock and its numbers. Practice bots only; nothing is ordered." },
