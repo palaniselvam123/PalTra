@@ -1,5 +1,6 @@
 /**
- * Every feature of the Trend quality card, the Most active card, the SMA terminal and the Settings page, with the day
+ * Every feature of the Trend quality card, the Most active card, the SMA terminal, the Settings page and the other
+ * markets' practice desks (MCX, US, options), with the day
  * it was added (the IST day its pull request was merged), the pull request, a link to it in the app and what it is
  * for. The What's new page (`/whats-new`) lists them, and `<NewTag id>` (components/ui/NewTag.tsx) marks a feature
  * "New" next to its control while it is recent.
@@ -8,13 +9,14 @@
  * next to its control. Display only; nothing in the trading code reads this.
  */
 
-export type FeatureArea = "trend" | "active" | "terminal" | "settings";
+export type FeatureArea = "trend" | "active" | "terminal" | "settings" | "markets";
 
 export const AREAS: { id: FeatureArea; label: string; href: string; hint: string }[] = [
   { id: "trend", label: "Trend quality", href: "/scalp/#trend", hint: "Scalp page: which stocks trend cleanly, and the scans around it" },
   { id: "active", label: "Most active", href: "/scalp/#active", hint: "Scalp page: where the money and volume are now, and its tests" },
   { id: "terminal", label: "SMA terminal", href: "/terminal/", hint: "The bots' desk: chart, replays, backtests, trades" },
   { id: "settings", label: "Settings", href: "/settings/", hint: "How each bot enters, exits and stops, and the all-bots rules" },
+  { id: "markets", label: "Markets", href: "/mcx/", hint: "Practice desks for other markets: MCX commodities, US stocks, options" },
 ];
 
 export type Feature = {
@@ -903,6 +905,14 @@ export const FEATURES: Feature[] = [
     purpose: "Choose which gaps the three-SMA entry reads. Both pairs (as before): SMA 9 vs 21 and SMA 21 vs 50 must both widen and both be at least the smallest gap. SMA 9 vs 21 only: just the first gap is read, so a trade can start while SMA 21 and SMA 50 are still close together (the three lines must still be in order). It enters earlier and more often, with more false starts; backtests replay it, so compare both on the same days." },
   { id: "auto-safety-net", area: "settings", added: "2026-12-09", pr: 652, href: "/settings/#all-bots-profit-net", where: "Settings → Bots → All bots: profit safety net and loss quit → Automatic (recommended), and Try it on past days", title: "Profit safety net: automatic numbers, and a test on past days",
     purpose: "No numbers to pick: the safety net works them out every morning from your bots' own last 10 days. A usual good day is the middle of those days' best P&L. Up to 2 × that the day runs untouched; from 2 × it may no longer end in a loss (every bot closes if the P&L falls back to ₹0); from 8 × half the best is kept; a tick adds a loss quit at 4 ×. Backtests size each day from the run's own earlier days. Try it on past days plays any setting on a backtest run or the bots' market days and shows what it would have made against holding to the close." },
+  { id: "mcx-desk", area: "markets", added: "2026-12-10", pr: 660, href: "/mcx/", where: "Menu → Markets → MCX", title: "MCX commodities desk: auto-trades gold, silver, crude oil (practice)",
+    purpose: "Auto-trades MCX futures (gold, silver, crude oil, natural gas, base metals and their minis) with practice money: the nearest contract with a roll before expiry, an entry rule (average cross, Supertrend or breakout) with trend, ADX, VWAP, Supertrend and higher-timeframe checks, lots sized from the rupees at risk, an ATR stop that moves to breakeven and trails, an R target, a pause around US data releases, a day loss limit and a square-off before the MCX close. Groww's MCX prices when logged in, else simulated; a test on past days; no order path." },
+  { id: "set-stretch", area: "settings", added: "2026-12-11", pr: 661, href: S("sma-stretch"), where: "Settings → Strategy → 2. Checks before entering → Don't chase a stretched price", title: "Don't chase a stretched price",
+    purpose: "Slow signals such as three SMAs lining up often come after the move has run, so the bot bought far above the averages and the first pullback made a loss. With this on, an entry is refused while the signal candle closed more than the set number of ATRs beyond SMA fast (or slow); Late entry can still take it once the price comes back. Per bot and per stock, practice and LIVE, backtests too." },
+  { id: "set-setup-failed", area: "settings", added: "2026-12-11", pr: 661, href: S("sma-setup-failed"), where: "Settings → Strategy → 3. When to exit → Setup failed: get out when the trade turns at once", title: "Setup failed: get out when the trade turns at once",
+    purpose: "A trade that turns right after the entry used to wait for the SMAs to cross back, at a loss. This closes it on the first candle that closes back beyond the signal candle's low (high for a sell), or the middle SMA, in the first few candles. Per bot and per stock, practice and LIVE, backtests too." },
+  { id: "set-peak-guard", area: "settings", added: "2026-12-11", pr: 661, href: S("sma-peak-guard"), where: "Settings → Strategy → 3. When to exit → Peak guard: keep the profit when the move looks tired", title: "Peak guard: keep the profit when the move looks tired",
+    purpose: "Trades that reached a big profit often closed with little left once the move turned. Once a trade is well in profit, a climax candle or a close far beyond SMA fast arms the guard; from then it keeps the set % of its best profit and moves the stop up to it. Per bot and per stock, practice and LIVE, backtests too." },
   { id: "day-pnl-tsl", area: "settings", added: "2026-12-10", pr: 659, href: "/settings/#all-bots-day-tsl", where: "Settings → Bots → All bots: trailing stop on the day's P&L", title: "All bots: trailing stop on the day's P&L, with charts",
     purpose: "Like the trailing stop on a trade, but on all bots' combined day P&L: the stop starts a set amount under ₹0 (e.g. ₹5,000) and moves up each time the day's best P&L gains a step (e.g. ₹1,000 up for each ₹1,000), never down. When the P&L falls to it every bot closes for the day; backtests use it too. Its charts play any numbers on your bots' days (today included) or an old backtest: one day's P&L line with the stop line and where it closed, and the running total held to the close against with the stop." },
   { id: "safety-net-best", area: "settings", added: "2026-12-11", pr: 662, href: "/settings/#all-bots-profit-net", where: "Settings → Bots → All bots: profit safety net and loss quit → Try it on past days → Find the best numbers", title: "Profit safety net: find the best numbers by itself",
@@ -941,7 +951,7 @@ export function featureById(id: string): Feature | undefined {
 const ANCHOR_GROUP: Record<string, string> = {
   "sma-candle-interval": "enter", "sma-day-extreme": "enter", "sma-colour-exit": "enter", "sma-colour-force": "enter",
   "sma-fresh": "check", "sma-exit-candle": "exit", "sma-slope-candle": "exit", "sma-small-colour": "exit",
-  "sma-slope-editor": "exit", "sma-atr-target": "stop", "sma-pressure-exit": "exit", "sma-pressure-entry": "enter", "sma-pressure-flip": "enter", "sma-flow-exit": "exit", "sma-flow-entry": "check", "sma-flow-trigger": "enter", "sma-buyers-sellers": "enter", "sma-smart-stop": "stop", "sma-fade-unarm": "advanced", "sma-recovery-sma": "advanced", "sma-open-lock": "risk", "sma-order-flow": "enter", "sma-og-missing": "enter", "sma-flatten-exit": "exit", "sma-trend-trade": "enter", "sma-ha-scope": "check", "sma-turn-gap": "enter", "sma-live-sma": "enter", "sma-day-target": "stop", "sma-target-net": "stop", "sma-small-candles": "exit", "sma-macd-hist": "check", "sma-macd-shrink": "exit", "sma-pattern-check": "check", "sma-pattern-exit": "exit", "sma-triple-exit": "enter", "sma-index-check": "check", "sma-level": "check", "sma-stack-entry": "enter", "sma-arm-entry": "enter", "sma-sideways-check": "check", "sma-setups": "enter", "sma-time-stop": "exit", "sma-loss-streak": "risk",
+  "sma-slope-editor": "exit", "sma-atr-target": "stop", "sma-pressure-exit": "exit", "sma-pressure-entry": "enter", "sma-pressure-flip": "enter", "sma-flow-exit": "exit", "sma-flow-entry": "check", "sma-flow-trigger": "enter", "sma-buyers-sellers": "enter", "sma-smart-stop": "stop", "sma-fade-unarm": "advanced", "sma-recovery-sma": "advanced", "sma-open-lock": "risk", "sma-order-flow": "enter", "sma-og-missing": "enter", "sma-flatten-exit": "exit", "sma-trend-trade": "enter", "sma-ha-scope": "check", "sma-turn-gap": "enter", "sma-live-sma": "enter", "sma-day-target": "stop", "sma-target-net": "stop", "sma-small-candles": "exit", "sma-macd-hist": "check", "sma-macd-shrink": "exit", "sma-pattern-check": "check", "sma-pattern-exit": "exit", "sma-triple-exit": "enter", "sma-index-check": "check", "sma-level": "check", "sma-stack-entry": "enter", "sma-arm-entry": "enter", "sma-sideways-check": "check", "sma-setups": "enter", "sma-time-stop": "exit", "sma-loss-streak": "risk", "sma-stretch": "check", "sma-setup-failed": "exit", "sma-peak-guard": "exit",
   "sma-trade-loss": "stop", "sma-room-check": "check", "sma-fib-check": "check", "sma-fib-pull": "enter", "sma-fib-target": "stop",
 };
 

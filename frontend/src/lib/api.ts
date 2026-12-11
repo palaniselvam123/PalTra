@@ -899,6 +899,267 @@ export type UsGrowwResult = {
   tries: { call: string; ok: boolean; price: number | null; note: string | null }[];
 };
 
+/** MCX practice desk (desk `/api/mcx/*`): auto-trades MCX commodity futures with practice money. No order path. */
+export type McxConfig = {
+  symbols: string[];
+  feed_pref: "AUTO" | "SIMULATED";
+  sim_any_hour: boolean;
+  candle_minutes: number;
+  entry_rule: "MA_CROSS" | "SUPERTREND" | "BREAKOUT";
+  ma_type: "EMA" | "SMA";
+  ma_fast: number;
+  ma_slow: number;
+  breakout_candles: number;
+  st_period: number;
+  st_mult: number;
+  late_entry_candles: number;
+  use_trend: boolean;
+  trend_ma: number;
+  use_adx: boolean;
+  adx_min: number;
+  use_vwap: boolean;
+  use_st: boolean;
+  use_htf: boolean;
+  htf_minutes: number;
+  htf_ma: number;
+  use_news_guard: boolean;
+  news_guard_min: number;
+  news_times: string;
+  allow_short: boolean;
+  atr_period: number;
+  atr_mult: number;
+  target_r: number;
+  breakeven_r: number;
+  trail_start_r: number;
+  trail_atr: number;
+  exit_on_opposite: boolean;
+  reverse_on_signal: boolean;
+  size_mode: "RISK" | "FIXED";
+  risk_per_trade: number;
+  fixed_lots: number;
+  max_lots: number;
+  capital: number;
+  max_margin_pct: number;
+  max_positions: number;
+  max_trades_per_day: number;
+  max_trades_per_symbol: number;
+  daily_loss_limit: number;
+  daily_profit_target: number;
+  loss_streak_max: number;
+  loss_streak_pause_min: number;
+  entry_start: string;
+  entry_stop_before_min: number;
+  square_off_before_min: number;
+  roll_days: number;
+  running: boolean;
+};
+export type McxCheck = { key: string; label: string; ok: boolean; text: string };
+export type McxRead = {
+  symbol: string;
+  candle_minutes: number;
+  at: string | null;
+  bias: "LONG" | "SHORT" | null;
+  signal: "BUY" | "SELL" | null;
+  state: string | null;
+  trigger: string | null;
+  checks: McxCheck[];
+  verdict: string;
+  idle: string | null;
+  pending: { side: "LONG" | "SHORT"; left: number; ts: number } | null;
+  atr: number | null;
+  close: number | null;
+};
+export type McxContract = {
+  symbol: string;
+  trading_symbol: string | null;
+  expiry: string | null;
+  days_left: number | null;
+  multiplier: number;
+  tick: number;
+  next_symbol: string | null;
+  next_expiry: string | null;
+  roll_on: string | null;
+  from_list: boolean;
+  note: string | null;
+};
+export type McxTrade = {
+  id: number;
+  symbol: string;
+  contract: string | null;
+  expiry: string | null;
+  multiplier: number;
+  lots: number;
+  direction: "LONG" | "SHORT";
+  entry_price: number;
+  stop_price: number | null;
+  initial_stop: number | null;
+  target_price: number | null;
+  risk: number | null;
+  atr: number | null;
+  best_price: number | null;
+  stop_stage: "INITIAL" | "BREAKEVEN" | "TRAIL";
+  stop_log: string | null;
+  margin: number | null;
+  entry_reason: string;
+  entry_note: { why?: string; trigger?: string | null; checks?: McxCheck[]; lots?: string | null; late?: boolean } | null;
+  feed: "groww" | "simulated";
+  status: "OPEN" | "CLOSED";
+  exit_price: number | null;
+  exit_reason: string | null;
+  pnl: number | null;
+  charges: number | null;
+  net: number | null;
+  r_multiple: number | null;
+  trade_day: string;
+  opened_at: string | null;
+  closed_at: string | null;
+  last?: number | null;
+  open_pnl?: number | null;
+  r_now?: number | null;
+};
+export type McxCommodity = {
+  symbol: string;
+  name: string;
+  group: "BULLION" | "ENERGY" | "BASE";
+  unit: string;
+  lot_text: string;
+  armed: boolean;
+  contract: McxContract;
+  price: number | null;
+  tick: number;
+  multiplier: number;
+  margin_pct: number;
+  lot_value: number | null;
+  margin_lot: number | null;
+  bar_age_sec: number | null;
+  stale: boolean;
+  read: McxRead | null;
+  position: McxTrade | null;
+  trades_today: number;
+  /** Today's news pauses not over yet (IST); `now` = entries are paused at this moment. */
+  news: { at: string; from: string; until: string; label: string; now: boolean }[];
+};
+export type McxMarket = {
+  open: boolean;
+  ist: string;
+  ny: string;
+  trading_day: boolean;
+  open_ist: string;
+  close_ist: string;
+  entries_from_ist: string;
+  entries_until_ist: string;
+  square_off_ist: string;
+  us_daylight: boolean;
+  next_open_ist: string;
+  minutes_to_close: number | null;
+};
+export type McxState = {
+  config: McxConfig;
+  running: boolean;
+  feed: "groww" | "simulated";
+  feed_note: string | null;
+  session_rules: boolean;
+  market: McxMarket;
+  halted: { day: string; reason: string } | null;
+  paused_until: string | null;
+  error: string | null;
+  wait_note: string | null;
+  last_pass: string | null;
+  commodities: McxCommodity[];
+  positions: McxTrade[];
+  trades: McxTrade[];
+  kpis: {
+    day: string;
+    closed_gross: number;
+    charges: number;
+    closed_net: number;
+    open_pnl: number;
+    day_net: number;
+    trades: number;
+    wins: number;
+    losses: number;
+    win_rate: number | null;
+    avg_r: number | null;
+    margin_used: number;
+    margin_limit: number;
+    capital: number;
+  };
+  supported: { symbol: string; name: string; group: string; lot_text: string }[];
+  events: { at: string; level: string; text: string }[];
+};
+export type McxChart = {
+  symbol: string;
+  contract: string | null;
+  candle_minutes: number;
+  feed: string;
+  candles: {
+    time: number;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+    fast: number | null;
+    slow: number | null;
+    trend: number | null;
+    vwap: number | null;
+    st: number | null;
+    st_dir: number | null;
+  }[];
+  markers: { time: number; kind: "entry" | "exit"; side: "LONG" | "SHORT"; price: number | null; lots?: number; reason?: string | null; pnl?: number | null }[];
+  levels: { side: "LONG" | "SHORT"; entry: number; stop: number | null; target: number | null } | null;
+};
+export type McxBtRow = { trades: number; wins: number; win_rate: number; net: number; avg_r: number | null };
+export type McxBacktest = {
+  feed: "groww" | "simulated";
+  days: string[];
+  notes: string[];
+  rule: string;
+  ran_at: string;
+  candle_minutes: number;
+  symbols: string[];
+  totals: {
+    trades: number;
+    signals: number;
+    wins: number;
+    losses: number;
+    win_rate: number | null;
+    gross: number;
+    charges: number;
+    net: number;
+    profit_factor: number | null;
+    avg_r: number | null;
+    avg_win: number | null;
+    avg_loss: number | null;
+    best: number | null;
+    worst: number | null;
+    max_drawdown: number;
+    days_traded: number;
+    green_days: number;
+    red_days: number;
+  };
+  by_day: (McxBtRow & { day: string })[];
+  by_symbol: (McxBtRow & { symbol: string })[];
+  by_reason: (McxBtRow & { reason: string })[];
+  refused: { checks: Record<string, number>; guards: Record<string, number> };
+  equity: { time: number; net: number }[];
+  trades: {
+    symbol: string;
+    direction: "LONG" | "SHORT";
+    lots: number;
+    entry_price: number;
+    exit_price: number;
+    entry_at: number;
+    exit_at: number;
+    reason: string;
+    entry_reason: string;
+    pnl: number;
+    charges: number;
+    net: number;
+    r: number | null;
+    day: string;
+  }[];
+};
+
 /** Options page (desk `/api/options/*`): Groww's option chain and a practice book. */
 export type OptionLeg = {
   symbol: string;
@@ -1664,6 +1925,18 @@ export const api = {
   usDeleteKeys: () => request<{ saved: boolean }>("/api/us/keys", { method: "DELETE" }),
   usGrowwCheck: (symbol?: string) =>
     request<UsGrowwResult>("/api/us/groww-check", { method: "POST", body: JSON.stringify({ symbol: symbol || null }) }),
+  mcxState: () => request<McxState>("/api/mcx/state"),
+  mcxChart: (symbol: string) => request<McxChart>(`/api/mcx/chart?symbol=${encodeURIComponent(symbol)}`),
+  mcxSaveConfig: (patch: Partial<Omit<McxConfig, "running">>) =>
+    request<McxConfig>("/api/mcx/config", { method: "PUT", body: JSON.stringify(patch) }),
+  mcxRun: (running: boolean) => request<{ running: boolean }>("/api/mcx/run", { method: "POST", body: JSON.stringify({ running }) }),
+  /** Practice close at the last price. No broker is called. */
+  mcxCloseTrade: (id: number) => request<McxTrade>(`/api/mcx/trades/${id}/close`, { method: "POST" }),
+  mcxCloseAll: () => request<{ closed: number }>("/api/mcx/close-all", { method: "POST" }),
+  mcxTrades: (limit = 300) => request<{ trades: McxTrade[] }>(`/api/mcx/trades?limit=${limit}`),
+  /** The saved settings played over past days (reads candles; nothing is ordered). Can take a minute on Groww's feed. */
+  mcxBacktest: (days: number, symbols?: string[]) =>
+    request<McxBacktest>("/api/mcx/backtest", { method: "POST", body: JSON.stringify({ days, symbols: symbols ?? null }) }, 240_000),
   optionUnderlyings: () => request<{ indices: string[]; stocks: string[]; error: string | null }>("/api/options/underlyings"),
   optionExpiries: (underlying: string) =>
     request<OptionExpiries>(`/api/options/expiries?underlying=${encodeURIComponent(underlying)}`),

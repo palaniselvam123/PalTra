@@ -1632,6 +1632,26 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   again, cleared with the day, restored by `restore_trades_today` via `run_from_rows`), and `_loss_pause_hit` refuses every
   new entry next to `_stock_cap_hit` (a reverse closes flat, a waiting pullback is dropped) until the pause ends, when the
   count starts again. Exits are never held. The Strategy lab does not know them; the stock research baseline keeps both off.
+- `backend/whipsaw_guard.py` – **Whipsaw and give-back guards** (owner's request, Dec 2026: a three-SMA entry turned at
+  once and the late opposite cross closed it at a loss; trades that reached a big profit closed with little left; all off
+  by default; per bot and per stock, PAPER and LIVE, replays too). **Don't chase** (`use_stretch`, `stretch_line` FAST |
+  SLOW, `stretch_max_atr` 1.5, 0.2-10): an entry check through `_entry_block` (check name `stretch`, chart ✕ "Stretch")
+  refusing while the closed signal candle's close is more than that many ATR 14 (Wilder, worked out on the candles)
+  beyond the SMA on the trade's side; late entry can retry it. Settings → 2, `StrategyConfigPanel.StretchCheckCard`,
+  anchor `#sma-stretch`. **Setup failed exit** (`fail_exit`, `fail_level` SIGNAL | MEDIUM, `fail_candles` 3 (0 = any
+  time, max 30), `fail_buffer_atr` 0-2): `StrategyEngine._watch_setup_failed` (held-stock loop, after the time stop),
+  once per closed exit candle (`pos.fx_bar`) closed after the entry and within the first N, closes (`SETUP_FAILED` via
+  `_exit_now`, LIVE stop cancelled first; a LIVE position restored without its stop id is left to that stop) on a close
+  beyond the signal candle's low (buy) / high (sell) (`signal_candle`: the last exit candle closed by the entry) or the
+  middle SMA (`sma_medium`, else slow), less the buffer (`fail_verdict`). Anchor `#sma-setup-failed`. **Peak guard**
+  (`peak_guard`, `peak_min_atr` 1.5, `peak_climax_atr` 2.0 / `peak_stretch_atr` 2.5 (0 = not read), `peak_keep` 85):
+  `_watch_peak_guard` (after the profit safety net): once the best price is that many × `atr_at_entry` in profit, a
+  closed candle after the entry with a sign of a peak (`peak_sign`: a candle in the trade's way at least `peak_climax_atr`
+  × the ATR before it tall, or a close `peak_stretch_atr` ATR beyond SMA fast) arms it (`pos.pk_note`, memory only); from
+  then a price at or through `peak_floor` (keep % of the best profit) closes (`PEAK_GUARD`) and with the stop on the stop
+  is moved up to it (`_move_stop`, tighter only). Anchor `#sma-peak-guard`. Count as exits for
+  `strategyChecks.noExitOn` only through the other exits (the setup failed exit stops looking after its candles; the peak
+  guard needs a sign). The Strategy lab does not know them; the stock research baseline keeps them off.
 - `backend/trend_log.py` – **Trend readings of a backtest** (display only; owner's request: the auto-arm backtest works the
   Trend quality reading out by itself and kept none of it, so 10:45's score 86 could not be set against the trade at 12:00):
   `StrategyEngine._record_trend` (after `_trend_entry_pass` in the armed loop and `_watch_trend_exit` in the held loop),
@@ -3387,6 +3407,25 @@ spinning top), body and range) / Matched / Call columns
   `exchange="US"` on the desk's Groww session (the SDK has the constant; the API serves NSE / BSE / MCX today), every
   6 h and on demand (`POST /api/us/groww-check`); one Telegram the first time it answers (`groww_alerted`).
   `GET /api/us/state|chart|trades|keys`, `PUT /api/us/config|keys`, `POST /api/us/run|close-all|trades/{id}/close`.
+- `backend/app/services/mcx_desk.py` – **MCX commodities desk** (desk `/mcx`, `app/api/routes_mcx.py`, `components/MCX/`;
+  owner's request: auto-trade gold, silver and crude oil like a pro). **Practice fills only, no order path**: every fill is
+  a local `McxPaperTrade` row (₹, MCX charges estimated by `mcx_strategy.charges`); nothing calls Groww's order API
+  (`tests/test_mcx_desk.py` scans the source). Commodities (`mcx_contracts.SPECS`: GOLD, GOLDM, SILVER, SILVERM, SILVERMIC,
+  CRUDEOIL, CRUDEOILM, NATURALGAS, NATGASMINI, COPPER, ZINC, ALUMINIUM, LEAD, NICKEL; ₹ per ₹1 move a lot, tick, margin %)
+  trade their nearest futures contract from Groww's instrument list (`instruments.mcx_futures`), moving to the next one
+  `roll_days` before expiry (`mcx_contracts.pick`). Session (`mcx_market.py`): 09:00 to 23:30 IST in US summer time, 23:55
+  in US winter time, Mon-Fri, no holiday list (a feed older than `STALE_SEC` blocks entries). Prices: Groww's MCX candles
+  and LTP on the desk's session (read-only; backs off while the bots are rate-limited), else a simulator (`sim_any_hour`
+  trades at any hour). `McxDesk` loop (`MCX_DESK=off` in tests, desk role only); the rules live in `mcx_strategy.py` and
+  are shared with the backtest (`mcx_backtest.py`): entry on a closed candle (`entry_rule` MA_CROSS / SUPERTREND /
+  BREAKOUT; a refused signal kept `late_entry_candles`), checks (trend EMA, ADX, VWAP, Supertrend, higher timeframe), a
+  news pause around US data times (plus EIA crude on Wednesday, gas on Thursday), lots from the ₹ at risk (`size_mode`
+  RISK / FIXED, margin cap), ATR stop → breakeven at `breakeven_r` → trail from `trail_start_r` (tighter only), target
+  `target_r` R, opposite-signal exit / reverse, caps, a day loss limit / profit target (closes all, stops for the day), a
+  pause after losses in a row, entries from `entry_start` until `entry_stop_before_min` before the close, and a square-off
+  `square_off_before_min` before it. Settings row `McxDeskConfig` id 1 (`running` off by default). `GET
+  /api/mcx/state|chart|trades`, `PUT /api/mcx/config`, `POST /api/mcx/run|close-all|trades/{id}/close|backtest` (the saved
+  settings over the last N weekdays: Groww's past candles of today's contract on the Groww feed, else simulated days).
 - `backend/app/api/routes_mcp.py` – MCP server for outside AI tools (n8n, Gemini, Claude):
   `POST /mcp` on the desk, streamable HTTP, stateless, JSON responses (hand-written
   JSON-RPC: `initialize`, `ping`, `tools/list`, `tools/call`). Off unless the `MCP_TOKEN`
@@ -3514,7 +3553,8 @@ price from the positions book, read-only), never at the stop trigger unless Grow
 - Order-side Groww SDK calls carry `timeout=_ORDER_TIMEOUT_SEC` (8 s; positions 4 s); net quantity and closing price
   read only MIS rows (`_intraday_row`).
 
-The US practice desk (`app/services/us_desk.py`) has no order path at all: its fills are local rows.
+The US practice desk (`app/services/us_desk.py`) and the MCX desk (`app/services/mcx_desk.py`) have no order
+path at all: their fills are local rows.
 
 On the scanner server (`PALTRA_ROLE=scanner`) and the backtest server (`PALTRA_ROLE=backtest`)
 both paths refuse before the SDK (`server_role.refuse_orders`, `server_role.no_orders`).
