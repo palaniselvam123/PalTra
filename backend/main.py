@@ -8176,6 +8176,23 @@ async def all_bots_guard_try(
     return {"source": source, "run": run, "mode": mode, **out}
 
 
+@app.get("/api/bots/guard/try-best")
+async def all_bots_guard_try_best(
+    source: Literal["market", "replay"] = "market",
+    run: int | None = Query(None, ge=1, description="Backtest run id (source=replay)"),
+    days: int = Query(30, ge=5, le=pnl_dashboard.MAX_DAYS, description="Market days to read (source=market)"),
+    judge: Literal["MOST", "SAFEST", "BALANCED"] = "MOST",
+):
+    """Find the best numbers for the profit safety net (all_bots_guard.best_numbers): many sets of loss quit, start,
+    keep % and a second step played on the same past days as "Try it", ranked by the most P&L, the best worst day or
+    a balanced pick that beats holding in both halves of the days. Read-only: nothing is saved or ordered."""
+    if source == "replay" and run is None:
+        raise HTTPException(400, "Pick a backtest run.")
+    curves = await asyncio.to_thread(_guard_try_days, source, run, days)
+    out = await asyncio.to_thread(all_bots_guard.best_numbers, curves, judge)
+    return {"source": source, "run": run, **out}
+
+
 class PnlAlertSettings(BaseModel):
     profit: float = Field(ge=0, le=pnl_alerts.MAX_AMOUNT)
     loss: float = Field(ge=0, le=pnl_alerts.MAX_AMOUNT)

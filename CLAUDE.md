@@ -2896,7 +2896,17 @@ spinning top), body and range) / Matched / Call columns
   &keep=&start2=&keep2=&stop=&auto_loss=`, `all_bots_guard.try_days`; read-only): the net played minute by minute on a
   backtest run's or the bots' market days' P&L curves against holding to the close. The card
   (`components/Settings/ProfitSafetyNet.tsx`): Safety net on, Automatic (recommended) / My own numbers, the numbers in plain
-  words, the box below. The Backtests runs list's
+  words, the box below. **Find the best numbers** (`all_bots_guard.best_numbers`, `GET /api/bots/guard/try-best?source=market|replay&run=&days=
+  &judge=MOST|SAFEST|BALANCED`, read-only; owner's request: let it work the numbers out like the Strategy lab's best found):
+  on the same days as "Try it", a grid built from those days (loss quit: none or `_levels` of the days' lows; start: `_levels`
+  of their bests, at `BEST_LEVEL_PCTS`, rounded by `_nice`; keep `BEST_KEEPS`; a second step at `BEST_STEP2_X` × the start
+  with a higher `BEST_KEEP2S`, or none) is played with numpy (each net's and loss quit's first hit per day worked out once,
+  then combined), sets that close no day early are dropped (they are holding) and sets that play out the same are listed
+  once, simplest first. Picks: MOST (most P&L), SAFEST (best worst day), BALANCED (beats holding overall and in both halves
+  of the days, worst day no worse than holding; None when no set does); `rows` = the best `BEST_TOP` by `judge`; picks and
+  rows are played again through `try_days`, so their figures are exact; `beats_hold` says whether any set beat holding.
+  The card's "Find the best numbers" box (`components/Settings/SafetyNetBest.tsx`, inside Try it on past days): Best by,
+  Work it out, three pick cards and the table, "Use these" fills My own numbers in ₹ (Save applies). The Backtests runs list's
   last-but-one column is **Capital** (the run's `capital.peak_value` × the wallet's margin %, with its P&L in %) in place of
   Max DD (still in its tooltip).
   **Trailing stop on the day's P&L** (`all_bots_tsl`, off by default; `all_bots_tsl_sl` ₹5,000, `all_bots_tsl_step` ₹1,000,

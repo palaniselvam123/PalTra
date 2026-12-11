@@ -6,6 +6,7 @@ import { SettingsCard } from "@/components/Settings/SettingsCard";
 import { NewTag } from "@/components/ui/NewTag";
 import { inr, smaApi, type AllBotsGuard as Guard, type PnlDashRun, type SafetyNetAuto, type SafetyNetTry } from "@/lib/smaApi";
 import { LevelBox, UnitSwitch, type LevelUnit } from "@/components/Settings/CapitalLevel";
+import { SafetyNetBest, ruleText } from "@/components/Settings/SafetyNetBest";
 
 const input = "min-h-9 w-28 rounded-md border border-white/15 bg-black/30 px-2 text-sm text-slate-100";
 const num = (v: string) => Math.max(0, Number(v) || 0);
@@ -76,6 +77,19 @@ export function ProfitSafetyNet() {
     setStart2("10000");
     setKeep2("75");
     setNote("Filled in: quit at -₹4,000; from +₹5,000 keep 70 %, from +₹10,000 keep 75 %. Press Save.");
+  };
+
+  /** "Find the best numbers" → "Use these": my own numbers in ₹, filled in; Save applies them. */
+  const useBest = (r: { stop: number; start: number; keep: number; start2: number; keep2: number }) => {
+    setOn(true);
+    setMode("STEPS");
+    setUnit("RS");
+    setStop(String(r.stop));
+    setStart(String(r.start));
+    setKeep(String(r.keep));
+    setStart2(String(r.start2));
+    setKeep2(String(r.start2 > 0 ? r.keep2 : 75));
+    setNote(`Filled in: ${ruleText(r)}. Press Save to apply.`);
   };
 
   const cap = guard?.capital ?? 0;
@@ -272,6 +286,7 @@ export function ProfitSafetyNet() {
         mode={mode}
         autoLoss={autoLoss}
         steps={{ start: s1, keep: k1, start2: s2, keep2: k2, stop: ownStop }}
+        onUse={useBest}
       />
     </SettingsCard>
   );
@@ -378,10 +393,12 @@ function TryOnPastDays({
   mode,
   autoLoss,
   steps,
+  onUse,
 }: {
   mode: Mode;
   autoLoss: boolean;
   steps: { start: number; keep: number; start2: number; keep2: number; stop: number };
+  onUse: (rule: { stop: number; start: number; keep: number; start2: number; keep2: number }) => void;
 }) {
   const [source, setSource] = useState<"market" | "replay">("replay");
   const [runs, setRuns] = useState<PnlDashRun[]>([]);
@@ -475,6 +492,7 @@ function TryOnPastDays({
         </button>
       </div>
       {error ? <p className="mt-2 text-xs text-rose-300">{error}</p> : null}
+      <SafetyNetBest source={source} run={run} onUse={onUse} />
       {result && t ? (
         <div className="mt-3">
           {t.judged === 0 ? (
