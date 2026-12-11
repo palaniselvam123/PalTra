@@ -4,9 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import clsx from "clsx";
 import { SettingsCard } from "@/components/Settings/SettingsCard";
 import { NewTag } from "@/components/ui/NewTag";
+import { DayTslBest, tslText } from "@/components/Settings/SafetyNetBest";
 import { UnitSwitch, type LevelUnit } from "@/components/Settings/CapitalLevel";
 import { C, Legend, TimeChart, money } from "@/components/PnlDashboard/charts";
-import { inr, smaApi, type AllBotsGuard as Guard, type DayTslTry, type PnlDashRun } from "@/lib/smaApi";
+import { inr, smaApi, type AllBotsGuard as Guard, type DayTslTry, type PnlDashRun, type DayTslRuleSet } from "@/lib/smaApi";
 
 const box = "min-h-9 w-32 rounded-md border border-white/15 bg-black/30 px-2 text-sm text-slate-100 disabled:opacity-50";
 const num = (v: string) => Math.max(0, Number(v) || 0);
@@ -215,7 +216,22 @@ export function DayTrailingStop() {
         </p>
       ) : null}
 
-      <TslChart loaded={guard != null} unit={unit} sl={num(sl)} step={num(step)} move={num(move)} problem={problem} />
+      <TslChart
+        loaded={guard != null}
+        unit={unit}
+        sl={num(sl)}
+        step={num(step)}
+        move={num(move)}
+        problem={problem}
+        onUse={(r) => {
+          setOn(true);
+          setUnit("RS");
+          setSl(String(r.sl));
+          setStep(String(r.step));
+          setMove(String(r.move));
+          setNote(`Filled in: ${tslText(r)}. The chart below plays it; press Save to apply.`);
+        }}
+      />
     </SettingsCard>
   );
 }
@@ -243,6 +259,7 @@ function TslChart({
   step,
   move,
   problem,
+  onUse,
 }: {
   loaded: boolean;
   unit: LevelUnit;
@@ -250,6 +267,7 @@ function TslChart({
   step: number;
   move: number;
   problem: string | null;
+  onUse: (rule: DayTslRuleSet) => void;
 }) {
   const [source, setSource] = useState<Source>("market");
   const [runs, setRuns] = useState<PnlDashRun[]>([]);
@@ -262,6 +280,7 @@ function TslChart({
   const seq = useRef(0);
   const dayRef = useRef<string | null>(null);
   const started = useRef(false);
+  const resultRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     smaApi
@@ -413,9 +432,20 @@ function TslChart({
         </button>
       </div>
       {error ? <p className="mt-2 text-xs text-rose-300">{error}</p> : null}
+      <DayTslBest
+        source={source}
+        run={run}
+        days={days}
+        onUse={(r) => {
+          dayRef.current = null;
+          setEveryDay(true);
+          onUse(r);
+          setTimeout(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 900);
+        }}
+      />
 
       {result && t ? (
-        <div className="mt-3" aria-busy={busy}>
+        <div className="mt-3 scroll-mt-24" aria-busy={busy} ref={resultRef}>
           {rows.length === 0 ? (
             <p className="text-sm text-slate-300">
               No day with P&amp;L to play on {sourceLabel}.{" "}

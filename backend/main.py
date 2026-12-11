@@ -8148,6 +8148,23 @@ async def all_bots_guard_tsl_try(
     return {"source": source, "run": run, "rule": dict(zip(("sl", "step", "move"), rule)), **out}
 
 
+@app.get("/api/bots/guard/tsl-best")
+async def all_bots_guard_tsl_best(
+    source: Literal["market", "replay"] = "market",
+    run: int | None = Query(None, ge=1, description="Backtest run id (source=replay)"),
+    days: int = Query(30, ge=1, le=pnl_dashboard.MAX_DAYS, description="Market days to read (source=market)"),
+    judge: Literal["MOST", "SAFEST", "BALANCED"] = "MOST",
+):
+    """Find the best numbers for the trailing stop on the day's P&L (all_bots_guard.best_tsl): many sets of the start,
+    step and move played on the same past days as its chart, ranked by the most P&L, the best worst day or a
+    balanced pick that beats holding in both halves of the days. In ₹. Read-only: nothing is saved or ordered."""
+    if source == "replay" and run is None:
+        raise HTTPException(400, "Pick a backtest run.")
+    curves = await asyncio.to_thread(_guard_try_days, source, run, days)
+    out = await asyncio.to_thread(all_bots_guard.best_tsl, curves, judge)
+    return {"source": source, "run": run, **out}
+
+
 @app.get("/api/bots/guard/try")
 async def all_bots_guard_try(
     source: Literal["market", "replay"] = "market",

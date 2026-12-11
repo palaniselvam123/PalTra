@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import { SettingsCard } from "@/components/Settings/SettingsCard";
 import { NewTag } from "@/components/ui/NewTag";
@@ -11,6 +11,7 @@ import { SafetyNetBest, ruleText } from "@/components/Settings/SafetyNetBest";
 const input = "min-h-9 w-28 rounded-md border border-white/15 bg-black/30 px-2 text-sm text-slate-100";
 const num = (v: string) => Math.max(0, Number(v) || 0);
 type Mode = "AUTO" | "STEPS";
+type Rule = { stop: number; start: number; keep: number; start2: number; keep2: number };
 
 /**
  * All bots: a profit safety net on the day's live P&L (MTM = closed + open, before charges) of Bots 1-4, and a loss
@@ -398,7 +399,7 @@ function TryOnPastDays({
   mode: Mode;
   autoLoss: boolean;
   steps: { start: number; keep: number; start2: number; keep2: number; stop: number };
-  onUse: (rule: { stop: number; start: number; keep: number; start2: number; keep2: number }) => void;
+  onUse: (rule: Rule) => void;
 }) {
   const [source, setSource] = useState<"market" | "replay">("replay");
   const [runs, setRuns] = useState<PnlDashRun[]>([]);
@@ -407,6 +408,7 @@ function TryOnPastDays({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [everyDay, setEveryDay] = useState(false);
+  const [played, setPlayed] = useState<string | null>(null);
 
   useEffect(() => {
     smaApi
@@ -419,12 +421,18 @@ function TryOnPastDays({
       .catch(() => undefined);
   }, []);
 
-  const go = async () => {
+  const resultRef = useRef<HTMLDivElement>(null);
+
+  /** Play the net on the days. `picked` = a set from "Find the best numbers" (played as My own numbers at once, so its
+   * day-by-day table shows without pressing Try it); else the numbers in the form. */
+  const go = async (picked?: Rule) => {
     setBusy(true);
     setError(null);
     try {
       const out = await smaApi.tryProfitNet(
-        mode === "AUTO"
+        picked
+          ? { source, run: source === "replay" ? (run ?? undefined) : undefined, mode: "STEPS", ...picked }
+          : mode === "AUTO"
           ? { source, run: source === "replay" ? (run ?? undefined) : undefined, mode, auto_loss: autoLoss }
           : {
               source,
@@ -438,6 +446,8 @@ function TryOnPastDays({
             },
       );
       setResult(out);
+      setPlayed(picked ? `the picked set: ${ruleText(picked)}` : null);
+      if (picked) setTimeout(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
     } catch (err: unknown) {
       setResult(null);
       setError(err instanceof Error ? err.message : "Could not try it");
@@ -484,7 +494,7 @@ function TryOnPastDays({
         </label>
         <button
           type="button"
-          onClick={go}
+          onClick={() => void go()}
           disabled={busy || (source === "replay" && !run)}
           className="min-h-9 rounded-md px-3 font-semibold text-sky-300 ring-1 ring-inset ring-sky-400/40 hover:bg-sky-500/10 disabled:opacity-50"
         >
@@ -492,9 +502,20 @@ function TryOnPastDays({
         </button>
       </div>
       {error ? <p className="mt-2 text-xs text-rose-300">{error}</p> : null}
-      <SafetyNetBest source={source} run={run} onUse={onUse} />
+      <SafetyNetBest
+        source={source}
+        run={run}
+        onUse={(rule) => {
+          onUse(rule);
+          setEveryDay(true);
+          void go(rule);
+        }}
+      />
       {result && t ? (
-        <div className="mt-3">
+        <div className="mt-3 scroll-mt-24" ref={resultRef}>
+          <h4 className="mb-1 text-sm font-semibold text-slate-100">
+            Day by day{played ? `: ${played}` : result.mode === "AUTO" ? ": the automatic numbers" : ": the numbers in the form"}
+          </h4>
           {t.judged === 0 ? (
             <p className="text-sm text-slate-300">
               No day could be judged: {result.mode === "AUTO" ? "the automatic net needs 3 earlier days that were up first." : "no day with P&L."}

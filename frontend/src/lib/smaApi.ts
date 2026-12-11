@@ -2354,9 +2354,9 @@ export interface SafetyNetAuto {
 }
 
 /** The safety net played on past days (all_bots_guard.try_days). */
-/** One set of the profit safety net's numbers played on past days ("Find the best numbers"; exact, as "Try it"). */
-export interface SafetyNetSet {
-  rule: { stop: number; start: number; keep: number; start2: number; keep2: number };
+/** One set of numbers played on past days ("Find the best numbers"; exact, as "Try it" / "Play it"). */
+export interface BestSet<R> {
+  rule: R;
   with_net: number;
   diff: number;
   worst: number;
@@ -2368,19 +2368,24 @@ export interface SafetyNetSet {
   holds: boolean;
 }
 export type SafetyNetJudge = "MOST" | "SAFEST" | "BALANCED";
-export interface SafetyNetBest {
+export interface BestNumbers<R> {
   source: "market" | "replay";
   run: number | null;
   judge: SafetyNetJudge;
   days: number;
   hold: { total: number; worst: number; losing_days: number };
   tried: number;
-  rows: SafetyNetSet[];
-  picks: Partial<Record<SafetyNetJudge, SafetyNetSet | null>>;
+  rows: BestSet<R>[];
+  picks: Partial<Record<SafetyNetJudge, BestSet<R> | null>>;
   /** some set made more than holding every trade to the close */
   beats_hold: boolean;
   note: string | null;
 }
+export type SafetyNetRule = { stop: number; start: number; keep: number; start2: number; keep2: number };
+export type DayTslRuleSet = { sl: number; step: number; move: number };
+export type SafetyNetSet = BestSet<SafetyNetRule>;
+export type SafetyNetBest = BestNumbers<SafetyNetRule>;
+export type DayTslBest = BestNumbers<DayTslRuleSet>;
 
 export interface SafetyNetTry {
   source: "market" | "replay";
@@ -4053,6 +4058,12 @@ export const smaApi = {
     const params = new URLSearchParams();
     for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null) params.set(k, String(v));
     return request<SafetyNetBest>(`/api/bots/guard/try-best?${params}`, undefined, 60000);
+  },
+  /** Many sets of the day trailing stop's numbers (₹) played on the same past days, best first by `judge` (read-only). */
+  findDayTsl: (q: { source: "market" | "replay"; run?: number; days?: number; judge: SafetyNetJudge }) => {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null) params.set(k, String(v));
+    return request<DayTslBest>(`/api/bots/guard/tsl-best?${params}`, undefined, 60000);
   },
   /** Save the trailing stop on the day's P&L (the other all-bots limits stay as they are). */
   saveDayTsl: (body: { on: boolean; unit: "RS" | "PCT"; sl: number; step: number; move: number }) =>

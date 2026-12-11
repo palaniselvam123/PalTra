@@ -367,39 +367,49 @@ def best_numbers(days: list[dict], judge: str = "MOST") -> dict:
         return {"judge": judge, "days": n, "hold": hold, "tried": len(stops) * len(nets), "rows": [], "picks": {},
                 "beats_hold": False, "note": "No set of numbers closed any day early on these days."}
 
+    def exact(r: dict) -> dict:
+        start, keep, start2, keep2 = r["steps"]
+        played = try_days(days, False, (start, keep, start2, keep2), r["stop"])
+        return {"rule": {"stop": r["stop"], "start": start, "keep": keep, "start2": start2, "keep2": keep2},
+                **_played(played["totals"], played["rows"], "with_net"), "holds": r["holds"]}
+
+    out = _best_out(scored, hold, judge, exact)
+    return {**out, "days": n, "tried": len(stops) * len(nets),
+            "grid": {"stops": stops, "starts": starts, "keeps": list(BEST_KEEPS), "keep2s": list(BEST_KEEP2S),
+                     "step2_x": list(BEST_STEP2_X)}}
+
+
+def _played(totals: dict, rows: list[dict], key: str) -> dict:
+    """One set's figures from its exact replay (try_days / try_tsl): the total, the change against holding, the worst
+    day, the losing days and the days closed early."""
+    results = [row["result"] for row in rows]
+    return {"with_net": totals[key], "diff": totals["diff"], "worst": round(min(results), 2) if results else 0.0,
+            "losing_days": sum(1 for v in results if v < 0), "closed_early": totals["closed_early"],
+            "better": totals["better"], "worse": totals["worse"]}
+
+
+def _best_out(scored: list[dict], hold: dict, judge: str, exact) -> dict:
+    """The three picks and the best BEST_TOP sets by `judge` from `scored` ({total, worst, holds, closed, simple}),
+    each played again with `exact` (the slow, exact replay). Shared by the safety net and the day trailing stop."""
+
     def steady(r: dict) -> bool:
         return r["holds"] and r["worst"] >= hold["worst"] - 0.5 and r["total"] > hold["total"] + 0.5
 
     def key(judge_: str):
-        # ties: the simpler set (no second step, no loss quit) first
+        # ties: the simpler set first
         if judge_ == "SAFEST":
             return lambda r: (r["worst"], r["total"], -r["simple"])
         if judge_ == "BALANCED":
             return lambda r: (steady(r), r["total"], -r["simple"])
         return lambda r: (r["total"], r["worst"], -r["simple"])
 
-    def exact(r: dict) -> dict:
-        start, keep, start2, keep2 = r["steps"]
-        played = try_days(days, False, (start, keep, start2, keep2), r["stop"])
-        t = played["totals"]
-        results = [row["result"] for row in played["rows"]]
-        return {
-            "rule": {"stop": r["stop"], "start": start, "keep": keep, "start2": start2, "keep2": keep2},
-            "with_net": t["with_net"], "diff": t["diff"], "worst": round(min(results), 2) if results else 0.0,
-            "losing_days": sum(1 for v in results if v < 0), "closed_early": t["closed_early"],
-            "better": t["better"], "worse": t["worse"], "holds": r["holds"],
-        }
-
     picks: dict[str, dict | None] = {}
     for name in BEST_JUDGES:
         top = max(scored, key=key(name))
-        if name == "BALANCED" and not steady(top):
-            picks[name] = None  # no set beat holding overall and in both halves without a worse worst day
-        else:
-            picks[name] = exact(top)
-    ranked = sorted(scored, key=key(judge), reverse=True)
+        # BALANCED: none when no set beat holding overall and in both halves without a worse worst day
+        picks[name] = None if name == "BALANCED" and not steady(top) else exact(top)
     rows, seen = [], set()
-    for r in ranked:
+    for r in sorted(scored, key=key(judge), reverse=True):
         sig = (round(r["total"]), round(r["worst"]), r["closed"])  # sets that play out the same: the simplest only
         if sig in seen:
             continue
@@ -407,11 +417,81 @@ def best_numbers(days: list[dict], judge: str = "MOST") -> dict:
         rows.append(exact(r))
         if len(rows) >= BEST_TOP:
             break
-    beats = max(r["total"] for r in scored) > hold["total"] + 0.5
-    return {"judge": judge, "days": n, "hold": hold, "tried": len(stops) * len(nets), "rows": rows, "picks": picks,
-            "beats_hold": beats,
-            "grid": {"stops": stops, "starts": starts, "keeps": list(BEST_KEEPS), "keep2s": list(BEST_KEEP2S),
-                     "step2_x": list(BEST_STEP2_X)}, "note": None}
+    return {"judge": judge, "hold": hold, "rows": rows, "picks": picks,
+            "beats_hold": max(r["total"] for r in scored) > hold["total"] + 0.5, "note": None}
+
+
+#: The day trailing stop's search: its numbers from the days' own usual best (as fractions of it) and usual lows.
+TSL_SL_X = (0.1, 0.25, 0.5)
+TSL_STEP_X = (0.05, 0.1, 0.15, 0.25, 0.4, 0.6)
+TSL_MOVE_X = (1.0, 0.75, 0.5, 0.25)
+
+
+def best_tsl(days: list[dict], judge: str = "MOST") -> dict:
+    """Every set of the day trailing stop's numbers from a grid built on these days ("stop starts under ₹0 by": the
+    days' usual lows (`_levels`) and TSL_SL_X × the median best; "each time the best gains": TSL_STEP_X × the median
+    best; "move the stop up by": TSL_MOVE_X of the step), each played on every day minute by minute as `try_tsl`
+    plays it (numpy: each set's first hit per day), against holding to the close. Sets that close no day early are
+    left out. Picks and rows as `best_numbers` (`_best_out`), played again with `try_tsl`, so exact. Read-only."""
+    import numpy as np
+
+    judge = judge if judge in BEST_JUDGES else "MOST"
+    curves = []
+    for d in days:
+        curve = np.array([float(v or 0.0) for v in d.get("curve") or []], dtype=float)
+        if curve.size and np.any(np.abs(curve) > 1e-9):
+            curves.append(curve)
+    n = len(curves)
+    hold_days = np.array([c[-1] for c in curves]) if n else np.zeros(0)
+    hold = {"total": round(float(hold_days.sum()), 2), "worst": round(float(hold_days.min()), 2) if n else 0.0,
+            "losing_days": int((hold_days < 0).sum())}
+    empty = {"judge": judge, "days": n, "hold": hold, "tried": 0, "rows": [], "picks": {}, "beats_hold": False}
+    if n < BEST_MIN_DAYS:
+        return {**empty, "note": f"Needs at least {BEST_MIN_DAYS} days with P&L; these have {n}."}
+    bests = [max(0.0, float(c.max())) for c in curves]
+    usual = float(np.median([b for b in bests if b > 0])) if any(b > 0 for b in bests) else 0.0
+    lows = [-min(0.0, float(c.min())) for c in curves]
+    sls = sorted(set(_levels(lows)) | {_nice(usual * x) for x in TSL_SL_X} - {0.0})
+    steps = sorted({_nice(usual * x) for x in TSL_STEP_X} - {0.0})
+    if not sls or not steps:
+        return {**empty, "note": "These days never went up: there is no best to trail."}
+    peaks = [np.maximum.accumulate(np.maximum(c, 0.0)) for c in curves]
+    half = n // 2
+    hold_first, hold_second = float(hold_days[:half].sum()), float(hold_days[half:].sum())
+    scored, tried, sets = [], 0, set()
+    for sl in sls:
+        for step in steps:
+            for mx in TSL_MOVE_X:
+                rule = make_tsl(sl, step, _nice(step * mx) if mx < 1 else step)
+                if rule is None or rule in sets:
+                    continue
+                sets.add(rule)
+                tried += 1
+                res, closed = [], 0
+                for c, pk in zip(curves, peaks):
+                    level = np.round(-rule[0] + rule[2] * np.floor(pk / rule[1] + 1e-9), 2)
+                    hit = c <= level
+                    if hit.any():
+                        closed += 1
+                        res.append(c[int(np.argmax(hit))])
+                    else:
+                        res.append(c[-1])
+                if not closed:
+                    continue  # never reached: the same as holding
+                res = np.array(res)
+                scored.append({"rule": rule, "total": float(res.sum()), "worst": float(res.min()), "closed": closed,
+                               "holds": float(res[:half].sum()) >= hold_first - 0.5 and float(res[half:].sum()) >= hold_second - 0.5,
+                               "simple": int(rule[2] < rule[1])})
+    if not scored:
+        return {**empty, "tried": tried, "note": "No set of numbers closed any day early on these days."}
+
+    def exact(r: dict) -> dict:
+        played = try_tsl(days, r["rule"])
+        return {"rule": dict(zip(("sl", "step", "move"), r["rule"])), **_played(played["totals"], played["rows"], "with_tsl"),
+                "holds": r["holds"]}
+
+    out = _best_out(scored, hold, judge, exact)
+    return {**out, "days": n, "tried": tried, "grid": {"sls": sls, "steps": steps, "move_x": list(TSL_MOVE_X)}}
 
 
 EARLIEST, LATEST = dt.time(9, 15), dt.time(15, 30)

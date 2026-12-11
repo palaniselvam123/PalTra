@@ -826,3 +826,54 @@ def test_api_finds_the_best_safety_net_numbers(tmp_path, monkeypatch):
                                                            "stop": rule["stop"]}).json()
         assert tried["totals"]["with_net"] == got["picks"]["MOST"]["with_net"]
     database.reset_engine()
+
+
+def test_best_tsl_finds_the_same_best_as_playing_every_set():
+    days = _search_days()
+    out = guard.best_tsl(days, "MOST")
+    assert out["tried"] > 20 and out["rows"] and set(out["picks"]) == {"MOST", "SAFEST", "BALANCED"}
+    best = float("-inf")
+    for sl in out["grid"]["sls"]:
+        for step in out["grid"]["steps"]:
+            for mx in out["grid"]["move_x"]:
+                rule = guard.make_tsl(sl, step, guard._nice(step * mx) if mx < 1 else step)
+                t = guard.try_tsl(days, rule)["totals"]
+                if t["closed_early"]:
+                    best = max(best, t["with_tsl"])
+    assert out["picks"]["MOST"]["with_net"] == round(best, 2)
+    r = out["picks"]["MOST"]["rule"]
+    assert r["move"] <= r["step"] and r["sl"] > 0
+    assert all(row["closed_early"] for row in out["rows"])
+    safest = guard.best_tsl(days, "SAFEST")
+    assert [x["worst"] for x in safest["rows"]] == sorted((x["worst"] for x in safest["rows"]), reverse=True)
+    assert guard.best_tsl(_search_days(n=3), "MOST")["note"]
+
+
+def test_api_finds_the_best_day_trailing_stop(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMA_DATABASE_URL", f"sqlite:///{tmp_path}/tslbest.db")
+    monkeypatch.setenv("OPEN_PNL_FILE", str(tmp_path / "pnl.db"))
+    monkeypatch.delenv("GROWW_ACCESS_TOKEN", raising=False)
+    import database
+
+    database.reset_engine()
+    database.init_db()
+    import open_pnl_log
+    from fastapi.testclient import TestClient
+    from main import app
+
+    ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+    rows = []
+    for n, d in enumerate(_search_days(n=6, minutes=30)):
+        day = dt.date(2026, 11, 2) + dt.timedelta(days=n)
+        rows += [(dt.datetime.combine(day, dt.time(10, i), ist),
+                  {"gross": v, "net": v, "held": 1, "stocks": [], "closed_gross": 0.0, "closed_net": 0.0})
+                 for i, v in enumerate(d["curve"])]
+    open_pnl_log.save_replay(78, 1, rows)
+    with TestClient(app) as client:
+        assert client.get("/api/bots/guard/tsl-best?source=replay").status_code == 400
+        got = client.get("/api/bots/guard/tsl-best?source=replay&run=78&judge=BALANCED").json()
+        assert got["judge"] == "BALANCED" and got["days"] == 6 and got["rows"]
+        rule = got["picks"]["MOST"]["rule"]
+        tried = client.get("/api/bots/guard/tsl-try", params={"source": "replay", "run": 78, "unit": "RS", **rule}).json()
+        assert tried["totals"]["with_tsl"] == got["picks"]["MOST"]["with_net"]
+    database.reset_engine()
