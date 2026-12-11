@@ -450,6 +450,105 @@ class UsPaperTrade(Base):
     opened_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)  # UTC
     closed_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)  # UTC
 
+
+class McxDeskConfig(Base):
+    """MCX practice desk settings (one row, id 1). See app/services/mcx_desk.py. Times are IST."""
+
+    __tablename__ = "mcx_desk_config"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    running: Mapped[bool] = mapped_column(Boolean, default=False)
+    symbols: Mapped[str] = mapped_column(String, default="GOLDM,SILVERM,CRUDEOIL")  # MCX underlyings, comma-separated
+    feed_pref: Mapped[str] = mapped_column(String, default="AUTO")  # AUTO (Groww when logged in) | SIMULATED
+    sim_any_hour: Mapped[bool] = mapped_column(Boolean, default=True)  # the simulated feed ignores the MCX session
+    candle_minutes: Mapped[int] = mapped_column(Integer, default=15)
+    entry_rule: Mapped[str] = mapped_column(String, default="MA_CROSS")  # MA_CROSS | SUPERTREND | BREAKOUT
+    ma_type: Mapped[str] = mapped_column(String, default="EMA")  # EMA | SMA
+    ma_fast: Mapped[int] = mapped_column(Integer, default=9)
+    ma_slow: Mapped[int] = mapped_column(Integer, default=21)
+    breakout_candles: Mapped[int] = mapped_column(Integer, default=20)
+    st_period: Mapped[int] = mapped_column(Integer, default=10)
+    st_mult: Mapped[float] = mapped_column(Float, default=3.0)
+    late_entry_candles: Mapped[int] = mapped_column(Integer, default=2)  # a refused signal may still enter this many candles later
+    # Checks before an entry.
+    use_trend: Mapped[bool] = mapped_column(Boolean, default=True)
+    trend_ma: Mapped[int] = mapped_column(Integer, default=50)
+    use_adx: Mapped[bool] = mapped_column(Boolean, default=True)
+    adx_min: Mapped[float] = mapped_column(Float, default=20.0)
+    use_vwap: Mapped[bool] = mapped_column(Boolean, default=True)
+    use_st: Mapped[bool] = mapped_column(Boolean, default=False)
+    use_htf: Mapped[bool] = mapped_column(Boolean, default=False)
+    htf_minutes: Mapped[int] = mapped_column(Integer, default=60)
+    htf_ma: Mapped[int] = mapped_column(Integer, default=21)
+    use_news_guard: Mapped[bool] = mapped_column(Boolean, default=True)
+    news_guard_min: Mapped[int] = mapped_column(Integer, default=15)
+    news_times: Mapped[str] = mapped_column(String, default="08:30")  # New York times, every weekday
+    allow_short: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Exits.
+    atr_period: Mapped[int] = mapped_column(Integer, default=14)
+    atr_mult: Mapped[float] = mapped_column(Float, default=1.5)
+    target_r: Mapped[float] = mapped_column(Float, default=2.0)  # 0 = no target
+    breakeven_r: Mapped[float] = mapped_column(Float, default=1.0)  # 0 = off
+    trail_start_r: Mapped[float] = mapped_column(Float, default=1.5)  # 0 = off
+    trail_atr: Mapped[float] = mapped_column(Float, default=1.5)
+    exit_on_opposite: Mapped[bool] = mapped_column(Boolean, default=True)
+    reverse_on_signal: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Size and the day's limits.
+    size_mode: Mapped[str] = mapped_column(String, default="RISK")  # RISK | FIXED
+    risk_per_trade: Mapped[float] = mapped_column(Float, default=10_000.0)  # ₹
+    fixed_lots: Mapped[int] = mapped_column(Integer, default=1)
+    max_lots: Mapped[int] = mapped_column(Integer, default=5)
+    capital: Mapped[float] = mapped_column(Float, default=1_000_000.0)  # ₹ practice capital
+    max_margin_pct: Mapped[float] = mapped_column(Float, default=60.0)
+    max_positions: Mapped[int] = mapped_column(Integer, default=3)
+    max_trades_per_day: Mapped[int] = mapped_column(Integer, default=10)
+    max_trades_per_symbol: Mapped[int] = mapped_column(Integer, default=3)
+    daily_loss_limit: Mapped[float] = mapped_column(Float, default=25_000.0)  # ₹ after charges; 0 = off
+    daily_profit_target: Mapped[float] = mapped_column(Float, default=0.0)  # ₹ after charges; 0 = off
+    loss_streak_max: Mapped[int] = mapped_column(Integer, default=3)  # 0 = off
+    loss_streak_pause_min: Mapped[int] = mapped_column(Integer, default=60)
+    # Session (IST).
+    entry_start: Mapped[str] = mapped_column(String, default="09:15")
+    entry_stop_before_min: Mapped[int] = mapped_column(Integer, default=30)
+    square_off_before_min: Mapped[int] = mapped_column(Integer, default=10)
+    roll_days: Mapped[int] = mapped_column(Integer, default=5)
+
+
+class McxPaperTrade(Base):
+    """An MCX practice trade. Filled locally on the desk's feed; never sent to Groww, MCX or any broker."""
+
+    __tablename__ = "mcx_paper_trades"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    symbol: Mapped[str] = mapped_column(String, index=True)  # underlying, e.g. GOLDM
+    contract: Mapped[str | None] = mapped_column(String, nullable=True)  # Groww trading symbol; None on the simulator
+    expiry: Mapped[str | None] = mapped_column(String, nullable=True)
+    multiplier: Mapped[int] = mapped_column(Integer)  # ₹ per ₹1 move for one lot
+    lots: Mapped[int] = mapped_column(Integer)
+    direction: Mapped[str] = mapped_column(String)  # LONG | SHORT
+    entry_price: Mapped[float] = mapped_column(Float)
+    stop_price: Mapped[float | None] = mapped_column(Float, nullable=True)  # the stop now
+    initial_stop: Mapped[float | None] = mapped_column(Float, nullable=True)
+    target_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    risk: Mapped[float | None] = mapped_column(Float, nullable=True)  # ₹ per unit between the fill and the first stop
+    atr: Mapped[float | None] = mapped_column(Float, nullable=True)  # ATR at the entry
+    best_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    stop_stage: Mapped[str] = mapped_column(String, default="INITIAL")  # INITIAL | BREAKEVEN | TRAIL
+    stop_log: Mapped[str | None] = mapped_column(Text, nullable=True)
+    margin: Mapped[float | None] = mapped_column(Float, nullable=True)  # ₹ estimate at the entry
+    entry_reason: Mapped[str] = mapped_column(String, default="MA_CROSS")
+    entry_note: Mapped[str | None] = mapped_column(Text, nullable=True)  # the signal and checks at the entry
+    feed: Mapped[str] = mapped_column(String, default="simulated")  # groww | simulated
+    status: Mapped[str] = mapped_column(String, default="OPEN")  # OPEN | CLOSED
+    exit_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    exit_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    pnl: Mapped[float | None] = mapped_column(Float, nullable=True)  # ₹ before charges
+    charges: Mapped[float | None] = mapped_column(Float, nullable=True)  # ₹ estimate (Groww commodity charges)
+    r_multiple: Mapped[float | None] = mapped_column(Float, nullable=True)
+    trade_day: Mapped[str] = mapped_column(String, index=True)  # IST date, YYYY-MM-DD
+    opened_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)  # UTC
+    closed_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)  # UTC
+
 _engine =create_async_engine(get_settings().database_url, echo=False)
 async_session = async_sessionmaker(_engine, expire_on_commit=False)
 

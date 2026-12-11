@@ -3399,6 +3399,25 @@ spinning top), body and range) / Matched / Call columns
   `exchange="US"` on the desk's Groww session (the SDK has the constant; the API serves NSE / BSE / MCX today), every
   6 h and on demand (`POST /api/us/groww-check`); one Telegram the first time it answers (`groww_alerted`).
   `GET /api/us/state|chart|trades|keys`, `PUT /api/us/config|keys`, `POST /api/us/run|close-all|trades/{id}/close`.
+- `backend/app/services/mcx_desk.py` – **MCX commodities desk** (desk `/mcx`, `app/api/routes_mcx.py`, `components/MCX/`;
+  owner's request: auto-trade gold, silver and crude oil like a pro). **Practice fills only, no order path**: every fill is
+  a local `McxPaperTrade` row (₹, MCX charges estimated by `mcx_strategy.charges`); nothing calls Groww's order API
+  (`tests/test_mcx_desk.py` scans the source). Commodities (`mcx_contracts.SPECS`: GOLD, GOLDM, SILVER, SILVERM, SILVERMIC,
+  CRUDEOIL, CRUDEOILM, NATURALGAS, NATGASMINI, COPPER, ZINC, ALUMINIUM, LEAD, NICKEL; ₹ per ₹1 move a lot, tick, margin %)
+  trade their nearest futures contract from Groww's instrument list (`instruments.mcx_futures`), moving to the next one
+  `roll_days` before expiry (`mcx_contracts.pick`). Session (`mcx_market.py`): 09:00 to 23:30 IST in US summer time, 23:55
+  in US winter time, Mon-Fri, no holiday list (a feed older than `STALE_SEC` blocks entries). Prices: Groww's MCX candles
+  and LTP on the desk's session (read-only; backs off while the bots are rate-limited), else a simulator (`sim_any_hour`
+  trades at any hour). `McxDesk` loop (`MCX_DESK=off` in tests, desk role only); the rules live in `mcx_strategy.py` and
+  are shared with the backtest (`mcx_backtest.py`): entry on a closed candle (`entry_rule` MA_CROSS / SUPERTREND /
+  BREAKOUT; a refused signal kept `late_entry_candles`), checks (trend EMA, ADX, VWAP, Supertrend, higher timeframe), a
+  news pause around US data times (plus EIA crude on Wednesday, gas on Thursday), lots from the ₹ at risk (`size_mode`
+  RISK / FIXED, margin cap), ATR stop → breakeven at `breakeven_r` → trail from `trail_start_r` (tighter only), target
+  `target_r` R, opposite-signal exit / reverse, caps, a day loss limit / profit target (closes all, stops for the day), a
+  pause after losses in a row, entries from `entry_start` until `entry_stop_before_min` before the close, and a square-off
+  `square_off_before_min` before it. Settings row `McxDeskConfig` id 1 (`running` off by default). `GET
+  /api/mcx/state|chart|trades`, `PUT /api/mcx/config`, `POST /api/mcx/run|close-all|trades/{id}/close|backtest` (the saved
+  settings over the last N weekdays: Groww's past candles of today's contract on the Groww feed, else simulated days).
 - `backend/app/api/routes_mcp.py` – MCP server for outside AI tools (n8n, Gemini, Claude):
   `POST /mcp` on the desk, streamable HTTP, stateless, JSON responses (hand-written
   JSON-RPC: `initialize`, `ping`, `tools/list`, `tools/call`). Off unless the `MCP_TOKEN`
@@ -3526,7 +3545,8 @@ price from the positions book, read-only), never at the stop trigger unless Grow
 - Order-side Groww SDK calls carry `timeout=_ORDER_TIMEOUT_SEC` (8 s; positions 4 s); net quantity and closing price
   read only MIS rows (`_intraday_row`).
 
-The US practice desk (`app/services/us_desk.py`) has no order path at all: its fills are local rows.
+The US practice desk (`app/services/us_desk.py`) and the MCX desk (`app/services/mcx_desk.py`) have no order
+path at all: their fills are local rows.
 
 On the scanner server (`PALTRA_ROLE=scanner`) and the backtest server (`PALTRA_ROLE=backtest`)
 both paths refuse before the SDK (`server_role.refuse_orders`, `server_role.no_orders`).

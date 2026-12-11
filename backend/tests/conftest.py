@@ -12,6 +12,7 @@ os.environ.setdefault("SMA_TICK_SIZES", "off")
 os.environ.setdefault("NEWS_WATCH", "off")
 # Likewise the US practice desk loop (us_desk.py).
 os.environ.setdefault("US_DESK", "off")
+os.environ.setdefault("MCX_DESK", "off")  # and the MCX practice desk loop (mcx_desk.py)
 os.environ.setdefault("AUTO_LOGIN", "off")  # the morning Groww login never runs in tests (it would call Groww)
 os.environ.setdefault("DESK_REPLAY_HOURS", "any")  # CI runs at any hour; the market-hours refusal has its own test
 
