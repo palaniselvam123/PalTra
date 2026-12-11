@@ -720,6 +720,16 @@ def analyze(runs: list[dict], trades: list[dict], base: int | None = None, basis
             else:
                 series.append(None)
         curves[rid] = series
+    # Each run's P&L per day both before and after charges, whatever the basis (the page's day / week charts show both);
+    # None on a day the run did not play.
+    both: dict[int, list] = {}
+    for rid in ids:
+        sums = {d: [0.0, 0.0] for d in ground_days(rid)}
+        for t in ground[rid]:
+            if t["date"] in sums:
+                sums[t["date"]][0] += t["gross"]
+                sums[t["date"]][1] += t["net"]
+        both[rid] = [[_r(sums[d][0]), _r(sums[d][1])] if d in sums else None for d in curve_days]
 
     return {
         "basis": key,
@@ -754,6 +764,7 @@ def analyze(runs: list[dict], trades: list[dict], base: int | None = None, basis
         "overall": ranked,
         "verdict": verdict,
         "curve": {"days": curve_days, "runs": curves},
+        "day_pnl": {"days": curve_days, "runs": both},
         "by_stock": {"rows": stock_rows, **_stock_summary(stock_rows, verdict.get("best"), ids)},
         "by_day": {
             "rows": day_rows,
