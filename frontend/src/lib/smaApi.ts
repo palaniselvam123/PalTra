@@ -3365,6 +3365,9 @@ export type BacktestCompare = {
   /** Each run's P&L per day as [before charges, after charges], whatever the basis; null = the run did not play
    * that day. Missing on an older server. */
   day_pnl?: { days: string[]; runs: Record<string, ([number, number] | null)[]> };
+  /** Each day's P&L per stock and run: day → symbol → run id → [before charges, after charges]. Missing on an older
+   * server. */
+  day_stock_pnl?: Record<string, Record<string, Record<string, [number, number]>>>;
   by_stock: {
     rows: {
       symbol: string;

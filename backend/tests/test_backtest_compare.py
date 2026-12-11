@@ -282,3 +282,14 @@ def test_day_pnl_is_none_on_a_day_a_run_did_not_play():
     dp = out["day_pnl"]
     assert dp["days"] == D[:2]
     assert dp["runs"][1] == [[100.0, 90.0], None] and dp["runs"][2] == [None, [30.0, 20.0]]
+
+
+def test_day_stock_pnl_gives_each_stock_per_run_on_each_day():
+    trades = [tr(1, D[0], "TCS", 100), tr(1, D[0], "TCS", -30), tr(1, D[0], "INFY", -40),
+              tr(2, D[0], "TCS", 60, charges=5.0), tr(2, D[1], "INFY", 20)]
+    out = bc.analyze([run(1, days=D[:2]), run(2, days=D[:2])], trades)
+    sp = out["day_stock_pnl"]
+    assert sp[D[0]]["TCS"] == {"1": [70.0, 50.0], "2": [60.0, 55.0]}
+    assert sp[D[0]]["INFY"] == {"1": [-40.0, -50.0]}
+    assert sp[D[1]] == {"INFY": {"2": [20.0, 10.0]}}
+    json.dumps(out)

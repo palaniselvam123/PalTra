@@ -11,6 +11,7 @@ import { C, money, short, ticks, Tip, useWidth } from "@/components/PnlDashboard
 import { NewTag } from "@/components/ui/NewTag";
 import { runName } from "@/lib/liveBook";
 import type { BacktestCompare as Compare } from "@/lib/smaApi";
+import { DayStockBars } from "./CompareDayStocks";
 
 type Run = Compare["runs"][number];
 type Period = "day" | "week";
@@ -100,6 +101,7 @@ export function DayWeekCharts({ data, tag }: { data: Compare; tag: (run: Run, i:
   const [kind, setKind] = useState<Kind>("bars");
   const [show, setShow] = useState<Show>("both");
   const [running, setRunning] = useState(false);
+  const [picked, setPicked] = useState<string | null>(null);
   const src = data.day_pnl;
   const ids = useMemo(() => data.runs.map((r) => r.id), [data.runs]);
   const b = useMemo(() => (src ? buckets(src.days, src.runs, ids, period) : null), [src, ids, period]);
@@ -108,6 +110,9 @@ export function DayWeekCharts({ data, tag }: { data: Compare; tag: (run: Run, i:
   }
   if (!b.keys.length) return <p className="text-sm text-slate-400">No finished day to draw yet.</p>;
   const sides: (0 | 1)[] = show === "both" ? [0, 1] : show === "net" ? [1] : [0];
+  // The picked day / week: kept as a key of the current period (a week key is its Monday).
+  const pickedKey = picked != null && b.keys.includes(picked) ? picked : null;
+  const pick = (k: number) => setPicked((p) => (p === b.keys[k] ? null : b.keys[k]));
   const run = kind === "line" && running;
   // The values drawn: per run, per side, per bucket (a running total keeps its level on a bucket the run missed).
   const series = data.runs.map((r, i) => {
@@ -152,9 +157,23 @@ export function DayWeekCharts({ data, tag }: { data: Compare; tag: (run: Run, i:
         ) : null}
       </div>
       {kind === "line" ? (
-        <LineChart keys={b.keys} period={period} series={series} sides={sides} running={run} />
+        <LineChart keys={b.keys} period={period} series={series} sides={sides} running={run} picked={pickedKey} onPick={pick} />
       ) : (
-        <StackedBars keys={b.keys} period={period} series={series} sides={sides} />
+        <StackedBars keys={b.keys} period={period} series={series} sides={sides} picked={pickedKey} onPick={pick} />
+      )}
+      {pickedKey != null ? (
+        <DayStockBars
+          key={`${period}-${pickedKey}`}
+          data={data}
+          basis={show === "net" ? "net" : data.basis === "net" ? "net" : "gross"}
+          pick={{
+            days: period === "week" ? src.days.filter((d) => weekOf(d) === pickedKey) : [pickedKey],
+            label: period === "week" ? `week of ${label(pickedKey, "day")}` : label(pickedKey, "day"),
+          }}
+          onClose={() => setPicked(null)}
+        />
+      ) : (
+        <p className="text-[11px] text-slate-500">Click a {period === "week" ? "week" : "day"} on the chart to see each stock&apos;s P&amp;L in it.</p>
       )}
     </div>
   );
@@ -211,6 +230,7 @@ function Hover({ k, keys, period, series, sides, w, x, total }: {
           ) : null}
         </tbody>
       </table>
+      <div className="mt-1 text-[10px] text-slate-500">Click for the stock-wise P&amp;L</div>
     </Tip>
   );
 }
@@ -258,12 +278,14 @@ function Axes({ ys, keys, period, f, w, px, edges = false }: {
   );
 }
 
-function LineChart({ keys, period, series, sides, running }: {
+function LineChart({ keys, period, series, sides, running, picked, onPick }: {
   keys: string[];
   period: Period;
   series: Series[];
   sides: (0 | 1)[];
   running: boolean;
+  picked: string | null;
+  onPick: (k: number) => void;
 }) {
   const [ref, w] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
@@ -291,6 +313,12 @@ function LineChart({ keys, period, series, sides, running }: {
     const rel = ((e.clientX - box.left) / box.width) * w - f.pad.l;
     setHover(Math.max(0, Math.min(n - 1, Math.round((rel / f.iw) * (n - 1)))));
   };
+  const at = (e: React.MouseEvent<SVGSVGElement>) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    const rel = ((e.clientX - box.left) / box.width) * w - f.pad.l;
+    return Math.max(0, Math.min(n - 1, Math.round((rel / f.iw) * (n - 1))));
+  };
+  const pk = picked != null ? keys.indexOf(picked) : -1;
   return (
     <div ref={ref} className="relative w-full min-w-0">
       <svg
@@ -298,11 +326,15 @@ function LineChart({ keys, period, series, sides, running }: {
         height={f.height}
         role="img"
         aria-label={`Each run's P&L ${period === "week" ? "week" : "day"} by ${period === "week" ? "week" : "day"}${running ? ", running total" : ""}, as lines`}
-        className="block touch-none select-none"
+        className="block cursor-pointer touch-none select-none"
         onPointerMove={move}
         onPointerLeave={() => setHover(null)}
+        onClick={(e) => onPick(at(e))}
       >
         <Axes ys={ys} keys={keys} period={period} f={f} w={w} px={px} edges />
+        {pk >= 0 ? (
+          <line x1={px(pk)} x2={px(pk)} y1={f.pad.t} y2={f.pad.t + f.ih} stroke="rgb(var(--c-sky))" strokeWidth={2} strokeDasharray="4 3" />
+        ) : null}
         {series.map((s) =>
           s.per.map((vals, j) => (
             <g key={`${s.run.id}-${j}`}>
@@ -330,7 +362,14 @@ function LineChart({ keys, period, series, sides, running }: {
   );
 }
 
-function StackedBars({ keys, period, series, sides }: { keys: string[]; period: Period; series: Series[]; sides: (0 | 1)[] }) {
+function StackedBars({ keys, period, series, sides, picked, onPick }: {
+  keys: string[];
+  period: Period;
+  series: Series[];
+  sides: (0 | 1)[];
+  picked: string | null;
+  onPick: (k: number) => void;
+}) {
   const [ref, w] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
   const n = keys.length;
@@ -361,6 +400,7 @@ function StackedBars({ keys, period, series, sides }: { keys: string[]; period: 
     const rel = ((e.clientX - box.left) / box.width) * w - f.pad.l;
     setHover(Math.max(0, Math.min(n - 1, Math.floor(rel / slot))));
   };
+  const pk = picked != null ? keys.indexOf(picked) : -1;
   return (
     <div ref={ref} className="relative w-full min-w-0">
       <svg
@@ -368,10 +408,18 @@ function StackedBars({ keys, period, series, sides }: { keys: string[]; period: 
         height={f.height}
         role="img"
         aria-label={`Each run's P&L ${period === "week" ? "week" : "day"} by ${period === "week" ? "week" : "day"}, stacked bars`}
-        className="block touch-none select-none"
+        className="block cursor-pointer touch-none select-none"
         onPointerMove={move}
         onPointerLeave={() => setHover(null)}
+        onClick={(e) => {
+          const box = e.currentTarget.getBoundingClientRect();
+          const rel = ((e.clientX - box.left) / box.width) * w - f.pad.l;
+          onPick(Math.max(0, Math.min(n - 1, Math.floor(rel / slot))));
+        }}
       >
+        {pk >= 0 ? (
+          <rect x={f.pad.l + slot * pk} y={f.pad.t} width={slot} height={f.ih} fill="rgb(var(--c-sky) / 0.16)" stroke="rgb(var(--c-sky))" strokeDasharray="4 3" />
+        ) : null}
         {hover != null ? (
           <rect x={f.pad.l + slot * hover} y={f.pad.t} width={slot} height={f.ih} fill="rgb(var(--c-sky) / 0.08)" />
         ) : null}

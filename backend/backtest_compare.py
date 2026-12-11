@@ -730,6 +730,17 @@ def analyze(runs: list[dict], trades: list[dict], base: int | None = None, basis
                 sums[t["date"]][0] += t["gross"]
                 sums[t["date"]][1] += t["net"]
         both[rid] = [[_r(sums[d][0]), _r(sums[d][1])] if d in sums else None for d in curve_days]
+    # Each day's P&L per stock and run, [before, after charges] (the page's bar chart under a clicked day).
+    stock_day: dict[str, dict[str, dict[str, list]]] = {}
+    for rid in ids:
+        for t in ground[rid]:
+            cell = stock_day.setdefault(t["date"], {}).setdefault(t["symbol"], {}).setdefault(str(rid), [0.0, 0.0])
+            cell[0] += t["gross"]
+            cell[1] += t["net"]
+    for stocks in stock_day.values():
+        for cells in stocks.values():
+            for k, v in cells.items():
+                cells[k] = [_r(v[0]), _r(v[1])]
 
     return {
         "basis": key,
@@ -765,6 +776,7 @@ def analyze(runs: list[dict], trades: list[dict], base: int | None = None, basis
         "verdict": verdict,
         "curve": {"days": curve_days, "runs": curves},
         "day_pnl": {"days": curve_days, "runs": both},
+        "day_stock_pnl": stock_day,
         "by_stock": {"rows": stock_rows, **_stock_summary(stock_rows, verdict.get("best"), ids)},
         "by_day": {
             "rows": day_rows,
