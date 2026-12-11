@@ -503,6 +503,18 @@ export type SmaConfig = {
   /** Loss guards (loss_guard.py): the time stop and the pause after losing trades in a row (the bot's own). */
   time_stop_candles?: number;
   time_stop_atr?: number;
+  use_stretch?: boolean;
+  stretch_line?: "FAST" | "SLOW";
+  stretch_max_atr?: number;
+  fail_exit?: boolean;
+  fail_level?: "SIGNAL" | "MEDIUM";
+  fail_candles?: number;
+  fail_buffer_atr?: number;
+  peak_guard?: boolean;
+  peak_min_atr?: number;
+  peak_climax_atr?: number;
+  peak_stretch_atr?: number;
+  peak_keep?: number;
   loss_streak_max?: number;
   loss_streak_pause_min?: number;
   /** Three SMAs stacked with widening gaps as an entry (stack_entry.py). */

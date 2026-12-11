@@ -796,6 +796,20 @@ class BotConfig(Base):
     # made by then) and the pause after losing trades in a row (0 = off; minutes, 0 = the rest of the day; per bot).
     time_stop_candles: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)
     time_stop_atr: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.5)
+    # Whipsaw and give-back guards (whipsaw_guard.py), all off by default: don't chase a stretched entry, close a
+    # setup that failed in its first candles, and tighten the profit lock on signs of a peak.
+    use_stretch: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    stretch_line: Mapped[str | None] = mapped_column(String(8), nullable=True, default="FAST")
+    stretch_max_atr: Mapped[float | None] = mapped_column(Float, nullable=True, default=1.5)
+    fail_exit: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    fail_level: Mapped[str | None] = mapped_column(String(8), nullable=True, default="SIGNAL")
+    fail_candles: Mapped[int | None] = mapped_column(Integer, nullable=True, default=3)
+    fail_buffer_atr: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
+    peak_guard: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    peak_min_atr: Mapped[float | None] = mapped_column(Float, nullable=True, default=1.5)
+    peak_climax_atr: Mapped[float | None] = mapped_column(Float, nullable=True, default=2.0)
+    peak_stretch_atr: Mapped[float | None] = mapped_column(Float, nullable=True, default=2.5)
+    peak_keep: Mapped[float | None] = mapped_column(Float, nullable=True, default=85.0)
     loss_streak_max: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)
     loss_streak_pause_min: Mapped[int | None] = mapped_column(Integer, nullable=True, default=30)
     # Opening range (opening_range.py): four checks on 09:15–09:30, each its own tick box.

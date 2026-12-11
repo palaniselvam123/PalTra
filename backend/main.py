@@ -80,6 +80,7 @@ import strategy_presets
 import fast_move
 import fresh_entry
 import sideways_check
+import whipsaw_guard
 import room_check
 import fibonacci
 import level_check
@@ -1101,6 +1102,19 @@ class ConfigUpdate(BaseModel):
     time_stop_atr: float | None = Field(default=None, ge=loss_guard.TIME_ATR_MIN, le=loss_guard.TIME_ATR_MAX)
     loss_streak_max: int | None = Field(default=None, ge=0, le=loss_guard.STREAK_MAX)
     loss_streak_pause_min: int | None = Field(default=None, ge=0, le=loss_guard.PAUSE_MAX)
+    # Whipsaw and give-back guards (whipsaw_guard.py).
+    use_stretch: bool | None = None
+    stretch_line: Literal["FAST", "SLOW"] | None = None
+    stretch_max_atr: float | None = Field(default=None, ge=whipsaw_guard.STRETCH_MIN, le=whipsaw_guard.STRETCH_MAX)
+    fail_exit: bool | None = None
+    fail_level: Literal["SIGNAL", "MEDIUM"] | None = None
+    fail_candles: int | None = Field(default=None, ge=0, le=whipsaw_guard.FAIL_CANDLES_MAX)
+    fail_buffer_atr: float | None = Field(default=None, ge=0, le=whipsaw_guard.FAIL_BUFFER_MAX)
+    peak_guard: bool | None = None
+    peak_min_atr: float | None = Field(default=None, ge=0, le=whipsaw_guard.PEAK_MIN_MAX)
+    peak_climax_atr: float | None = Field(default=None, ge=0, le=whipsaw_guard.PEAK_SIGN_MAX)
+    peak_stretch_atr: float | None = Field(default=None, ge=0, le=whipsaw_guard.PEAK_SIGN_MAX)
+    peak_keep: float | None = Field(default=None, ge=10, le=99)
 
     @field_validator("setup_entry")
     @classmethod
@@ -2389,6 +2403,18 @@ def _gap_dict(row) -> dict:
         "time_stop_atr": loss_guard.time_atr(row),
         "loss_streak_max": loss_guard.streak_max(row),
         "loss_streak_pause_min": loss_guard.pause_minutes(row),
+        "use_stretch": whipsaw_guard.stretch_on(row),
+        "stretch_line": whipsaw_guard.stretch_line(row),
+        "stretch_max_atr": whipsaw_guard.stretch_max(row),
+        "fail_exit": whipsaw_guard.fail_on(row),
+        "fail_level": whipsaw_guard.fail_level(row),
+        "fail_candles": whipsaw_guard.fail_candles(row),
+        "fail_buffer_atr": whipsaw_guard.fail_buffer(row),
+        "peak_guard": whipsaw_guard.peak_on(row),
+        "peak_min_atr": whipsaw_guard.peak_min(row),
+        "peak_climax_atr": whipsaw_guard.peak_climax(row),
+        "peak_stretch_atr": whipsaw_guard.peak_stretch(row),
+        "peak_keep": whipsaw_guard.peak_keep(row),
         "use_or_volume": bool(getattr(row, "use_or_volume", False)),
         "use_or_vwap": bool(getattr(row, "use_or_vwap", False)),
         "use_or_spread": bool(getattr(row, "use_or_spread", False)),
