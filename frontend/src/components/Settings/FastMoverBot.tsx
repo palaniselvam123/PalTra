@@ -1,5 +1,6 @@
 "use client";
 
+import { SAVE_BUTTON } from "@/components/Settings/BotsOverview";
 import { NewTag } from "@/components/ui/NewTag";
 import { useCallback, useEffect, useState } from "react";
 import clsx from "clsx";
@@ -259,7 +260,7 @@ export function FastMoverBot() {
             type="button"
             disabled={busy}
             onClick={save}
-            className="min-h-9 rounded-md px-3 text-xs font-semibold text-sky-300 ring-1 ring-inset ring-sky-400/40 hover:bg-sky-500/10 disabled:opacity-50"
+            data-bots-save className={SAVE_BUTTON}
           >
             Save
           </button>

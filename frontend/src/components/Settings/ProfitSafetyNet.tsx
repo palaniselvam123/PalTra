@@ -1,5 +1,6 @@
 "use client";
 
+import { SAVE_BUTTON } from "@/components/Settings/BotsOverview";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import { SettingsCard } from "@/components/Settings/SettingsCard";
@@ -304,7 +305,7 @@ export function ProfitSafetyNet() {
           type="button"
           disabled={saving}
           onClick={save}
-          className="min-h-9 rounded-md px-4 text-xs font-semibold text-sky-300 ring-1 ring-inset ring-sky-400/40 hover:bg-sky-500/10 disabled:opacity-50"
+          data-bots-save className={SAVE_BUTTON}
         >
           Save
         </button>
