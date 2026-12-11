@@ -6,7 +6,8 @@ import { History, Loader2 } from "lucide-react";
 import { useState } from "react";
 import { NewTag } from "@/components/ui/NewTag";
 import { ResumePickRuns } from "@/components/Scalp/ResumePickRuns";
-import { replayActive, smaApi, type SavedScanColumn } from "@/lib/smaApi";
+import { smaApi, type SavedScanColumn } from "@/lib/smaApi";
+import { gateBacktest, gateNote } from "@/lib/backtestGate";
 import { lastClosedWeekdays } from "@/lib/tradingDays";
 
 const COLUMNS: { value: SavedScanColumn; label: string; hint: string }[] = [
@@ -64,11 +65,7 @@ export function SavedScanBacktest() {
     setNote(null);
     try {
       if (!from || !to || from > to) throw new Error("Pick a From date on or before the To date.");
-      const current = (await smaApi.replayAll().catch(() => null))?.[String(bot)] ?? null;
-      if (current && replayActive(current) && current.status !== "FINISHED") {
-        if (!window.confirm(`Bot ${bot}'s replay is already running. Stop it and start this backtest instead?`)) return;
-      }
-      const got = await smaApi.replaySavedScans({
+      const body: Parameters<typeof smaApi.replaySavedScans>[0] = {
         date: from,
         end_date: to,
         at,
@@ -82,7 +79,13 @@ export function SavedScanBacktest() {
         price_max: priceMax,
         bot,
         play_handoffs: playHandoffs,
-      });
+      };
+      const g = await gateBacktest(bot, { label: `saved-scan backtest, ${from} → ${to}`, queue: { path: "/api/replay/saved-scans", payload: body } });
+      if (g !== "go") {
+        setNote({ ok: g === "queued", text: gateNote(g, bot) ?? "" });
+        return;
+      }
+      const got = await smaApi.replaySavedScans(body);
       const range =
         priceMin || priceMax
           ? `, LTP ${priceMin ? `₹${priceMin.toLocaleString("en-IN")}` : "any"} to ${priceMax ? `₹${priceMax.toLocaleString("en-IN")}` : "any"}`

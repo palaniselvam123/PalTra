@@ -6,6 +6,7 @@ import { ServerAccent } from "@/components/ServerAccent";
 import { ServerStatus } from "@/components/Layout/ServerStatus";
 import { SkipLink } from "@/components/Layout/SkipLink";
 import { TableResizer } from "@/components/Layout/TableResizer";
+import { BacktestBusyHost } from "@/components/Layout/BacktestBusyHost";
 import { TableColumns } from "@/components/Layout/TableColumns";
 
 export const metadata: Metadata = {
@@ -60,6 +61,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <SkipLink />
         <ServerAccent />
         <TableResizer />
+        <BacktestBusyHost />
         <TableColumns />
         <NotificationProvider>
           {children}

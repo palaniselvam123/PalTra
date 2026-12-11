@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { NewTag } from "@/components/ui/NewTag";
 import { backtestBasis } from "@/lib/pnlBasis";
 import { smaApi, type ReplayRun, type RunTune, type TunePlan } from "@/lib/smaApi";
+import { gateBacktest, gateNote } from "@/lib/backtestGate";
 
 /**
  * Find better settings from a backtest's missed entries (backend/miss_tune.py): loosen the checks that held trades
@@ -68,6 +69,16 @@ export function BestSettings({ runId }: { runId: number }) {
   const test = async (key: string, plan: TunePlan) => {
     setTests((t) => ({ ...t, [key]: { runId: null, bot: 0, status: "Starting…" } }));
     try {
+      const run = await smaApi.replayRun(runId).catch(() => null);
+      const bot = Math.min(4, Math.max(1, Number(run?.settings?.bot ?? 1) || 1));
+      const g = await gateBacktest(bot, {
+        label: `best-settings test of run #${runId} (${Object.keys(plan.changes).length} change(s))`,
+        queue: { path: `/api/replay/runs/${runId}/tune-backtest`, payload: { changes: plan.changes, speed: 300 } },
+      });
+      if (g !== "go") {
+        setTests((t) => ({ ...t, [key]: { runId: null, bot, status: gateNote(g, bot) ?? "" } }));
+        return;
+      }
       const info = await smaApi.replayRunTuneBacktest(runId, plan.changes);
       follow(key, info.bot ?? 1, info.run_id ?? null);
     } catch (e) {

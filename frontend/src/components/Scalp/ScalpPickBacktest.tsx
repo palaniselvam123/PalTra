@@ -4,7 +4,8 @@ import { useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
 import { History, Loader2 } from "lucide-react";
-import { replayActive, smaApi } from "@/lib/smaApi";
+import { smaApi } from "@/lib/smaApi";
+import { gateBacktest, gateNote } from "@/lib/backtestGate";
 import { lastClosedWeekdays } from "@/lib/tradingDays";
 import { ResumePickRuns } from "@/components/Scalp/ResumePickRuns";
 import { PickPriceRange, priceRangeText, usePriceRange } from "./PickPriceRange";
@@ -46,11 +47,7 @@ export function ScalpPickBacktest({ universe, minAtr, minValue }: Props) {
     setBusy(true);
     setNote(null);
     try {
-      const current = await smaApi.replayInfo().catch(() => null);
-      if (current && replayActive(current) && current.status !== "FINISHED") {
-        if (!window.confirm("A replay is already running. Stop it and start this backtest instead?")) return;
-      }
-      await smaApi.replayScalpPicks({
+      const body: Parameters<typeof smaApi.replayScalpPicks>[0] = {
         date: range[0],
         end_date: range[range.length - 1],
         universe: pool,
@@ -61,7 +58,17 @@ export function ScalpPickBacktest({ universe, minAtr, minValue }: Props) {
         require_bias: requireBias,
         price_min: price[0],
         price_max: price[1],
+      };
+      // The Scalp page's own picks always play on Bot 1's replay player.
+      const g = await gateBacktest(1, {
+        label: `Scalp pick backtest, ${range[0]} → ${range[range.length - 1]}`,
+        queue: { path: "/api/replay/scalp-picks", payload: body },
       });
+      if (g !== "go") {
+        setNote({ ok: g === "queued", text: gateNote(g, 1) ?? "" });
+        return;
+      }
+      await smaApi.replayScalpPicks(body);
       setNote({
         ok: true,
         text: `Started: ${range[0]} → ${range[range.length - 1]}, top ${topN} of ${pool.length} stocks${priceRangeText(price) ? ` (${priceRangeText(price)})` : ""} at ${pickTime} each day. Downloading candles takes a few minutes, then each day replays; results build up in the SMA terminal's Backtests tab with the day's picks.`,

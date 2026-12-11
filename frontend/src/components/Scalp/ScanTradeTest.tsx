@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import clsx from "clsx";
 import { Loader2, PlayCircle } from "lucide-react";
 import { api, type ActiveHistoryResponse } from "@/lib/api";
-import { smaApi, type ScanTradeLeg, type ScanTradePick, type ScanTradeResult } from "@/lib/smaApi";
+import { replayStartBody, smaApi, type ScanTradeLeg, type ScanTradePick, type ScanTradeResult } from "@/lib/smaApi";
+import { gateBacktest, gateNote } from "@/lib/backtestGate";
 
 /**
  * "Trade a saved scan" on the Most active card (backend/scan_trade_test.py): one saved scan gives the day, the time
@@ -74,7 +75,16 @@ export function ScanTradeTestView() {
     setNote(null);
     setError(null);
     try {
-      await smaApi.replayStart(data.day, data.rows[0].entry_at, 300, undefined, data.rows.map((r) => r.symbol), bot, false, true, "scan_trade");
+      const args = [data.day, data.rows[0].entry_at, 300, undefined, data.rows.map((r) => r.symbol), bot, false, true, "scan_trade"] as const;
+      const g = await gateBacktest(bot, {
+        label: `replay of ${data.rows.length} stock(s) from ${data.rows[0].entry_at} on ${data.day}`,
+        queue: { path: "/api/replay/start", payload: replayStartBody(...args) },
+      });
+      if (g !== "go") {
+        setNote(gateNote(g, bot));
+        return;
+      }
+      await smaApi.replayStart(...args);
       setNote(`Bot ${bot}'s own strategy is now replaying these ${data.rows.length} stocks from ${data.rows[0].entry_at} on ${data.day}. Its result appears in the terminal's Backtests tab (practice money).`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not start the bot's replay");

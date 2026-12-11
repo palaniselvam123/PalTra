@@ -2,10 +2,11 @@
 
 import { NewTag } from "@/components/ui/NewTag";
 import { useEffect, useState, type FormEvent } from "react";
-import { ChevronsLeft, ChevronsRight, History, Loader2, Pause, Play, RotateCcw, Square } from "lucide-react";
+import { ChevronsLeft, ChevronsRight, History, Loader2, Pause, Play, Plus, RotateCcw, Square } from "lucide-react";
 import clsx from "clsx";
 import { money } from "@/lib/format";
-import { smaApi, replayActive, type ReplayInfo, type ResumableRun } from "@/lib/smaApi";
+import { smaApi, replayActive, replayStartBody, type ReplayInfo, type ResumableRun } from "@/lib/smaApi";
+import { gateBacktest, gateNote } from "@/lib/backtestGate";
 
 const HIDE_KEY = "replay.resumeHidden";
 const SESSION_START = 9 * 60 + 15;
@@ -377,7 +378,10 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
   const [playHandoffs, setPlayHandoffs] = useState(true);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  // While a backtest plays, "New backtest" opens the start form under the bar (the busy question then asks).
+  const [newOpen, setNewOpen] = useState(false);
   const active = replayActive(info);
 
   const run = async (fn: () => Promise<ReplayInfo>) => {
@@ -424,25 +428,48 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
     setResumable(null);
   };
 
+  /** Start (or resume) through the busy check: a bot already playing a backtest asks to stop it, queue this, or cancel. */
+  const gated = async (label: string, queue: { path: string; payload: Record<string, unknown> }, fn: () => Promise<ReplayInfo>) => {
+    setBusy(true);
+    setMsg(null);
+    setNote(null);
+    try {
+      const g = await gateBacktest(bot, { label, queue });
+      if (g !== "go") {
+        setNote(gateNote(g, bot));
+        return;
+      }
+      onChanged(await fn());
+      setNewOpen(false);
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : "Replay request failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    void run(() =>
-      smaApi.replayStart(
-        day,
-        asArmed ? "09:15" : start,
-        speed,
-        endDay && endDay !== day ? endDay : undefined,
-        undefined,
-        bot,
-        asArmed,
-        playHandoffs,
-        "replay"
-      )
+    const args = [
+      day,
+      asArmed ? "09:15" : start,
+      speed,
+      endDay && endDay !== day ? endDay : undefined,
+      undefined,
+      bot,
+      asArmed,
+      playHandoffs,
+      "replay",
+    ] as const;
+    const days = endDay && endDay !== day ? `${day} → ${endDay}` : day;
+    void gated(
+      `replay ${days}${asArmed ? " as armed live" : ` of the ${armedCount} armed stock(s)`}`,
+      { path: "/api/replay/start", payload: replayStartBody(...args) },
+      () => smaApi.replayStart(...args),
     );
   };
 
-  if (!active) {
-    return (
+  const startSection = (
       <section aria-label="Replay a past day" className="rounded-xl border border-violet-500/60 bg-violet-500/[0.10]">
         <button
           type="button"
@@ -556,9 +583,14 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
                 </>
               ) : null}
             </p>
-            {msg || info?.error ? (
+            {msg || (!active && info?.error) ? (
               <p role="alert" className="basis-full text-xs text-rose-300">
                 {msg || info?.error}
+              </p>
+            ) : null}
+            {note ? (
+              <p role="status" className="basis-full text-xs text-sky-200">
+                {note}
               </p>
             ) : null}
           </form>
@@ -575,7 +607,13 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
               <button
                 type="button"
                 disabled={busy || live}
-                onClick={() => void run(() => smaApi.replayResume(resumable.id, speed, resumable.bot))}
+                onClick={() =>
+                  void gated(
+                    `resume run #${resumable.id} from day ${resumable.days_done + 1}`,
+                    { path: "/api/replay/resume", payload: { run_id: resumable.id, speed } },
+                    () => smaApi.replayResume(resumable.id, speed, resumable.bot),
+                  )
+                }
                 className="inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-xs font-semibold text-violet-300 ring-1 ring-inset ring-violet-400/40 hover:bg-violet-500/10 disabled:opacity-50"
                 title={live ? "Switch this bot to PAPER to replay" : "Finished days keep their results; the unfinished day plays again from 09:15 with the run's saved settings"}
               >
@@ -592,8 +630,8 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
           </div>
         ) : null}
       </section>
-    );
-  }
+  );
+  if (!active) return startSection;
 
   const clock = clockParts(info?.clock ?? null);
   const autoArm = info?.pick_rule?.kind === "AUTOARM";
@@ -607,6 +645,7 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
   const compact = info?.status === "PLAYING" || info?.status === "PAUSED";
 
   return (
+    <>
     <section
       aria-label="Replay"
       className={clsx(
@@ -678,6 +717,16 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
           ) : null}
           <button
             type="button"
+            aria-expanded={newOpen}
+            onClick={() => setNewOpen((v) => !v)}
+            title="Start another backtest on this bot: you are asked whether to stop this one, queue the new one, or cancel"
+            className="flex min-h-9 items-center gap-1 rounded-md px-2.5 text-xs font-semibold text-violet-50 ring-1 ring-inset ring-violet-300/40 hover:bg-violet-400/15"
+          >
+            <Plus size={13} aria-hidden />
+            New backtest
+          </button>
+          <button
+            type="button"
             disabled={busy}
             onClick={() => void run(() => smaApi.replayControl("stop"))}
             title="End the replay. The chart stays on the replayed day; use Back to live on the chart for today. Open replay positions close at the replay price."
@@ -720,6 +769,13 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
           {msg || info?.error}
         </p>
       ) : null}
+      {note && !newOpen ? (
+        <p role="status" className="mt-1 text-xs text-sky-200">
+          {note}
+        </p>
+      ) : null}
     </section>
+    {newOpen ? <div className="mt-2">{startSection}</div> : null}
+    </>
   );
 }

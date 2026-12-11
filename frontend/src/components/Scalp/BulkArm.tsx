@@ -6,7 +6,8 @@ import Link from "next/link";
 import clsx from "clsx";
 import { ExternalLink, FlaskConical, Loader2, X } from "lucide-react";
 import { api, type LinkServer } from "@/lib/api";
-import { inr, replayActive, smaApi, type SmaConfig, type WalletSize } from "@/lib/smaApi";
+import { inr, replayStartBody, smaApi, type SmaConfig, type WalletSize } from "@/lib/smaApi";
+import { gateBacktest, gateNote } from "@/lib/backtestGate";
 import { NewTag } from "@/components/ui/NewTag";
 import { lastClosedWeekdays } from "@/lib/tradingDays";
 import { ArmServerSwitch, backtestTerminalUrl, type ArmDesk, type ArmServerChoice } from "@/components/Scalp/ArmPicker";
@@ -225,12 +226,14 @@ export function BulkArm({
     setBtBusy(true);
     setBtNote(null);
     try {
-      const all = await smaApi.replayAll().catch(() => null);
-      const current = all?.[String(bot)];
-      if (current && replayActive(current) && current.status !== "FINISHED") {
-        if (!window.confirm(`${desk.name} is already replaying. Stop it and start this backtest instead?`)) return;
+      const args = [days[0], "09:15", 300, days[days.length - 1], armedOk, bot, false, true, "scalp_arm"] as const;
+      const label = `replay of ${armedOk.length} armed stock(s), ${days.length === 1 ? days[0] : `${days[0]} → ${days[days.length - 1]}`}`;
+      const g = await gateBacktest(bot, { label, queue: { path: "/api/replay/start", payload: replayStartBody(...args) } });
+      if (g !== "go") {
+        setBtNote({ ok: g === "queued", text: gateNote(g, bot) ?? "" });
+        return;
       }
-      await smaApi.replayStart(days[0], "09:15", 300, days[days.length - 1], armedOk, bot, false, true, "scalp_arm");
+      await smaApi.replayStart(...args);
       setBtNote({
         ok: true,
         text: `Backtest started on ${desk.name}: ${armedOk.length} stock${armedOk.length === 1 ? "" : "s"} · ${days.length === 1 ? days[0] : `${days[0]} → ${days[days.length - 1]}`}, with the numbers above. Practice money, no orders. Results build up in the SMA terminal's Backtests tab.`,

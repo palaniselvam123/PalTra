@@ -9,7 +9,8 @@ import { ScanListPicker, resolveScanSymbols, useScanLists, type ScanList } from 
 import { TrendPickCompare } from "@/components/Scalp/TrendPickCompare";
 import { NewTag } from "@/components/ui/NewTag";
 import { DAY_CLOSE, PICK_TIMES, fitUntil, untilAfter } from "@/lib/pickWindow";
-import { replayActive, smaApi, type ActivePickBias, type ActivePickRank } from "@/lib/smaApi";
+import { smaApi, type ActivePickBias, type ActivePickRank } from "@/lib/smaApi";
+import { gateBacktest, gateNote } from "@/lib/backtestGate";
 import { lastClosedWeekdays } from "@/lib/tradingDays";
 import { ResumePickRuns } from "@/components/Scalp/ResumePickRuns";
 
@@ -58,11 +59,7 @@ export function ActivePickBacktest({ armed }: { armed: Map<string, string[]> }) 
     try {
       const universe = await resolveScanSymbols(lists as ScanList[], armed.keys());
       if (!universe.length) throw new Error("No stocks in the picked lists.");
-      const current = (await smaApi.replayAll().catch(() => null))?.[String(bot)] ?? null;
-      if (current && replayActive(current) && current.status !== "FINISHED") {
-        if (!window.confirm(`Bot ${bot}'s replay is already running. Stop it and start this backtest instead?`)) return;
-      }
-      await smaApi.replayActivePicks({
+      const body: Parameters<typeof smaApi.replayActivePicks>[0] = {
         date: range[0],
         end_date: range[range.length - 1],
         universe: universe.slice(0, 250),
@@ -76,7 +73,13 @@ export function ActivePickBacktest({ armed }: { armed: Map<string, string[]> }) 
         play_handoffs: playHandoffs,
         price_min: price[0],
         price_max: price[1],
-      });
+      };
+      const g = await gateBacktest(bot, { label: `Most active pick backtest, ${range[0]} → ${range[range.length - 1]}`, queue: { path: "/api/replay/active-picks", payload: body } });
+      if (g !== "go") {
+        setNote({ ok: g === "queued", text: gateNote(g, bot) ?? "" });
+        return;
+      }
+      await smaApi.replayActivePicks(body);
       const by = RANKS.find((r) => r.value === rank)?.label.toLowerCase();
       setNote({
         ok: true,

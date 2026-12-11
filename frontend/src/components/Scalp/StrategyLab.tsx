@@ -7,7 +7,6 @@ import { ScanListPicker, resolveScanSymbols, useScanLists, type ScanList } from 
 import { SortTh, useSort } from "@/components/Terminal/sortable";
 import { money, num, pct } from "@/lib/format";
 import {
-  replayActive,
   smaApi,
   type LabAutoArmBody,
   type StrategyLabCapital,
@@ -21,6 +20,7 @@ import {
   type StrategyLabStop,
   type StrategyLabView,
 } from "@/lib/smaApi";
+import { gateBacktest, gateNote } from "@/lib/backtestGate";
 import { lastClosedWeekdays } from "@/lib/tradingDays";
 import { NewTag } from "@/components/ui/NewTag";
 import { settingLabel } from "@/lib/settingLabels";
@@ -342,10 +342,18 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
     if (!window.confirm(text)) return;
     setBusy(true);
     try {
-      const current = (await smaApi.replayAll().catch(() => null))?.[String(target)] ?? null;
-      const playing = Boolean(current && replayActive(current) && current.status !== "FINISHED");
-      if (playing && !window.confirm(`Bot ${target}'s replay is already running. Stop it and start this one instead?`)) return;
-      await smaApi.strategyLabApply(job.id, { ...choice, reset: resetFirst, stop_replay: playing });
+      // The lab writes these settings on the bot before it replays, and a playing backtest reads the bot's settings
+      // each day, so this one cannot wait in the queue: stop the other or cancel.
+      const g = await gateBacktest(target, {
+        label: `Strategy lab backtest, ${job.first} → ${job.last}`,
+        noQueue:
+          "The Strategy lab saves these settings on the bot before it replays, and the backtest playing now reads the bot's settings each day, so this one cannot wait in the queue: stop the other one, or cancel and try when it has finished.",
+      });
+      if (g !== "go") {
+        setNote({ ok: false, text: gateNote(g, target) ?? "" });
+        return;
+      }
+      await smaApi.strategyLabApply(job.id, { ...choice, reset: resetFirst, stop_replay: true });
       refreshNotPlayed(job.id);
       if (job.pick) {
         // Auto-arm picks: the real auto-arm backtest with the same rule, so the bot arms each stock at its minute.

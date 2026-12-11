@@ -8,7 +8,8 @@ import { ArrowDown, ArrowUp, BellRing, BookOpen, Crosshair, FlaskConical, Gauge,
 import { Navbar } from "@/components/Navbar";
 import { useTradingState } from "@/hooks/useTradingState";
 import { api, type ScalpMonitorResponse, type ScalpRow } from "@/lib/api";
-import { replayActive, smaApi } from "@/lib/smaApi";
+import { replayStartBody, smaApi } from "@/lib/smaApi";
+import { gateBacktest, gateNote } from "@/lib/backtestGate";
 import { useArming } from "@/components/Scalp/useArming";
 import { useServerRole } from "@/hooks/useServerRole";
 import { lastClosedWeekdays } from "@/lib/tradingDays";
@@ -329,12 +330,14 @@ export default function ScalpPage() {
     setBtBusy(true);
     setBtNote(null);
     try {
-      const current = await smaApi.replayInfo().catch(() => null);
-      if (current && replayActive(current) && current.status !== "FINISHED") {
-        const ok = window.confirm("A replay is already running. Stop it and start this backtest instead?");
-        if (!ok) return;
+      const args = [days[0], "09:15", 300, days[days.length - 1], symbols, 1, false, true, "scalp_arm"] as const;
+      const label = `replay of ${symbols.length} stock(s), ${days.length === 1 ? days[0] : `${days[0]} → ${days[days.length - 1]}`}`;
+      const g = await gateBacktest(1, { label, queue: { path: "/api/replay/start", payload: replayStartBody(...args) } });
+      if (g !== "go") {
+        setBtNote({ ok: g === "queued", text: gateNote(g, 1) ?? "" });
+        return;
       }
-      await smaApi.replayStart(days[0], "09:15", 300, days[days.length - 1], symbols, 1, false, true, "scalp_arm");
+      await smaApi.replayStart(...args);
       setBtNote({
         ok: true,
         text: `Backtest started: ${symbols.join(", ")} · ${days.length === 1 ? days[0] : `${days[0]} → ${days[days.length - 1]}`}. It replays your SMA settings (each stock's own, if set) on Groww's past candles — practice money, no orders. A day takes a few minutes; results build up in the SMA terminal's Backtests tab.`,

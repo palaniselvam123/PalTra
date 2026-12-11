@@ -6,7 +6,8 @@ import { DAY_CLOSE, PICK_TIMES, fitUntil, untilAfter } from "@/lib/pickWindow";
 import { Bot, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ScanListPicker, resolveScanSymbols, useScanLists, type ScanList } from "@/components/Scalp/ScanLists";
-import { replayActive, smaApi, type AutoArmBody, type ScalpAlerts } from "@/lib/smaApi";
+import { smaApi, type AutoArmBody, type ScalpAlerts } from "@/lib/smaApi";
+import { gateBacktest, gateNote } from "@/lib/backtestGate";
 import { BacktestQueuePanel } from "@/components/Scalp/BacktestQueue";
 import { lastClosedWeekdays, todayInSession } from "@/lib/tradingDays";
 import { ResumePickRuns } from "@/components/Scalp/ResumePickRuns";
@@ -146,9 +147,13 @@ export function AutoArmReplay({ armed }: { armed: Map<string, string[]> }) {
     setNote(null);
     try {
       const body = await form();
-      const current = (await smaApi.replayAll().catch(() => null))?.[String(bot)] ?? null;
-      if (current && replayActive(current) && current.status !== "FINISHED") {
-        if (!window.confirm(`Bot ${bot}'s replay is already running. Stop it and start this one instead?`)) return;
+      const g = await gateBacktest(bot, {
+        label: `auto-arm replay, ${body.date} → ${body.end_date}`,
+        queue: { path: "/api/replay/auto-arm", payload: { ...body, bot, speed } },
+      });
+      if (g !== "go") {
+        setNote({ ok: g === "queued", text: gateNote(g, bot) ?? "" });
+        return;
       }
       const info = await smaApi.replayAutoArm({ ...body, bot, speed });
       const extra = info.notes?.length ? ` Note: ${info.notes.join(" ")}` : "";

@@ -3563,11 +3563,66 @@ _backtest_wake_task: asyncio.Task | None = None
 async def _queue_start(body: dict, kind: str = "AUTOARM") -> None:
     """Start one queued backtest through the ordinary route (every refusal applies): an auto-arm backtest, or a plain
     replay (a run queued again from the Backtests tab)."""
+    if kind == "ROUTE":
+        await _queued_route(str(body.get("path") or ""), dict(body.get("payload") or {}), int(body.get("bot") or 1),
+                            body.get("origin"))
+        return
     if kind == "REPLAY":
         fields = {k: v for k, v in body.items() if k in ReplayStart.model_fields}
         await replay_start(ReplayStart(**{**fields, "speed": max(SPEEDS)}))
         return
     await replay_auto_arm(AutoArmStart(**{**body, "speed": max(SPEEDS)}))
+
+
+#: Backtest starts the "bot is busy" prompt may queue (path → its body model); tune-backtest carries the run id.
+_TUNE_PATH = re.compile(r"^/api/replay/runs/(\d+)/tune-backtest$")
+
+
+def _queue_route_model(path: str):
+    return {
+        "/api/replay/start": ReplayStart,
+        "/api/replay/auto-arm": AutoArmStart,
+        "/api/replay/trend-picks": TrendPickStart,
+        "/api/replay/active-picks": ActivePickStart,
+        "/api/replay/saved-scans": SavedScanStart,
+        "/api/replay/scalp-picks": ScalpPickStart,
+        "/api/replay/resume": ReplayResume,
+    }.get(path) or (TuneBacktest if _TUNE_PATH.match(path) else None)
+
+
+def _queue_route_body(path: str, payload: dict, bot: int, origin: str | None = None):
+    """The route's own body model for a queued start (ValueError / ValidationError when it does not fit)."""
+    model = _queue_route_model(path)
+    if model is None:
+        raise ValueError("That backtest cannot be queued.")
+    data = dict(payload)
+    if "bot" in model.model_fields:
+        data["bot"] = bot
+    if origin and "origin" in model.model_fields and not data.get("origin"):
+        data["origin"] = origin
+    return model(**data)
+
+
+async def _queued_route(path: str, payload: dict, bot: int, origin: str | None = None) -> None:
+    """Start a queued backtest through its own route (every refusal applies, as when it is pressed)."""
+    body = _queue_route_body(path, payload, bot, origin)
+    if path == "/api/replay/start":
+        await replay_start(body)
+    elif path == "/api/replay/auto-arm":
+        await replay_auto_arm(body)
+    elif path == "/api/replay/trend-picks":
+        await replay_trend_picks(body)
+    elif path == "/api/replay/active-picks":
+        await replay_active_picks(body)
+    elif path == "/api/replay/saved-scans":
+        await replay_saved_scans(body)
+    elif path == "/api/replay/scalp-picks":
+        await replay_scalp_picks(body)
+    elif path == "/api/replay/resume":
+        await replay_resume(body, bot=bot)
+    else:
+        m = _TUNE_PATH.match(path)
+        await replay_run_tune_backtest(int(m.group(1)), body)  # type: ignore[union-attr]
 
 
 def _queue_run_status(run_id: int) -> str | None:
@@ -3655,6 +3710,34 @@ async def backtest_queue_add_replay(body: QueueReplay):
     state = await asyncio.to_thread(backtest_queue.load)
     try:
         item = backtest_queue.add(state, body.model_dump(exclude={"speed"}), kind="REPLAY")
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    await asyncio.to_thread(backtest_queue.save, state)
+    return {"added": item.id, **backtest_queue.view(state)}
+
+
+class QueueAny(BaseModel):
+    """A backtest start queued from the "this bot is busy" prompt: the route it was pressed on and that route's body."""
+    bot: int = Field(default=1, ge=1, le=4)
+    label: str = Field(default="", max_length=120)
+    path: str = Field(max_length=80)
+    payload: dict = Field(default_factory=dict)
+
+
+@app.post("/api/backtest-queue/any")
+async def backtest_queue_add_any(body: QueueAny):
+    """Queue any backtest start (replay, auto-arm, strong-trend / Most active / saved-scan picks, resume, best-settings
+    test) instead of stopping the backtest the bot is playing. It plays through its own route, with every check, when
+    no replay is playing. Practice money; nothing is ordered."""
+    if server_role.is_scanner():
+        raise HTTPException(409, "Backtests run on the main desk or the backtest server, not on the scanner.")
+    try:
+        _queue_route_body(body.path, body.payload, body.bot)
+    except (ValueError, ValidationError) as exc:
+        raise HTTPException(400, f"That backtest cannot be queued: {exc}") from exc
+    state = await asyncio.to_thread(backtest_queue.load)
+    try:
+        item = backtest_queue.add(state, body.model_dump(), kind="ROUTE")
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     await asyncio.to_thread(backtest_queue.save, state)

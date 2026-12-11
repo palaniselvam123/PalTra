@@ -4,7 +4,8 @@ import { useState } from "react";
 import { History, Loader2 } from "lucide-react";
 import { NewTag } from "@/components/ui/NewTag";
 import { resolveScanSymbols, type ScanList } from "@/components/Scalp/ScanLists";
-import { replayActive, smaApi } from "@/lib/smaApi";
+import { smaApi, type AutoArmBody } from "@/lib/smaApi";
+import { gateBacktest, gateNote } from "@/lib/backtestGate";
 import { lastClosedWeekdays } from "@/lib/tradingDays";
 import { PICK_TIMES } from "@/lib/pickWindow";
 import { PickPriceRange, priceRangeText, usePriceRange } from "./PickPriceRange";
@@ -63,11 +64,7 @@ export function BotReadyBacktest({ bot, live, lists, side, armed, crossWithin = 
       const range = days === -1 ? [from, to] : lastClosedWeekdays(days);
       const universe = await resolveScanSymbols(lists, armed.keys());
       if (!universe.length) throw new Error("No stocks in the picked lists.");
-      const current = (await smaApi.replayAll().catch(() => null))?.[String(bot)] ?? null;
-      if (current && replayActive(current) && current.status !== "FINISHED") {
-        if (!window.confirm(`Bot ${bot}'s replay is already running. Stop it and start this one instead?`)) return;
-      }
-      const info = await smaApi.replayAutoArm({
+      const body: AutoArmBody & { speed: number } = {
         date: range[0],
         end_date: range[range.length - 1],
         universe: universe.slice(0, 250),
@@ -85,7 +82,16 @@ export function BotReadyBacktest({ bot, live, lists, side, armed, crossWithin = 
         price_max: price[1],
         ready_enter: enterNow,
         ready_cross: plainSma ? crossWithin : 0,
+      };
+      const g = await gateBacktest(bot, {
+        label: `Bot-ready backtest, ${range[0]} → ${range[range.length - 1]}, ${universe.length} stocks`,
+        queue: { path: "/api/replay/auto-arm", payload: body },
       });
+      if (g !== "go") {
+        setNote({ ok: g === "queued", text: gateNote(g, bot) ?? "" });
+        return;
+      }
+      const info = await smaApi.replayAutoArm(body);
       const extra = info.notes?.length ? ` Note: ${info.notes.join(" ")}` : "";
       setNote({
         ok: true,
