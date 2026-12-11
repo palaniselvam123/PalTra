@@ -138,16 +138,17 @@ class TestCostsAgainstKnownTrade:
 
     ASIANPAINT, 100 shares, entry 2632.32 → exit 2633.78: the price moved
     ₹1.46/share in the trader's favour (₹146 gross) but the trade netted only
-    ₹4.33 because charges took ₹141.67.
+    ₹4.33 because charges took ₹141.67 then. With Groww's rates now (NSE 0.00307 %, brokerage ₹20 or 0.1 %)
+    the same trade costs ₹140.55 and nets ₹5.45.
     """
 
     def test_reproduces_recorded_charges(self):
         entry = estimate_charges("BUY", 2632.32, 100)
         exit_ = estimate_charges("SELL", 2633.78, 100)
         total = entry + exit_
-        assert total == pytest.approx(141.67, abs=1.0)
+        assert total == pytest.approx(140.55, abs=0.05)
 
     def test_net_matches_recorded_pnl(self):
         gross = (2633.78 - 2632.32) * 100
         charges = estimate_charges("BUY", 2632.32, 100) + estimate_charges("SELL", 2633.78, 100)
-        assert gross - charges == pytest.approx(4.33, abs=1.0)
+        assert gross - charges == pytest.approx(5.45, abs=0.05)

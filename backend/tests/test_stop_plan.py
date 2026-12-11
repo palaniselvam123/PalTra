@@ -44,7 +44,8 @@ def _plan(engine, monkeypatch, line=None):  # noqa: F811
     cfg.stop_plan, cfg.plan_be_r, cfg.plan_trail_r = True, 1.5, 2.0
     symbol = (cfg.symbol or "").upper()
     engine.position = OpenPosition(
-        direction="LONG", qty=1, entry_price=100.0, ma_cross_price=100, atr_at_entry=2, sl_trigger=95.0,
+        # 100 shares: with 1 share Groww's ₹5-an-order minimum puts breakeven ~₹11 above the entry
+        direction="LONG", qty=100, entry_price=100.0, ma_cross_price=100, atr_at_entry=2, sl_trigger=95.0,
         sl_order_id="PAPERSL1", entry_order_id="E", entry_time=dt.datetime(2026, 10, 30, 10, 0, tzinfo=IST),
         trade_id=_seed_open_trade(), mode="PAPER", plan_r=5.0, high=100.0, low=100.0,
     )
