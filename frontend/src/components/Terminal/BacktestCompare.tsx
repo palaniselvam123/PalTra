@@ -15,6 +15,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { C, money, short, ticks, Tip, useWidth } from "@/components/PnlDashboard/charts";
 import { settingLabel } from "@/lib/settingLabels";
 import {
+  replayStartBody,
   smaApi,
   type BacktestCompare as Compare,
   type CompareCell,
@@ -22,6 +23,7 @@ import {
   type CompareRank,
 } from "@/lib/smaApi";
 import { isLiveBook, runName } from "@/lib/liveBook";
+import { gateBacktest, gateNote } from "@/lib/backtestGate";
 import { useTitle } from "@/lib/useTitle";
 import { strategyLabel, type Settings } from "./BacktestRuns";
 import { CompareDetailRest, CompareDetailTop, useCompareDetail } from "./CompareDetail";
@@ -395,7 +397,17 @@ function LiveBacktest({ data, onAdd }: { data: Compare; onAdd: (id: number) => v
     const bot = Number(run.settings?.bot ?? run.bot ?? 1);
     note(run.id, { note: "Starting the backtest…", busy: true });
     try {
-      await smaApi.replayStart(run.start_date, "09:15", 300, run.end_date !== run.start_date ? run.end_date : undefined, undefined, bot, true, true, "live_compare");
+      const args = [run.start_date, "09:15", 300, run.end_date !== run.start_date ? run.end_date : undefined, undefined, bot, true, true, "live_compare"] as const;
+      const g = await gateBacktest(bot, {
+        label: `backtest of ${run.label ?? "the live days"} as armed live`,
+        queue: { path: "/api/replay/start", payload: replayStartBody(...args) },
+      });
+      if (g !== "go") {
+        const extra = g === "queued" ? " Add the finished run here from the Backtests tab (tick it and Compare)." : "";
+        note(run.id, { busy: false, note: `${gateNote(g, bot)}${extra}` });
+        return;
+      }
+      await smaApi.replayStart(...args);
     } catch (err) {
       const text = err instanceof Error ? err.message : "The backtest did not start";
       note(run.id, {

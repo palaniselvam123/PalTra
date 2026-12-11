@@ -7,7 +7,8 @@ import { ChevronDown, ChevronRight, FileDown, LineChart, ListPlus, Loader2, Play
 import { BacktestQueuePanel } from "@/components/Scalp/BacktestQueue";
 import clsx from "clsx";
 import { readReverse } from "@/components/Terminal/ReverseOwnSettings";
-import { inr, smaApi, type DaySwing, type ReplayCapitalPeak, type ReplayDayRow, type ReplayOrigin, type ReplayRun, type ReplayRunSource, type ReplayStockRow, type ScalpPick, type ScalpPickRule } from "@/lib/smaApi";
+import { inr, replayStartBody, smaApi, type DaySwing, type ReplayCapitalPeak, type ReplayDayRow, type ReplayOrigin, type ReplayRun, type ReplayRunSource, type ReplayStockRow, type ScalpPick, type ScalpPickRule } from "@/lib/smaApi";
+import { gateBacktest, gateNote } from "@/lib/backtestGate";
 import { SortTh, useSort } from "./sortable";
 import { ColumnHint, inOrder, useColumnOrder } from "@/components/ui/columnOrder";
 import { Badge, Skeleton, pnlTone } from "./ui";
@@ -1106,26 +1107,35 @@ export function BacktestRuns() {
     const ask =
       `Run ${days} again on Bot ${bot} with ${run.symbols.join(", ")}?\n\n` +
       `It uses Bot ${bot}'s settings as they are now (not run #${run.id}'s), so you can compare the two runs. ` +
-      `A replay already playing on Bot ${bot} stops. Practice money only.\n\n` +
+      `If Bot ${bot} is already playing a backtest, you are asked whether to stop it or queue this one. Practice money only.\n\n` +
       `The new run is tagged "from run #${run.id}". Notes for it (optional, e.g. what you changed):`;
     const note = window.prompt(ask, "");
     if (note === null) return;
     setStarting(run.id);
-    smaApi
-      .replayStart(
-        run.start_date,
-        run.start_time || "09:15",
-        300,
-        run.end_date,
-        run.symbols,
-        bot,
-        Boolean(run.settings.as_armed),
-        Boolean(run.settings.play_handoffs),
-        // Run again keeps where the run came from (its source tag).
-        (typeof run.settings.origin === "string" ? run.settings.origin : "replay") as ReplayOrigin,
-        { from_run: run.id, run_note: note }
-      )
-      .then(() => {
+    const args = [
+      run.start_date,
+      run.start_time || "09:15",
+      300,
+      run.end_date,
+      run.symbols,
+      bot,
+      Boolean(run.settings.as_armed),
+      Boolean(run.settings.play_handoffs),
+      // Run again keeps where the run came from (its source tag).
+      (typeof run.settings.origin === "string" ? run.settings.origin : "replay") as ReplayOrigin,
+      { from_run: run.id, run_note: note },
+    ] as const;
+    gateBacktest(bot, {
+      label: `run #${run.id} again (${days})`,
+      queue: bot <= 4 ? { path: "/api/replay/start", payload: replayStartBody(...args) } : undefined,
+    })
+      .then(async (g) => {
+        if (g !== "go") {
+          setQueueNote(gateNote(g, bot));
+          if (g === "queued") setQueueKey((k) => k + 1);
+          return;
+        }
+        await smaApi.replayStart(...args);
         setError(null);
         load();
       })

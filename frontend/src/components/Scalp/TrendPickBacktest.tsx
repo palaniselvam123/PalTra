@@ -9,7 +9,8 @@ import { CalendarClock, Loader2, TrendingUp } from "lucide-react";
 import { useEffect, useState } from "react";
 import { TrendPickCompare } from "@/components/Scalp/TrendPickCompare";
 import { ScanListPicker, resolveScanSymbols, useScanLists, type ScanList } from "@/components/Scalp/ScanLists";
-import { replayActive, smaApi, type TrendPickDirection, type TrendPicksAuto } from "@/lib/smaApi";
+import { smaApi, type TrendPickDirection, type TrendPicksAuto } from "@/lib/smaApi";
+import { gateBacktest, gateNote } from "@/lib/backtestGate";
 import { lastClosedWeekdays } from "@/lib/tradingDays";
 import { GuideBar } from "./GuideBar";
 import { PickPriceRange, priceRangeText, usePriceRange, type PriceRange } from "./PickPriceRange";
@@ -63,11 +64,7 @@ export function TrendPickBacktest({ armed }: { armed: Map<string, string[]> }) {
     try {
       const universe = await resolveScanSymbols(lists, armed.keys());
       if (!universe.length) throw new Error("No stocks in the picked lists.");
-      const current = (await smaApi.replayAll().catch(() => null))?.[String(bot)] ?? null;
-      if (current && replayActive(current) && current.status !== "FINISHED") {
-        if (!window.confirm(`Bot ${bot}'s replay is already running. Stop it and start this backtest instead?`)) return;
-      }
-      await smaApi.replayTrendPicks({
+      const body: Parameters<typeof smaApi.replayTrendPicks>[0] = {
         date: range[0],
         end_date: range[range.length - 1],
         universe: universe.slice(0, 250),
@@ -82,7 +79,13 @@ export function TrendPickBacktest({ armed }: { armed: Map<string, string[]> }) {
         play_handoffs: playHandoffs,
         price_min: price[0],
         price_max: price[1],
-      });
+      };
+      const g = await gateBacktest(bot, { label: `strong-trend pick backtest, ${range[0]} → ${range[range.length - 1]}`, queue: { path: "/api/replay/trend-picks", payload: body } });
+      if (g !== "go") {
+        setNote({ ok: g === "queued", text: gateNote(g, bot) ?? "" });
+        return;
+      }
+      await smaApi.replayTrendPicks(body);
       setNote({
         ok: true,
         text: `Started on Bot ${bot}: ${range[0]} → ${range[range.length - 1]}, each day the top ${topN} strong trends at ${pickTime} out of ${Math.min(universe.length, 250)} stocks${priceRangeText(price) ? ` (${priceRangeText(price)})` : ""}, traded from ${pickTime} to ${fitUntil(until, pickTime)}${playHandoffs ? ", hand-offs to Bot 2 / Bot 3 played inside the run" : ""}. Downloading the candles takes a few minutes; the result builds up in the terminal's Backtests tab, with each day's picks.`,

@@ -56,7 +56,8 @@ class Item:
     label: str = ""
     origin: str = "manual"  # manual | schedule
     #: AUTOARM = an auto-arm backtest (AutoArmStart body); REPLAY = an ordinary replay (ReplayStart body), e.g. a run
-    #: queued again from the Backtests tab.
+    #: queued again from the Backtests tab; ROUTE = any other backtest start queued from the "bot is busy" prompt
+    #: (body: bot, label, path = one of main's queueable start routes, payload = that route's body).
     kind: str = "AUTOARM"
     status: str = "QUEUED"  # QUEUED | PLAYING | DONE | FAILED | STOPPED | INTERRUPTED | CANCELLED
     added_at: float = 0.0
@@ -154,6 +155,8 @@ def _days(body: dict) -> str:
 
 
 def label_for(body: dict, kind: str = "AUTOARM") -> str:
+    if kind == "ROUTE":
+        return f"Bot {body.get('bot', 1)} · {str(body.get('label') or 'backtest')[:80]}"
     if kind == "REPLAY":
         if body.get("as_armed"):
             what = "as armed live"
@@ -173,7 +176,7 @@ def label_for(body: dict, kind: str = "AUTOARM") -> str:
 
 def add(state: State, body: dict, origin: str = "manual", kind: str = "AUTOARM") -> Item:
     """Raises ValueError when the queue is full or the body has no day."""
-    if not body.get("date"):
+    if kind != "ROUTE" and not body.get("date"):
         raise ValueError("Pick the days to backtest.")
     if sum(1 for i in state.items if i.status == "QUEUED") >= MAX_QUEUED:
         raise ValueError(f"The queue holds at most {MAX_QUEUED} waiting backtests.")

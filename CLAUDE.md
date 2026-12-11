@@ -2361,6 +2361,15 @@ spinning top), body and range) / Matched / Call columns
   awake (`runner.busy`); the desk wakes it for the schedule (`wake_loop`, BACKTEST_URL + BACKTEST_LINK_TOKEN on the desk:
   from 15:31, then at the time `GET /api/link/backtest/queue-due` answers). Kept in `backtest_queue.json` next to the SMA DB
   (`BACKTEST_QUEUE_FILE`). `GET /api/backtest-queue`.
+  **"This bot is busy" on every backtest start** (owner's request; display + queue only): every start button (terminal
+  replay bar, its "New backtest" while one plays, Run again, Resume, Compare's live-day backtest, best-settings test, and
+  the Scalp page's Backtest these / Arm ticked / scan-trade / auto-arm / Bot-ready / strong-trend / Most active / saved-scan
+  / Scalp-pick / Strategy lab starts) first calls `lib/backtestGate.ts` `gateBacktest(bot, …)`: when that bot's replay
+  player is LOADING / PLAYING / PAUSED, `components/Layout/BacktestBusyHost.tsx` (root layout) asks **Stop it and run this
+  one** (`POST /api/replay/control?bot=` stop, wait until idle, then the start), **Add to the queue** (`POST
+  /api/backtest-queue/any` {bot, label, path, payload}: kind `ROUTE`, played later through that route's own handler,
+  `main._queued_route`, whitelist `_queue_route_model`: replay start, auto-arm, trend / active / saved-scan / scalp picks,
+  resume, tune-backtest) or **Cancel**. The Strategy lab cannot queue (it writes the bot's settings before replaying).
 - `backend/active_picks.py` – **Most active pick backtest** (practice money, no order path, nothing armed; the Most active
   card's fourth view "Backtest", `components/Scalp/ActivePickBacktest.tsx`): the strong-trend pick backtest done the Most
   active way. For each day of a replay range, at `pick_time` every stock of the universe (scan lists, up to `MAX_UNIVERSE`

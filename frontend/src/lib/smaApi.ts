@@ -3692,6 +3692,38 @@ export type BacktestQueue = {
   };
 };
 
+/** The body of POST /api/replay/start (`smaApi.replayStart`); also what the backtest queue keeps for a queued replay.
+ * `asArmed`: the stocks the bot had armed on those days, each traded only while it was armed live (arm log).
+ * `playHandoffs`: a stock handed to Bot 2 / Bot 3 stays in the run on that bot's settings (handoff_chain.py). */
+export function replayStartBody(
+  date: string,
+  start: string,
+  speed: number,
+  endDate?: string,
+  symbols?: string[],
+  bot = 1,
+  asArmed = false,
+  playHandoffs = true,
+  /** Where it is started from (backend run_source.ORIGINS), shown as the run's source tag. */
+  origin?: ReplayOrigin,
+  /** The completed run it is started from (Run again) and the person's notes on the new run. */
+  extra?: { from_run?: number; run_note?: string }
+) {
+  return {
+    date,
+    end_date: endDate || null,
+    start,
+    speed,
+    symbols: symbols?.length ? symbols : null,
+    bot,
+    ...(asArmed ? { as_armed: true } : {}),
+    play_handoffs: playHandoffs,
+    ...(origin ? { origin } : {}),
+    ...(extra?.from_run ? { from_run: extra.from_run } : {}),
+    ...(extra?.run_note?.trim() ? { run_note: extra.run_note.trim() } : {}),
+  };
+}
+
 export const smaApi = {
   /** Backtest queue (backend backtest_queue.py): auto-arm backtests played one after another, and a daily schedule.
    * Practice money; nothing is armed or ordered. */
@@ -3712,6 +3744,13 @@ export const smaApi = {
     from_run?: number;
     run_note?: string;
   }) => request<BacktestQueue & { added: string }>("/api/backtest-queue/replay", { method: "POST", body: JSON.stringify(body) }),
+  /** Queue any backtest start (the "this bot is busy" prompt, lib/backtestGate.ts): it plays later through `path`
+   * with `payload`, every check applying, once no replay is playing. */
+  backtestQueueAny: (body: { bot: number; label: string; path: string; payload: Record<string, unknown> }) =>
+    request<BacktestQueue & { added: string }>("/api/backtest-queue/any", { method: "POST", body: JSON.stringify(body) }, 20000, false),
+  /** Stop one bot's replay, whichever desk the page is on. */
+  replayStopBot: (bot: number) =>
+    request<ReplayInfo>(`/api/replay/control?bot=${bot}`, { method: "POST", body: JSON.stringify({ action: "stop" }) }, 20000, false),
   backtestQueueRemove: (id: string) => request<BacktestQueue>(`/api/backtest-queue/${encodeURIComponent(id)}`, { method: "DELETE" }),
   backtestQueueClear: () => request<BacktestQueue>("/api/backtest-queue/clear", { method: "POST" }),
   backtestQueuePause: (paused: boolean) =>
@@ -4465,37 +4504,12 @@ export const smaApi = {
     ),
   /** `asArmed`: the stocks the bot had armed on those days, each traded only while it was armed live (arm log). */
   /** `playHandoffs`: a stock handed to Bot 2 / Bot 3 stays in the run on that bot's settings (handoff_chain.py). */
-  replayStart: (
-    date: string,
-    start: string,
-    speed: number,
-    endDate?: string,
-    symbols?: string[],
-    bot = 1,
-    asArmed = false,
-    playHandoffs = true,
-    /** Where it is started from (backend run_source.ORIGINS), shown as the run's source tag. */
-    origin?: ReplayOrigin,
-    /** The completed run it is started from (Run again) and the person's notes on the new run. */
-    extra?: { from_run?: number; run_note?: string }
-  ) =>
+  replayStart: (...args: Parameters<typeof replayStartBody>) =>
     request<ReplayInfo>(
       "/api/replay/start",
       {
         method: "POST",
-        body: JSON.stringify({
-          date,
-          end_date: endDate || null,
-          start,
-          speed,
-          symbols: symbols?.length ? symbols : null,
-          bot,
-          ...(asArmed ? { as_armed: true } : {}),
-          play_handoffs: playHandoffs,
-          ...(origin ? { origin } : {}),
-          ...(extra?.from_run ? { from_run: extra.from_run } : {}),
-          ...(extra?.run_note?.trim() ? { run_note: extra.run_note.trim() } : {}),
-        }),
+        body: JSON.stringify(replayStartBody(...args)),
       },
       20000
     ),

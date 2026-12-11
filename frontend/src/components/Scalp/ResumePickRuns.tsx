@@ -12,6 +12,7 @@ import { Loader2, Play, RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { smaApi, type ResumableRun } from "@/lib/smaApi";
+import { gateBacktest, gateNote } from "@/lib/backtestGate";
 
 const HIDE_KEY = "scalp.resume.hidden";
 const BOTS = [1, 2, 3, 4];
@@ -71,6 +72,14 @@ export function ResumePickRuns({ kinds, label }: { kinds: PickKind[]; label: str
     setBusy(run.id);
     setError(null);
     try {
+      const g = await gateBacktest(run.bot, {
+        label: `resume run #${run.id} from day ${run.days_done + 1}`,
+        queue: { path: "/api/replay/resume", payload: { run_id: run.id, speed: 300 } },
+      });
+      if (g !== "go") {
+        setNote(gateNote(g, run.bot));
+        return;
+      }
       await smaApi.replayResume(run.id, 300, run.bot);
       setNote(
         `Run #${run.id} carries on from day ${run.days_done + 1} on Bot ${run.bot}'s replay. Follow it on the terminal (Bot ${run.bot}) or in the Backtests tab.`,
