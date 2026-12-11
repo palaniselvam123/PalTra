@@ -3346,6 +3346,9 @@ export type BacktestCompare = {
   overall: CompareRank[];
   verdict: CompareVerdict;
   curve: { days: string[]; runs: Record<string, (number | null)[]> };
+  /** Each run's P&L per day as [before charges, after charges], whatever the basis; null = the run did not play
+   * that day. Missing on an older server. */
+  day_pnl?: { days: string[]; runs: Record<string, ([number, number] | null)[]> };
   by_stock: {
     rows: {
       symbol: string;

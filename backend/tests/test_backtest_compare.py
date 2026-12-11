@@ -262,3 +262,23 @@ def test_market_reads_give_each_entry_the_last_saved_most_active_read(db, tmp_pa
     assert (read["rvol"], read["value_cr"], read["buy_pct"]) == (2.2, 45.0, 70.0)
     assert TestClient(app).get("/api/replay/runs/999999/market-reads").status_code == 404
     scan_history._ACTIVE_CACHE.clear()
+
+
+def test_day_pnl_carries_before_and_after_charges_whatever_the_basis():
+    trades = [tr(1, D[0], "TCS", 100), tr(1, D[0], "INFY", -40), tr(2, D[1], "TCS", 60, charges=5.0)]
+    for basis in ("gross", "net"):
+        out = bc.analyze([run(1, days=D[:2]), run(2, days=D[:2])], trades, basis=basis)
+        dp = out["day_pnl"]
+        assert dp["days"] == D[:2]
+        # Run 1: +100 - 40 before charges, 10 charges each; a played day without trades is ₹0.
+        assert dp["runs"][1] == [[60.0, 40.0], [0.0, 0.0]]
+        assert dp["runs"][2] == [[0.0, 0.0], [60.0, 55.0]]
+
+
+def test_day_pnl_is_none_on_a_day_a_run_did_not_play():
+    a = run(1, days=D[:1])
+    b = run(2, days=D[1:2])           # no common day: each run over its own days
+    out = bc.analyze([a, b], [tr(1, D[0], "TCS", 100), tr(2, D[1], "TCS", 30)])
+    dp = out["day_pnl"]
+    assert dp["days"] == D[:2]
+    assert dp["runs"][1] == [[100.0, 90.0], None] and dp["runs"][2] == [None, [30.0, 20.0]]

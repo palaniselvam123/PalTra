@@ -25,6 +25,7 @@ import { isLiveBook, runName } from "@/lib/liveBook";
 import { useTitle } from "@/lib/useTitle";
 import { strategyLabel, type Settings } from "./BacktestRuns";
 import { CompareDetailRest, CompareDetailTop, useCompareDetail } from "./CompareDetail";
+import { DayWeekCharts } from "./CompareDayWeek";
 import { ThemeToggle } from "./Header";
 import { SortTh, useSort } from "./sortable";
 import { REASON_SHORT } from "./TradeHistoryTable";
@@ -360,6 +361,12 @@ export function BacktestCompare() {
               ))}
             </div>
             <RunningTotals data={data} />
+          </Section>
+          <Section
+            title="P&L day by day and week by week"
+            hint={`Each run's P&L per ${data.ground.days_filtered ? "day every run finished" : "day it played"}${data.ground.stocks_filtered ? ", on the stocks every run played" : ""}, before and after charges. Weeks start on Monday.`}
+          >
+            <DayWeekCharts data={data} tag={(r, i) => <RunTag run={r} i={i} base={r.id === data.base} />} />
           </Section>
           <CompareDetailRest data={data} loaded={loaded} />
           <Differences data={data} tag={tag} />
