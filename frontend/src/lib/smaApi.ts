@@ -2415,6 +2415,45 @@ export type SafetyNetRule = {
   strong_keep?: number;
 };
 export type DayTslRuleSet = { sl: number; step: number; move: number };
+
+/** One stock's best safety net from its own past P&L (backend stock_net.py). */
+export type StockNetPick = {
+  rule: SafetyNetRule;
+  total: number;
+  worst: number;
+  diff: number;
+  closed_early: number;
+  better: number;
+  worse: number;
+  losing_days: number;
+  holds: boolean;
+};
+export type StockNetRow = {
+  symbol: string;
+  days: number;
+  armed: boolean;
+  hold: { total: number; worst: number; best: number; losing_days: number; day_best_avg: number; day_low_avg: number };
+  /** The best single time of day to close it every day, against holding. */
+  time: { at: string; total: number; worst: number; diff: number; losing_days: number } | null;
+  pick: StockNetPick | null;
+  picks: Partial<Record<SafetyNetJudge, StockNetPick | null>>;
+  verdict: "NET" | "TIME" | "HOLD" | "AVOID" | "FEW";
+  why: string;
+};
+export type StockNetBest = {
+  source: "market" | "replay";
+  runs: number[];
+  bot: number;
+  mode: string;
+  scope: "ARMED" | "ALL";
+  judge: SafetyNetJudge;
+  rows: StockNetRow[];
+  answer: string[];
+  totals: { stocks: number; judged: number; hold: number; best: number; diff: number };
+  missing: string[];
+  left_out: number;
+  min_days: number;
+};
 export type SafetyNetSet = BestSet<SafetyNetRule>;
 export type SafetyNetBest = BestNumbers<SafetyNetRule>;
 export type DayTslBest = BestNumbers<DayTslRuleSet>;
@@ -4095,6 +4134,12 @@ export const smaApi = {
     const params = new URLSearchParams();
     for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null) params.set(k, String(v));
     return request<SafetyNetTry>(`/api/bots/guard/try?${params}`, undefined, 30000);
+  },
+  /** Each stock's best safety net / exit time from its own past P&L (read-only; about half a second a stock). */
+  stockNetBest: (q: { source: "market" | "replay"; runs?: string; last?: number; days?: number; bot: number; scope: "ARMED" | "ALL"; judge: SafetyNetJudge }) => {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null && v !== "") params.set(k, String(v));
+    return request<StockNetBest>(`/api/stock-net/best?${params}`, undefined, 180000, false);
   },
   /** Many sets of the safety net's numbers played on the same past days, best first by `judge` (read-only). */
   findProfitNet: (q: { source: "market" | "replay"; run?: number; judge: SafetyNetJudge }) => {

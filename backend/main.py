@@ -96,6 +96,7 @@ import first_candles
 import carry_scan
 import turn_scan
 import bot_scan
+import stock_net
 import candles as candles_mod
 import groww_pressure
 import open_pnl_log
@@ -8291,6 +8292,60 @@ async def all_bots_guard_try_best(
     curves = await asyncio.to_thread(_guard_try_days, source, run, days)
     out = await asyncio.to_thread(all_bots_guard.best_numbers, curves, judge)
     return {"source": source, "run": run, **out}
+
+
+def _stock_net_days(source: str, runs: list[int], days: int) -> dict[str, list[dict]]:
+    """Each stock's own P&L curve per past day (stock_net.stock_days): the given backtest runs, or the bots' market
+    days (Bots 1-4 added up). A DB read: call it off the event loop."""
+    if source == "replay":
+        built = _dash_replay_days(runs, "gross", None, 0)
+    else:
+        built = _dash_market_days(["1", "2", "3", "4"], None, None, "gross", None, 0)
+        kept = open_pnl_log.closed_days()
+        built = [d for d in built if d["key"] in kept][-days:]
+    return stock_net.stock_days(built, pnl_dashboard.GRID)
+
+
+@app.get("/api/stock-net/best")
+async def stock_net_best(
+    source: Literal["market", "replay"] = "replay",
+    runs: str = Query("", description="Backtest run ids, comma separated (source=replay); blank = the bot's latest runs"),
+    last: int = Query(5, ge=1, le=20, description="With no runs named: the bot's latest finished runs to read"),
+    days: int = Query(30, ge=5, le=pnl_dashboard.MAX_DAYS, description="Market days to read (source=market)"),
+    bot: int = Query(1, ge=1, le=5, description="The bot whose armed stocks (and latest runs) are read"),
+    scope: Literal["ARMED", "ALL"] = "ARMED",
+    judge: Literal["MOST", "SAFEST", "BALANCED"] = "BALANCED",
+):
+    """Stock-wise safety net (stock_net.py): for each stock, the best loss quit / net start / keep % / exit time found
+    on its own past P&L, against holding to the close. `scope` ARMED = the stocks armed on `bot` now, ALL = every stock
+    in the records. Read-only: nothing is saved, armed or ordered."""
+    ids: list[int] = []
+    if source == "replay":
+        try:
+            ids = [int(x) for x in runs.split(",") if x.strip()]
+        except ValueError:
+            raise HTTPException(400, "Run ids must be numbers, separated by commas.") from None
+        if any(i < 1 for i in ids) or len(ids) > 20:
+            raise HTTPException(400, "Name 1 to 20 backtest runs.")
+        if not ids:
+            logged = await asyncio.to_thread(open_pnl_log.replay_runs, min(bot, 4), 200)
+            ids = [int(r["run_id"]) for r in logged][:last]
+        if not ids:
+            raise HTTPException(400, f"Bot {bot} has no backtest run with a P&L log yet. Run a backtest first, or read the market days.")
+    mode = "PAPER"
+    try:
+        cfg = _bot_engine_for(bot).load_config()
+        armed = [s.upper() for s in trade_names(cfg)]
+        mode = (cfg.trading_mode or "PAPER").upper()
+    except KeyError:
+        armed = []
+    if scope == "ARMED" and not armed:
+        raise HTTPException(400, f"Bot {bot} has no armed stocks. Arm some, or read every stock in the records.")
+    by_stock = await asyncio.to_thread(_stock_net_days, source, ids, days)
+    out = await asyncio.to_thread(stock_net.analyze, by_stock, judge, armed if scope == "ARMED" else None)
+    for row in out["rows"]:
+        row["armed"] = row["symbol"] in armed
+    return {"source": source, "runs": ids, "bot": bot, "mode": mode, "scope": scope, **out}
 
 
 class PnlAlertSettings(BaseModel):

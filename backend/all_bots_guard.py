@@ -316,7 +316,7 @@ def _levels(values: list[float]) -> list[float]:
     return sorted({_nice(float(np.percentile(vals, p))) for p in BEST_LEVEL_PCTS} - {0.0})
 
 
-def best_numbers(days: list[dict], judge: str = "MOST") -> dict:
+def best_numbers(days: list[dict], judge: str = "MOST", options: bool = True) -> dict:
     """Every set of the net's numbers from a grid built on these days (loss quit: none or the days' usual lows; start:
     the days' usual bests; keep %; a second step at 1.5 / 2 / 3 × the start with a higher keep, or none), each played
     on every day minute by minute as `try_days` plays it, against holding to the close. Read-only.
@@ -325,7 +325,8 @@ def best_numbers(days: list[dict], judge: str = "MOST") -> dict:
     BALANCED = the most P&L among sets that beat holding overall and in both halves of the days (less likely luck) and
     lose no more on their worst day than holding. Sets that close no day early are left out (they are holding), and
     sets that play out the same are listed once, the simplest first. `rows` = the best BEST_TOP by `judge`. The picks and rows are played again with
-    `try_days`, so their figures are exact. `days` as `try_days` takes them."""
+    `try_days`, so their figures are exact. `days` as `try_days` takes them. `options` False leaves the net's two
+    options (a time it waits for, strong-start days) out: the plain sets only (stock_net.py, much quicker)."""
     import numpy as np
 
     judge = judge if judge in BEST_JUDGES else "MOST"
@@ -392,7 +393,7 @@ def best_numbers(days: list[dict], judge: str = "MOST") -> dict:
             clocks.append(np.array([(_minute(times[i]) if i < len(times) else None) or 10**6
                                     for i in range(len(curve))], dtype=float))
     timed = any(np.any(ck < 10**6) for ck in clocks)
-    if timed:
+    if timed and options:
         bases: list[dict] = []
         for judge_ in BEST_JUDGES:
             keyf = (lambda r: (r["worst"], r["total"])) if judge_ == "SAFEST" else (lambda r: (r["holds"], r["total"])) \
@@ -455,7 +456,7 @@ def best_numbers(days: list[dict], judge: str = "MOST") -> dict:
                 **_played(played["totals"], played["rows"], "with_net"), "holds": r["holds"]}
 
     out = _best_out(scored, hold, judge, exact)
-    return {**out, "days": n, "tried": tried, "options": _options_table(scored, judge, exact),
+    return {**out, "days": n, "tried": tried, "options": _options_table(scored, judge, exact) if options else None,
             "grid": {"stops": stops, "starts": starts, "keeps": list(BEST_KEEPS), "keep2s": list(BEST_KEEP2S),
                      "step2_x": list(BEST_STEP2_X)}}
 
