@@ -299,6 +299,10 @@ class AutoArmRule:
     #: the replayed bot's own entry signal and every entry check agree (ReplayEngine's ready gate, asked every
     #: `every_min`); the day's `max_day` then counts the stocks really armed, in the order they became ready.
     ready_strong: bool = False
+    #: The Bot-ready backtest (source READY) only: `ready_enter` = enter at once when a stock is armed (the verdict's
+    #: side, entry reason BOT_READY); `ready_cross` N > 0 = a plain SMA signal needs a cross within N closed candles.
+    ready_enter: bool = False
+    ready_cross: int = 0
     #: {IST day ISO: [(HH:MM, symbol, BUY/SELL, pct)]} from the saved Most active scans, filled before the run.
     active_hits: dict = field(default_factory=dict)
     kind: str = KIND
@@ -323,7 +327,7 @@ class AutoArmRule:
             "max_day": self.max_day,
             "price_min": self.price_min, "price_max": self.price_max,
             "force_strong": self.force_strong, "force_pressure": self.force_pressure,
-            "ready_strong": self.ready_strong,
+            "ready_strong": self.ready_strong, "ready_enter": self.ready_enter, "ready_cross": self.ready_cross,
             "until": self.until.strftime("%H:%M") if self.until else None,
             "active_days": sorted(self.active_hits),
         }

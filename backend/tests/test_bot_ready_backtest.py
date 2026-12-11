@@ -102,3 +102,54 @@ def test_api_takes_the_ready_source_and_needs_stocks(tmp_path, monkeypatch):
         bad = client.post("/api/replay/auto-arm", json={"date": "2026-11-02", "source": "READY"})
         assert bad.status_code == 400 and "stocks" in bad.json()["detail"]
     database.reset_engine()
+
+
+@pytest.mark.asyncio
+async def test_enter_when_armed_orders_each_stock_the_minute_the_gate_arms_it(monkeypatch, tmp_path):
+    import replay as replay_mod
+    from database import session_factory
+    from models import ReplayRun, TradeLog
+    from replay import ReplaySession
+
+    monkeypatch.setenv("SMA_DATABASE_URL", f"sqlite:///{tmp_path}/e.db")
+    import database
+
+    database.reset_engine()
+    database.init_db()
+
+    async def fake_fetch(broker, symbol, start, end):  # noqa: ARG001
+        return _frames()
+
+    monkeypatch.setattr(replay_mod, "fetch_frame", fake_fetch)
+    monkeypatch.setattr(replay_mod, "SESSION_END", dt.time(12, 0))
+    monkeypatch.setattr(replay_mod, "STEP_SECONDS", 60)
+    monkeypatch.setattr(replay_mod, "CPU_SHARE", 1000.0)
+    monkeypatch.setattr(replay_mod, "LOOP_SECONDS", 0.01)
+
+    rule = auto_arm.AutoArmRule(source=auto_arm.READY, first=dt.time(9, 30), last=dt.time(11, 0), every_min=5,
+                                max_day=2, ready_enter=True)
+    session = ReplaySession()
+    await session.begin(object(), ["AAA", "BBB"], DAYS[1], dt.time(9, 30), 1_000_000, end_day=DAYS[1],
+                        settings={"qty": 10}, rule=rule)
+    for _ in range(600):
+        await asyncio.sleep(0.05)
+        if session.status in ("FINISHED", "ERROR"):
+            break
+    assert session.status == "FINISHED", session.error
+    picks = {p["symbol"]: p for p in session.info()["picks"][DAYS[1].isoformat()]}
+    with session_factory()() as s:
+        run = s.get(ReplayRun, session.run_id)
+        saved = json.loads(run.settings)["scalp_pick"]
+        trades = s.query(TradeLog).filter(TradeLog.run_id == run.id).order_by(TradeLog.id).all()
+    assert saved["ready_enter"] is True and saved["ready_cross"] == 0
+    first = {}
+    for t in trades:
+        first.setdefault(t.symbol, t)
+    assert set(first) == {"AAA", "BBB"}
+    for symbol, t in first.items():
+        # Entered on the armed minute, on the side the bot's own reading gave.
+        assert t.entry_reason == "BOT_READY", (symbol, t.entry_reason)
+        at = dt.datetime.combine(DAYS[1], dt.time.fromisoformat(picks[symbol]["at"]), tzinfo=IST)
+        assert 0 <= (t.entry_time.replace(tzinfo=t.entry_time.tzinfo or IST) - at).total_seconds() <= 60
+        assert t.direction == picks[symbol]["side"]
+    database.reset_engine()

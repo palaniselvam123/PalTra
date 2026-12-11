@@ -3549,6 +3549,9 @@ export type AutoArmBody = {
   force_pressure?: boolean;
   /** Trend quality picks armed only once the replayed bot would trade them at once. */
   ready_strong?: boolean;
+  /** Bot-ready backtest (source READY): enter at once when a stock is armed; plain SMA signal needs a cross within N candles (0 = any). */
+  ready_enter?: boolean;
+  ready_cross?: number;
   /** Where it was started (backend run_source.ORIGINS); display only. */
   origin?: string;
 };
@@ -5102,6 +5105,8 @@ export type BotScanRow = {
   signal: string | null;
   price: number | null;
   failed?: boolean;
+  /** Closed candles since the SMAs crossed to this side (only with "a fresh cross within"). */
+  cross_age?: number | null;
 };
 
 export type BotScanSettings = {
@@ -5114,10 +5119,22 @@ export type BotScanSettings = {
   /** Ready stocks are put on the bot's Trade list after each pass (PAPER bots only). */
   arm: boolean;
   arm_max_day: number;
+  /** Right after this scan arms a stock, the bot reads it again and enters at once when still ready (PAPER bots only). */
+  enter: boolean;
+  /** Plain SMA signal: the SMAs crossed within this many closed candles (0 = the SMAs' side is enough). */
+  cross_within: number;
 };
 
 /** What a bot's saved settings ask for, in plain words. */
-export type BotScanRules = { signal: string; checks: string[]; candle: number };
+export type BotScanRules = {
+  signal: string;
+  checks: string[];
+  candle: number;
+  /** The bot's entry mode as the scan reads it; `read` false = a mode it cannot read (gap mode, executed volume only). */
+  mode?: "SMA" | "STACK" | "COLOUR" | "PATTERN" | "NTH_CANDLE" | "GAP" | "FLOW";
+  read?: boolean;
+  flip?: boolean;
+};
 
 export type BotScan = {
   running: boolean;
@@ -5137,7 +5154,7 @@ export type BotScan = {
   settings: BotScanSettings;
   paused: boolean;
   every_choices: number[];
-  recent: { at: string; bot: number; bot_name?: string; ready: number; armed: string[]; already: string[]; skipped: { symbol: string; why: string }[]; error: string | null }[];
+  recent: { at: string; bot: number; bot_name?: string; ready: number; armed: string[]; already: string[]; skipped: { symbol: string; why: string }[]; entered?: { symbol: string; placed: boolean; note: string }[]; error: string | null }[];
   armed_today: string[];
   bot_rules: BotScanRules | null;
   bot_mode: string | null;

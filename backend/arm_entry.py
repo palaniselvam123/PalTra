@@ -60,3 +60,23 @@ def side(enriched: pd.DataFrame) -> tuple[str | None, str]:
     if medium is not None and not pd.isna(medium) and (fast > medium) != (want == "LONG"):
         return None, "SMA fast and medium point different ways"
     return want, f"SMA fast {'above' if want == 'LONG' else 'below'} slow"
+
+
+def side_age(enriched: pd.DataFrame) -> int | None:
+    """Closed candles since the SMAs crossed to the side they are on now (1 = the last closed candle is the cross
+    candle); None when no cross is on the candles read. The forming candle (the last row) is not read."""
+    if enriched is None or len(enriched) < 3:
+        return None
+    closed = enriched.iloc[:-1]
+    diff = (closed["sma_fast"] - closed["sma_slow"]).tolist()
+    last = diff[-1]
+    if pd.isna(last) or last == 0:
+        return None
+    age = 0
+    for value in reversed(diff):
+        if pd.isna(value):
+            return None
+        if (value > 0) != (last > 0) or value == 0:
+            return age
+        age += 1
+    return None

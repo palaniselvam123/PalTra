@@ -359,6 +359,8 @@ class ReplayEngine(StrategyEngine):
         ready_gate: dict[str, dict] | None = None,
         ready_max: int = 0,
         ready_every: int = 5,
+        ready_enter: bool = False,
+        ready_cross: int = 0,
     ):
         self.feed = feed
         # Auto-arm replay's "only when the bot would trade it now" (auto_arm.ready_gate): each pick is armed only once
@@ -367,6 +369,11 @@ class ReplayEngine(StrategyEngine):
         self.ready_gate = ready_gate
         self.ready_max = int(ready_max or 0)
         self.ready_every = max(1, int(ready_every or 5))
+        # The Bot-ready backtest's "enter when armed" (a stock admitted by the gate is ordered at once on the verdict's
+        # side, BOT_READY) and "only a fresh cross" (ready_read's cross_within).
+        self.ready_enter = bool(ready_enter)
+        self.ready_cross = max(0, int(ready_cross or 0))
+        self._ready_orders: list[tuple[str, str, str]] = []
         self._ready_in: dict[str, int] = {}
         self._ready_slot: dict[str, int] = {}
         self.ready_why: dict[str, str] = {}
@@ -460,7 +467,7 @@ class ReplayEngine(StrategyEngine):
                 try:
                     if info.get("side") is None:
                         # The Bot-ready backtest: the bot's own signal picks the side.
-                        verdict = await self.ready_verdict(name, None, cfg=self._cfg_cache)
+                        verdict = await self.ready_verdict(name, None, cfg=self._cfg_cache, cross_within=self.ready_cross)
                         why = verdict.get("why")
                     else:
                         why = await self.ready_refusal(name, info["side"])
@@ -477,6 +484,8 @@ class ReplayEngine(StrategyEngine):
             self.ready_why.pop(name, None)
             if verdict:
                 self.ready_info[name] = {"side": verdict.get("side"), "signal": verdict.get("signal")}
+                if self.ready_enter and verdict.get("side") in ("LONG", "SHORT"):
+                    self._ready_orders.append((name, verdict["side"], str(verdict.get("signal") or "")))
             if callable(self.on_ready):
                 try:
                     self.on_ready(name, now.strftime("%H:%M"))
@@ -501,6 +510,22 @@ class ReplayEngine(StrategyEngine):
                 except ForceRefused as exc:
                     result = f"not ordered: {exc}"
                 self._signals[name] = f"{name} auto-arm force order — {result}"
+        if self.status != "RUNNING" and self.status != "STOPPED":
+            self._ready_orders.clear()  # paused or halted: the stock stays armed for the bot's own signal
+        while self._ready_orders and self.status == "RUNNING":
+            # The Bot-ready backtest's "enter when armed": the checks passed on this tick, so the order goes now
+            # (a stock armed on the day's first, priming tick is ordered on the next one, seconds later).
+            name, direction, note = self._ready_orders.pop(0)
+            if name in self.positions:
+                continue
+            try:
+                opened = await self.direct_order(
+                    name, "BULLISH" if direction == "LONG" else "BEARISH", why="BOT_READY",
+                    note=f"every entry check passed ({note})", flip=True,
+                )
+            except ForceRefused as exc:
+                opened = f"not ordered: {exc}"
+            self._signals[name] = f"{name} armed by the Bot-ready scan, entered at once — {opened}"
         while self._chain_orders:
             # Bot 2 orders at once after a hand-off (handoff_now), played here after the tick that moved it.
             name, direction = self._chain_orders.pop(0)
@@ -1955,6 +1980,8 @@ class ReplaySession:
                     ready_gate=ready_gate if auto_windows is not None else None,
                     ready_max=int(getattr(self.rule, "max_day", 0) or 0),
                     ready_every=int(getattr(self.rule, "every_min", 5) or 5),
+                    ready_enter=bool(getattr(self.rule, "ready_enter", False)),
+                    ready_cross=int(getattr(self.rule, "ready_cross", 0) or 0),
                 )
                 if engine.ready_gate is not None:
                     engine.on_ready = lambda name, at, day=day, engine=engine: self._note_ready(

@@ -148,9 +148,12 @@ export function BotScan({ armed, arming, onArm, onArmMany, paused = false }: Pro
         Change a tick on the bot in Settings and the next scan follows it; nothing is set here. The side is the one the
         bot&apos;s own signal points to. &quot;Why not&quot; names the first things that say no. Each stock needs one candle
         download (earlier days are kept), so a full F&amp;O scan takes a minute or two. Arm puts a stock on the bot&apos;s Trade
-        list; the bot then places its own order on its next pass, with its own checks again. Gap mode, candle colour, candle
-        pattern, second candle and &quot;executed volume only&quot; bots open trades on their own trigger and are not read by this
-        scan. Nothing here places an order.
+        list. The signal follows how the bot enters: an SMA bot is read on its SMAs (optionally only a fresh cross), a
+        three-SMA bot on its stack, a candle colour bot on its last closed colour candle, a candle pattern bot on a pattern on
+        its last closed candle, and a second candle bot on the day&apos;s Nth candle; then every ticked check (VWAP, RSI and so
+        on) is read on the trade&apos;s side. Gap mode and &quot;executed volume only&quot; bots are not read. Normally an armed stock
+        waits for the bot&apos;s own next signal; with &quot;Enter as soon as it is armed&quot; ticked below, a stock this scan arms is
+        entered at once (practice bots only).
       </Explain>
 
       {s ? (
@@ -178,12 +181,19 @@ export function BotScan({ armed, arming, onArm, onArmMany, paused = false }: Pro
               </select>
             </label>
           </div>
+          {rules && rules.read === false ? (
+            <p className="mt-3 text-amber-300">
+              Bot {s.bot} enters in gap mode or on executed volume only, which this scan cannot read. Pick another bot, or change how it
+              enters in Settings.
+            </p>
+          ) : null}
           {rules ? (
             <p className="mt-3 leading-relaxed">
               <b className="text-slate-100">
                 Bot {s.bot} ({data?.bot_mode ?? "PAPER"}) needs, on {rules.candle}-minute candles:
               </b>{" "}
               <span className="text-slate-200">{rules.signal}</span>
+              {rules.flip ? <span className="text-amber-300"> (flip is on: the order goes the other way)</span> : null}
               {rules.checks.length ? (
                 <>
                   {" "}
@@ -211,6 +221,25 @@ export function BotScan({ armed, arming, onArm, onArmMany, paused = false }: Pro
               </select>
               in market hours
             </label>
+            {rules?.mode === "SMA" ? (
+              <label className="flex items-center gap-2">
+                SMA signal
+                <select
+                  className={select}
+                  value={s.cross_within ?? 0}
+                  disabled={busy}
+                  onChange={(e) => void save({ cross_within: Number(e.target.value) })}
+                  aria-label="How fresh the SMA cross must be"
+                >
+                  <option value={0}>SMAs on that side (any time)</option>
+                  {[1, 2, 3, 5, 10, 15, 30].map((n) => (
+                    <option key={n} value={n}>
+                      Crossed within {n} candle{n === 1 ? "" : "s"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={s.arm} disabled={busy} onChange={(e) => void save({ arm: e.target.checked })} className="accent-[#10B981]" />
               Arm the ready ones on Bot {s.bot} by itself, at most
@@ -226,17 +255,38 @@ export function BotScan({ armed, arming, onArm, onArmMany, paused = false }: Pro
               />
               a day
             </label>
+            <label className={clsx("flex items-center gap-2", (!s.arm || live) && "opacity-60")}>
+              <input
+                type="checkbox"
+                checked={!!s.enter}
+                disabled={busy || !s.arm || live}
+                onChange={(e) => {
+                  if (e.target.checked && !window.confirm(`Bot ${s.bot} (practice money) will enter a stock the moment this scan arms it, without waiting for its next signal. Turn it on?`)) return;
+                  void save({ enter: e.target.checked });
+                }}
+                className="accent-[#10B981]"
+              />
+              Enter as soon as it is armed <NewTag id="bot-ready-enter" />
+            </label>
           </div>
           {s.arm ? (
             <p className={clsx("mt-2", live ? "text-amber-300" : "text-slate-400")}>
               {live
                 ? `Bot ${s.bot} is LIVE: this scan never auto-arms a LIVE bot. Use the Arm buttons in the table, which ask first.`
-                : `After each pass in market hours, ready stocks are put on Bot ${s.bot}'s Trade list (each stock once a day). The bot then trades them by itself. Nothing is unarmed.`}
+                : s.enter
+                  ? `After each pass in market hours, ready stocks are put on Bot ${s.bot}'s Trade list (each stock once a day) and entered at once: the bot reads the stock once more at that moment and, with every condition still passing, opens the trade on its signal's side. The bot must be running; one that no longer passes stays armed and waits for the bot's own signal. Nothing is unarmed.`
+                  : `After each pass in market hours, ready stocks are put on Bot ${s.bot}'s Trade list (each stock once a day). The bot then trades them on its own next signal. Tick "Enter as soon as it is armed" to trade them at once. Nothing is unarmed.`}
               {data?.armed_today.length ? ` Armed today: ${data.armed_today.join(", ")}.` : ""}
             </p>
           ) : null}
           {data?.recent[0]?.error ? <p className="mt-2 text-amber-300">Last auto-arm: {data.recent[0].error}</p> : null}
-          <BotReadyBacktest bot={s.bot} live={live && data?.bot === s.bot} lists={cleanLists(s.lists, ["fno"])} side={s.side} armed={armed} />
+          {data?.recent[0]?.entered?.length ? (
+            <p className="mt-2 text-slate-300">
+              Last auto-arm ({clock(data.recent[0].at)}):{" "}
+              {data.recent[0].entered.map((e) => `${e.symbol} ${e.placed ? "entered" : `not entered (${e.note})`}`).join(" · ")}
+            </p>
+          ) : null}
+          <BotReadyBacktest bot={s.bot} live={live && data?.bot === s.bot} lists={cleanLists(s.lists, ["fno"])} side={s.side} armed={armed} crossWithin={s.cross_within ?? 0} plainSma={rules?.mode === "SMA"} />
         </div>
       ) : null}
 

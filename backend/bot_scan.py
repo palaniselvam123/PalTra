@@ -10,11 +10,13 @@ the next pass follows it. Nothing is picked on this page.
   watches it, else the day cache plus one download of today on the scans' Groww login, paced, after the bots), then
   the verdict: side (the bot's signal's), ready or why not (the first check that says no).
 * **Auto scan** (`Settings.auto`, `every_min`): the server runs it by itself in market hours.
+* **Enter as soon as it is armed** (`Settings.enter`, off by default, PAPER bots only): right after an auto-arm the bot
+  reads the stock once more and, still ready, enters at once (`StrategyEngine.ready_order`, entry reason BOT_READY).
 * **Auto-arm** (`Settings.arm`, off by default): after a finished pass in market hours every ready stock is put on that
   bot's Trade list (source chip "Bot-ready scan"), each stock once a day, at most `arm_max_day` a day; a stock already
   armed is left alone, nothing is unarmed. PAPER bots only: a LIVE bot is never auto-armed here.
 
-Read-only apart from that arming: no order is placed, changed or closed by anything here.
+Apart from that arming and the optional entry right after it, nothing here places, changes or closes an order.
 """
 from __future__ import annotations
 
@@ -37,6 +39,7 @@ SIDES = ("BOTH", "LONG", "SHORT")
 LISTS = ("armed", "fno", "nifty50", "nifty100", "niftybank")
 MAX_STOCKS = 250
 MAX_DAY = 50
+CROSS_MAX = 30
 CHECK_SEC = 15
 FAIL_LIMIT = 8  # downloads failing in a row before any success: stop and say why
 
@@ -50,6 +53,12 @@ class Settings:
     every_min: int = 5
     arm: bool = False
     arm_max_day: int = 10
+    #: "Enter as soon as it is armed" (off by default): right after this scan arms a stock, the bot reads it once more
+    #: and, still ready, enters at once (StrategyEngine.ready_order, entry reason BOT_READY). PAPER bots only.
+    enter: bool = False
+    #: Plain SMA signal only: the SMAs must have crossed to the trade's side within this many closed candles
+    #: (0 = any time: the SMAs' side is enough).
+    cross_within: int = 0
 
 
 def settings_path() -> Path:
@@ -87,6 +96,11 @@ def clean(raw: dict) -> Settings:
     s.arm = bool(raw.get("arm", s.arm))
     try:
         s.arm_max_day = max(1, min(MAX_DAY, int(raw.get("arm_max_day", s.arm_max_day))))
+    except (TypeError, ValueError):
+        pass
+    s.enter = bool(raw.get("enter", s.enter))
+    try:
+        s.cross_within = max(0, min(CROSS_MAX, int(raw.get("cross_within", s.cross_within) or 0)))
     except (TypeError, ValueError):
         pass
     return s
@@ -147,18 +161,43 @@ _CHECKS = (
 )
 
 
-def rules(cfg) -> dict:
-    """What the bot's saved settings ask for, in plain words: {"signal", "checks": [...], "candle"}."""
+def rules(cfg, cross_within: int = 0) -> dict:
+    """What the bot's saved settings ask for, in plain words: {"signal", "checks": [...], "candle", "mode", "read"}.
+    `read` False = an entry mode this scan cannot read (gap mode, executed volume only)."""
+    import candle_patterns
+    import flow_exit
+    import nth_candle
     import stack_entry
 
     fast, slow = int(getattr(cfg, "sma_fast", 9) or 9), int(getattr(cfg, "sma_slow", 21) or 21)
-    if stack_entry.enabled(cfg):
+    mode, read = "SMA", True
+    tf = int(candle_patterns.setting(cfg, "pattern_tf") or 1)
+    if bool(getattr(cfg, "use_gap_mode", False)) or flow_exit.only_mode(cfg):
+        mode, read = ("FLOW" if flow_exit.only_mode(cfg) else "GAP"), False
+        signal = "gap mode / executed volume only: this scan cannot read that entry"
+    elif candle_patterns.uses_colour(cfg):
+        mode = "COLOUR"
+        n = candle_patterns.colour_count(cfg)
+        ha = " (Heikin Ashi colours)" if bool(getattr(cfg, "ha_colours", False)) else ""
+        signal = (f"the last closed {tf}-minute candle green to buy, red to sell{ha}" if n <= 1
+                  else f"the last {n} closed {tf}-minute candles all green to buy, all red to sell{ha}")
+    elif candle_patterns.uses_patterns(cfg):
+        mode = "PATTERN"
+        signal = f"a trading candle pattern on the last closed {tf}-minute candle"
+    elif candle_patterns.uses_nth(cfg):
+        mode = "NTH_CANDLE"
+        signal = (f"the day's {nth_candle.ordinal(nth_candle.candle_no(cfg))} {nth_candle.minutes(cfg)}-minute candle "
+                  "just closed, green to buy, red to sell")
+    elif stack_entry.enabled(cfg):
+        mode = "STACK"
         lines = " / ".join(str(n) for n in (stack_entry.periods(cfg) or (fast, slow, getattr(cfg, "stack_third", 50))))
         gap = stack_entry.min_gap(cfg)
         signal = (f"three SMAs {lines} stacked, both gaps widening {stack_entry.widen_need(cfg)} candle(s)"
                   + (f", each gap at least {gap:g}%" if gap > 0 else ""))
     else:
         signal = f"SMA {fast} on the trade's side of SMA {slow}"
+        if int(cross_within or 0) > 0:
+            signal = f"SMA {fast} crossed SMA {slow} within the last {int(cross_within)} closed candle(s)"
     checks = []
     for name, words in _CHECKS:
         if getattr(cfg, name, False):
@@ -166,7 +205,10 @@ def rules(cfg) -> dict:
                 checks.append(words(cfg))
             except Exception:  # noqa: BLE001 - a label never fails the scan
                 checks.append(name)
-    return {"signal": signal, "checks": checks, "candle": int(getattr(cfg, "candle_minutes", 1) or 1)}
+    candle = tf if mode in ("COLOUR", "PATTERN") else (
+        nth_candle.minutes(cfg) if mode == "NTH_CANDLE" else int(getattr(cfg, "candle_minutes", 1) or 1))
+    return {"signal": signal, "checks": checks, "candle": candle, "mode": mode, "read": read,
+            "flip": bool(getattr(cfg, "flip_orders", False))}
 
 
 Read = Callable[[str], Awaitable[dict]]
@@ -276,10 +318,12 @@ def armed_today(now: dt.datetime) -> list[str]:
 
 
 async def after_scan(rows: list[dict], bot: int, *, bots, arm, notify=None, now: dt.datetime | None = None,
-                     check_market: bool = True) -> dict | None:
+                     check_market: bool = True, enter=None) -> dict | None:
     """Arm the stocks a finished pass found ready on `bot` (settings: `arm`, `side`, `arm_max_day`). `bots()` →
     {bot: {"mode", "armed", "name"}}, `arm(bot, symbol, source)` → None when armed else why not. PAPER bots only.
-    Returns the run's record, or None when nothing was to be done. Never raises."""
+    With the `enter` setting on, `enter(bot, symbol, cross_within)` → (placed, note) is asked right after each new arm
+    (the bot reads the stock again and enters at once when it is still ready). Returns the run's record, or None when
+    nothing was to be done. Never raises."""
     from groww_client import market_is_open
 
     try:
@@ -292,7 +336,7 @@ async def after_scan(rows: list[dict], bot: int, *, bots, arm, notify=None, now:
         if not fresh:
             return None
         record: dict = {"at": now.isoformat(timespec="seconds"), "bot": bot, "ready": len(fresh), "armed": [],
-                        "already": [], "skipped": [], "error": None}
+                        "already": [], "skipped": [], "entered": [], "error": None}
         try:
             info = (await bots()).get(bot)
             if info is None:
@@ -318,6 +362,12 @@ async def after_scan(rows: list[dict], bot: int, *, bots, arm, notify=None, now:
                     done.append(sym)
                     on_list.add(sym)
                     room -= 1
+                    if s.enter and enter is not None:
+                        try:
+                            placed, note = await enter(bot, sym, int(s.cross_within))
+                        except Exception as exc:  # noqa: BLE001 - a failed entry never undoes the arm
+                            placed, note = False, str(exc).strip() or type(exc).__name__
+                        record["entered"].append({"symbol": sym, "placed": bool(placed), "note": str(note)[:240]})
                 else:
                     record["skipped"].append({"symbol": sym, "why": str(why)[:200]})
         except Exception as exc:  # noqa: BLE001
@@ -328,8 +378,14 @@ async def after_scan(rows: list[dict], bot: int, *, bots, arm, notify=None, now:
         del recent[20:]
         if notify is not None and record["armed"]:
             try:
+                placed = [e["symbol"] for e in record["entered"] if e["placed"]]
+                waits = [e["symbol"] for e in record["entered"] if not e["placed"]]
+                tail = "Arming only: the bot places its own orders."
+                if record["entered"]:
+                    tail = (f"Entered at once: {', '.join(placed) or 'none'}."
+                            + (f" Not entered (armed, waits for the bot's own signal): {', '.join(waits)}." if waits else ""))
                 await notify(f"Bot-ready scan armed on {record.get('bot_name', f'Bot {bot}')}: "
-                             f"{', '.join(record['armed'])}. Arming only: the bot places its own orders.")
+                             f"{', '.join(record['armed'])}. {tail}")
             except Exception:  # noqa: BLE001
                 log.exception("bot-ready scan message failed")
         return record

@@ -20,6 +20,10 @@ type Props = {
   lists: ScanList[];
   side: "BOTH" | "LONG" | "SHORT";
   armed: Map<string, string[]>;
+  /** The live scan's "fresh cross within" choice, played the same way here. */
+  crossWithin?: number;
+  /** The bot's signal is a plain SMA side (the "fresh cross" choice applies). */
+  plainSma?: boolean;
 };
 
 /**
@@ -28,7 +32,8 @@ type Props = {
  * the stock is armed on the replayed bot, which then trades it by its own rules. Practice money only: nothing is armed
  * for real and no order is sent.
  */
-export function BotReadyBacktest({ bot, live, lists, side, armed }: Props) {
+export function BotReadyBacktest({ bot, live, lists, side, armed, crossWithin = 0, plainSma = false }: Props) {
+  const [enterNow, setEnterNow] = useState(true);
   const [days, setDays] = useState(5);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -78,6 +83,8 @@ export function BotReadyBacktest({ bot, live, lists, side, armed }: Props) {
         speed: 300,
         price_min: price[0],
         price_max: price[1],
+        ready_enter: enterNow,
+        ready_cross: plainSma ? crossWithin : 0,
       });
       const extra = info.notes?.length ? ` Note: ${info.notes.join(" ")}` : "";
       setNote({
@@ -99,8 +106,10 @@ export function BotReadyBacktest({ bot, live, lists, side, armed }: Props) {
       </h3>
       <p className="mt-1 max-w-4xl text-slate-400">
         The scan above only reads this moment. This plays old days the same way: every few minutes it asks the same question of every
-        stock in the lists, arms a stock on Bot {bot} the first time the bot would trade it, and lets the bot trade it by its own rules
-        (its stop and exits too). Practice money only; nothing is armed for real.
+        stock in the lists and arms a stock on Bot {bot} the first time the bot would trade it. With &quot;Enter as soon as a stock is
+        armed&quot; ticked the trade opens that same minute, on the side the bot&apos;s own reading gave; unticked, the stock waits for the
+        bot&apos;s next signal. The bot&apos;s own stop and exits close it.{plainSma && crossWithin > 0 ? ` Only a fresh SMA cross counts (within ${crossWithin} candles, as set above).` : ""} Practice
+        money only; nothing is armed for real.
       </p>
       <div className="mt-3 flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1">
@@ -168,6 +177,10 @@ export function BotReadyBacktest({ bot, live, lists, side, armed }: Props) {
           />
         </label>
         <PickPriceRange value={price} onChange={setPrice} what="when the scan first asks that day" className={select} />
+        <label className="flex min-h-9 items-center gap-2">
+          <input type="checkbox" checked={enterNow} onChange={(e) => setEnterNow(e.target.checked)} className="accent-[#10B981]" />
+          Enter as soon as a stock is armed <NewTag id="bot-ready-enter" />
+        </label>
         <button
           type="button"
           onClick={() => void run()}
