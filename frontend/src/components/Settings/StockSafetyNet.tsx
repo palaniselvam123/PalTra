@@ -47,6 +47,8 @@ export function StockSafetyNet() {
   const [data, setData] = useState<StockNetBest | null>(null);
   const [show, setShow] = useState<Show>("ALL");
   const [saved, setSaved] = useState<Record<string, string>>({});
+  const [ticked, setTicked] = useState<Set<string>>(new Set());
+  const [bulk, setBulk] = useState(false);
 
   const run = async () => {
     setBusy(true);
@@ -54,6 +56,7 @@ export function StockSafetyNet() {
     try {
       setData(await smaApi.stockNetBest({ source, runs: source === "replay" ? runs.replace(/\s+/g, "") : undefined, last, bot, scope, judge }));
       setSaved({});
+      setTicked(new Set());
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Could not work it out");
     } finally {
@@ -64,6 +67,14 @@ export function StockSafetyNet() {
   const rows = useMemo(() => (data?.rows ?? []).filter((r) => show === "ALL" || r.verdict === show), [data, show]);
   const live = data?.mode === "LIVE";
 
+  /** A row whose numbers can be put on the stock: a net that beat holding, on a practice bot, not saved yet. */
+  const usable = (r: StockNetRow) => Boolean(r.pick && !live && r.pick.diff > 0 && saved[r.symbol] !== "Saved");
+  const ruleText = (rule: NonNullable<StockNetRow["pick"]>["rule"]) =>
+    `net from +${inr(rule.start, 0)}, keep ${rule.keep} %` +
+    (rule.start2 > 0 ? `, then ${rule.keep2} % from +${inr(rule.start2, 0)}` : "") +
+    `; loss limit ${rule.stop > 0 ? inr(rule.stop, 0) : "none"}`;
+  const NOTE = "The numbers were found on the stock's whole day; the bot applies them to each trade, which is the same when it trades the stock once a day.";
+
   const use = async (r: StockNetRow) => {
     if (!data || !r.pick) return;
     const rule = r.pick.rule;
@@ -71,9 +82,30 @@ export function StockSafetyNet() {
       `Put these on ${r.symbol} as its own settings on Bot ${data.bot} (practice)?\n\n` +
       `• Safety net on every trade: starts at +${inr(rule.start)}, keeps ${rule.keep} % of the best` +
       (rule.start2 > 0 ? `, then ${rule.keep2} % from +${inr(rule.start2)}` : "") +
-      `\n• Loss limit per trade: ${rule.stop > 0 ? inr(rule.stop) : "none"}\n\n` +
-      `The numbers were found on the stock's whole day; the bot applies them to each trade, which is the same when it trades the stock once a day.`;
+      `\n• Loss limit per trade: ${rule.stop > 0 ? inr(rule.stop) : "none"}\n\n` + NOTE;
     if (!window.confirm(text)) return;
+    await saveOne(r);
+  };
+
+  const useTicked = async () => {
+    if (!data) return;
+    const list = (data.rows ?? []).filter((r) => ticked.has(r.symbol) && usable(r));
+    if (!list.length) return;
+    const lines = list.map((r) => `• ${r.symbol}: ${ruleText(r.pick!.rule)}`).join("\n");
+    const text = `Put each stock's own numbers on it as its own settings on Bot ${data.bot} (practice)? ${list.length} stock(s):\n\n${lines}\n\n${NOTE}`;
+    if (!window.confirm(text)) return;
+    setBulk(true);
+    try {
+      for (const r of list) await saveOne(r);
+    } finally {
+      setBulk(false);
+    }
+    setTicked(new Set());
+  };
+
+  const saveOne = async (r: StockNetRow) => {
+    if (!data || !r.pick) return;
+    const rule = r.pick.rule;
     try {
       await smaApi.saveStockConfigOn(data.bot as ArmTarget, r.symbol, {
         target_net: true,
@@ -210,10 +242,43 @@ export function StockSafetyNet() {
             </select>
           </label>
           {live ? <p className="mt-2 text-amber-300">Bot {data.bot} is LIVE: &quot;Use on this stock&quot; is off here. Set a LIVE bot&apos;s stock settings by hand in Settings → Strategy.</p> : null}
+          {!live ? (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <span className="text-slate-400">Tick:</span>
+              <button type="button" disabled={bulk} onClick={() => setTicked(new Set(rows.filter(usable).map((r) => r.symbol)))} className="min-h-8 rounded-md px-2 text-[11px] font-semibold text-slate-200 ring-1 ring-inset ring-slate-600 hover:bg-white/5 disabled:opacity-40">
+                All shown that beat holding
+              </button>
+              <button type="button" disabled={bulk} onClick={() => setTicked(new Set(rows.filter((r) => usable(r) && r.verdict === "NET").map((r) => r.symbol)))} className="min-h-8 rounded-md px-2 text-[11px] font-semibold text-slate-200 ring-1 ring-inset ring-slate-600 hover:bg-white/5 disabled:opacity-40">
+                Only &quot;Use a net&quot;
+              </button>
+              <button type="button" disabled={bulk || !ticked.size} onClick={() => setTicked(new Set())} className="min-h-8 rounded-md px-2 text-[11px] font-semibold text-slate-200 ring-1 ring-inset ring-slate-600 hover:bg-white/5 disabled:opacity-40">
+                None
+              </button>
+              <button
+                type="button"
+                disabled={bulk || !(data.rows ?? []).some((r) => ticked.has(r.symbol) && usable(r))}
+                onClick={() => void useTicked()}
+                className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-3 text-[11px] font-semibold text-accentSky ring-1 ring-inset ring-accentSky/40 hover:bg-accentSky/10 disabled:opacity-40"
+              >
+                {bulk ? <Loader2 size={12} className="animate-spin" /> : null}
+                Use on all ticked stocks ({(data.rows ?? []).filter((r) => ticked.has(r.symbol) && usable(r)).length})
+              </button>
+              <NewTag id="stock-net-use-ticked" />
+            </div>
+          ) : null}
           <div className="mt-2 overflow-x-auto">
             <table className="w-full text-xs" data-table-id="stock-safety-net">
               <thead className="whitespace-nowrap text-[11px] uppercase text-slate-500 [&_th]:px-2 [&_th]:pb-2 [&_th]:text-right">
                 <tr>
+                  <th className="!text-left">
+                    <input
+                      type="checkbox"
+                      aria-label="Tick every stock shown that beat holding"
+                      disabled={live || bulk || !rows.some(usable)}
+                      checked={rows.some(usable) && rows.filter(usable).every((r) => ticked.has(r.symbol))}
+                      onChange={(e) => setTicked(e.target.checked ? new Set(rows.filter(usable).map((r) => r.symbol)) : new Set())}
+                    />
+                  </th>
                   <th className="!text-left">Stock</th>
                   <th className="!text-left">Answer</th>
                   <th>Days</th>
@@ -236,6 +301,22 @@ export function StockSafetyNet() {
                   const p = r.pick;
                   return (
                     <tr key={r.symbol} className="border-t border-slate-800/70 [&>td]:whitespace-nowrap [&>td]:px-2 [&>td]:py-1.5 [&>td]:text-right" title={r.why}>
+                      <td className="!text-left">
+                        <input
+                          type="checkbox"
+                          aria-label={`Tick ${r.symbol}`}
+                          disabled={!usable(r) || bulk}
+                          checked={ticked.has(r.symbol) && usable(r)}
+                          onChange={(e) =>
+                            setTicked((t) => {
+                              const n = new Set(t);
+                              if (e.target.checked) n.add(r.symbol);
+                              else n.delete(r.symbol);
+                              return n;
+                            })
+                          }
+                        />
+                      </td>
                       <td className="whitespace-nowrap !text-left font-semibold text-slate-100">
                         {r.symbol}
                         {r.armed ? <span className="ml-1.5 text-[10px] font-normal text-profit">armed</span> : null}
@@ -277,7 +358,7 @@ export function StockSafetyNet() {
                         ) : (
                           <button
                             type="button"
-                            disabled={!p || live || p.diff <= 0}
+                            disabled={!p || live || p.diff <= 0 || bulk}
                             onClick={() => void use(r)}
                             title={p && p.diff > 0 ? "Save as this stock's own per-trade safety net and loss limit (asks first)" : "Only offered where the net beat holding"}
                             aria-label={`Use on this stock: ${r.symbol}`}
