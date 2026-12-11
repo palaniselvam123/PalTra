@@ -111,6 +111,7 @@ import stop_handoff
 import stock_regime
 import target_net
 import trade_loss
+import stock_day_net
 import day_target
 import live_sma
 import turn_entry
@@ -488,6 +489,8 @@ SNAPSHOT_FIELDS = (
     "target_net", "target_net_keep", "target_net_keep2", "target_net_at2",
     "target_net_start", "target_net_start_pct", "target_net_start_rs", "target_net_start_atr",
     "trade_loss_rs",
+    "stock_day_net", "stock_day_net_start", "stock_day_net_keep", "stock_day_net_start2", "stock_day_net_keep2",
+    "stock_day_loss",
     "live_sma_check", "live_sma_min_gap",
     "day_extreme_guard", "day_extreme_pct", "day_extreme_pull_pct", "day_extreme_candles",
     "slow_sma_exit", "recovery_hold", "recovery_tolerance_pct", "recovery_emergency_mult",
@@ -1560,6 +1563,11 @@ class StrategyEngine:
         self.realized_net = 0.0
         self.realized_gross = 0.0  # today's closed P&L before charges (the P&L log reads it)
         self.trades_today = 0
+        # Per-stock day net / day loss (stock_day_net.py): each stock's closed P&L today before charges, its best day
+        # P&L so far, and the stocks done for the day (symbol → why). Memory; restored from today's rows.
+        self._stock_day_gross: dict[str, float] = {}
+        self._stock_day_best: dict[str, float] = {}
+        self._stock_day_done: dict[str, str] = {}
         # Entries per stock today (per-stock cap, max_trades_per_stock); counted with trades_today.
         self._stock_trades: dict[str, int] = {}
         # When each stock's last trade closed today (reentry_wait.py: wait N candles before the next entry).
@@ -1927,6 +1935,9 @@ class StrategyEngine:
             self._realized_mode = None
             self.trades_today = 0
             self._stock_trades.clear()
+            self._stock_day_gross.clear()
+            self._stock_day_best.clear()
+            self._stock_day_done.clear()
             self._last_exit.clear()
             self._trend_sent.clear()
             self._stock_losses.clear()
@@ -2383,6 +2394,7 @@ class StrategyEngine:
         await self._trail_stop_plan(symbol_cfg)
         await self._watch_stop(symbol_cfg)
         await self._watch_trade_loss(symbol_cfg)
+        await self._watch_stock_day(symbol_cfg)
         await self._watch_bollinger(symbol_cfg)
         await self._watch_own_exit(symbol_cfg)
         await self._watch_counter_candles(symbol_cfg)
@@ -4253,6 +4265,8 @@ class StrategyEngine:
                 return "closed on cross — trade cap locks the day"
             if (stock_cap := self._stock_cap_hit(cfg)) is not None:
                 return f"closed on {signal} — {stock_cap}"
+            if (day_done := self._stock_day_hit(cfg)) is not None:
+                return f"closed on {signal} — {day_done}"
             if (losing := self._loss_pause_hit(cfg)) is not None:
                 return f"closed on {signal} — {losing}"
             if (trend_only := self._trend_only_hit(cfg, why) or stack_entry.blocks(cfg, why) or setups.blocks(cfg, why)) is not None:
@@ -4278,6 +4292,8 @@ class StrategyEngine:
             return "entry blocked — trade cap"
         if (stock_cap := self._stock_cap_hit(cfg)) is not None:
             return f"{signal} ignored — {stock_cap}"
+        if (day_done := self._stock_day_hit(cfg)) is not None:
+            return f"{signal} ignored — {day_done}"
         if (losing := self._loss_pause_hit(cfg)) is not None:
             return f"{signal} ignored — {losing}"
         if (trend_only := self._trend_only_hit(cfg, why) or stack_entry.blocks(cfg, why) or setups.blocks(cfg, why)) is not None:
@@ -4902,6 +4918,8 @@ class StrategyEngine:
                 why = "trade cap reached"
             elif (stock_cap := self._stock_cap_hit(symbol_cfg)) is not None:
                 why = stock_cap
+            elif (day_done := self._stock_day_hit(symbol_cfg)) is not None:
+                why = day_done
             elif (losing := self._loss_pause_hit(symbol_cfg)) is not None:
                 why = losing
             elif (resting := self._reentry_wait_hit(symbol_cfg)) is not None:
@@ -7215,6 +7233,52 @@ class StrategyEngine:
         )
         await self._exit_now(cfg, self.ltp, trade_loss.EXIT_REASON)
 
+    def _stock_day_pnl(self, name: str, pos: OpenPosition | None, price: float) -> float:
+        """The stock's day P&L before charges: its trades closed today plus the open one at `price`."""
+        day = float(self._stock_day_gross.get(name, 0.0))
+        if pos is not None and price > 0:
+            move = (price - float(pos.entry_price)) if pos.direction == "LONG" else (float(pos.entry_price) - price)
+            day += move * int(pos.qty or 0)
+        return day
+
+    async def _watch_stock_day(self, cfg: BotConfig) -> None:
+        """Every price: the per-stock day net / day loss (stock_day_net.py). The stock's day P&L at or under its net (or
+        its day loss) closes it, and it takes no new entry for the rest of the day."""
+        pos = self.position
+        if pos is None or not stock_day_net.on(cfg) or self.status != "RUNNING" or self.ltp <= 0:
+            return
+        if (pos.mode or "PAPER").upper() == "LIVE" and pos.stop_active and not pos.sl_order_id:
+            # Restored after a restart without its stop id: left to that stop (as the other exits).
+            return
+        name = (cfg.symbol or self._focus or "").upper()
+        day = self._stock_day_pnl(name, pos, self.ltp)
+        best = max(self._stock_day_best.get(name, 0.0), day)
+        self._stock_day_best[name] = best
+        hit = stock_day_net.verdict(day, best, cfg)
+        if hit is None:
+            return
+        reason, level = hit
+        text = stock_day_net.words(name, reason, day, best, level)
+        self._stock_day_done[name] = text
+        self._signals[name] = text
+        await self._exit_now(cfg, self.ltp, reason)
+
+    def _stock_day_hit(self, cfg) -> str | None:
+        """Why this stock takes no more entries today under its day net / day loss (stock_day_net.py), else None."""
+        name = (getattr(cfg, "symbol", "") or "").upper()
+        if name in self._stock_day_done:
+            return self._stock_day_done[name]
+        if not stock_day_net.on(cfg):
+            return None
+        day = self._stock_day_pnl(name, None, 0.0)
+        best = max(self._stock_day_best.get(name, 0.0), day)
+        self._stock_day_best[name] = best
+        hit = stock_day_net.verdict(day, best, cfg)
+        if hit is None:
+            return None
+        self._stock_day_done[name] = stock_day_net.words(name, hit[0], day, best, hit[1])
+        return self._stock_day_done[name]
+
     async def _watch_profit_net(self, cfg: BotConfig) -> None:
         """Every price: the profit safety net on any trade, started at a profit (target_net_start PCT / RS / ATR)."""
         pos = self.position
@@ -7517,6 +7581,8 @@ class StrategyEngine:
                     fibonacci.EXIT_REASON: "Fibonacci extension target reached — flat",
                     target_net.EXIT_REASON: "profit safety net — flat",
                     trade_loss.EXIT_REASON: "loss limit per trade — flat",
+                    stock_day_net.NET_REASON: "stock's day net — flat, done for today",
+                    stock_day_net.LOSS_REASON: "stock's day loss — flat, done for today",
                     pressure_exit.EXIT_REASON: "buyers / sellers faded — flat",
                     "COUNTER_CANDLES": "candles turned against the trade — flat",
                     "EMA_CROSS": "EMAs crossed against the trade — flat",
@@ -7841,6 +7907,8 @@ class StrategyEngine:
         name = (symbol or "").upper()
         if name:
             self._last_exit[name] = now  # every exit starts the re-entry wait (reentry_wait.py)
+            # The stock's closed P&L today (stock_day_net.py).
+            self._stock_day_gross[name] = self._stock_day_gross.get(name, 0.0) + float(costs.get("gross_pnl") or 0.0)
             self._why_event(name, "exit", now, direction, exit_price, reason or "", gross=costs.get("gross_pnl"))
         if loss_guard.counts(reason):
             # Pause after losses in a row (loss_guard.py): a loss before charges adds one, a win starts again.
@@ -8372,6 +8440,17 @@ class StrategyEngine:
             if when is not None and (row_mode or "PAPER").upper() == mode and loss_guard.counts(why) and row_id > floor
         ]
         self._loss_run, self._loss_run_at = loss_guard.run_from_rows(cfg, closed_rows) if cfg is not None else (0, None)
+        # Each stock's closed P&L today, and the stocks its day net / day loss already closed (stock_day_net.py).
+        self._stock_day_gross, self._stock_day_best, self._stock_day_done = {}, {}, {}
+        for sym, when, row_mode, gross, why, _row_id in exits:
+            key = (sym or "").upper()
+            if not key or (row_mode or "PAPER").upper() != mode:
+                continue
+            self._stock_day_gross[key] = self._stock_day_gross.get(key, 0.0) + float(gross or 0.0)
+            if why in (stock_day_net.NET_REASON, stock_day_net.LOSS_REASON):
+                self._stock_day_done[key] = f"{key} is done for today (its day {'loss' if why == stock_day_net.LOSS_REASON else 'net'} closed it)"
+        for key, gross in self._stock_day_gross.items():
+            self._stock_day_best[key] = max(0.0, gross)
         for sym, when, row_mode, *_rest in exits:
             key = (sym or "").upper()
             if key and when is not None and (row_mode or "PAPER").upper() == mode:
@@ -9395,6 +9474,8 @@ _ALERT_REASON = {
     fibonacci.EXIT_REASON: "Fibonacci extension target",
     target_net.EXIT_REASON: "profit safety net",
     trade_loss.EXIT_REASON: "loss limit per trade",
+    stock_day_net.NET_REASON: "the stock's day net (profit kept, done for today)",
+    stock_day_net.LOSS_REASON: "the stock's day loss (done for today)",
     "REPLAY_STOPPED": "replay stopped",
     "EOD_SQUARE_OFF": "square-off",
     "KILL_SWITCH": "panic square-off",

@@ -591,6 +591,12 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
     day_target_early_pct: Math.min(2, Math.max(0, Number(form.day_target_early_pct ?? 0) || 0)),
     day_target_skip_min: Math.min(180, Math.max(0, Math.round(Number(form.day_target_skip_min ?? 0)) || 0)),
     trade_loss_rs: Math.min(10_000_000, Math.max(0, Number(form.trade_loss_rs ?? 0) || 0)),
+    stock_day_net: Boolean(form.stock_day_net),
+    stock_day_net_start: Math.min(10_000_000, Math.max(0, Number(form.stock_day_net_start ?? 0) || 0)),
+    stock_day_net_keep: Math.min(100, Math.max(1, Number(form.stock_day_net_keep ?? 70) || 70)),
+    stock_day_net_start2: Math.min(10_000_000, Math.max(0, Number(form.stock_day_net_start2 ?? 0) || 0)),
+    stock_day_net_keep2: Math.min(100, Math.max(1, Number(form.stock_day_net_keep2 ?? 75) || 75)),
+    stock_day_loss: Math.min(10_000_000, Math.max(0, Number(form.stock_day_loss ?? 0) || 0)),
     target_net: Boolean(form.target_net),
     target_net_keep: Math.min(99, Math.max(1, Number(form.target_net_keep ?? 70) || 70)),
     target_net_keep2: Math.min(99, Math.max(1, Number(form.target_net_keep2 ?? 75) || 75)),
@@ -3415,6 +3421,33 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               ) : null}
             </div>
           </div>
+          <div id="sma-stock-day-net" className="mt-3 scroll-mt-24 rounded-md p-2 ring-1 ring-inset ring-white/10">
+            <label className="flex items-center gap-2 text-sm text-slate-300">
+              <input
+                type="checkbox"
+                checked={Boolean(form.stock_day_net)}
+                onChange={(e) => set("stock_day_net", e.target.checked)}
+                className="accent-[#10B981]"
+              />
+              {isOwn("stock_day_net") && <OwnTag />}
+              Stock&apos;s day net: keep the stock&apos;s profit for the day, then stop trading it <NewTag id="stock-day-net" />
+              <InfoTip label="About the stock's day net and day loss">
+                Watches the stock&apos;s whole day, not one trade: its trades closed today plus the open one, before charges.
+                Once that day profit has reached the start amount, it keeps the % of the best day profit; if the day profit falls
+                to that level the stock is closed and the bot takes no new trade on it for the rest of the day. The day loss does
+                the same when the stock&apos;s day is down that much. This is the rule the Stock-wise safety net card (Settings →
+                Bots) measures, and its &quot;Use on this stock&quot; saves these numbers. Example: start ₹20,000, keep 70 %; the
+                stock makes ₹50,000 by noon, then gives back to ₹35,000: closed, done for today.
+              </InfoTip>
+            </label>
+            <div className="mt-2 grid grid-cols-1 items-end gap-2 sm:grid-cols-5">
+              <Field label="Net starts at day profit" value={String(form.stock_day_net_start ?? 0)} onChange={(v) => set("stock_day_net_start", v)} own={isOwn("stock_day_net_start")} suffix="₹" />
+              <Field label="Keep % of the best" value={String(form.stock_day_net_keep ?? 70)} onChange={(v) => set("stock_day_net_keep", v)} own={isOwn("stock_day_net_keep")} suffix="%" />
+              <Field label="Second step from (0 = none)" value={String(form.stock_day_net_start2 ?? 0)} onChange={(v) => set("stock_day_net_start2", v)} own={isOwn("stock_day_net_start2")} suffix="₹" />
+              <Field label="Then keep %" value={String(form.stock_day_net_keep2 ?? 75)} onChange={(v) => set("stock_day_net_keep2", v)} own={isOwn("stock_day_net_keep2")} suffix="%" />
+              <Field label="Day loss: stop the stock at (0 = off)" value={String(form.stock_day_loss ?? 0)} onChange={(v) => set("stock_day_loss", v)} own={isOwn("stock_day_loss")} suffix="₹" />
+            </div>
+          </div>
           <div id="sma-target-net" className="mt-3 scroll-mt-24 rounded-md p-2 ring-1 ring-inset ring-white/10">
             <label className="flex items-center gap-2 text-sm text-slate-300">
               <input
@@ -4542,6 +4575,10 @@ export function activeRules(f: SmaConfig): Rule[] {
     add({ group: "stop", key: "pivot_target", text: f.pivot_target === "R1" ? "Target at the R1 / S1 pivot (else R2 / S2)" : "Target at the R2 / S2 pivot", off: { pivot_target: "OFF" } });
   if (Number(f.trade_loss_rs ?? 0) > 0)
     add({ group: "stop", key: "trade_loss_rs", text: `Loss limit per trade: a trade closes once it is down ₹${Number(f.trade_loss_rs).toLocaleString("en-IN")}`, off: { trade_loss_rs: "0" } });
+  if (f.stock_day_net && Number(f.stock_day_net_start ?? 0) > 0)
+    add({ group: "stop", key: "stock_day_net", text: `Stock's day net: from ₹${Number(f.stock_day_net_start).toLocaleString("en-IN")} day profit keep ${f.stock_day_net_keep ?? 70}% of the best, then stop the stock for the day`, off: { stock_day_net: false } });
+  if (Number(f.stock_day_loss ?? 0) > 0)
+    add({ group: "stop", key: "stock_day_loss", text: `Stock's day loss: stop the stock for the day once it is down ₹${Number(f.stock_day_loss).toLocaleString("en-IN")}`, off: { stock_day_loss: "0" } });
   const netStart = netStartOf(f.target_net_start);
   if (f.target_net)
     add({ group: "stop", key: "target_net", text: `Profit safety net on every trade from ${netStart === "PCT" ? `${f.target_net_start_pct ?? 0.25}%` : netStart === "RS" ? `₹${f.target_net_start_rs ?? 500}` : `${f.target_net_start_atr ?? 1}× ATR`} profit, keeping ${f.target_net_keep ?? 70}% of the best profit${Number(f.target_net_at2 ?? 2) > 0 ? ` (${f.target_net_keep2 ?? 75}% from ${f.target_net_at2 ?? 2}× that distance)` : ""}`, off: { target_net: false } });

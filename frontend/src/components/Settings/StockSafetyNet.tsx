@@ -21,9 +21,6 @@ const VERDICT: Record<StockNetRow["verdict"], { text: string; tone: string }> = 
   FEW: { text: "Too few days", tone: "bg-amber-500/15 text-amber-300 ring-amber-500/40" },
 };
 
-/** The most the per-trade net's second step can sit above the first (backend target_net.MAX_AT2). */
-const AT2_MAX = 20;
-
 const signed = (v: number) => `${v < 0 ? "-" : v > 0 ? "+" : ""}${inr(Math.abs(v), 0)}`;
 const money = (v: number) => <span className={clsx("tabular-nums", v > 0 ? "text-profit" : v < 0 ? "text-loss" : "text-slate-300")}>{signed(v)}</span>;
 
@@ -32,8 +29,8 @@ type Show = "ALL" | StockNetRow["verdict"];
 /**
  * Stock-wise safety net (backend stock_net.py): for each stock, the loss quit, net start, keep % and exit time that
  * made the most on its own past P&L, against holding to the close. Read-only apart from "Use on this stock", which
- * saves the numbers as that stock's own per-trade safety net and loss limit on a practice bot (the usual stock
- * settings route). No order is placed.
+ * saves the numbers as that stock's own day net and day loss on a practice bot (stock_day_net.py: the stock closes and
+ * stops for the day, the rule measured here; the usual stock settings route). No order is placed.
  */
 export function StockSafetyNet() {
   const [bot, setBot] = useState(1);
@@ -82,16 +79,18 @@ export function StockSafetyNet() {
     `net from +${inr(rule.start, 0)}, keep ${rule.keep} %` +
     (rule.start2 > 0 ? `, then ${rule.keep2} % from +${inr(rule.start2, 0)}` : "") +
     `; loss limit ${rule.stop > 0 ? inr(rule.stop, 0) : "none"}`;
-  const NOTE = "The numbers were found on the stock's whole day; the bot applies them to each trade, which is the same when it trades the stock once a day.";
+  const NOTE =
+    "When either is reached the bot closes the stock and does not trade it again that day: the same rule this card measured. " +
+    "The per-trade safety net and loss limit this card saved before are switched off for the stock.";
 
   const use = async (r: StockNetRow) => {
     if (!data || !r.pick) return;
     const rule = r.pick.rule;
     const text =
       `Put these on ${r.symbol} as its own settings on Bot ${data.bot} (practice)?\n\n` +
-      `• Safety net on every trade: starts at +${inr(rule.start)}, keeps ${rule.keep} % of the best` +
+      `• Stock's day net: once ${r.symbol}'s day profit reaches +${inr(rule.start)}, keep ${rule.keep} % of its best day` +
       (rule.start2 > 0 ? `, then ${rule.keep2} % from +${inr(rule.start2)}` : "") +
-      `\n• Loss limit per trade: ${rule.stop > 0 ? inr(rule.stop) : "none"}\n\n` + NOTE;
+      `\n• Stock's day loss: ${rule.stop > 0 ? inr(rule.stop) : "none"}\n\n` + NOTE;
     if (!window.confirm(text)) return;
     await saveOne(r);
   };
@@ -117,13 +116,16 @@ export function StockSafetyNet() {
     const rule = r.pick.rule;
     try {
       await smaApi.saveStockConfigOn(data.bot as ArmTarget, r.symbol, {
-        target_net: true,
-        target_net_start: "RS",
-        target_net_start_rs: rule.start,
-        target_net_keep: rule.keep,
-        target_net_at2: rule.start2 > 0 && rule.start > 0 ? Math.min(AT2_MAX, Math.round((rule.start2 / rule.start) * 100) / 100) : 0,
-        target_net_keep2: rule.start2 > 0 ? rule.keep2 : 75,
-        trade_loss_rs: rule.stop,
+        // The stock's whole day, as this card measures it (backend stock_day_net.py): closed and done for the day.
+        stock_day_net: true,
+        stock_day_net_start: rule.start,
+        stock_day_net_keep: rule.keep,
+        stock_day_net_start2: rule.start2 > 0 ? rule.start2 : 0,
+        stock_day_net_keep2: rule.start2 > 0 ? rule.keep2 : 75,
+        stock_day_loss: rule.stop,
+        // The per-trade net and loss limit this card used to save measured one trade only: switched off.
+        target_net: false,
+        trade_loss_rs: 0,
       });
       setSaved((s) => ({ ...s, [r.symbol]: "Saved" }));
     } catch (e: unknown) {
@@ -401,7 +403,7 @@ export function StockSafetyNet() {
                             type="button"
                             disabled={!p || live || p.diff <= 0 || bulk}
                             onClick={() => void use(r)}
-                            title={p && p.diff > 0 ? "Save as this stock's own per-trade safety net and loss limit (asks first)" : "Only offered where the net beat holding"}
+                            title={p && p.diff > 0 ? "Save as this stock's own day net and day loss: closed and done for the day, as measured here (asks first)" : "Only offered where the net beat holding"}
                             aria-label={`Use on this stock: ${r.symbol}`}
                             className="min-h-8 rounded-md px-2 text-[11px] font-semibold text-accentSky ring-1 ring-inset ring-accentSky/40 hover:bg-accentSky/10 disabled:opacity-40"
                           >
@@ -424,9 +426,11 @@ export function StockSafetyNet() {
             </table>
           </div>
           <p className="mt-2 text-slate-400">
-            Hover a row for the reason. &quot;Use on this stock&quot; saves the net and the loss limit as that stock&apos;s own per-trade settings on
-            the bot (Settings → Strategy → 5. Stop-loss and target shows them); the best exit time is for you to read, since a bot
-            has one square-off time for all its stocks.
+            Hover a row for the reason. &quot;Use on this stock&quot; saves the numbers as that stock&apos;s own day net and day loss on the
+            bot: when the stock&apos;s day P&amp;L falls back to the net, or reaches the loss, the bot closes it and does not trade it again
+            that day, the same rule this table measures (Settings → Strategy → 5. Stop-loss and target shows them). The numbers are
+            the best on these past days, so expect a little less on new days. The best exit time is for you to read, since a bot has
+            one square-off time for all its stocks.
           </p>
         </div>
       ) : null}

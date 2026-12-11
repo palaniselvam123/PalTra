@@ -582,6 +582,13 @@ class BotConfig(Base):
     target_net_start_atr: Mapped[float | None] = mapped_column(Float, nullable=True, default=1.0)
     # Loss limit per trade in ₹ (trade_loss.py): 0 = off.
     trade_loss_rs: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
+    # Per-stock day net and day loss (stock_day_net.py): close the stock and stop it for the day.
+    stock_day_net: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    stock_day_net_start: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
+    stock_day_net_keep: Mapped[float | None] = mapped_column(Float, nullable=True, default=70.0)
+    stock_day_net_start2: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
+    stock_day_net_keep2: Mapped[float | None] = mapped_column(Float, nullable=True, default=75.0)
+    stock_day_loss: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
     uturn_min_pct: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.005)
     day_extreme_guard: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     day_extreme_pct: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.15)

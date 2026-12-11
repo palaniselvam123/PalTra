@@ -332,6 +332,20 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   ts, points against at the open, worst), and `_loss_hit` closes at L ÷ qty points (filled at the open when the minute
   opened past it) for any amount and quantity; `settings_for_choice` writes `trade_loss_rs`; a run read before lists
   `loss_limit` in `missing`.
+- `backend/stock_day_net.py` – **Stock's day net and day loss** (`stock_day_net` off, `stock_day_net_start` ₹ (0 = not
+  started), `stock_day_net_keep` 70 %, `stock_day_net_start2` ₹ (0 = none) / `stock_day_net_keep2` 75 %, `stock_day_loss` ₹
+  (0 = off); per bot and per stock, PAPER and LIVE, replays too; Settings → 5. Stop-loss and target, anchor
+  `#sma-stock-day-net`; owner's case: the stock-wise safety net card measured a stock's whole day but "Use on this stock"
+  saved the per-trade net / loss limit, so the bot closed one trade, bought the stock again and gave the profit back). A
+  stock's day P&L = its trades closed today in this book (`StrategyEngine._stock_day_gross`, added in `_finalize_trade`,
+  rebuilt by `restore_trades_today`) plus the open trade, before charges; `verdict` uses `all_bots_guard.trail_floor` on the
+  stock's best day P&L (`_stock_day_best`, memory; a restart starts it from the closed total). `_watch_stock_day`
+  (held-stock loop, after `_watch_trade_loss`, every price, RUNNING only) closes the stock (`STOCK_DAY_NET` /
+  `STOCK_DAY_LOSS` via `_exit_now`, LIVE stop cancelled first; a LIVE position restored without its stop id is left to that
+  stop), and `_stock_day_hit` (next to `_stock_cap_hit`: cross / reverse / waiting pullback) refuses every new entry on it
+  for the rest of the day (`_stock_day_done`, also set from today's rows closed for those reasons; cleared with the day
+  roll). The stock-wise safety net card's "Use on this stock" now saves these (and turns that stock's `target_net` off and
+  `trade_loss_rs` to 0).
 - `backend/open_lock.py` – **Open-profit lock, per bot** (`open_lock`, off by default; `open_lock_start` ₹5,000,
   `open_lock_keep` 70 %, `open_lock_start2` ₹0 = no second step, `open_lock_keep2` 75 %; the bot's own, not in
   `STOCK_FIELDS`; PAPER and LIVE, replays too; Settings → 6. Size, daily limits and times, anchor `#sma-open-lock`; owner's
@@ -526,6 +540,10 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   the basis); the browser groups it into weeks (Monday start, `weekOf`) and draws lines (optionally a running total) or
   stacked bars (runs stacked, gains up / losses down, a mark at all runs added), before, after charges or both (dashed /
   lighter after).
+  **Stock-wise P&L of a clicked day** (display only; `components/Terminal/CompareDayStocks.tsx`): clicking a day on the
+  running total, or a day / week on the day-wise / week-wise chart (lines or bars), opens a bar chart under that chart with
+  each stock's P&L that day (or week), one bar per run in its colour, each run's total, before / after charges, made /
+  lost money, sorted; `analyze` gives `day_stock_pnl` (day → symbol → run id → [before, after charges], common ground).
   **Trade by trade** (`backend/backtest_detail.py`, read-only; `GET /api/replay/compare/trades?runs=&base=&basis=` → `detail`,
   `GET /api/replay/compare/stock?runs=&symbol=&day=` → `stock_day`; `components/Terminal/CompareDetail.tsx`,
   `useCompareDetail` / `CompareDetailTop` / `CompareDetailRest`): every closed trade of each run (`load`; entry / exit time
