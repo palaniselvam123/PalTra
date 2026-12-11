@@ -58,6 +58,30 @@ def test_a_stock_that_gives_its_profit_back_gets_a_net_and_a_steady_one_is_held(
     assert [r["symbol"] for r in out["rows"]][0] == "GIVER" and out["answer"]
 
 
+def test_each_stock_carries_its_days_and_they_add_up_to_its_totals():
+    days = [f"2026-11-{d:02d}" for d in range(2, 12)]
+    gives_back = _curve({"10:00": 6000, "11:00": 8000, "13:00": 2000, "15:00": -3000})
+    built = [_built(day, {"GIVER": gives_back, "NEWONE": gives_back if i < 2 else [0.0] * len(GRID)})
+             for i, day in enumerate(days)]
+    out = stock_net.analyze(stock_net.stock_days(built, GRID), "MOST")
+    rows = {r["symbol"]: r for r in out["rows"]}
+    giver = rows["GIVER"]
+    dr = giver["day_rows"]
+    assert [r["day"] for r in dr] == days
+    first = dr[0]
+    assert first["close"] == -3000 and first["best"] == 8000 and first["best_at"] == "11:00"
+    assert first["low"] == -3000 and first["low_at"] == "15:00"
+    # The net's days and the best exit time's days add up to the card's totals for that stock.
+    assert sum(r["close"] for r in dr) == giver["hold"]["total"]
+    assert round(sum(r["net"] for r in dr), 2) == giver["pick"]["total"]
+    assert sum(1 for r in dr if r["net_kind"]) == giver["pick"]["closed_early"]
+    assert all(r["net_at"] for r in dr if r["net_kind"])
+    assert sum(r["at_time"] for r in dr) == giver["time"]["total"]
+    # Too few days: no net picked, the days are still listed.
+    few = rows["NEWONE"]
+    assert few["verdict"] == "FEW" and len(few["day_rows"]) == 2 and few["day_rows"][0]["net"] is None
+
+
 def test_api_needs_records_and_reads_them(tmp_path, monkeypatch):
     monkeypatch.setenv("SMA_DATABASE_URL", f"sqlite:///{tmp_path}/api.db")
     monkeypatch.setenv("OPEN_PNL_FILE", str(tmp_path / "open_pnl.db"))

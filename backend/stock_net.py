@@ -76,6 +76,39 @@ def best_time(days: list[dict]) -> dict | None:
             "losing_days": sum(1 for v in slots[at] if v < 0)}
 
 
+def day_rows(days: list[dict], rule: dict | None, time: dict | None) -> list[dict]:
+    """One stock's days, oldest first (owner's request: the card's totals day by day): held to the close, the day's
+    best and worst P&L with their minutes, the picked net's result that day (`net`: closed early at `net_at` by the net
+    or the loss quit, `net_kind`; None without a pick) and the P&L at the best exit time (`at_time`)."""
+    played = {}
+    if rule:
+        steps = (float(rule.get("start") or 0), float(rule.get("keep") or 0), float(rule.get("start2") or 0),
+                 float(rule.get("keep2") or 0))
+        for r in all_bots_guard.try_days(days, False, steps, float(rule.get("stop") or 0))["rows"]:
+            played[r["day"]] = r
+    at = time["at"] if time else None
+    out = []
+    for d in days:
+        curve, times = d["curve"], d["times"]
+        hi = max(range(len(curve)), key=lambda i: curve[i])
+        lo = min(range(len(curve)), key=lambda i: curve[i])
+        if at is None:
+            at_time = None
+        elif at in times:
+            at_time = curve[times.index(at)]
+        else:  # the same rule as best_time: a day that ended before the time counts at its close, one after it ₹0
+            at_time = curve[-1] if at > times[-1] else 0.0
+        p = played.get(d["day"])
+        out.append({
+            "day": d["day"], "close": round(curve[-1], 2),
+            "best": round(curve[hi], 2), "best_at": times[hi], "low": round(curve[lo], 2), "low_at": times[lo],
+            "net": p["result"] if p else None, "net_at": p["closed_at"] if p else None,
+            "net_kind": p["kind"] if p else None,
+            "at_time": round(float(at_time), 2) if at_time is not None else None,
+        })
+    return out
+
+
 def _pick_view(pick: dict | None) -> dict | None:
     if not pick:
         return None
@@ -96,11 +129,13 @@ def one(symbol: str, days: list[dict], judge: str = "BALANCED") -> dict:
     row = {"symbol": symbol, "days": len(days), "hold": hold, "time": best_time(days), "pick": None, "picks": {},
            "verdict": "FEW", "why": f"Only {len(days)} day(s) with P&L; at least {MIN_DAYS} are needed."}
     if len(days) < MIN_DAYS:
+        row["day_rows"] = day_rows(days, None, row["time"])
         return row
     found = all_bots_guard.best_numbers(days, judge, options=False)
     picks = {k: _pick_view(v) for k, v in (found.get("picks") or {}).items()}
     pick = picks.get(found.get("judge") or judge) or picks.get("MOST")
     row.update(picks=picks, pick=pick, tried=found.get("tried", 0))
+    row["day_rows"] = day_rows(days, pick["rule"] if pick else None, row["time"])
     net_gain = float(pick["diff"]) if pick and pick.get("diff") is not None else 0.0
     time_gain = float(row["time"]["diff"]) if row["time"] else 0.0
     best_total = hold["total"] + max(0.0, net_gain, time_gain)

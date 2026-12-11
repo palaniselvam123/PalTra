@@ -1,11 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import clsx from "clsx";
-import { Loader2, ShieldCheck, Wand2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, Loader2, ShieldCheck, Wand2 } from "lucide-react";
 import { NewTag } from "@/components/ui/NewTag";
 import { SettingsCard } from "@/components/Settings/SettingsCard";
-import { inr, smaApi, type ArmTarget, type SafetyNetJudge, type StockNetBest, type StockNetRow } from "@/lib/smaApi";
+import { inr, smaApi, type ArmTarget, type SafetyNetJudge, type StockNetBest, type StockNetDay, type StockNetRow } from "@/lib/smaApi";
 
 const JUDGES: { key: SafetyNetJudge; title: string }[] = [
   { key: "BALANCED", title: "Good and steady (beats holding in both halves of the days)" },
@@ -49,6 +49,14 @@ export function StockSafetyNet() {
   const [saved, setSaved] = useState<Record<string, string>>({});
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const [bulk, setBulk] = useState(false);
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const toggle = (sym: string) =>
+    setOpen((o) => {
+      const n = new Set(o);
+      if (n.has(sym)) n.delete(sym);
+      else n.add(sym);
+      return n;
+    });
 
   const run = async () => {
     setBusy(true);
@@ -57,6 +65,7 @@ export function StockSafetyNet() {
       setData(await smaApi.stockNetBest({ source, runs: source === "replay" ? runs.replace(/\s+/g, "") : undefined, last, bot, scope, judge }));
       setSaved({});
       setTicked(new Set());
+      setOpen(new Set());
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Could not work it out");
     } finally {
@@ -267,6 +276,25 @@ export function StockSafetyNet() {
             </div>
           ) : null}
           <div className="mt-2 overflow-x-auto">
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <span className="text-slate-400">Day by day:</span>
+              <button
+                type="button"
+                onClick={() => setOpen(new Set(rows.filter((r) => r.day_rows?.length).map((r) => r.symbol)))}
+                className="min-h-8 rounded-md px-2 text-[11px] font-semibold text-slate-200 ring-1 ring-inset ring-slate-700 hover:bg-white/5"
+              >
+                Open all
+              </button>
+              <button
+                type="button"
+                onClick={() => setOpen(new Set())}
+                className="min-h-8 rounded-md px-2 text-[11px] font-semibold text-slate-200 ring-1 ring-inset ring-slate-700 hover:bg-white/5"
+              >
+                Close all
+              </button>
+              <NewTag id="stock-net-days" />
+              <span className="text-slate-500">or click a stock&apos;s name.</span>
+            </div>
             <table className="w-full text-xs" data-table-id="stock-safety-net">
               <thead className="whitespace-nowrap text-[11px] uppercase text-slate-500 [&_th]:px-2 [&_th]:pb-2 [&_th]:text-right">
                 <tr>
@@ -300,7 +328,8 @@ export function StockSafetyNet() {
                 {rows.map((r) => {
                   const p = r.pick;
                   return (
-                    <tr key={r.symbol} className="border-t border-slate-800/70 [&>td]:whitespace-nowrap [&>td]:px-2 [&>td]:py-1.5 [&>td]:text-right" title={r.why}>
+                    <Fragment key={r.symbol}>
+                    <tr className="border-t border-slate-800/70 [&>td]:whitespace-nowrap [&>td]:px-2 [&>td]:py-1.5 [&>td]:text-right" title={r.why}>
                       <td className="!text-left">
                         <input
                           type="checkbox"
@@ -318,7 +347,19 @@ export function StockSafetyNet() {
                         />
                       </td>
                       <td className="whitespace-nowrap !text-left font-semibold text-slate-100">
-                        {r.symbol}
+                        <button
+                          type="button"
+                          onClick={() => toggle(r.symbol)}
+                          aria-expanded={open.has(r.symbol)}
+                          disabled={!r.day_rows?.length}
+                          title={r.day_rows?.length ? "Show this stock's P&L day by day" : undefined}
+                          className="inline-flex min-h-8 items-center gap-1 rounded-md pr-1 hover:text-accentSky disabled:hover:text-slate-100"
+                        >
+                          {r.day_rows?.length ? (
+                            open.has(r.symbol) ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />
+                          ) : null}
+                          {r.symbol}
+                        </button>
                         {r.armed ? <span className="ml-1.5 text-[10px] font-normal text-profit">armed</span> : null}
                       </td>
                       <td className="whitespace-nowrap !text-left">
@@ -369,6 +410,14 @@ export function StockSafetyNet() {
                         )}
                       </td>
                     </tr>
+                    {open.has(r.symbol) && r.day_rows?.length ? (
+                      <tr className="bg-white/[0.02]">
+                        <td colSpan={16} className="px-2 pb-3 pt-1">
+                          <StockDays row={r} />
+                        </td>
+                      </tr>
+                    ) : null}
+                    </Fragment>
                   );
                 })}
               </tbody>
@@ -382,6 +431,131 @@ export function StockSafetyNet() {
         </div>
       ) : null}
     </SettingsCard>
+  );
+}
+
+const dayLabel = (iso: string) => {
+  const d = new Date(`${iso}T00:00:00Z`);
+  return d.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+};
+
+/** One stock's days (stock_net.day_rows): held to the close, the day's best / worst and when, with the picked net,
+ * at the best exit time, plus bars of each day and a CSV. Display only. */
+function StockDays({ row }: { row: StockNetRow }) {
+  const days: StockNetDay[] = row.day_rows ?? [];
+  const pick = row.pick;
+  const at = row.time?.at;
+  const top = Math.max(1, ...days.flatMap((d) => [Math.abs(d.close), Math.abs(d.net ?? 0)]));
+  const csv = () => {
+    const head = ["day", "held_to_close", "best", "best_at", "worst", "worst_at", "with_net", "net_closed_at", "closed_by", `at_${at ?? "time"}`];
+    const lines = days.map((d) =>
+      [d.day, d.close, d.best, d.best_at, d.low, d.low_at, d.net ?? "", d.net_at ?? "", d.net_kind ?? "", d.at_time ?? ""].join(","),
+    );
+    const blob = new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `stock-net-${row.symbol}-days.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  const sum = (f: (d: StockNetDay) => number | null) => days.reduce((a, d) => a + (f(d) ?? 0), 0);
+  const bar = (v: number, tone: string) => (
+    <span className="relative inline-block h-2 w-24 align-middle" aria-hidden>
+      <span className="absolute inset-y-0 left-1/2 w-px bg-slate-600" />
+      <span
+        className={clsx("absolute inset-y-0", tone)}
+        style={v >= 0 ? { left: "50%", width: `${(v / top) * 50}%` } : { right: "50%", width: `${(-v / top) * 50}%` }}
+      />
+    </span>
+  );
+  return (
+    <div className="sticky left-0 w-fit max-w-[calc(100vw-4rem)] rounded-lg border border-slate-800 p-2">
+      <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+        <span className="font-semibold text-slate-200">{row.symbol}, day by day</span>
+        <span>
+          {days.length} day(s), before charges.{pick ? " With the net = the numbers in this row played on that day." : " No net picked for this stock."}
+          {at ? ` At ${at} = closing it at that time every day.` : ""}
+        </span>
+        <button
+          type="button"
+          onClick={csv}
+          className="ml-auto inline-flex min-h-8 items-center gap-1 rounded-md px-2 font-semibold text-slate-200 ring-1 ring-inset ring-slate-700 hover:bg-white/5"
+        >
+          <Download size={12} aria-hidden /> CSV
+        </button>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-auto text-xs" data-table-id="stock-safety-net-days">
+          <thead className="whitespace-nowrap text-[10px] uppercase text-slate-500 [&_th]:px-2 [&_th]:pb-1 [&_th]:text-right">
+            <tr>
+              <th className="!text-left">Day</th>
+              <th>Held to close</th>
+              <th className="!text-left" aria-label="Held to close as a bar" />
+              <th title="The day's highest P&L and when">Day&apos;s best</th>
+              <th title="The day's lowest P&L and when">Day&apos;s worst</th>
+              <th>With the net</th>
+              <th className="!text-left" aria-label="With the net as a bar" />
+              <th title="When the net or the loss quit closed it">Closed early</th>
+              <th>{at ? `At ${at}` : "At the best time"}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {days.map((d) => {
+              const diff = d.net != null ? d.net - d.close : null;
+              return (
+                <tr key={d.day} className="border-t border-slate-800/60 [&>td]:whitespace-nowrap [&>td]:px-2 [&>td]:py-1 [&>td]:text-right">
+                  <td className="!text-left text-slate-200">{dayLabel(d.day)}</td>
+                  <td>{money(d.close)}</td>
+                  <td className="!text-left">{bar(d.close, d.close >= 0 ? "bg-profit/70" : "bg-loss/70")}</td>
+                  <td>
+                    {money(d.best)} <span className="text-slate-500">{d.best_at}</span>
+                  </td>
+                  <td>
+                    {money(d.low)} <span className="text-slate-500">{d.low_at}</span>
+                  </td>
+                  <td>
+                    {d.net != null ? (
+                      <>
+                        {money(d.net)}
+                        {diff != null && Math.abs(diff) >= 0.5 ? <span className="ml-1 text-slate-500">({signed(diff)})</span> : null}
+                      </>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                  <td className="!text-left">{d.net != null ? bar(d.net, d.net >= 0 ? "bg-sky-400/70" : "bg-loss/50") : null}</td>
+                  <td className="tabular-nums">
+                    {d.net_kind ? (
+                      <span className={d.net_kind === "loss" ? "text-loss" : "text-slate-200"}>
+                        {d.net_at} · {d.net_kind === "loss" ? "loss quit" : "net"}
+                      </span>
+                    ) : d.net != null ? (
+                      <span className="text-slate-500">held</span>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                  <td>{d.at_time != null ? money(d.at_time) : "—"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+          <tfoot className="border-t border-slate-700 font-semibold [&_td]:px-2 [&_td]:py-1 [&_td]:text-right">
+            <tr>
+              <td className="!text-left text-slate-300">Total</td>
+              <td>{money(sum((d) => d.close))}</td>
+              <td />
+              <td />
+              <td />
+              <td>{pick ? money(sum((d) => d.net)) : "—"}</td>
+              <td />
+              <td className="tabular-nums text-slate-300">{pick ? `${days.filter((d) => d.net_kind).length} of ${days.length}` : "—"}</td>
+              <td>{at ? money(sum((d) => d.at_time)) : "—"}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
   );
 }
 
