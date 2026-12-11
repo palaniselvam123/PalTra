@@ -11,10 +11,11 @@ from app.brokers.base import OrderRequest, OrderResult
 from app.core.config import get_settings
 
 # Approximate NSE intraday equity (MIS) charges, one-way, as a fraction of turnover.
-BROKERAGE_PCT = 0.0003       # 0.03% of turnover...
-BROKERAGE_CAP = 20.0         # ...but never more than Rs 20 per order, which is what discount brokers bill
+BROKERAGE_PCT = 0.001        # Groww: 0.1% of the order's value...
+BROKERAGE_CAP = 20.0         # ...but never more than Rs 20 per order...
+BROKERAGE_MIN = 5.0          # ...and never less than Rs 5
 STT_PCT = 0.00025             # sell-side only, intraday equity
-EXCHANGE_TXN_PCT = 0.0000325
+EXCHANGE_TXN_PCT = 0.0000307  # NSE, as Groww's calculator bills it
 GST_PCT = 0.18                # on (brokerage + exchange txn charges)
 SEBI_PCT = 0.000001
 STAMP_DUTY_PCT = 0.00003      # buy-side only
@@ -62,7 +63,7 @@ def estimate_charges(side: str, price: float, quantity: int) -> float:
     # Uncapped percentage brokerage overstated costs badly on large orders —
     # 812 rupees on 27 lakh of turnover where Groww bills 20. Everything else
     # here genuinely is a percentage of turnover; brokerage is not.
-    brokerage = min(turnover * BROKERAGE_PCT, BROKERAGE_CAP)
+    brokerage = max(BROKERAGE_MIN, min(turnover * BROKERAGE_PCT, BROKERAGE_CAP)) if turnover > 0 else 0.0
     exchange_txn = turnover * EXCHANGE_TXN_PCT
     gst = (brokerage + exchange_txn) * GST_PCT
     sebi = turnover * SEBI_PCT

@@ -309,7 +309,7 @@ def test_groww_charge_breakdown_matches_schedule():
     out = calculate_charges(100, 101, 1000)
     assert out["brokerage"] == pytest.approx(40.0)
     assert out["stt"] == pytest.approx(25.25)
-    assert out["exchange_charge"] == pytest.approx(0.0000297 * 201_000)
+    assert out["exchange_charge"] == pytest.approx(0.0000307 * 201_000)
     assert out["sebi_fee"] == pytest.approx(0.201)
     assert out["stamp_duty"] == pytest.approx(3.0)
     gst_base = out["brokerage"] + out["exchange_charge"] + out["sebi_fee"]
@@ -323,11 +323,26 @@ def test_groww_charge_breakdown_matches_schedule():
 
 def test_brokerage_is_capped_at_20_per_leg():
     out = calculate_charges(10, 10, 10)
-    # turnover 100, 0.05% = 0.05, under the cap
-    assert out["brokerage_buy"] == pytest.approx(0.05)
+    # turnover 100, 0.1% = 0.10: Groww's minimum of ₹5 an order applies
+    assert out["brokerage_buy"] == pytest.approx(5.0)
+    mid = calculate_charges(100, 100, 100)  # ₹10,000 a leg: 0.1% = ₹10
+    assert mid["brokerage_buy"] == pytest.approx(10.0) and mid["brokerage"] == pytest.approx(20.0)
     big = calculate_charges(500, 500, 1000)
     assert big["brokerage_buy"] == 20.0
     assert big["brokerage_sell"] == 20.0
+
+
+def test_charges_match_the_groww_calculator():
+    # Groww's calculator: 100 shares, buy ₹1,000, sell ₹1,500 → brokerage ₹40, exchange ₹7.67, SEBI ₹0.25,
+    # GST ₹8.63 (the rates intraday and delivery share; STT and stamp duty are intraday's here)
+    out = calculate_charges(1000, 1500, 100)
+    assert out["total_turnover"] == 250_000
+    assert out["brokerage"] == 40.0
+    assert round(out["exchange_charge"], 2) == pytest.approx(7.67, abs=0.01)
+    assert round(out["sebi_fee"], 2) == 0.25
+    assert round(out["gst"], 2) == 8.63
+    assert out["stt"] == pytest.approx(0.00025 * 150_000)  # intraday: 0.025% of the sell
+    assert out["stamp_duty"] == pytest.approx(0.00003 * 100_000)  # intraday: 0.003% of the buy
 
 
 def test_nse_tick_rounds_to_five_paise():

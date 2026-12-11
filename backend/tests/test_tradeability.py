@@ -78,10 +78,10 @@ class TestCostIdentity:
             BROKERAGE_CAP, BROKERAGE_PCT, EXCHANGE_TXN_PCT, GST_PCT,
             SEBI_PCT, STAMP_DUTY_PCT, STT_PCT,
         )
-        assert BROKERAGE_PCT == 0.0003
+        assert BROKERAGE_PCT == 0.001
         assert BROKERAGE_CAP == 20.0
         assert STT_PCT == 0.00025
-        assert EXCHANGE_TXN_PCT == 0.0000325
+        assert EXCHANGE_TXN_PCT == 0.0000307
         assert GST_PCT == 0.18
         assert SEBI_PCT == 0.000001
         assert STAMP_DUTY_PCT == 0.00003
