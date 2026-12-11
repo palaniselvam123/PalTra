@@ -49,6 +49,7 @@ import trend_rank
 import scan_arm
 import target_net as target_net_mod
 import trade_loss as trade_loss_mod
+import stock_day_net as stock_day_net_mod
 import day_target as day_target_mod
 import live_sma as live_sma_mod
 import turn_entry as turn_entry_mod
@@ -973,6 +974,13 @@ class ConfigUpdate(BaseModel):
     target_net_start_atr: float | None = Field(default=None, ge=0.05, le=20)
     #: Loss limit per trade in ₹ before charges (trade_loss.py); 0 = off.
     trade_loss_rs: float | None = Field(default=None, ge=0, le=trade_loss_mod.MAX_RS)
+    #: Per-stock day net / day loss (stock_day_net.py): the stock closes and stops for the day.
+    stock_day_net: bool | None = None
+    stock_day_net_start: float | None = Field(default=None, ge=0, le=stock_day_net_mod.MAX_RS)
+    stock_day_net_keep: float | None = Field(default=None, ge=1, le=100)
+    stock_day_net_start2: float | None = Field(default=None, ge=0, le=stock_day_net_mod.MAX_RS)
+    stock_day_net_keep2: float | None = Field(default=None, ge=1, le=100)
+    stock_day_loss: float | None = Field(default=None, ge=0, le=stock_day_net_mod.MAX_RS)
     day_extreme_guard: bool | None = None
     day_extreme_pct: float | None = Field(default=None, ge=0, le=day_extreme_mod.MAX_PCT)
     day_extreme_pull_pct: float | None = Field(default=None, ge=0, le=day_extreme_mod.MAX_PCT)
@@ -2308,6 +2316,12 @@ def _gap_dict(row) -> dict:
         "target_net_start_rs": target_net_mod.start_rs(row),
         "target_net_start_atr": target_net_mod.start_atr(row),
         "trade_loss_rs": trade_loss_mod.limit(row),
+        "stock_day_net": bool(getattr(row, "stock_day_net", False)),
+        "stock_day_net_start": float(getattr(row, "stock_day_net_start", 0) or 0),
+        "stock_day_net_keep": float(getattr(row, "stock_day_net_keep", 70) or 70),
+        "stock_day_net_start2": float(getattr(row, "stock_day_net_start2", 0) or 0),
+        "stock_day_net_keep2": float(getattr(row, "stock_day_net_keep2", 75) or 75),
+        "stock_day_loss": stock_day_net_mod.loss(row),
         "day_extreme_guard": day_extreme_mod.on(row),
         "day_extreme_pct": day_extreme_mod.near_pct(row),
         "day_extreme_pull_pct": day_extreme_mod.pull_pct(row),
