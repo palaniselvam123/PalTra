@@ -975,3 +975,11 @@ def test_best_numbers_tries_the_options_and_plays_them_exactly(monkeypatch):
                            extra=extra)["totals"]
         assert t["with_net"] == r["with_net"]
     assert any(r["rule"]["from"] or r["rule"]["strong_at"] for r in out["rows"])
+    # the options table: the best plain set, then its option combinations, best first, each played exactly
+    table = out["options"]
+    assert table and table["tried"] > 10 and table["rows"]
+    base = table["base"]["rule"]
+    assert not base["from"] and not base["strong_at"]
+    assert all((r["rule"]["from"] or r["rule"]["strong_at"]) and r["rule"]["start"] == base["start"]
+               and r["rule"]["stop"] == base["stop"] for r in table["rows"])
+    assert [r["with_net"] for r in table["rows"]] == sorted((r["with_net"] for r in table["rows"]), reverse=True)

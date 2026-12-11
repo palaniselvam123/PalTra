@@ -2939,7 +2939,9 @@ spinning top), body and range) / Matched / Call columns
   open P&L log, backtests `ReplayEngine._day_early`) it keeps `strong_keep` % of the best from then on. `try_days(...,
   extra=)` and `/api/bots/guard/try?from=&strong_at=&strong_rs=&strong_keep=` play them; `best_numbers` tries them
   (`BEST_FROM`, `BEST_STRONG_AT` × the days' early bests at `BEST_STRONG_PCTS` × `BEST_STRONG_KEEPS`) on the best
-  `BEST_EXTRA_BASES` plain sets of each judge; rows carry `from` / `strong_*`. Card: `ProfitSafetyNet.NetOptions`. The Backtests runs list's
+  `BEST_EXTRA_BASES` plain sets of each judge; rows carry `from` / `strong_*`. Card: `ProfitSafetyNet.NetOptions`. The
+  search's `options` (`_options_table`) = the best plain set as is plus every option combination tried on it, best first (up
+  to `BEST_OPTION_ROWS`, ones that play out the same as is left out), shown as "The options on the best set". The Backtests runs list's
   last-but-one column is **Capital** (the run's `capital.peak_value` × the wallet's margin %, with its P&L in %) in place of
   Max DD (still in its tooltip).
   **Trailing stop on the day's P&L** (`all_bots_tsl`, off by default; `all_bots_tsl_sl` ₹5,000, `all_bots_tsl_step` ₹1,000,

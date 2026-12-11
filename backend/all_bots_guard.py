@@ -455,9 +455,37 @@ def best_numbers(days: list[dict], judge: str = "MOST") -> dict:
                 **_played(played["totals"], played["rows"], "with_net"), "holds": r["holds"]}
 
     out = _best_out(scored, hold, judge, exact)
-    return {**out, "days": n, "tried": tried,
+    return {**out, "days": n, "tried": tried, "options": _options_table(scored, judge, exact),
             "grid": {"stops": stops, "starts": starts, "keeps": list(BEST_KEEPS), "keep2s": list(BEST_KEEP2S),
                      "step2_x": list(BEST_STEP2_X)}}
+
+
+#: Rows of the options table (the best set's option combinations, best first).
+BEST_OPTION_ROWS = 20
+
+
+def _options_table(scored: list[dict], judge: str, exact) -> dict | None:
+    """The options on the best plain set (by `judge`): that set as is, then every combination of "close nothing before"
+    and strong-start tried on it, best first, played exactly. None when no options were tried (no times on the days)."""
+    rank = (lambda r: (r["worst"], r["total"])) if judge == "SAFEST" else (lambda r: (r["total"], r["worst"]))
+    plain = [r for r in scored if not r.get("extra")]
+    if not plain:
+        return None
+    base = max(plain, key=rank)
+    same = [r for r in scored if r.get("extra") and r["stop"] == base["stop"] and r["steps"] == base["steps"]]
+    if not same:
+        return None
+    # a combination that plays out exactly like the set as is changes nothing: left out
+    rows, seen = [], {(round(base["total"]), round(base["worst"]), base["closed"])}
+    for r in sorted(same, key=rank, reverse=True):
+        sig = (round(r["total"]), round(r["worst"]), r["closed"])
+        if sig in seen:
+            continue
+        seen.add(sig)
+        rows.append(exact(r))
+        if len(rows) >= BEST_OPTION_ROWS:
+            break
+    return {"base": exact(base), "rows": rows, "tried": len(same)}
 
 
 def _played(totals: dict, rows: list[dict], key: str) -> dict:
