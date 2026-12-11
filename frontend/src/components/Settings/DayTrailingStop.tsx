@@ -225,10 +225,13 @@ export function DayTrailingStop() {
         problem={problem}
         onUse={(r) => {
           setOn(true);
-          setUnit("RS");
-          setSl(String(r.sl));
-          setStep(String(r.step));
-          setMove(String(r.move));
+          // Found in ₹: shown in % of capital when that is picked (and there is capital), else in ₹.
+          const pct = unit === "PCT" && cap > 0;
+          const put = (v: number) => String(pct ? toPct(v, cap) : v);
+          if (!pct) setUnit("RS");
+          setSl(put(r.sl));
+          setStep(put(r.step));
+          setMove(put(r.move));
           setNote(`Filled in: ${tslText(r)}. The chart below plays it; press Save to apply.`);
         }}
       />
