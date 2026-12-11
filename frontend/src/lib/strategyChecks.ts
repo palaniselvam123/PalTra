@@ -218,6 +218,7 @@ export function exitOrder(cfg: Partial<SmaConfig> | null | undefined): ExitStep[
   if (cfg.macd_shrink_exit) out.push({ name: `MACD histogram exit (${cfg.macd_shrink_candles ?? 2} candles against)`, when: candle, code: "MACD_SHRINK" });
   if (cfg.triple_exit && cfg.sma_medium != null)
     out.push({ name: `Fast / medium SMA cross (${cfg.sma_fast ?? 9} / ${cfg.sma_medium})`, when: candle, code: "FAST_MEDIUM_CROSS" });
+  if (cfg.own_exit) out.push({ name: "Each stock's own exit (only for stocks with a learned exit)", when: candle, code: "OWN_EXIT" });
   if (cfg.pc_exit) out.push({ name: `Candle pattern against the trade`, when: candle, code: "PATTERN_EXIT" });
   if (cfg.cvd_div_exit) out.push({ name: `Cumulative delta divergence (${cfg.cvd_div_lookback ?? 10} candles)`, when: candle, code: "CVD_DIVERGENCE" });
   const exitCandle = num(cfg.exit_candle_minutes, 0);

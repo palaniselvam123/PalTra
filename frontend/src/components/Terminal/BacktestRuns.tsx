@@ -930,6 +930,7 @@ export const SETTING_ROWS: [string, (s: Settings) => string][] = [
   ["MACD histogram growing entry", (s) => (s.use_macd_grow ? `On (${s.macd_grow_candles ?? 2} candles)` : "Off")],
   ["MACD histogram exit", (s) => (s.macd_shrink_exit ? `On (${s.macd_shrink_candles ?? 2} candles against)` : "Off")],
   ["Technical setups", (s) => (String(s.setup_entry ?? "") ? `${String(s.setup_entry).split(",").join(", ")}${Number(s.setup_vol_mult ?? 1.5) > 0 ? `, volume at least ${s.setup_vol_mult ?? 1.5}×` : ""}${s.setup_trend !== false ? ", with the day's trend" : ""}${s.setup_only ? ", only these open trades" : ""}` : "Off")],
+  ["Each stock's own exit", (s) => (s.own_exit ? `On${s.own_exit_replace === false ? ", next to the counter-candle and SMA 9 turn exits" : ", instead of the counter-candle and SMA 9 turn exits"} (only for stocks with a learned exit)` : "Off")],
   ["Time stop", (s) => (Number(s.time_stop_candles ?? 0) > 0 ? `After ${s.time_stop_candles} candle(s) unless ${s.time_stop_atr ?? 0.5}× ATR in profit` : "Off")],
   ["Don't chase", (s) => (s.use_stretch ? `No entry over ${s.stretch_max_atr ?? 1.5}× ATR beyond SMA ${s.stretch_line === "SLOW" ? "slow" : "fast"}` : "Off")],
   ["Setup failed exit", (s) => (s.fail_exit ? `Close back beyond ${s.fail_level === "MEDIUM" ? "the middle SMA" : "the signal candle"}${Number(s.fail_candles ?? 3) > 0 ? ` in ${s.fail_candles ?? 3} candle(s)` : ""}` : "Off")],

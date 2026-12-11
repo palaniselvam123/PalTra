@@ -93,6 +93,7 @@ import atr_target
 import candle_patterns
 import colour_exit
 import colour_force
+import own_exit
 import supertrend
 import opening_range
 import join_trend
@@ -331,6 +332,8 @@ class OpenPosition:
     tx_bar: int | None = None
     # Time stop (loss_guard.py): the last closed candle read.
     ts_bar: int | None = None
+    # The last closed candle each stock's own learned exit was judged on (own_exit.py); memory only.
+    ox_bar: int | None = None
     # Setup failed exit / peak guard (whipsaw_guard.py): the last closed candle read, and whether a peak sign armed it.
     fx_bar: int | None = None
     pk_bar: int | None = None
@@ -494,6 +497,7 @@ SNAPSHOT_FIELDS = (
     "tq_entry", "tq_entry_score", "tq_entry_phase", "tq_only", "tq_exit", "tq_exit_score", "tq_exit_phase", "tq_all", "tq_skip_doji", "tq_doji_pct", "stack_entry", "stack_widen", "stack_third", "stack_min_gap", "stack_only", "stack_fresh", "stack_fresh_candles", "stack_pairs", "arm_entry", "arm_entry_wait_min",
     "setup_entry", "setup_only", "setup_side", "setup_trend", "setup_vol_mult", "setup_orb_minutes", "setup_break_candles", "setup_squeeze_candles",
     "time_stop_candles", "time_stop_atr", "loss_streak_max", "loss_streak_pause_min",
+    "own_exit", "own_exit_replace", "own_exit_profile",
     "use_stretch", "stretch_line", "stretch_max_atr", "fail_exit", "fail_level", "fail_candles", "fail_buffer_atr",
     "peak_guard", "peak_min_atr", "peak_climax_atr", "peak_stretch_atr", "peak_keep",
     "entry_mode", "pattern_tf", "pattern_trend", "pattern_set", "pattern_min_edge", "colour_count", "colour_min_body", "colour_body_unit", "colour_body_by_tf", "colour_body_atr", "colour_body_seq", "colour_inside_minutes", "colour_inside_body", "colour_exit_on", "colour_exit_count", "colour_exit_body", "colour_exit_inside", "colour_force", "colour_pull", "colour_pull_candles", "colour_pull_market", "candle_minutes",
@@ -2378,6 +2382,7 @@ class StrategyEngine:
         await self._watch_stop(symbol_cfg)
         await self._watch_trade_loss(symbol_cfg)
         await self._watch_bollinger(symbol_cfg)
+        await self._watch_own_exit(symbol_cfg)
         await self._watch_counter_candles(symbol_cfg)
         await self._watch_ema_exit(symbol_cfg)
         await self._watch_macd_exit(symbol_cfg)
@@ -6497,6 +6502,8 @@ class StrategyEngine:
         if recovery.slow_exit_on(cfg):
             return  # the slow SMA exit replaces it: minor candles against the trade are ignored
         symbol = (cfg.symbol or self._focus or "").upper()
+        if self._own_exit_replaces(cfg, symbol):
+            return  # this stock's own learned exit decides instead (own_exit.py)
         frame = self._exit_frame(symbol, cfg)
         closed_ts = _closed_bar_ts(frame)
         if closed_ts is None or pos.cc_bar == closed_ts:
@@ -6652,6 +6659,61 @@ class StrategyEngine:
             return
         self._signals[symbol] = f"{symbol} fast / medium SMA exit — {note}"
         await self._exit_now(cfg, self.ltp, triple_exit.REASON)
+
+    def _own_exit_rules(self, cfg, symbol: str) -> dict | None:
+        """The levels this stock's own learned exit judges on today ({"levels", "need"}), or None while it is off or
+        idle (no profile, another candle size or SMA, or a backtest of the days it was learned from): the fixed
+        counter-candle and SMA 9 turn exits then run as before (own_exit.active)."""
+        if not own_exit.on(cfg):
+            return None
+        return own_exit.active(cfg, symbol, self._exit_minutes(symbol, cfg), self._now().date())[0]
+
+    def _own_exit_replaces(self, cfg, symbol: str) -> bool:
+        """Whether this stock's fixed counter-candle and SMA 9 turn exits are skipped for its learned exit right now.
+        Only while the learned exit can really judge the trade: a usable profile, enough closed exit candles to read
+        (own_exit.enough), and no "How exits combine" AND group that counts on one of the replaced exits (their votes
+        would never come, so that group could never close the trade)."""
+        if not own_exit.replaces(cfg) or self._own_exit_rules(cfg, symbol) is None:
+            return False
+        if exit_join.active(cfg) and set(exit_join.group(cfg)) & set(own_exit.REPLACED_KEYS):
+            return False
+        frame = self._exit_frame(symbol, cfg)
+        return frame is not None and own_exit.enough(len(frame) - 1, int(cfg.sma_fast))
+
+    async def _watch_own_exit(self, cfg: BotConfig) -> None:
+        """Once per closed candle: close the trade when its pullback goes beyond what this stock usually recovers from
+        (own_exit.py: longer, deeper, or a sharper / longer turn of the fast SMA than its learned usual)."""
+        pos = self.position
+        if pos is None or self.status != "RUNNING" or not own_exit.on(cfg) or self.ltp <= 0:
+            return
+        symbol = (cfg.symbol or self._focus or "").upper()
+        rules = self._own_exit_rules(cfg, symbol)
+        if rules is None:
+            return
+        frame = self._exit_frame(symbol, cfg)
+        closed_ts = _closed_bar_ts(frame)
+        if closed_ts is None or pos.ox_bar == closed_ts:
+            return
+        if (pos.mode or "PAPER").upper() == "LIVE" and pos.stop_active and not pos.sl_order_id:
+            # Restored after a restart without its stop id: left to that stop (as the Bollinger exit).
+            return
+        opened = pos.entry_time if pos.entry_time.tzinfo else pos.entry_time.replace(tzinfo=IST)
+        minutes = self._exit_minutes(symbol, cfg)
+        if closed_ts + minutes * 60 <= opened.timestamp():
+            return
+        pos.ox_bar = closed_ts
+        verdict = own_exit.judge(
+            frame.iloc[:-1], pos.signal_direction, float(pos.entry_price), opened.timestamp(), minutes,
+            rules["levels"], rules["need"], int(cfg.sma_fast), symbol,
+        )
+        if verdict is None:
+            return
+        if not verdict.fire:
+            if verdict.length >= 1:
+                self._signals[symbol] = f"{symbol} own exit holding — {verdict.note}"
+            return
+        self._signals[symbol] = f"{symbol} own exit — {verdict.note}"
+        await self._exit_now(cfg, self.ltp, own_exit.REASON)
 
     async def _watch_time_stop(self, cfg: BotConfig) -> None:
         """Once per closed candle: close a trade that has gone nowhere since its entry (loss_guard.py, time stop)."""
@@ -6914,6 +6976,8 @@ class StrategyEngine:
         if pos is None or self.status != "RUNNING" or not slope_exit.watched(cfg) or self.ltp <= 0:
             return
         symbol = (cfg.symbol or self._focus or "").upper()
+        if self._own_exit_replaces(cfg, symbol):
+            return  # this stock's own learned exit decides instead (own_exit.py)
         minutes = self._exit_minutes(symbol, cfg)
         size = slope_exit.own_size(cfg, minutes)
         if size:
@@ -7455,6 +7519,7 @@ class StrategyEngine:
                     "MACD_SHRINK": "MACD histogram moved against the trade — flat",
                     pattern_check.REASON: "candle pattern against the trade — flat",
                     triple_exit.REASON: "fast SMA crossed the medium SMA against the trade — flat",
+                    own_exit.REASON: "pullback beyond this stock's usual — flat",
                     "CVD_DIVERGENCE": "price made a new extreme without the cumulative delta — flat",
                     "SUPERTREND": "Supertrend turned against the trade — flat",
                     "SMA9_BEND": "SMA 9 bent — flat",
@@ -9307,6 +9372,7 @@ _ALERT_REASON = {
     "MACD_SHRINK": "MACD histogram against the trade",
     pattern_check.REASON: "candle pattern against the trade",
     triple_exit.REASON: "fast SMA crossed the medium SMA against the trade",
+    own_exit.REASON: "pullback beyond this stock's usual",
     "MANUAL_REVERSE": "reversed by hand",
     "CVD_DIVERGENCE": "price / cumulative delta divergence",
     "SUPERTREND": "Supertrend turned against the trade",
@@ -9809,7 +9875,7 @@ def _stop_reason(pos: "OpenPosition") -> str:
 
 
 _TAKEN_EXITS = (
-    "TARGET_HIT", "BB_TARGET", "BB_MIDDLE", "GAP_FADE", "CANDLE_END", "COLOUR_TURN", "COUNTER_CANDLES", "EMA_CROSS", "MACD_CROSS", "MACD_SHRINK", pattern_check.REASON, triple_exit.REASON, cum_delta.EXIT_REASON, "SUPERTREND",
+    "TARGET_HIT", "BB_TARGET", "BB_MIDDLE", "GAP_FADE", "CANDLE_END", "COLOUR_TURN", "COUNTER_CANDLES", "EMA_CROSS", "MACD_CROSS", "MACD_SHRINK", pattern_check.REASON, triple_exit.REASON, own_exit.REASON, cum_delta.EXIT_REASON, "SUPERTREND",
     "SMA9_BEND", "SMA9_TURN", "SMA9_VTURN", "SMA9_TURN_AGAINST", "SMA9_DECEL",
     "SLOW_SMA_BREACH", "RECOVERY_TARGET_HIT", "EMERGENCY_RECOVERY_ABORT", "SQUARE_OFF_CUTOFF",
     "BREAKOUT_STOP", "PIVOT_TARGET", day_target.EXIT_REASON, fibonacci.EXIT_REASON, target_net.EXIT_REASON, stop_plan.EXIT_REASON, small_candles.REASON,

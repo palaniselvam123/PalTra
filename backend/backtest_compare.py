@@ -359,6 +359,8 @@ _KEY_RULES: dict[str, object] = {
     "peak_climax_atr": lambda s: _on(s, "peak_guard"),
     "peak_stretch_atr": lambda s: _on(s, "peak_guard"),
     "peak_keep": lambda s: _on(s, "peak_guard"),
+    "own_exit_replace": lambda s: _on(s, "own_exit"),
+    "own_exit_profile": lambda s: _on(s, "own_exit"),
     "room_min_atr": lambda s: _on(s, "use_room"),
     "room_min_rr": lambda s: _on(s, "use_room"),
     "room_levels": lambda s: _on(s, "use_room"),
