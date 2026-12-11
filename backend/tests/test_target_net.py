@@ -120,3 +120,33 @@ async def test_profit_start_runs_the_net_without_any_target():
     eng.ltp = 102.9
     await eng._watch_profit_net(cfg)
     assert calls == [(102.9, target_net.EXIT_REASON)]
+
+
+@pytest.mark.asyncio
+async def test_a_stop_the_net_moved_is_booked_as_the_net(tmp_path, monkeypatch):
+    """Owner's PAGEIND case: a Supertrend short closed by the net's stop read "Supertrend SL". The stop the net moved
+    fills as the net (a stop fill all the same); once the stop's own rule moves it again, it is that stop again."""
+    import strategy_engine
+    import stop_handoff
+
+    class _NoRow:  # the stop's new level is saved on the trade row; none here
+        def __enter__(self):
+            return SimpleNamespace(get=lambda *a: None, commit=lambda: None)
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(strategy_engine, "session_factory", lambda: _NoRow)
+    eng, _ = _engine("SHORT", 36250.0)
+    pos = eng.positions["SHREECEM"]
+    pos.st_stop = True
+    assert strategy_engine._stop_reason(pos) == "ST_SL_HIT"
+
+    assert await eng._move_stop(pos, "SHREECEM", 35650.0, target_net.MOVE_LABEL)
+    assert pos.sl_trigger == 35650.0
+    assert strategy_engine._stop_reason(pos) == target_net.STOP_REASON == "NET_SL_HIT"
+    assert target_net.STOP_REASON in strategy_engine._STOP_FILLS
+    assert target_net.STOP_REASON in stop_handoff.STOP_REASONS
+
+    assert await eng._move_stop(pos, "SHREECEM", 35600.0, "Supertrend stop")
+    assert strategy_engine._stop_reason(pos) == "ST_SL_HIT"

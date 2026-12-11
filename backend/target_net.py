@@ -16,6 +16,11 @@ reads as `PCT`). Stateless: the floor comes from the best price, so a restart fi
 from __future__ import annotations
 
 EXIT_REASON = "TARGET_NET"
+#: A stop the net moved to its floor and the price then filled: named after the net, not the stop type (owner's
+#: request: a Supertrend short closed by the net read "Supertrend SL"). A stop fill like any other stop hit.
+STOP_REASON = "NET_SL_HIT"
+#: The label `_move_stop` is given when the net moves the stop.
+MOVE_LABEL = "safety-net stop"
 DEFAULT_KEEP = 70.0
 DEFAULT_KEEP2 = 75.0
 DEFAULT_AT2 = 2.0
