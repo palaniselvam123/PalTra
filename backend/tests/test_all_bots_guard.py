@@ -740,3 +740,89 @@ def test_api_saves_the_day_trailing_stop_checks_start_and_tries_it(tmp_path, mon
         assert client.get("/api/bots/guard/tsl-try", params={"unit": "PCT", "sl": 1, "step": 0.5}).status_code == 400
         assert client.get("/api/bots/guard/tsl-try", params={"source": "market"}).json()["rows"] == []
     database.reset_engine()
+
+
+# ---- "Find the best numbers" for the profit safety net
+
+
+def _search_days(n=8, minutes=60, seed=7):
+    import random
+
+    rnd = random.Random(seed)
+    out = []
+    for d in range(n):
+        v, curve = 0.0, []
+        drift = rnd.uniform(-60, 90)
+        for _ in range(minutes):
+            v += drift + rnd.gauss(0, 700)
+            curve.append(round(v, 2))
+        out.append({"day": f"2026-11-{d + 2:02d}", "curve": curve, "times": [f"10:{i:02d}" for i in range(minutes)]})
+    return out
+
+
+def test_best_numbers_finds_the_same_best_as_playing_every_set():
+    days = _search_days()
+    out = guard.best_numbers(days, "MOST")
+    assert out["tried"] > 100 and len(out["rows"]) == guard.BEST_TOP
+    grid = out["grid"]
+    # every set of the grid played the slow way (try_days): the fast search's MOST pick is the true best
+    best = float("-inf")
+    for stop in grid["stops"]:
+        for start in grid["starts"]:
+            for keep in grid["keeps"]:
+                seconds = [(0.0, keep)] + [(guard._nice(start * x), k2) for x in grid["step2_x"] for k2 in grid["keep2s"] if k2 > keep]
+                for start2, keep2 in seconds:
+                    t = guard.try_days(days, False, (start, keep, start2, keep2), stop)["totals"]
+                    if t["closed_early"]:  # a set that never switches on is holding, the baseline
+                        best = max(best, t["with_net"])
+    assert out["picks"]["MOST"]["with_net"] == round(best, 2)
+    assert out["rows"][0]["with_net"] == round(best, 2)
+    assert [r["with_net"] for r in out["rows"]] == sorted((r["with_net"] for r in out["rows"]), reverse=True)
+    # the safest pick loses the least on its worst day of every listed set
+    safest = guard.best_numbers(days, "SAFEST")
+    assert safest["picks"]["SAFEST"]["worst"] >= max(r["worst"] for r in out["rows"])
+    assert [r["worst"] for r in safest["rows"]] == sorted((r["worst"] for r in safest["rows"]), reverse=True)
+    # a balanced pick beats holding in both halves, or there is none
+    bal = out["picks"]["BALANCED"]
+    assert bal is None or (bal["holds"] and bal["worst"] >= out["hold"]["worst"] - 0.5 and bal["diff"] > 0)
+    assert all(r["closed_early"] for r in out["rows"])  # no do-nothing set listed
+    assert len({(round(r["with_net"]), round(r["worst"]), r["closed_early"]) for r in out["rows"]}) == len(out["rows"])
+    assert out["beats_hold"] == (out["picks"]["MOST"]["diff"] > 0)
+
+
+def test_best_numbers_needs_enough_days():
+    out = guard.best_numbers(_search_days(n=3), "MOST")
+    assert out["rows"] == [] and out["picks"] == {} and "at least" in out["note"]
+
+
+def test_api_finds_the_best_safety_net_numbers(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMA_DATABASE_URL", f"sqlite:///{tmp_path}/best.db")
+    monkeypatch.setenv("OPEN_PNL_FILE", str(tmp_path / "pnl.db"))
+    monkeypatch.delenv("GROWW_ACCESS_TOKEN", raising=False)
+    import database
+
+    database.reset_engine()
+    database.init_db()
+    import open_pnl_log
+    from fastapi.testclient import TestClient
+    from main import app
+
+    ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+    rows = []
+    for n, d in enumerate(_search_days(n=6, minutes=30)):
+        day = dt.date(2026, 11, 2) + dt.timedelta(days=n)
+        rows += [(dt.datetime.combine(day, dt.time(10, i), ist),
+                  {"gross": v, "net": v, "held": 1, "stocks": [], "closed_gross": 0.0, "closed_net": 0.0})
+                 for i, v in enumerate(d["curve"])]
+    open_pnl_log.save_replay(77, 1, rows)
+    with TestClient(app) as client:
+        assert client.get("/api/bots/guard/try-best?source=replay").status_code == 400
+        got = client.get("/api/bots/guard/try-best?source=replay&run=77&judge=SAFEST").json()
+        assert got["judge"] == "SAFEST" and got["days"] == 6 and got["rows"] and set(got["picks"]) == {"MOST", "SAFEST", "BALANCED"}
+        rule = got["picks"]["MOST"]["rule"]
+        # the pick's numbers give the same result through "Try it"
+        tried = client.get("/api/bots/guard/try", params={"source": "replay", "run": 77, "mode": "STEPS", "start": rule["start"],
+                                                           "keep": rule["keep"], "start2": rule["start2"], "keep2": rule["keep2"],
+                                                           "stop": rule["stop"]}).json()
+        assert tried["totals"]["with_net"] == got["picks"]["MOST"]["with_net"]
+    database.reset_engine()

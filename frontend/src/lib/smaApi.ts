@@ -2354,6 +2354,34 @@ export interface SafetyNetAuto {
 }
 
 /** The safety net played on past days (all_bots_guard.try_days). */
+/** One set of the profit safety net's numbers played on past days ("Find the best numbers"; exact, as "Try it"). */
+export interface SafetyNetSet {
+  rule: { stop: number; start: number; keep: number; start2: number; keep2: number };
+  with_net: number;
+  diff: number;
+  worst: number;
+  losing_days: number;
+  closed_early: number;
+  better: number;
+  worse: number;
+  /** beat holding in both halves of the days */
+  holds: boolean;
+}
+export type SafetyNetJudge = "MOST" | "SAFEST" | "BALANCED";
+export interface SafetyNetBest {
+  source: "market" | "replay";
+  run: number | null;
+  judge: SafetyNetJudge;
+  days: number;
+  hold: { total: number; worst: number; losing_days: number };
+  tried: number;
+  rows: SafetyNetSet[];
+  picks: Partial<Record<SafetyNetJudge, SafetyNetSet | null>>;
+  /** some set made more than holding every trade to the close */
+  beats_hold: boolean;
+  note: string | null;
+}
+
 export interface SafetyNetTry {
   source: "market" | "replay";
   run: number | null;
@@ -4019,6 +4047,12 @@ export const smaApi = {
     const params = new URLSearchParams();
     for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null) params.set(k, String(v));
     return request<SafetyNetTry>(`/api/bots/guard/try?${params}`, undefined, 30000);
+  },
+  /** Many sets of the safety net's numbers played on the same past days, best first by `judge` (read-only). */
+  findProfitNet: (q: { source: "market" | "replay"; run?: number; judge: SafetyNetJudge }) => {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null) params.set(k, String(v));
+    return request<SafetyNetBest>(`/api/bots/guard/try-best?${params}`, undefined, 60000);
   },
   /** Save the trailing stop on the day's P&L (the other all-bots limits stay as they are). */
   saveDayTsl: (body: { on: boolean; unit: "RS" | "PCT"; sl: number; step: number; move: number }) =>
