@@ -85,6 +85,7 @@ SETTINGS_NEVER = frozenset({
     "id", "symbol", "exchange", "trade_symbols", "trade_sources", "trading_mode", "bot_name", "stock_settings",
     "second_ticks", "trade_count_reset_id", "trade_count_reset_date", "max_trades_bumped", "auto_start",
     "confirm_live",
+    "own_exit_profile",  # learned by the job (own_exit.py): never typed or invented
 })
 SETTINGS_NEVER_PREFIX = ("all_bots_", "pnl_alert_", "news_entry_")
 MAX_SETTINGS_CHANGES = 40

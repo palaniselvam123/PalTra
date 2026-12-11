@@ -803,6 +803,12 @@ class BotConfig(Base):
     # made by then) and the pause after losing trades in a row (0 = off; minutes, 0 = the rest of the day; per bot).
     time_stop_candles: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)
     time_stop_atr: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.5)
+    # Each stock's own exit, learned from its candles (own_exit.py): off by default; while a stock's learned profile is
+    # usable its fixed counter-candle and SMA 9 turn exits are skipped (own_exit_replace); the profile is canonical
+    # JSON saved as the stock's own setting ("" = none).
+    own_exit: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    own_exit_replace: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=True)
+    own_exit_profile: Mapped[str | None] = mapped_column(String(600), nullable=True, default="")
     # Whipsaw and give-back guards (whipsaw_guard.py), all off by default: don't chase a stretched entry, close a
     # setup that failed in its first candles, and tighten the profit lock on signs of a peak.
     use_stretch: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)

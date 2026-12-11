@@ -502,6 +502,10 @@ export type SmaConfig = {
   setup_squeeze_candles?: number;
   /** Loss guards (loss_guard.py): the time stop and the pause after losing trades in a row (the bot's own). */
   time_stop_candles?: number;
+  /** Each stock's own learned exit (backend own_exit.py): the switch, whether it replaces the counter-candle and SMA 9 turn exits, and the stock's learned levels (a JSON string, "" = none). */
+  own_exit?: boolean;
+  own_exit_replace?: boolean;
+  own_exit_profile?: string;
   time_stop_atr?: number;
   use_stretch?: boolean;
   stretch_line?: "FAST" | "SLOW";
@@ -2428,6 +2432,48 @@ export type StockNetPick = {
   losing_days: number;
   holds: boolean;
 };
+/** One pullback-length row of a stock's "comes back after N candles" table (backend own_exit.py). */
+export type OwnExitSurvival = { n: number; reached: number; recovered: number; pct: number | null; shrunk_pct: number | null };
+/** A stock's learned levels: n candles, d depth in ATRs, t SMA 9 slope against in ATR per candle, u candles the slope stayed against. */
+export type OwnExitLevels = { n: number; d: number; t: number; u: number };
+export type OwnExitRow = {
+  symbol: string;
+  minutes: number;
+  verdict: "USE" | "KEEP_COMMON" | "FEW";
+  why: string;
+  sessions: number;
+  test_from: string | null;
+  episodes: { recovered: number; reversed: number; open: number };
+  survival: OwnExitSurvival[];
+  usual: OwnExitLevels | null;
+  q: number | null;
+  need: number | null;
+  weight: number | null;
+  common: string;
+  test: {
+    trades: number; own_avg: number | null; common_avg: number | null; hold_avg: number | null;
+    own_false: number; common_false: number; own_fired: number; common_fired: number;
+  } | null;
+  /** The canonical profile to save as the stock's own_exit_profile, "" when none. */
+  profile: string;
+  /** The learn date of the profile the bot holds for the stock now, or null. */
+  in_use_asof: string | null;
+  error?: string;
+};
+export type OwnExitView = {
+  status: "IDLE" | "RUNNING" | "DONE" | "STOPPED" | "FAILED";
+  done: number;
+  total: number;
+  errors: string[];
+  params: { bot?: number; bot_name?: string; days?: number; asof?: string };
+  mode: "PAPER" | "LIVE";
+  started_at: string | null;
+  finished_at: string | null;
+  answer: string[];
+  rows: OwnExitRow[];
+};
+export type OwnExitStart = { bot: number; symbols: string[]; days: number };
+
 export type StockNetRow = {
   symbol: string;
   days: number;
@@ -3947,6 +3993,9 @@ export const smaApi = {
   trendHold: (rows = true) => request<TrendHoldView>(`/api/trend-hold${rows ? "" : "?rows=false"}`, undefined, 30000, false),
   trendHoldStart: (body: TrendHoldStart) => request<TrendHoldView>("/api/trend-hold/start", { method: "POST", body: JSON.stringify(body) }, 20000, false),
   trendHoldStop: () => request<TrendHoldView>("/api/trend-hold/stop", { method: "POST" }, 20000, false),
+  ownExit: (rows = true) => request<OwnExitView>(`/api/own-exit${rows ? "" : "?rows=false"}`, undefined, 30000, false),
+  ownExitStart: (body: OwnExitStart) => request<OwnExitView>("/api/own-exit/start", { method: "POST", body: JSON.stringify(body) }, 20000, false),
+  ownExitStop: () => request<OwnExitView>("/api/own-exit/stop", { method: "POST" }, 20000, false),
   trendHoldChart: (symbol: string, day: string, start: string, end: string, seconds: boolean) =>
     request<TrendHoldChart>(
       `/api/trend-hold/chart?symbol=${encodeURIComponent(symbol)}&day=${day}&start=${start}&end=${end}&seconds=${seconds}`,

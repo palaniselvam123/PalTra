@@ -97,6 +97,7 @@ import carry_scan
 import turn_scan
 import bot_scan
 import stock_net
+import own_exit
 import candles as candles_mod
 import groww_pressure
 import open_pnl_log
@@ -524,6 +525,7 @@ def _boot_backtest_server() -> asyncio.Task:
     backtest_server.add_busy_check(lambda: strategy_lab.lab().running)
     backtest_server.add_busy_check(lambda: second_candle.test().running)
     backtest_server.add_busy_check(lambda: trend_hold.test().running)
+    backtest_server.add_busy_check(lambda: own_exit.learner().running)
     backtest_server.add_busy_check(lambda: wait_agree.test().running)
     backtest_server.add_busy_check(lambda: morning_study.study().running)
     backtest_server.add_busy_check(lambda: trend_compare.comparer().running)
@@ -1100,6 +1102,16 @@ class ConfigUpdate(BaseModel):
     setup_squeeze_candles: int | None = Field(default=None, ge=setups_mod.SQUEEZE_MIN, le=setups_mod.SQUEEZE_MAX)
     # Loss guards (loss_guard.py): the time stop and the pause after losing trades in a row.
     time_stop_candles: int | None = Field(default=None, ge=0, le=loss_guard.TIME_MAX_CANDLES)
+    # Each stock's own exit, learned from its candles (own_exit.py). The profile is the learning job's canonical JSON.
+    own_exit: bool | None = None
+    own_exit_replace: bool | None = None
+    own_exit_profile: str | dict | None = None
+
+    @field_validator("own_exit_profile", mode="before")
+    @classmethod
+    def _own_exit_profile(cls, value):
+        return None if value is None else own_exit.clean_profile(value)
+
     time_stop_atr: float | None = Field(default=None, ge=loss_guard.TIME_ATR_MIN, le=loss_guard.TIME_ATR_MAX)
     loss_streak_max: int | None = Field(default=None, ge=0, le=loss_guard.STREAK_MAX)
     loss_streak_pause_min: int | None = Field(default=None, ge=0, le=loss_guard.PAUSE_MAX)
@@ -2402,6 +2414,9 @@ def _gap_dict(row) -> dict:
         "setup_break_candles": setups_mod.break_candles(row),
         "setup_squeeze_candles": setups_mod.squeeze_candles(row),
         "time_stop_candles": loss_guard.time_candles(row),
+        "own_exit": own_exit.on(row),
+        "own_exit_replace": getattr(row, "own_exit_replace", True) is not False,
+        "own_exit_profile": getattr(row, "own_exit_profile", "") or "",
         "time_stop_atr": loss_guard.time_atr(row),
         "loss_streak_max": loss_guard.streak_max(row),
         "loss_streak_pause_min": loss_guard.pause_minutes(row),
@@ -7737,6 +7752,93 @@ async def wait_agree_stop():
 async def trend_hold_stop():
     """Stop after the stock being read; the report covers the stocks read so far."""
     return trend_hold.test().stop()
+
+
+class OwnExitStart(BaseModel):
+    bot: int = Field(default=1, ge=1, le=5)
+    #: Empty = the stocks armed on the bot now.
+    symbols: list[str] = Field(default_factory=list)
+    days: int = Field(default=own_exit.DAYS_DEFAULT, ge=own_exit.DAYS_MIN, le=own_exit.DAYS_MAX)
+
+
+def _own_exit_spec(eng: StrategyEngine, cfg, symbol: str) -> dict:
+    """What the learner reads of the bot's settings for one stock (own_exit.Spec): the candle its exits read, its
+    SMAs, its common counter-candle exit and its ATR stop."""
+    own = _cfg_for(cfg, symbol)
+    return {
+        "minutes": int(eng._exit_minutes(symbol, own)), "fast": int(own.sma_fast or 9), "slow": int(own.sma_slow or 21),
+        "counter_n": counter_candles.exit_count(own), "counter_rule": counter_candles.rule(own),
+        "counter_need_fast": counter_candles.need_fast(own), "counter_min_body": counter_candles.min_body(own),
+        "use_stop": bool(getattr(own, "use_stop", True)), "atr_mult": float(own.atr_multiplier or 1.5),
+    }
+
+
+def _own_exit_view(with_rows: bool = True) -> dict:
+    job = own_exit.learner()
+    out = job.view(with_rows)
+    bot = int(out["params"].get("bot") or 1)
+    mode, held = "PAPER", {}
+    try:
+        cfg = _bot_engine_for(bot).load_config()
+        mode = (cfg.trading_mode or "PAPER").upper()
+        for name, fields in stock_settings(cfg).items():
+            profile = own_exit.parse(fields.get("own_exit_profile") or "") if fields.get("own_exit") else None
+            if profile:
+                held[name.upper()] = profile["asof"]
+    except KeyError:
+        pass
+    out["mode"] = mode
+    out["rows"] = [{**row, "in_use_asof": held.get(row["symbol"])} for row in out["rows"]]
+    return out
+
+
+@app.get("/api/own-exit")
+async def own_exit_view(rows: bool = True):
+    """The last "each stock's own exit" learning job (own_exit.py): per stock, how its pullbacks usually end, its
+    learned levels, the check on unseen days and the verdict. Read-only."""
+    return await asyncio.to_thread(_own_exit_view, rows)
+
+
+@app.post("/api/own-exit/start")
+async def own_exit_start(body: OwnExitStart):
+    """Learn each stock's own exit from its last `days` sessions of candles (the bot's armed stocks unless `symbols`
+    are named). Read-only: it downloads candles and saves the evidence; nothing is changed on a bot and no order is
+    placed. Poll GET /api/own-exit."""
+    _refuse_when_paused()
+    if server_role.is_desk() and market_is_open() and not desk_market_hours_free():
+        raise HTTPException(409, "During market hours learn the exits on the backtest server, so it never shares the bots' Groww limit.")
+    try:
+        eng = _bot_engine_for(body.bot)
+    except KeyError:
+        raise HTTPException(404, f"No bot {body.bot}") from None
+    cfg = eng.load_config()
+    names = [s.strip().upper() for s in body.symbols if is_nse_symbol((s or "").strip().upper())] or [
+        s.upper() for s in trade_names(cfg)]
+    names = list(dict.fromkeys(names))
+    if not names:
+        raise HTTPException(400, f"Bot {body.bot} has no armed stocks. Arm some first, or name the stocks.")
+    if len(names) > own_exit.MAX_STOCKS:
+        raise HTTPException(400, f"At most {own_exit.MAX_STOCKS} stocks in one job; these are {len(names)}.")
+    specs = {name: _own_exit_spec(eng, cfg, name) for name in names}
+
+    async def fetch(name, start, end):
+        return await fetch_frame(_scan_broker(), name, start, end)
+
+    try:
+        own_exit.learner().start(specs, fetch, body.days, body.bot,
+                                 getattr(cfg, "bot_name", None) or f"Bot {body.bot}", wait=groww_pressure.wait_for_bots)
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return await asyncio.to_thread(_own_exit_view, False)
+
+
+@app.post("/api/own-exit/stop")
+async def own_exit_stop():
+    """Stop after the stock being read; the stocks read so far are still fitted."""
+    own_exit.learner().stop()
+    return await asyncio.to_thread(_own_exit_view, False)
 
 
 @app.get("/api/trend-hold/chart")

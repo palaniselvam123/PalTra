@@ -654,6 +654,9 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
     setup_squeeze_candles: Math.min(100, Math.max(10, Math.round(Number(form.setup_squeeze_candles ?? 30)) || 30)),
     time_stop_candles: Math.min(60, Math.max(0, Math.round(Number(form.time_stop_candles ?? 0)) || 0)),
     time_stop_atr: Math.min(5, Math.max(0.1, Number(form.time_stop_atr ?? 0.5) || 0.5)),
+    own_exit: Boolean(form.own_exit),
+    own_exit_replace: form.own_exit_replace !== false,
+    own_exit_profile: typeof form.own_exit_profile === "string" ? form.own_exit_profile : form.own_exit_profile ? JSON.stringify(form.own_exit_profile) : "",
     use_stretch: Boolean(form.use_stretch),
     stretch_line: form.stretch_line === "SLOW" ? "SLOW" : "FAST",
     stretch_max_atr: Math.min(10, Math.max(0.2, Number(form.stretch_max_atr ?? 1.5) || 1.5)),
@@ -2574,6 +2577,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
           <FlattenExit form={form} set={set} isOwn={isOwn} />
           <PressureExit form={form} set={set} isOwn={isOwn} />
           <FlowExit form={form} set={set} isOwn={isOwn} />
+          <OwnExitCard form={form} set={set} isOwn={isOwn} stock={stockScope ? scope : null} />
           <TimeStop form={form} set={set} isOwn={isOwn} />
           <SetupFailedExit form={form} set={set} isOwn={isOwn} />
           <PeakGuard form={form} set={set} isOwn={isOwn} />
@@ -4591,6 +4595,13 @@ export function activeRules(f: SmaConfig): Rule[] {
       key: "peak_guard",
       text: `Peak guard: once ${f.peak_min_atr ?? 1.5}× ATR in profit, a sign of a peak keeps ${f.peak_keep ?? 85}% of the best profit`,
       off: { peak_guard: false },
+    });
+  if (f.own_exit)
+    add({
+      group: "exit",
+      key: "own_exit",
+      text: `Each stock's own exit: a trade closes when its pullback goes beyond that stock's learned usual${f.own_exit_replace === false ? "" : " (used instead of the counter-candle and SMA 9 turn exits for stocks that have one)"}`,
+      off: { own_exit: false },
     });
   if (Number(f.time_stop_candles ?? 0) > 0)
     add({
@@ -7274,6 +7285,99 @@ function PeakGuard({ form, set, isOwn }: GuardProps) {
           onChange={(e) => set("peak_keep", e.target.value)} className={guardBox} aria-label="Percent of the best profit kept" />
         % of the best profit
       </div>
+    </div>
+  );
+}
+
+/** A stock's learned exit (own_exit_profile, a JSON string) in plain words, or null when there is none / it cannot be read. */
+function ownExitWords(raw: unknown): string | null {
+  if (!raw) return null;
+  try {
+    const p = (typeof raw === "string" ? JSON.parse(raw) : raw) as Record<string, unknown>;
+    const lv = p.all as { n?: number; d?: number; t?: number; u?: number } | undefined;
+    if (!p || !lv) return null;
+    const day = new Date(`${String(p.asof ?? "")}T00:00:00`);
+    const when = Number.isNaN(day.getTime()) ? String(p.asof ?? "") : day.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+    const need = Number(p.need ?? 1);
+    return (
+      `${String(p.sym ?? "")} · ${p.m}-min candles · learned ${when} from ${p.days} days · closes when ` +
+      `${need <= 1 ? "any one" : `${need}`} of these is true: a pullback of ${lv.n}+ candles, ${lv.d}+ ATR deep, ` +
+      `a sharp turn of SMA ${p.fast ?? 9} (${lv.t}+ ATR a candle against the trade), SMA ${p.fast ?? 9} against the trade ${lv.u}+ candles in a row`
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** Each stock's own exit (backend own_exit.py): the switch for the learned per-stock exits. The levels themselves
+ *  are learned on Settings → Bots → Each stock's own exit and saved as the stock's own setting. */
+function OwnExitCard({ form, set, isOwn, stock }: GuardProps & { stock: string | null }) {
+  const on = Boolean(form.own_exit);
+  const profile = form.own_exit_profile;
+  const words = ownExitWords(profile);
+  return (
+    <div id="sma-own-exit" className="mt-3 scroll-mt-24 rounded-md p-2 ring-1 ring-inset ring-white/10">
+      <label className="flex flex-wrap items-center gap-2 text-sm text-slate-300">
+        <input type="checkbox" checked={on} onChange={(e) => set("own_exit", e.target.checked)} className="h-4 w-4" />
+        {(isOwn("own_exit") || isOwn("own_exit_replace") || isOwn("own_exit_profile")) && <OwnTag />}
+        <b className="text-slate-100">Each stock&apos;s own exit</b> <NewTag id="own-exit-switch" />
+        <InfoTip label="About each stock's own exit">
+          One number of counter candles does not fit every stock: some dip for two candles and carry on, others for
+          five. The card on Settings → Bots → Each stock&apos;s own exit reads a stock&apos;s past days and learns how
+          long and how deep it usually pulls back before it carries on, and how sharply or slowly its SMA 9 usually
+          turns. With this switch on, a stock that has a learned exit closes a trade only when the pullback goes
+          beyond its usual. Depth is counted in ATRs (ATR = the stock&apos;s usual candle size). A stock with no
+          learned exit, or one learned on another candle size, trades as before. It only closes trades, it never
+          opens one. Exit reason &quot;OWN EXIT&quot;. In LIVE the exchange stop is cancelled first, like every exit.
+          PAPER and LIVE, backtests too. A backtest of days the exit was learned from does not use it.
+        </InfoTip>
+      </label>
+      <label className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-300">
+        <input type="checkbox" disabled={!on} checked={form.own_exit_replace !== false} onChange={(e) => set("own_exit_replace", e.target.checked)} className="h-4 w-4" />
+        Use it instead of the counter-candle and SMA 9 turn exits for stocks that have a learned exit
+        <InfoTip label="About using it instead of the fixed exits">
+          Ticked: while a stock&apos;s learned exit is usable, its counter-candle exit and its SMA 9 turn, bend, V-turn
+          and deceleration exits are not used, so a normal dip no longer closes the trade. Unticked: those exits stay
+          on next to it and whichever comes first closes. The stop, targets and every other exit stay either way.
+        </InfoTip>
+      </label>
+      {stock ? (
+        <div className="mt-2 text-xs text-slate-400">
+          {words ? (
+            <>
+              <p className="text-slate-300">{words}.</p>
+              <button
+                type="button"
+                onClick={() => set("own_exit_profile", "")}
+                aria-label={`Clear this stock's learned exit: ${stock}`}
+                className="mt-1.5 min-h-9 rounded-md px-2 text-xs font-semibold text-slate-100 ring-1 ring-inset ring-slate-600 hover:bg-white/5"
+              >
+                Clear this stock&apos;s learned exit
+              </button>
+              <span className="ml-2">Then press Save.</span>
+            </>
+          ) : profile ? (
+            <p className="text-amber-300">{stock} has a learned exit saved, but it cannot be read here. Learn it again on the card below.</p>
+          ) : (
+            <p>{stock} has no learned exit yet, so this switch changes nothing for it.</p>
+          )}
+          <p className="mt-1">
+            Learn or replace it on{" "}
+            <a href="/settings/#stock-own-exit" className="text-accentSky underline">
+              Settings → Bots → Each stock&apos;s own exit
+            </a>
+            .
+          </p>
+        </div>
+      ) : (
+        <p className="mt-2 text-xs text-slate-400">
+          The learned exits are made stock by stock on{" "}
+          <a href="/settings/#stock-own-exit" className="text-accentSky underline">
+            Settings → Bots → Each stock&apos;s own exit
+          </a>
+          . This switch only says whether the bot uses them.
+        </p>
+      )}
     </div>
   );
 }

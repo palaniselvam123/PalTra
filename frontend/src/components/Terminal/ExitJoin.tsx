@@ -27,6 +27,7 @@ export const EXIT_KEYS: { key: string; label: string; on: (f: Record<string, unk
   { key: "TRIPLE", label: "Fast / medium SMA cross", on: (f) => Boolean(f.triple_exit && f.sma_medium != null) },
   { key: "CVD", label: "Cumulative delta", on: (f) => Boolean(f.cvd_div_exit) },
   { key: "SLOW", label: "Slow SMA", on: (f) => Boolean(f.slow_sma_exit) },
+  { key: "OWN", label: "Each stock's own exit", on: (f) => Boolean(f.own_exit) },
   { key: "FLOW", label: "Executed volume", on: (f) => Boolean(f.flow_exit) && String(f.flow_exit_mode ?? "EXIT").toUpperCase() !== "CONFIRM" },
 ];
 
