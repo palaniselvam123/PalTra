@@ -2931,7 +2931,15 @@ spinning top), body and range) / Matched / Call columns
   (`all_bots_guard.best_tsl`, `GET /api/bots/guard/tsl-best?source=&run=&days=&judge=`, read-only): start under ₹0 from the
   days' usual lows and `TSL_SL_X` × the median best, step `TSL_STEP_X` × it, move `TSL_MOVE_X` of the step; same picks and
   ranking (`_best_out`, exact replays through `try_tsl`); `DayTslBest` inside the card's "See it on a chart", "Use these"
-  fills the three boxes in ₹ and the chart replays it. The Backtests runs list's
+  fills the three boxes in ₹ and the chart replays it.
+  **Two options on My own numbers** (`all_bots_trail_from` "HH:MM", "" = any time; `all_bots_trail_strong_at` "HH:MM" /
+  `all_bots_trail_strong_rs` ₹ (0 = off) / `all_bots_trail_strong_keep` 50 %; row 1, `COPY_SKIP`; not in AUTO;
+  `all_bots_guard.net_extra` / `net_floor`): the net closes nothing before `from` (the best still counts from the open, the
+  loss quit is not held); on a day whose best reached `strong_rs` by `strong_at` (live `note_early` / `seed_early` from the
+  open P&L log, backtests `ReplayEngine._day_early`) it keeps `strong_keep` % of the best from then on. `try_days(...,
+  extra=)` and `/api/bots/guard/try?from=&strong_at=&strong_rs=&strong_keep=` play them; `best_numbers` tries them
+  (`BEST_FROM`, `BEST_STRONG_AT` × the days' early bests at `BEST_STRONG_PCTS` × `BEST_STRONG_KEEPS`) on the best
+  `BEST_EXTRA_BASES` plain sets of each judge; rows carry `from` / `strong_*`. Card: `ProfitSafetyNet.NetOptions`. The Backtests runs list's
   last-but-one column is **Capital** (the run's `capital.peak_value` × the wallet's margin %, with its P&L in %) in place of
   Max DD (still in its tooltip).
   **Trailing stop on the day's P&L** (`all_bots_tsl`, off by default; `all_bots_tsl_sl` ₹5,000, `all_bots_tsl_step` ₹1,000,

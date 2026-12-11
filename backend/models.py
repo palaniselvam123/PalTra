@@ -700,6 +700,13 @@ class BotConfig(Base):
     all_bots_trail_keep: Mapped[float | None] = mapped_column(Float, nullable=True, default=70.0)
     all_bots_trail_start2: Mapped[float | None] = mapped_column(Float, nullable=True, default=10000.0)
     all_bots_trail_keep2: Mapped[float | None] = mapped_column(Float, nullable=True, default=75.0)
+    # Its two options on the typed numbers (all_bots_guard.net_extra): the net closes nothing before
+    # `all_bots_trail_from` ("HH:MM", "" = any time); on a day whose best reached `all_bots_trail_strong_rs` ₹ (0 = off)
+    # by `all_bots_trail_strong_at` ("HH:MM", "" = off) it keeps `all_bots_trail_strong_keep` % of the best instead.
+    all_bots_trail_from: Mapped[str | None] = mapped_column(String(5), nullable=True, default="")
+    all_bots_trail_strong_at: Mapped[str | None] = mapped_column(String(5), nullable=True, default="")
+    all_bots_trail_strong_rs: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
+    all_bots_trail_strong_keep: Mapped[float | None] = mapped_column(Float, nullable=True, default=50.0)
     # Enter the all-bots levels as % of the practice wallet's money (all_bots_guard.capital) instead of ₹:
     # `all_bots_unit` "RS" (default, the ₹ fields above) | "PCT" (the *_pct fields below; the keep % stay as they are).
     all_bots_unit: Mapped[str | None] = mapped_column(String(3), nullable=True, default="RS")

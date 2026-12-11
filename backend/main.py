@@ -1662,6 +1662,7 @@ COPY_SKIP = frozenset({
     "all_bots_trail", "all_bots_trail_start", "all_bots_trail_keep", "all_bots_trail_start2", "all_bots_trail_keep2",
     "all_bots_unit", "all_bots_target_pct", "all_bots_stop_pct", "all_bots_trail_start_pct", "all_bots_trail_start2_pct",
     "all_bots_trail_mode", "all_bots_auto_loss",
+    "all_bots_trail_from", "all_bots_trail_strong_at", "all_bots_trail_strong_rs", "all_bots_trail_strong_keep",
     "all_bots_tsl", "all_bots_tsl_unit", "all_bots_tsl_sl", "all_bots_tsl_step", "all_bots_tsl_move",
     "pnl_alert_profit", "pnl_alert_loss", "pnl_alert_telegram", "pnl_alert_call", "pnl_alert_basis",
     "news_entry_bot", "news_entry_impact", "news_entry_scope", "news_entry_max_age_min", "news_entry_max_day",
@@ -2708,7 +2709,8 @@ async def _start_bot(eng: StrategyEngine):
         amount = closed + all_bots_guard.open_total(_all_bots())
         peak = all_bots_guard.peak_today(now.date())
         best = max(peak if peak is not None else amount, amount)
-        floor = all_bots_guard.trail_floor(best, all_bots_guard.trail_rule(cfg, usual=usual))
+        floor = all_bots_guard.net_floor(best, all_bots_guard.trail_rule(cfg, usual=usual), all_bots_guard.net_extra(cfg),
+                                         now.time(), all_bots_guard.early_today(now.date()))
         tsl = all_bots_guard.tsl_level(best, all_bots_guard.tsl_rule(cfg))
         if all_bots_guard.verdict(amount, target, stop, now, all_bots_guard.squareoff_at(cfg), floor, tsl) is None:
             eng.status, eng.halt_reason = "STOPPED", ""
@@ -7950,6 +7952,11 @@ class AllBotsGuard(BaseModel):
     trail_mode: Literal["STEPS", "AUTO"] | None = None
     # The automatic loss quit (AUTO only): 4 × a usual good day.
     auto_loss: bool | None = None
+    # The net's two options on the typed numbers (all_bots_guard.net_extra): "HH:MM" or "" (off). Left out = unchanged.
+    trail_from: str | None = None
+    trail_strong_at: str | None = None
+    trail_strong_rs: float | None = Field(default=None, ge=0, le=all_bots_guard.MAX_AMOUNT)
+    trail_strong_keep: float | None = Field(default=None, ge=1, le=99)
 
 
 def _auto_view(info: dict) -> dict:
@@ -7991,7 +7998,10 @@ async def _guard_view() -> dict:
     if peak is None:
         peak = await asyncio.to_thread(all_bots_guard.seed_peak, now.date())
     best = max(peak if peak is not None else amount, amount)
-    floor = all_bots_guard.trail_floor(best, rule)
+    extra = all_bots_guard.net_extra(cfg)
+    if extra and extra["strong_at"]:
+        await asyncio.to_thread(all_bots_guard.seed_early, now.date(), extra["strong_at"])
+    floor = all_bots_guard.net_floor(best, rule, extra, now.time(), all_bots_guard.early_today(now.date()))
     trailing = all_bots_guard.tsl_rule(cfg, cap)
     tsl = all_bots_guard.tsl_level(best, trailing)
     return {
@@ -8004,6 +8014,12 @@ async def _guard_view() -> dict:
         "trail_keep": float(getattr(cfg, "all_bots_trail_keep", None) or 70.0),
         "trail_start2": float(getattr(cfg, "all_bots_trail_start2", None) or 0.0),
         "trail_keep2": float(getattr(cfg, "all_bots_trail_keep2", None) or 75.0),
+        # The net's two options (all_bots_guard.net_extra), as saved.
+        "trail_from": all_bots_guard.parse_time(getattr(cfg, "all_bots_trail_from", None)) and str(cfg.all_bots_trail_from) or "",
+        "trail_strong_at": all_bots_guard.parse_time(getattr(cfg, "all_bots_trail_strong_at", None)) and str(cfg.all_bots_trail_strong_at) or "",
+        "trail_strong_rs": float(getattr(cfg, "all_bots_trail_strong_rs", None) or 0.0),
+        "trail_strong_keep": float(getattr(cfg, "all_bots_trail_strong_keep", None) or 50.0),
+        "strong_start_best": all_bots_guard.early_today(now.date()),
         # Capital (the wallet's money loaded) and the levels both ways: the ₹ each one is now, the % fields.
         "capital": round(cap, 2),
         "unit": "PCT" if all_bots_guard.in_pct(cfg) else "RS",
@@ -8065,6 +8081,17 @@ async def all_bots_guard_put(body: AllBotsGuard):
             row.all_bots_trail_mode = body.trail_mode
         if body.auto_loss is not None:
             row.all_bots_auto_loss = bool(body.auto_loss)
+        for field in ("trail_from", "trail_strong_at"):
+            value = getattr(body, field)
+            if value is not None:
+                text = value.strip()
+                if text and all_bots_guard.parse_time(text) is None:
+                    raise HTTPException(422, "Times must be HH:MM between 09:15 and 15:30, or empty for off.")
+                setattr(row, f"all_bots_{field}", text)
+        for field in ("trail_strong_rs", "trail_strong_keep"):
+            value = getattr(body, field)
+            if value is not None:
+                setattr(row, f"all_bots_{field}", float(value))
         for field in ("target_pct", "stop_pct", "trail_start_pct", "trail_start2_pct"):
             value = getattr(body, field)
             if value is not None:
@@ -8203,6 +8230,10 @@ async def all_bots_guard_try(
     keep2: float = Query(75, ge=0, le=99),
     stop: float = Query(0, ge=0, le=all_bots_guard.MAX_AMOUNT),
     auto_loss: bool = True,
+    from_: str = Query("", alias="from", description="STEPS: the net closes nothing before HH:MM"),
+    strong_at: str = Query("", description="STEPS: strong-start time HH:MM"),
+    strong_rs: float = Query(0, ge=0, le=all_bots_guard.MAX_AMOUNT),
+    strong_keep: float = Query(50, ge=1, le=99),
 ):
     """The profit safety net played on past days (all_bots_guard.try_days): each day's P&L curve, minute by minute,
     with the automatic numbers (each day sized from the days before it) or the numbers given, against holding to the
@@ -8215,7 +8246,8 @@ async def all_bots_guard_try(
         if start <= 0:
             raise HTTPException(400, "Set the profit that switches the net on.")
         steps = (start, max(0.0, keep), start2 if start2 > start else 0.0, max(0.0, keep2))
-    out = await asyncio.to_thread(all_bots_guard.try_days, curves, mode == "AUTO", steps, stop, auto_loss)
+    extra = all_bots_guard.extra_from(from_, strong_at, strong_rs, strong_keep) if mode == "STEPS" else None
+    out = await asyncio.to_thread(all_bots_guard.try_days, curves, mode == "AUTO", steps, stop, auto_loss, extra)
     return {"source": source, "run": run, "mode": mode, **out}
 
 
