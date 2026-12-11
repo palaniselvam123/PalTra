@@ -503,6 +503,18 @@ export type SmaConfig = {
   /** Loss guards (loss_guard.py): the time stop and the pause after losing trades in a row (the bot's own). */
   time_stop_candles?: number;
   time_stop_atr?: number;
+  use_stretch?: boolean;
+  stretch_line?: "FAST" | "SLOW";
+  stretch_max_atr?: number;
+  fail_exit?: boolean;
+  fail_level?: "SIGNAL" | "MEDIUM";
+  fail_candles?: number;
+  fail_buffer_atr?: number;
+  peak_guard?: boolean;
+  peak_min_atr?: number;
+  peak_climax_atr?: number;
+  peak_stretch_atr?: number;
+  peak_keep?: number;
   loss_streak_max?: number;
   loss_streak_pause_min?: number;
   /** Three SMAs stacked with widening gaps as an entry (stack_entry.py). */
@@ -2314,7 +2326,14 @@ export interface AllBotsGuard {
   trail_start_pct: number;
   trail_start2_pct: number;
   /** The levels in force now, in ₹ (`auto_loss`: the automatic loss quit, 0 = off). */
-  effective: { target: number; stop: number; auto_loss?: number; trail_start: number; trail_start2: number };
+  effective: { target: number; stop: number; auto_loss?: number; trail_start: number; trail_start2: number; tsl?: DayTslRule | null };
+  /** Trailing stop on the day's P&L (all_bots_guard.tsl_rule), as saved in its own unit; `tsl_stop` = the stop now (₹). */
+  tsl?: boolean;
+  tsl_unit?: "RS" | "PCT";
+  tsl_sl?: number;
+  tsl_step?: number;
+  tsl_move?: number;
+  tsl_stop?: number | null;
   /** "AUTO" = the net's numbers worked out from the bots' own recent days, "STEPS" = the numbers typed. */
   trail_mode?: "STEPS" | "AUTO";
   /** The automatic loss quit (4 × a usual good day) is switched on. */
@@ -2324,7 +2343,7 @@ export interface AllBotsGuard {
   peak: number;
   floor: number | null;
   total: number;
-  hit: "target" | "stop" | "time" | "trail" | null;
+  hit: "target" | "stop" | "time" | "trail" | "tsl" | null;
   halted_bots: number[];
   reason: string;
 }
@@ -2347,6 +2366,39 @@ export interface SafetyNetAuto {
 }
 
 /** The safety net played on past days (all_bots_guard.try_days). */
+/** One set of numbers played on past days ("Find the best numbers"; exact, as "Try it" / "Play it"). */
+export interface BestSet<R> {
+  rule: R;
+  with_net: number;
+  diff: number;
+  worst: number;
+  losing_days: number;
+  closed_early: number;
+  better: number;
+  worse: number;
+  /** beat holding in both halves of the days */
+  holds: boolean;
+}
+export type SafetyNetJudge = "MOST" | "SAFEST" | "BALANCED";
+export interface BestNumbers<R> {
+  source: "market" | "replay";
+  run: number | null;
+  judge: SafetyNetJudge;
+  days: number;
+  hold: { total: number; worst: number; losing_days: number };
+  tried: number;
+  rows: BestSet<R>[];
+  picks: Partial<Record<SafetyNetJudge, BestSet<R> | null>>;
+  /** some set made more than holding every trade to the close */
+  beats_hold: boolean;
+  note: string | null;
+}
+export type SafetyNetRule = { stop: number; start: number; keep: number; start2: number; keep2: number };
+export type DayTslRuleSet = { sl: number; step: number; move: number };
+export type SafetyNetSet = BestSet<SafetyNetRule>;
+export type SafetyNetBest = BestNumbers<SafetyNetRule>;
+export type DayTslBest = BestNumbers<DayTslRuleSet>;
+
 export interface SafetyNetTry {
   source: "market" | "replay";
   run: number | null;
@@ -2364,6 +2416,23 @@ export interface SafetyNetTry {
     loss: number | null;
   }[];
   totals: { days: number; judged: number; waiting: number; hold: number; with_net: number; diff: number; closed_early: number; better: number; worse: number };
+}
+
+/** The day trailing stop in ₹: starts `sl` under ₹0, moves `move` up for each full `step` the day's best gains. */
+export interface DayTslRule {
+  sl: number;
+  step: number;
+  move: number;
+}
+
+/** The day trailing stop played on past days (all_bots_guard.try_tsl), with one day's lines for the chart. */
+export interface DayTslTry {
+  source: "market" | "replay";
+  run: number | null;
+  rule: DayTslRule;
+  rows: { day: string; best: number; low: number; close: number; result: number; closed_at: string | null; kind: "tsl" | null; stop: number | null; stop_at_close: number | null }[];
+  totals: { days: number; hold: number; with_tsl: number; diff: number; closed_early: number; better: number; worse: number };
+  chart: { day: string; times: string[]; pnl: number[]; stop: (number | null)[]; hit: number | null } | null;
 }
 
 /** All-bots P&L alert levels (pnl_alerts.py): a message / call only, never a trade. */
@@ -3995,6 +4064,27 @@ export const smaApi = {
     const params = new URLSearchParams();
     for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null) params.set(k, String(v));
     return request<SafetyNetTry>(`/api/bots/guard/try?${params}`, undefined, 30000);
+  },
+  /** Many sets of the safety net's numbers played on the same past days, best first by `judge` (read-only). */
+  findProfitNet: (q: { source: "market" | "replay"; run?: number; judge: SafetyNetJudge }) => {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null) params.set(k, String(v));
+    return request<SafetyNetBest>(`/api/bots/guard/try-best?${params}`, undefined, 60000);
+  },
+  /** Many sets of the day trailing stop's numbers (₹) played on the same past days, best first by `judge` (read-only). */
+  findDayTsl: (q: { source: "market" | "replay"; run?: number; days?: number; judge: SafetyNetJudge }) => {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null) params.set(k, String(v));
+    return request<DayTslBest>(`/api/bots/guard/tsl-best?${params}`, undefined, 60000);
+  },
+  /** Save the trailing stop on the day's P&L (the other all-bots limits stay as they are). */
+  saveDayTsl: (body: { on: boolean; unit: "RS" | "PCT"; sl: number; step: number; move: number }) =>
+    request<AllBotsGuard>("/api/bots/guard/tsl", { method: "PUT", body: JSON.stringify(body) }),
+  /** The day trailing stop played on the bots' market days or one backtest run, with one day's chart (read-only). */
+  tryDayTsl: (q: { source: "market" | "replay"; run?: number; days?: number; unit: "RS" | "PCT"; sl: number; step: number; move: number; day?: string }) => {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null) params.set(k, String(v));
+    return request<DayTslTry>(`/api/bots/guard/tsl-try?${params}`, undefined, 30000);
   },
   killAllBots: () => request<{ bot: number; bot_status: string }[]>("/api/bots/kill-all", { method: "POST" }),
   setMode: (mode: "PAPER" | "LIVE", confirmLive = false) =>

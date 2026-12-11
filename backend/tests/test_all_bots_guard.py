@@ -590,3 +590,290 @@ def test_api_saves_the_automatic_mode_and_tries_it_on_a_backtest(tmp_path, monke
         assert client.get("/api/bots/guard/try", params={"source": "replay"}).status_code == 400
         assert client.get("/api/bots/guard/try", params={"source": "market"}).json()["rows"] == []
     database.reset_engine()
+
+
+# ---- trailing stop on the day's P&L (all_bots_tsl): like the per-trade trailing stop, on Bots 1-4's day P&L
+
+
+def _tsl_cfg(**extra):
+    base = {"all_bots_target": 0, "all_bots_stop": 0, "all_bots_trail": False, "all_bots_tsl": True,
+            "all_bots_tsl_unit": "RS", "all_bots_tsl_sl": 1000, "all_bots_tsl_step": 500, "all_bots_tsl_move": 500}
+    return type("C", (), {**base, **extra})()
+
+
+def test_day_trailing_stop_follows_the_best_and_never_moves_down():
+    assert guard.tsl_rule(_tsl_cfg(all_bots_tsl=False)) is None
+    assert guard.tsl_rule(type("C", (), {"all_bots_tsl": True})()) == (5000.0, 1000.0, 1000.0)  # defaults
+    rule = guard.tsl_rule(_tsl_cfg())
+    assert rule == (1000.0, 500.0, 500.0)
+    # ₹1,000 under ₹0 at the start; ₹500 higher for each full ₹500 of the day's best.
+    assert [guard.tsl_level(b, rule) for b in (None, -800, 0, 499, 500, 1999, 2600)] == [-1000, -1000, -1000, -1000, -500, 500, 1500]
+    assert guard.tsl_level(2600, None) is None
+    # A move bigger than the step is cut to the step (the stop never sits above the best); 0 = the step.
+    assert guard.tsl_rule(_tsl_cfg(all_bots_tsl_move=900)) == (1000.0, 500.0, 500.0)
+    assert guard.tsl_rule(_tsl_cfg(all_bots_tsl_move=0)) == (1000.0, 500.0, 500.0)
+    assert guard.tsl_rule(_tsl_cfg(all_bots_tsl_move=250)) == (1000.0, 500.0, 250.0)
+    # A stop at ₹0 would trip before the first trade: off.
+    assert guard.tsl_rule(_tsl_cfg(all_bots_tsl_sl=0)) is None and guard.tsl_rule(_tsl_cfg(all_bots_tsl_step=0)) is None
+    # % of capital: none loaded = off.
+    pct = _tsl_cfg(all_bots_tsl_unit="PCT", all_bots_tsl_sl=1, all_bots_tsl_step=0.5, all_bots_tsl_move=0.25)
+    assert guard.tsl_rule(pct, cap=200000) == (2000.0, 1000.0, 500.0)
+    assert guard.tsl_rule(pct, cap=0) is None
+    assert guard.verdict(1600, 0, 0, tsl=1500) is None
+    assert guard.verdict(1500, 0, 0, tsl=1500) == "tsl"
+    assert guard.verdict(-2000, 0, 2000, tsl=-1000) == "stop"  # the day stop loss keeps its own name
+
+
+@pytest.mark.asyncio
+async def test_day_trailing_stop_panics_every_bot_once_the_pnl_falls_to_it(monkeypatch):
+    monkeypatch.setattr(guard, "_PEAK", {"day": None, "peak": None})
+    monkeypatch.setattr(guard, "seed_peak", lambda day: None)
+    bots = [FakeEngine(1, 1000.0, opened=2000), FakeEngine(2, 0.0)]
+    cfg = _tsl_cfg()
+    task = asyncio.create_task(guard.run(lambda: bots, lambda: cfg, lambda: True, poll=0.01))
+    await asyncio.sleep(0.05)
+    assert not bots[0].killed, "best ₹3,000, stop ₹2,000: still running"
+    bots[0].opened = 1100
+    await asyncio.sleep(0.05)
+    assert not bots[0].killed, "₹2,100 is above the stop"
+    bots[0].opened = 1000
+    await asyncio.sleep(0.05)
+    task.cancel()
+    assert all(len(b.killed) == 1 for b in bots)
+    assert "trailing stop" in bots[0].halt_reason and "2,000" in bots[0].halt_reason and guard.is_guard_halt(bots[1])
+
+
+def test_try_tsl_plays_each_day_and_charts_one():
+    rule = guard.make_tsl(1000, 500)
+    days = [
+        {"day": "2026-11-02", "curve": [0, 500, 1000, 900], "times": ["10:00", "10:01", "10:02", "10:03"]},
+        {"day": "2026-11-03", "curve": [0, 0], "times": ["10:00", "10:01"]},  # no P&L: not a day of the bots'
+        {"day": "2026-11-04", "curve": [0, 1500, 2600, 400, -100, -900], "times": [f"10:0{i}" for i in range(6)]},
+    ]
+    out = guard.try_tsl(days, rule)
+    assert [r["day"] for r in out["rows"]] == ["2026-11-02", "2026-11-04"]
+    held, hit = out["rows"]
+    assert held["kind"] is None and held["result"] == 900 and held["stop_at_close"] == 0
+    assert hit["kind"] == "tsl" and hit["closed_at"] == "10:03" and hit["result"] == 400 and hit["stop"] == 1500
+    assert out["totals"] == {"days": 2, "hold": 0.0, "with_tsl": 1300.0, "diff": 1300.0, "closed_early": 1, "better": 1,
+                             "worse": 0}
+    chart = out["chart"]  # the last day by default
+    assert chart["day"] == "2026-11-04" and chart["hit"] == 3 and chart["stop"] == [-1000, 500, 1500, 1500, None, None]
+    assert guard.try_tsl(days, rule, "2026-11-02")["chart"]["hit"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_backtest_stops_at_the_day_trailing_stop(db):  # noqa: F811
+    _, plain = await _replay_day(db)
+    # ₹1 under the best: the first ₹1 the day gives back trips it.
+    eng, rows = await _replay_day(db, all_bots_tsl=True, all_bots_tsl_unit="RS", all_bots_tsl_sl=1.0,
+                                  all_bots_tsl_step=1.0, all_bots_tsl_move=1.0)
+    assert eng.status == "HALTED" and "trailing stop" in eng.halt_reason
+    assert len(rows) < len(plain)
+
+
+def test_api_saves_the_day_trailing_stop_checks_start_and_tries_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMA_DATABASE_URL", f"sqlite:///{tmp_path}/tsl.db")
+    monkeypatch.setenv("OPEN_PNL_FILE", str(tmp_path / "pnl.db"))
+    monkeypatch.delenv("GROWW_ACCESS_TOKEN", raising=False)
+    import database
+
+    database.reset_engine()
+    database.init_db()
+    import open_pnl_log
+    from fastapi.testclient import TestClient
+    from main import app, engine
+    from models import TradeLog
+
+    ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+
+    def point(gross):
+        return {"gross": gross, "net": gross, "held": 1, "stocks": [], "closed_gross": 0.0, "closed_net": 0.0}
+
+    rows = []
+    for n, curve in enumerate(([0, 500, 1000, 900], [0, 1500, 2600, 400, -100, -900])):
+        d = dt.date(2026, 11, 2 + n)
+        rows += [(dt.datetime.combine(d, dt.time(10, i), ist), point(v)) for i, v in enumerate(curve)]
+    open_pnl_log.save_replay(42, 1, rows)
+    with TestClient(app) as client:
+        got = client.get("/api/bots/guard").json()
+        assert got["tsl"] is False and got["tsl_sl"] == 5000 and got["tsl_step"] == 1000 and got["tsl_stop"] is None
+        assert client.put("/api/bots/guard/tsl", json={"on": True, "sl": 0, "step": 500}).status_code == 422
+        assert client.put("/api/bots/guard/tsl", json={"on": True, "sl": 1000, "step": 500, "move": 600}).status_code == 422
+        saved = client.put("/api/bots/guard/tsl", json={"on": True, "unit": "RS", "sl": 1000, "step": 500, "move": 0}).json()
+        assert saved["tsl"] is True and saved["tsl_sl"] == 1000 and saved["tsl_step"] == 500
+        assert saved["effective"]["tsl"] == {"sl": 1000, "step": 500, "move": 500}
+        assert saved["effective"]["target"] == 0 and saved["trail"] is False  # the other limits are left alone
+
+        # Start: a bot the trailing stop halted stays stopped while the P&L is still at or under the stop.
+        today = engine._now().date()
+        monkeypatch.setattr(engine, "_session_date", today.isoformat())
+        monkeypatch.setattr(guard, "_PEAK", {"day": today, "peak": 5000.0})  # best today ₹5,000: stop ₹4,000
+        with database.session_factory()() as s:
+            s.add(TradeLog(date=today.isoformat(), symbol="SBIN", direction="LONG", qty=10, mode="PAPER", bot=1,
+                           entry_time=dt.datetime.combine(today, dt.time(10)), entry_price=100.0, ma_cross_price=100.0,
+                           atr_at_entry=1.0, sl_trigger_price=98.0, exit_time=dt.datetime.combine(today, dt.time(11)),
+                           exit_price=110.0, gross_pnl=100.0, net_pnl=80.0, exit_reason="MA_CROSS"))
+            s.commit()
+        view = client.get("/api/bots/guard").json()
+        assert view["tsl_stop"] == 4000 and view["hit"] == "tsl"
+        engine.status, engine.halt_reason = "HALTED", f"{guard.HALT_PREFIX} trailing stop hit: test"
+        assert client.post("/api/bot/start").status_code == 423
+        client.put("/api/bots/guard/tsl", json={"on": False, "sl": 1000, "step": 500})
+        assert client.post("/api/bot/start").status_code == 200
+        engine.status = "STOPPED"
+
+        # Played on a backtest run's days: the stop follows each day's best; the last day is charted.
+        tried = client.get("/api/bots/guard/tsl-try", params={"source": "replay", "run": 42, "sl": 1000, "step": 500}).json()
+        assert tried["rule"] == {"sl": 1000, "step": 500, "move": 500}
+        first, last = tried["rows"]
+        assert first["kind"] is None and first["result"] == 900
+        assert last["kind"] == "tsl" and last["closed_at"] == "10:03" and last["result"] == 400
+        assert tried["totals"]["diff"] == 1300
+        assert tried["chart"]["day"] == "2026-11-03" and tried["chart"]["hit"] == 3
+        assert tried["chart"]["times"][:2] == ["10:00", "10:01"] and tried["chart"]["pnl"][2] == 2600
+        picked = client.get("/api/bots/guard/tsl-try", params={"source": "replay", "run": 42, "sl": 1000, "step": 500,
+                                                               "day": "2026-11-02"}).json()
+        assert picked["chart"]["day"] == "2026-11-02" and picked["chart"]["hit"] is None
+        assert client.get("/api/bots/guard/tsl-try", params={"source": "replay"}).status_code == 400
+        assert client.get("/api/bots/guard/tsl-try", params={"sl": 1000, "step": 500, "move": 900}).status_code == 422
+        assert client.get("/api/bots/guard/tsl-try", params={"unit": "PCT", "sl": 1, "step": 0.5}).status_code == 400
+        assert client.get("/api/bots/guard/tsl-try", params={"source": "market"}).json()["rows"] == []
+    database.reset_engine()
+
+
+# ---- "Find the best numbers" for the profit safety net
+
+
+def _search_days(n=8, minutes=60, seed=7):
+    import random
+
+    rnd = random.Random(seed)
+    out = []
+    for d in range(n):
+        v, curve = 0.0, []
+        drift = rnd.uniform(-60, 90)
+        for _ in range(minutes):
+            v += drift + rnd.gauss(0, 700)
+            curve.append(round(v, 2))
+        out.append({"day": f"2026-11-{d + 2:02d}", "curve": curve, "times": [f"10:{i:02d}" for i in range(minutes)]})
+    return out
+
+
+def test_best_numbers_finds_the_same_best_as_playing_every_set():
+    days = _search_days()
+    out = guard.best_numbers(days, "MOST")
+    assert out["tried"] > 100 and len(out["rows"]) == guard.BEST_TOP
+    grid = out["grid"]
+    # every set of the grid played the slow way (try_days): the fast search's MOST pick is the true best
+    best = float("-inf")
+    for stop in grid["stops"]:
+        for start in grid["starts"]:
+            for keep in grid["keeps"]:
+                seconds = [(0.0, keep)] + [(guard._nice(start * x), k2) for x in grid["step2_x"] for k2 in grid["keep2s"] if k2 > keep]
+                for start2, keep2 in seconds:
+                    t = guard.try_days(days, False, (start, keep, start2, keep2), stop)["totals"]
+                    if t["closed_early"]:  # a set that never switches on is holding, the baseline
+                        best = max(best, t["with_net"])
+    assert out["picks"]["MOST"]["with_net"] == round(best, 2)
+    assert out["rows"][0]["with_net"] == round(best, 2)
+    assert [r["with_net"] for r in out["rows"]] == sorted((r["with_net"] for r in out["rows"]), reverse=True)
+    # the safest pick loses the least on its worst day of every listed set
+    safest = guard.best_numbers(days, "SAFEST")
+    assert safest["picks"]["SAFEST"]["worst"] >= max(r["worst"] for r in out["rows"])
+    assert [r["worst"] for r in safest["rows"]] == sorted((r["worst"] for r in safest["rows"]), reverse=True)
+    # a balanced pick beats holding in both halves, or there is none
+    bal = out["picks"]["BALANCED"]
+    assert bal is None or (bal["holds"] and bal["worst"] >= out["hold"]["worst"] - 0.5 and bal["diff"] > 0)
+    assert all(r["closed_early"] for r in out["rows"])  # no do-nothing set listed
+    assert len({(round(r["with_net"]), round(r["worst"]), r["closed_early"]) for r in out["rows"]}) == len(out["rows"])
+    assert out["beats_hold"] == (out["picks"]["MOST"]["diff"] > 0)
+
+
+def test_best_numbers_needs_enough_days():
+    out = guard.best_numbers(_search_days(n=3), "MOST")
+    assert out["rows"] == [] and out["picks"] == {} and "at least" in out["note"]
+
+
+def test_api_finds_the_best_safety_net_numbers(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMA_DATABASE_URL", f"sqlite:///{tmp_path}/best.db")
+    monkeypatch.setenv("OPEN_PNL_FILE", str(tmp_path / "pnl.db"))
+    monkeypatch.delenv("GROWW_ACCESS_TOKEN", raising=False)
+    import database
+
+    database.reset_engine()
+    database.init_db()
+    import open_pnl_log
+    from fastapi.testclient import TestClient
+    from main import app
+
+    ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+    rows = []
+    for n, d in enumerate(_search_days(n=6, minutes=30)):
+        day = dt.date(2026, 11, 2) + dt.timedelta(days=n)
+        rows += [(dt.datetime.combine(day, dt.time(10, i), ist),
+                  {"gross": v, "net": v, "held": 1, "stocks": [], "closed_gross": 0.0, "closed_net": 0.0})
+                 for i, v in enumerate(d["curve"])]
+    open_pnl_log.save_replay(77, 1, rows)
+    with TestClient(app) as client:
+        assert client.get("/api/bots/guard/try-best?source=replay").status_code == 400
+        got = client.get("/api/bots/guard/try-best?source=replay&run=77&judge=SAFEST").json()
+        assert got["judge"] == "SAFEST" and got["days"] == 6 and got["rows"] and set(got["picks"]) == {"MOST", "SAFEST", "BALANCED"}
+        rule = got["picks"]["MOST"]["rule"]
+        # the pick's numbers give the same result through "Try it"
+        tried = client.get("/api/bots/guard/try", params={"source": "replay", "run": 77, "mode": "STEPS", "start": rule["start"],
+                                                           "keep": rule["keep"], "start2": rule["start2"], "keep2": rule["keep2"],
+                                                           "stop": rule["stop"]}).json()
+        assert tried["totals"]["with_net"] == got["picks"]["MOST"]["with_net"]
+    database.reset_engine()
+
+
+def test_best_tsl_finds_the_same_best_as_playing_every_set():
+    days = _search_days()
+    out = guard.best_tsl(days, "MOST")
+    assert out["tried"] > 20 and out["rows"] and set(out["picks"]) == {"MOST", "SAFEST", "BALANCED"}
+    best = float("-inf")
+    for sl in out["grid"]["sls"]:
+        for step in out["grid"]["steps"]:
+            for mx in out["grid"]["move_x"]:
+                rule = guard.make_tsl(sl, step, guard._nice(step * mx) if mx < 1 else step)
+                t = guard.try_tsl(days, rule)["totals"]
+                if t["closed_early"]:
+                    best = max(best, t["with_tsl"])
+    assert out["picks"]["MOST"]["with_net"] == round(best, 2)
+    r = out["picks"]["MOST"]["rule"]
+    assert r["move"] <= r["step"] and r["sl"] > 0
+    assert all(row["closed_early"] for row in out["rows"])
+    safest = guard.best_tsl(days, "SAFEST")
+    assert [x["worst"] for x in safest["rows"]] == sorted((x["worst"] for x in safest["rows"]), reverse=True)
+    assert guard.best_tsl(_search_days(n=3), "MOST")["note"]
+
+
+def test_api_finds_the_best_day_trailing_stop(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMA_DATABASE_URL", f"sqlite:///{tmp_path}/tslbest.db")
+    monkeypatch.setenv("OPEN_PNL_FILE", str(tmp_path / "pnl.db"))
+    monkeypatch.delenv("GROWW_ACCESS_TOKEN", raising=False)
+    import database
+
+    database.reset_engine()
+    database.init_db()
+    import open_pnl_log
+    from fastapi.testclient import TestClient
+    from main import app
+
+    ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+    rows = []
+    for n, d in enumerate(_search_days(n=6, minutes=30)):
+        day = dt.date(2026, 11, 2) + dt.timedelta(days=n)
+        rows += [(dt.datetime.combine(day, dt.time(10, i), ist),
+                  {"gross": v, "net": v, "held": 1, "stocks": [], "closed_gross": 0.0, "closed_net": 0.0})
+                 for i, v in enumerate(d["curve"])]
+    open_pnl_log.save_replay(78, 1, rows)
+    with TestClient(app) as client:
+        assert client.get("/api/bots/guard/tsl-best?source=replay").status_code == 400
+        got = client.get("/api/bots/guard/tsl-best?source=replay&run=78&judge=BALANCED").json()
+        assert got["judge"] == "BALANCED" and got["days"] == 6 and got["rows"]
+        rule = got["picks"]["MOST"]["rule"]
+        tried = client.get("/api/bots/guard/tsl-try", params={"source": "replay", "run": 78, "unit": "RS", **rule}).json()
+        assert tried["totals"]["with_tsl"] == got["picks"]["MOST"]["with_net"]
+    database.reset_engine()

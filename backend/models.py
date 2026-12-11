@@ -711,6 +711,14 @@ class BotConfig(Base):
     # recent days (all_bots_guard.auto_rule); `all_bots_auto_loss` adds the automatic loss quit (AUTO only).
     all_bots_trail_mode: Mapped[str | None] = mapped_column(String(5), nullable=True, default="STEPS")
     all_bots_auto_loss: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=True)
+    # Trailing stop on the day's combined P&L (all_bots_guard.tsl_rule), row 1 only, off by default: the stop starts
+    # `all_bots_tsl_sl` under ₹0 and moves `all_bots_tsl_move` up for each full `all_bots_tsl_step` the day's best gains.
+    # `all_bots_tsl_unit` "RS" = the numbers are ₹, "PCT" = % of the practice wallet's money.
+    all_bots_tsl: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    all_bots_tsl_unit: Mapped[str | None] = mapped_column(String(3), nullable=True, default="RS")
+    all_bots_tsl_sl: Mapped[float | None] = mapped_column(Float, nullable=True, default=5000.0)
+    all_bots_tsl_step: Mapped[float | None] = mapped_column(Float, nullable=True, default=1000.0)
+    all_bots_tsl_move: Mapped[float | None] = mapped_column(Float, nullable=True, default=1000.0)
     # All-bots P&L alerts (pnl_alerts.py), read from row 1 only: ₹ levels (0 = off), how, which P&L.
     pnl_alert_profit: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
     pnl_alert_loss: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
@@ -788,6 +796,20 @@ class BotConfig(Base):
     # made by then) and the pause after losing trades in a row (0 = off; minutes, 0 = the rest of the day; per bot).
     time_stop_candles: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)
     time_stop_atr: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.5)
+    # Whipsaw and give-back guards (whipsaw_guard.py), all off by default: don't chase a stretched entry, close a
+    # setup that failed in its first candles, and tighten the profit lock on signs of a peak.
+    use_stretch: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    stretch_line: Mapped[str | None] = mapped_column(String(8), nullable=True, default="FAST")
+    stretch_max_atr: Mapped[float | None] = mapped_column(Float, nullable=True, default=1.5)
+    fail_exit: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    fail_level: Mapped[str | None] = mapped_column(String(8), nullable=True, default="SIGNAL")
+    fail_candles: Mapped[int | None] = mapped_column(Integer, nullable=True, default=3)
+    fail_buffer_atr: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
+    peak_guard: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    peak_min_atr: Mapped[float | None] = mapped_column(Float, nullable=True, default=1.5)
+    peak_climax_atr: Mapped[float | None] = mapped_column(Float, nullable=True, default=2.0)
+    peak_stretch_atr: Mapped[float | None] = mapped_column(Float, nullable=True, default=2.5)
+    peak_keep: Mapped[float | None] = mapped_column(Float, nullable=True, default=85.0)
     loss_streak_max: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)
     loss_streak_pause_min: Mapped[int | None] = mapped_column(Integer, nullable=True, default=30)
     # Opening range (opening_range.py): four checks on 09:15–09:30, each its own tick box.

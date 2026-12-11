@@ -654,6 +654,18 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
     setup_squeeze_candles: Math.min(100, Math.max(10, Math.round(Number(form.setup_squeeze_candles ?? 30)) || 30)),
     time_stop_candles: Math.min(60, Math.max(0, Math.round(Number(form.time_stop_candles ?? 0)) || 0)),
     time_stop_atr: Math.min(5, Math.max(0.1, Number(form.time_stop_atr ?? 0.5) || 0.5)),
+    use_stretch: Boolean(form.use_stretch),
+    stretch_line: form.stretch_line === "SLOW" ? "SLOW" : "FAST",
+    stretch_max_atr: Math.min(10, Math.max(0.2, Number(form.stretch_max_atr ?? 1.5) || 1.5)),
+    fail_exit: Boolean(form.fail_exit),
+    fail_level: form.fail_level === "MEDIUM" ? "MEDIUM" : "SIGNAL",
+    fail_candles: Math.min(30, Math.max(0, Math.round(Number(form.fail_candles ?? 3)))) || 0,
+    fail_buffer_atr: Math.min(2, Math.max(0, Number(form.fail_buffer_atr ?? 0) || 0)),
+    peak_guard: Boolean(form.peak_guard),
+    peak_min_atr: Math.min(20, Math.max(0, Number(form.peak_min_atr ?? 1.5) || 0)),
+    peak_climax_atr: Math.min(20, Math.max(0, Number(form.peak_climax_atr ?? 2) || 0)),
+    peak_stretch_atr: Math.min(20, Math.max(0, Number(form.peak_stretch_atr ?? 2.5) || 0)),
+    peak_keep: Math.min(99, Math.max(10, Number(form.peak_keep ?? 85) || 85)),
     tq_only: form.tq_only !== false,
     tq_exit: Boolean(form.tq_exit),
     tq_exit_score: Math.min(100, Math.max(0, Math.round(Number(form.tq_exit_score ?? 40)))) || 0,
@@ -2272,6 +2284,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
           </Only>
           <IndexCheckCard form={form} set={set} isOwn={isOwn} />
           <SidewaysCheckCard form={form} set={set} isOwn={isOwn} />
+          <StretchCheckCard form={form} set={set} isOwn={isOwn} />
           <RoomCheckCard form={form} set={set} isOwn={isOwn} />
           <FibonacciCard part="check" form={form} set={set} isOwn={isOwn} />
           <Only s="ind colour">
@@ -2562,6 +2575,8 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
           <PressureExit form={form} set={set} isOwn={isOwn} />
           <FlowExit form={form} set={set} isOwn={isOwn} />
           <TimeStop form={form} set={set} isOwn={isOwn} />
+          <SetupFailedExit form={form} set={set} isOwn={isOwn} />
+          <PeakGuard form={form} set={set} isOwn={isOwn} />
           <Only s="sma">
           <div className={clsx("mt-2 rounded-md p-2 ring-1 ring-inset ring-white/10", !crossExitOn(form) && "opacity-50")}>
             <label htmlFor="sma-exit-candle" className="flex items-center gap-1 text-sm text-slate-300">
@@ -4555,6 +4570,27 @@ export function activeRules(f: SmaConfig): Rule[] {
       key: "setup_entry",
       text: `Technical setups: ${setupKeys(f.setup_entry).map((k) => SETUP_CHOICES.find((c) => c.key === k)?.name ?? k).join(", ")} enter a flat stock${Number(f.setup_vol_mult ?? 1.5) > 0 ? `, breakout volume at least ${f.setup_vol_mult ?? 1.5}× the usual` : ""}${f.setup_trend !== false ? ", breakouts only with the day's trend (VWAP)" : ""}${String(f.setup_side ?? "BOTH") === "LONG" ? ", buys only" : String(f.setup_side ?? "BOTH") === "SHORT" ? ", sells only" : ""}${f.setup_only ? " (only these open trades)" : ""}`,
       off: { setup_entry: "" },
+    });
+  if (f.use_stretch)
+    add({
+      group: "check",
+      key: "use_stretch",
+      text: `Don't chase: no entry while the close is more than ${f.stretch_max_atr ?? 1.5}× ATR beyond SMA ${f.stretch_line === "SLOW" ? "slow" : "fast"}`,
+      off: { use_stretch: false },
+    });
+  if (f.fail_exit)
+    add({
+      group: "exit",
+      key: "fail_exit",
+      text: `Setup failed: close when a candle closes back beyond ${f.fail_level === "MEDIUM" ? "the middle SMA" : "the signal candle's low / high"}${Number(f.fail_candles ?? 3) > 0 ? ` in the first ${f.fail_candles ?? 3} candle(s)` : ""}`,
+      off: { fail_exit: false },
+    });
+  if (f.peak_guard)
+    add({
+      group: "exit",
+      key: "peak_guard",
+      text: `Peak guard: once ${f.peak_min_atr ?? 1.5}× ATR in profit, a sign of a peak keeps ${f.peak_keep ?? 85}% of the best profit`,
+      off: { peak_guard: false },
     });
   if (Number(f.time_stop_candles ?? 0) > 0)
     add({
@@ -7127,6 +7163,117 @@ function TechSetups({
         <input type="checkbox" disabled={!on} checked={Boolean(form.setup_only)} onChange={(e) => set("setup_only", e.target.checked)} />
         Only these setups open trades (the SMA cross and the other signals open nothing; a cross still closes a trade)
       </label>
+    </div>
+  );
+}
+
+type GuardProps = {
+  form: Partial<SmaConfig>;
+  set: (key: keyof SmaConfig, value: string | boolean) => void;
+  isOwn: (key: keyof SmaConfig) => boolean;
+};
+const guardBox = "min-h-11 w-20 rounded-md border border-white/15 bg-black/30 px-2 text-sm text-slate-100 disabled:opacity-50 sm:min-h-9";
+
+/** Don't chase (backend whipsaw_guard.py): no entry while the close is stretched far beyond the SMA. */
+function StretchCheckCard({ form, set, isOwn }: GuardProps) {
+  const on = Boolean(form.use_stretch);
+  return (
+    <div id="sma-stretch" className="mt-3 scroll-mt-24 rounded-md p-2 ring-1 ring-inset ring-white/10">
+      <label className="flex flex-wrap items-center gap-2 text-sm text-slate-300">
+        <input type="checkbox" checked={on} onChange={(e) => set("use_stretch", e.target.checked)} className="h-4 w-4" />
+        {(isOwn("use_stretch") || isOwn("stretch_max_atr") || isOwn("stretch_line")) && <OwnTag />}
+        <b className="text-slate-100">Don&apos;t chase a stretched price</b> <NewTag id="set-stretch" />
+        <InfoTip label="About don't chase">
+          A slow signal such as three SMAs lining up often comes after the move has already run, so the bot buys far
+          above the averages and the first normal pullback turns the trade into a loss. With this on, an entry is refused
+          while the signal candle closed more than the set number of ATRs beyond the line (above it for a buy, below it
+          for a sell; ATR = the stock&apos;s usual candle size). With Late entry on, the bot can still take the trade on a
+          later candle once the price has come back toward the line. PAPER and LIVE, backtests too.
+        </InfoTip>
+      </label>
+      <label className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-300">
+        No entry while the close is more than
+        <input type="number" min={0.2} max={10} step={0.1} disabled={!on} value={Number(form.stretch_max_atr ?? 1.5)}
+          onChange={(e) => set("stretch_max_atr", e.target.value)} className={guardBox} aria-label="Most ATRs beyond the line" />
+        × ATR beyond
+        <select disabled={!on} value={form.stretch_line === "SLOW" ? "SLOW" : "FAST"} onChange={(e) => set("stretch_line", e.target.value)}
+          className="min-h-11 rounded-md border border-white/15 bg-black/30 px-2 text-sm text-slate-100 disabled:opacity-50 sm:min-h-9" aria-label="Line measured from">
+          <option value="FAST">SMA fast</option>
+          <option value="SLOW">SMA slow</option>
+        </select>
+      </label>
+    </div>
+  );
+}
+
+/** Setup failed exit (backend whipsaw_guard.py): close when the first candles close back beyond the signal candle. */
+function SetupFailedExit({ form, set, isOwn }: GuardProps) {
+  const on = Boolean(form.fail_exit);
+  return (
+    <div id="sma-setup-failed" className="mt-3 scroll-mt-24 rounded-md p-2 ring-1 ring-inset ring-white/10">
+      <label className="flex flex-wrap items-center gap-2 text-sm text-slate-300">
+        <input type="checkbox" checked={on} onChange={(e) => set("fail_exit", e.target.checked)} className="h-4 w-4" />
+        {(isOwn("fail_exit") || isOwn("fail_level") || isOwn("fail_candles")) && <OwnTag />}
+        <b className="text-slate-100">Setup failed: get out when the trade turns at once</b> <NewTag id="set-setup-failed" />
+        <InfoTip label="About the setup failed exit">
+          Decide where the trade is wrong when it opens. For a buy that is the low of the signal candle (the candle the
+          bot entered on), for a sell its high; or the middle SMA. If, in the first few candles, a candle closes back
+          beyond that level, the setup has failed and the trade is closed on that candle, instead of waiting for the
+          SMAs to cross back. It reads candle closes, so a wick alone does not close it. Exit reason &quot;SETUP
+          FAILED&quot;. In LIVE the exchange stop is cancelled first, like every exit. PAPER and LIVE, backtests too.
+        </InfoTip>
+      </label>
+      <label className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-300">
+        Close on a candle closing back beyond
+        <select disabled={!on} value={form.fail_level === "MEDIUM" ? "MEDIUM" : "SIGNAL"} onChange={(e) => set("fail_level", e.target.value)}
+          className="min-h-11 rounded-md border border-white/15 bg-black/30 px-2 text-sm text-slate-100 disabled:opacity-50 sm:min-h-9" aria-label="Level that says the setup failed">
+          <option value="SIGNAL">the signal candle&apos;s low / high</option>
+          <option value="MEDIUM">the middle SMA</option>
+        </select>
+        in the first
+        <input type="number" min={0} max={30} step={1} disabled={!on} value={Number(form.fail_candles ?? 3)}
+          onChange={(e) => set("fail_candles", e.target.value)} className={guardBox} aria-label="Candles after the entry it watches (0 = any time)" />
+        candle(s) (0 = any time), allowing
+        <input type="number" min={0} max={2} step={0.1} disabled={!on} value={Number(form.fail_buffer_atr ?? 0)}
+          onChange={(e) => set("fail_buffer_atr", e.target.value)} className={guardBox} aria-label="Room beyond the level in ATRs" />
+        × ATR beyond it
+      </label>
+    </div>
+  );
+}
+
+/** Peak guard (backend whipsaw_guard.py): tighten the profit lock when the move shows signs of a peak. */
+function PeakGuard({ form, set, isOwn }: GuardProps) {
+  const on = Boolean(form.peak_guard);
+  return (
+    <div id="sma-peak-guard" className="mt-3 scroll-mt-24 rounded-md p-2 ring-1 ring-inset ring-white/10">
+      <label className="flex flex-wrap items-center gap-2 text-sm text-slate-300">
+        <input type="checkbox" checked={on} onChange={(e) => set("peak_guard", e.target.checked)} className="h-4 w-4" />
+        {(isOwn("peak_guard") || isOwn("peak_keep") || isOwn("peak_min_atr")) && <OwnTag />}
+        <b className="text-slate-100">Peak guard: keep the profit when the move looks tired</b> <NewTag id="set-peak-guard" />
+        <InfoTip label="About the peak guard">
+          Nobody knows the top, so the bot watches for the usual signs of one. Once the trade is well in profit, a very
+          tall candle in its favour (a climax) or a close far beyond SMA fast arms the guard. From then the trade keeps
+          the set % of its best profit: if the price falls back to that level it is closed, and with the stop on the stop
+          is moved up to it. A trade that never shows a sign is left to your other exits. Exit reason &quot;PEAK
+          GUARD&quot;. PAPER and LIVE, backtests too.
+        </InfoTip>
+      </label>
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-300">
+        Once at least
+        <input type="number" min={0} max={20} step={0.1} disabled={!on} value={Number(form.peak_min_atr ?? 1.5)}
+          onChange={(e) => set("peak_min_atr", e.target.value)} className={guardBox} aria-label="Profit before it acts, in ATRs" />
+        × ATR in profit, a candle at least
+        <input type="number" min={0} max={20} step={0.1} disabled={!on} value={Number(form.peak_climax_atr ?? 2)}
+          onChange={(e) => set("peak_climax_atr", e.target.value)} className={guardBox} aria-label="Climax candle size in ATRs (0 = not read)" />
+        × ATR tall, or a close
+        <input type="number" min={0} max={20} step={0.1} disabled={!on} value={Number(form.peak_stretch_atr ?? 2.5)}
+          onChange={(e) => set("peak_stretch_atr", e.target.value)} className={guardBox} aria-label="Stretch beyond SMA fast in ATRs (0 = not read)" />
+        × ATR beyond SMA fast (0 = not read), then keep
+        <input type="number" min={10} max={99} step={1} disabled={!on} value={Number(form.peak_keep ?? 85)}
+          onChange={(e) => set("peak_keep", e.target.value)} className={guardBox} aria-label="Percent of the best profit kept" />
+        % of the best profit
+      </div>
     </div>
   );
 }

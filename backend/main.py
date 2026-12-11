@@ -80,6 +80,7 @@ import strategy_presets
 import fast_move
 import fresh_entry
 import sideways_check
+import whipsaw_guard
 import room_check
 import fibonacci
 import level_check
@@ -1101,6 +1102,19 @@ class ConfigUpdate(BaseModel):
     time_stop_atr: float | None = Field(default=None, ge=loss_guard.TIME_ATR_MIN, le=loss_guard.TIME_ATR_MAX)
     loss_streak_max: int | None = Field(default=None, ge=0, le=loss_guard.STREAK_MAX)
     loss_streak_pause_min: int | None = Field(default=None, ge=0, le=loss_guard.PAUSE_MAX)
+    # Whipsaw and give-back guards (whipsaw_guard.py).
+    use_stretch: bool | None = None
+    stretch_line: Literal["FAST", "SLOW"] | None = None
+    stretch_max_atr: float | None = Field(default=None, ge=whipsaw_guard.STRETCH_MIN, le=whipsaw_guard.STRETCH_MAX)
+    fail_exit: bool | None = None
+    fail_level: Literal["SIGNAL", "MEDIUM"] | None = None
+    fail_candles: int | None = Field(default=None, ge=0, le=whipsaw_guard.FAIL_CANDLES_MAX)
+    fail_buffer_atr: float | None = Field(default=None, ge=0, le=whipsaw_guard.FAIL_BUFFER_MAX)
+    peak_guard: bool | None = None
+    peak_min_atr: float | None = Field(default=None, ge=0, le=whipsaw_guard.PEAK_MIN_MAX)
+    peak_climax_atr: float | None = Field(default=None, ge=0, le=whipsaw_guard.PEAK_SIGN_MAX)
+    peak_stretch_atr: float | None = Field(default=None, ge=0, le=whipsaw_guard.PEAK_SIGN_MAX)
+    peak_keep: float | None = Field(default=None, ge=10, le=99)
 
     @field_validator("setup_entry")
     @classmethod
@@ -1648,6 +1662,7 @@ COPY_SKIP = frozenset({
     "all_bots_trail", "all_bots_trail_start", "all_bots_trail_keep", "all_bots_trail_start2", "all_bots_trail_keep2",
     "all_bots_unit", "all_bots_target_pct", "all_bots_stop_pct", "all_bots_trail_start_pct", "all_bots_trail_start2_pct",
     "all_bots_trail_mode", "all_bots_auto_loss",
+    "all_bots_tsl", "all_bots_tsl_unit", "all_bots_tsl_sl", "all_bots_tsl_step", "all_bots_tsl_move",
     "pnl_alert_profit", "pnl_alert_loss", "pnl_alert_telegram", "pnl_alert_call", "pnl_alert_basis",
     "news_entry_bot", "news_entry_impact", "news_entry_scope", "news_entry_max_age_min", "news_entry_max_day",
     "auto_start",
@@ -2388,6 +2403,18 @@ def _gap_dict(row) -> dict:
         "time_stop_atr": loss_guard.time_atr(row),
         "loss_streak_max": loss_guard.streak_max(row),
         "loss_streak_pause_min": loss_guard.pause_minutes(row),
+        "use_stretch": whipsaw_guard.stretch_on(row),
+        "stretch_line": whipsaw_guard.stretch_line(row),
+        "stretch_max_atr": whipsaw_guard.stretch_max(row),
+        "fail_exit": whipsaw_guard.fail_on(row),
+        "fail_level": whipsaw_guard.fail_level(row),
+        "fail_candles": whipsaw_guard.fail_candles(row),
+        "fail_buffer_atr": whipsaw_guard.fail_buffer(row),
+        "peak_guard": whipsaw_guard.peak_on(row),
+        "peak_min_atr": whipsaw_guard.peak_min(row),
+        "peak_climax_atr": whipsaw_guard.peak_climax(row),
+        "peak_stretch_atr": whipsaw_guard.peak_stretch(row),
+        "peak_keep": whipsaw_guard.peak_keep(row),
         "use_or_volume": bool(getattr(row, "use_or_volume", False)),
         "use_or_vwap": bool(getattr(row, "use_or_vwap", False)),
         "use_or_spread": bool(getattr(row, "use_or_spread", False)),
@@ -2680,9 +2707,10 @@ async def _start_bot(eng: StrategyEngine):
         target, stop = all_bots_guard.limits(cfg, usual=usual)
         amount = closed + all_bots_guard.open_total(_all_bots())
         peak = all_bots_guard.peak_today(now.date())
-        floor = all_bots_guard.trail_floor(max(peak if peak is not None else amount, amount),
-                                           all_bots_guard.trail_rule(cfg, usual=usual))
-        if all_bots_guard.verdict(amount, target, stop, now, all_bots_guard.squareoff_at(cfg), floor) is None:
+        best = max(peak if peak is not None else amount, amount)
+        floor = all_bots_guard.trail_floor(best, all_bots_guard.trail_rule(cfg, usual=usual))
+        tsl = all_bots_guard.tsl_level(best, all_bots_guard.tsl_rule(cfg))
+        if all_bots_guard.verdict(amount, target, stop, now, all_bots_guard.squareoff_at(cfg), floor, tsl) is None:
             eng.status, eng.halt_reason = "STOPPED", ""
     if eng.status == "HALTED":
         raise HTTPException(423, eng.halt_reason or "Halted for the day")
@@ -7964,6 +7992,8 @@ async def _guard_view() -> dict:
         peak = await asyncio.to_thread(all_bots_guard.seed_peak, now.date())
     best = max(peak if peak is not None else amount, amount)
     floor = all_bots_guard.trail_floor(best, rule)
+    trailing = all_bots_guard.tsl_rule(cfg, cap)
+    tsl = all_bots_guard.tsl_level(best, trailing)
     return {
         # The ₹ fields as saved (the levels in force are under "effective": ₹ or % of capital).
         "target": all_bots_guard._amount(getattr(cfg, "all_bots_target", 0)),  # noqa: SLF001
@@ -7990,11 +8020,18 @@ async def _guard_view() -> dict:
             "auto_loss": all_bots_guard.auto_loss(cfg, usual),
             "trail_start": rule[0] if rule else all_bots_guard.level(cfg, "all_bots_trail_start", cap),
             "trail_start2": rule[2] if rule else all_bots_guard.level(cfg, "all_bots_trail_start2", cap),
+            # The trailing stop's three numbers in ₹ now (null = off, or % with no capital loaded).
+            "tsl": dict(zip(("sl", "step", "move"), trailing)) if trailing else None,
         },
+        # Trailing stop on the day's P&L (all_bots_guard.tsl_rule): as saved, in its own unit.
+        "tsl": bool(getattr(cfg, "all_bots_tsl", False)),
+        "tsl_unit": all_bots_guard.tsl_unit(cfg),
+        **{f"tsl_{name}": all_bots_guard._tsl_number(cfg, name) for name in ("sl", "step", "move")},  # noqa: SLF001
+        "tsl_stop": tsl,
         "peak": round(best, 2),
         "floor": floor,
         "total": amount,
-        "hit": all_bots_guard.verdict(amount, target, stop, now, at, floor),
+        "hit": all_bots_guard.verdict(amount, target, stop, now, at, floor, tsl),
         "halted_bots": halted,
         "reason": next((eng.halt_reason for eng in bots if all_bots_guard.is_guard_halt(eng)), ""),
     }
@@ -8046,6 +8083,114 @@ async def all_bots_guard_put(body: AllBotsGuard):
     return await _guard_view()
 
 
+class DayTsl(BaseModel):
+    """Trailing stop on the day's combined P&L of Bots 1-4 (all_bots_guard.tsl_rule)."""
+
+    on: bool
+    unit: Literal["RS", "PCT"] = "RS"
+    # ₹, or % of capital with unit "PCT". The stop starts `sl` under ₹0; each full `step` the day's best P&L gains
+    # moves it up by `move` (0 = the step; never more than the step).
+    sl: float = Field(ge=0, le=all_bots_guard.MAX_AMOUNT)
+    step: float = Field(ge=0, le=all_bots_guard.MAX_AMOUNT)
+    move: float = Field(0, ge=0, le=all_bots_guard.MAX_AMOUNT)
+
+
+def _check_tsl(unit: str, sl: float, step: float, move: float) -> None:
+    if sl <= 0:
+        raise HTTPException(422, "Set how far under ₹0 the stop starts (above 0).")
+    if step <= 0:
+        raise HTTPException(422, "Set how much the day's best P&L must gain before the stop moves (above 0).")
+    if move > step:
+        raise HTTPException(422, "Move the stop by no more than the step, so it never sits above the day's best.")
+    if unit == "PCT" and max(sl, step, move) > 1000:
+        raise HTTPException(422, "A % of capital must be 1000 or less.")
+
+
+@app.put("/api/bots/guard/tsl")
+async def all_bots_guard_tsl_put(body: DayTsl):
+    """Save the trailing stop on the day's P&L (bot 1's settings row). The other all-bots limits stay as they are."""
+    if body.on:
+        _check_tsl(body.unit, body.sl, body.step, body.move)
+    with session_factory()() as db:
+        row = db.get(BotConfig, 1)
+        if row is None:
+            raise HTTPException(500, "BotConfig missing")
+        row.all_bots_tsl = bool(body.on)
+        row.all_bots_tsl_unit = body.unit
+        if body.sl > 0:
+            row.all_bots_tsl_sl = float(body.sl)
+        if body.step > 0:
+            row.all_bots_tsl_step = float(body.step)
+        row.all_bots_tsl_move = float(min(body.move, body.step) if body.step > 0 else body.move)
+        db.commit()
+    engine.load_config()
+    return await _guard_view()
+
+
+def _guard_try_days(source: str, run: int | None, days: int) -> list[dict]:
+    """Past days' P&L curves for the guard's tests (one value per logged minute, closed + open, before charges): one
+    backtest run's days, or the bots' market days (Bots 1-4 added up). A DB read: call it off the event loop."""
+    if source == "replay":
+        built = _dash_replay_days([run], "gross", None, 0)
+    else:
+        built = _dash_market_days(["1", "2", "3", "4"], None, None, "gross", None, 0)
+        # The market days the log kept before it saved closed trades read only their open trades (the day "ends" at
+        # ₹0 whatever it made): those days would test nothing real.
+        kept = open_pnl_log.closed_days()
+        built = [d for d in built if d["key"] in kept][-days:]
+    curves = []
+    for d in built:
+        first, last = pnl_dashboard.GRID.index(d["first"]), pnl_dashboard.GRID.index(d["last"])
+        curves.append({"day": d["key"].split(":", 1)[-1], "curve": d["curve"][first: last + 1],
+                       "times": pnl_dashboard.GRID[first: last + 1]})
+    return curves
+
+
+@app.get("/api/bots/guard/tsl-try")
+async def all_bots_guard_tsl_try(
+    source: Literal["market", "replay"] = "market",
+    run: int | None = Query(None, ge=1, description="Backtest run id (source=replay)"),
+    days: int = Query(30, ge=1, le=pnl_dashboard.MAX_DAYS, description="Market days to read (source=market)"),
+    unit: Literal["RS", "PCT"] = "RS",
+    sl: float = Query(5000, ge=0, le=all_bots_guard.MAX_AMOUNT),
+    step: float = Query(1000, ge=0, le=all_bots_guard.MAX_AMOUNT),
+    move: float = Query(0, ge=0, le=all_bots_guard.MAX_AMOUNT),
+    day: str | None = Query(None, description="The day to chart (YYYY-MM-DD); default the last one"),
+):
+    """The trailing stop on the day's P&L played on past days (all_bots_guard.try_tsl): each day's P&L minute by minute
+    with the stop that follows its best, against holding to the close, plus one day's lines for the chart. The bots'
+    market days (Bots 1-4 added up, today included once logged) or one backtest run. Read-only: nothing is saved."""
+    if source == "replay" and run is None:
+        raise HTTPException(400, "Pick a backtest run.")
+    _check_tsl(unit, sl, step, move)
+    if unit == "PCT":
+        cap = await asyncio.to_thread(all_bots_guard.capital)
+        if cap <= 0:
+            raise HTTPException(400, "No money is loaded in the practice wallet: use ₹ amounts, or load the wallet.")
+        sl, step, move = (round(v * cap / 100.0, 2) for v in (sl, step, move))
+    rule = all_bots_guard.make_tsl(sl, step, move)
+    curves = await asyncio.to_thread(_guard_try_days, source, run, days)
+    out = await asyncio.to_thread(all_bots_guard.try_tsl, curves, rule, day)
+    return {"source": source, "run": run, "rule": dict(zip(("sl", "step", "move"), rule)), **out}
+
+
+@app.get("/api/bots/guard/tsl-best")
+async def all_bots_guard_tsl_best(
+    source: Literal["market", "replay"] = "market",
+    run: int | None = Query(None, ge=1, description="Backtest run id (source=replay)"),
+    days: int = Query(30, ge=1, le=pnl_dashboard.MAX_DAYS, description="Market days to read (source=market)"),
+    judge: Literal["MOST", "SAFEST", "BALANCED"] = "MOST",
+):
+    """Find the best numbers for the trailing stop on the day's P&L (all_bots_guard.best_tsl): many sets of the start,
+    step and move played on the same past days as its chart, ranked by the most P&L, the best worst day or a
+    balanced pick that beats holding in both halves of the days. In ₹. Read-only: nothing is saved or ordered."""
+    if source == "replay" and run is None:
+        raise HTTPException(400, "Pick a backtest run.")
+    curves = await asyncio.to_thread(_guard_try_days, source, run, days)
+    out = await asyncio.to_thread(all_bots_guard.best_tsl, curves, judge)
+    return {"source": source, "run": run, **out}
+
+
 @app.get("/api/bots/guard/try")
 async def all_bots_guard_try(
     source: Literal["market", "replay"] = "market",
@@ -8062,21 +8207,9 @@ async def all_bots_guard_try(
     """The profit safety net played on past days (all_bots_guard.try_days): each day's P&L curve, minute by minute,
     with the automatic numbers (each day sized from the days before it) or the numbers given, against holding to the
     close. The bots' market days (Bots 1-4 added up) or one backtest run. Read-only: nothing is saved or ordered."""
-    if source == "replay":
-        if run is None:
-            raise HTTPException(400, "Pick a backtest run.")
-        built = await asyncio.to_thread(_dash_replay_days, [run], "gross", None, 0)
-    else:
-        built = await asyncio.to_thread(_dash_market_days, ["1", "2", "3", "4"], None, None, "gross", None, 0)
-        # The market days the log kept before it saved closed trades read only their open trades (the day "ends" at
-        # ₹0 whatever it made): those days would test nothing real.
-        kept = await asyncio.to_thread(open_pnl_log.closed_days)
-        built = [d for d in built if d["key"] in kept][-days:]
-    curves = []
-    for d in built:
-        first, last = pnl_dashboard.GRID.index(d["first"]), pnl_dashboard.GRID.index(d["last"])
-        curves.append({"day": d["key"].split(":", 1)[-1], "curve": d["curve"][first: last + 1],
-                       "times": pnl_dashboard.GRID[first: last + 1]})
+    if source == "replay" and run is None:
+        raise HTTPException(400, "Pick a backtest run.")
+    curves = await asyncio.to_thread(_guard_try_days, source, run, days)
     steps = None
     if mode == "STEPS":
         if start <= 0:
@@ -8084,6 +8217,23 @@ async def all_bots_guard_try(
         steps = (start, max(0.0, keep), start2 if start2 > start else 0.0, max(0.0, keep2))
     out = await asyncio.to_thread(all_bots_guard.try_days, curves, mode == "AUTO", steps, stop, auto_loss)
     return {"source": source, "run": run, "mode": mode, **out}
+
+
+@app.get("/api/bots/guard/try-best")
+async def all_bots_guard_try_best(
+    source: Literal["market", "replay"] = "market",
+    run: int | None = Query(None, ge=1, description="Backtest run id (source=replay)"),
+    days: int = Query(30, ge=5, le=pnl_dashboard.MAX_DAYS, description="Market days to read (source=market)"),
+    judge: Literal["MOST", "SAFEST", "BALANCED"] = "MOST",
+):
+    """Find the best numbers for the profit safety net (all_bots_guard.best_numbers): many sets of loss quit, start,
+    keep % and a second step played on the same past days as "Try it", ranked by the most P&L, the best worst day or
+    a balanced pick that beats holding in both halves of the days. Read-only: nothing is saved or ordered."""
+    if source == "replay" and run is None:
+        raise HTTPException(400, "Pick a backtest run.")
+    curves = await asyncio.to_thread(_guard_try_days, source, run, days)
+    out = await asyncio.to_thread(all_bots_guard.best_numbers, curves, judge)
+    return {"source": source, "run": run, **out}
 
 
 class PnlAlertSettings(BaseModel):

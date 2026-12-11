@@ -330,6 +330,9 @@ async def make_desk(db, monkeypatch, tape, sdk: FakeSdk | None = None, **over):
     fake = sdk or FakeSdk()
     monkeypatch.setattr(md, "_groww_sdk", lambda: fake)
     monkeypatch.setattr(md, "_mcx_rows", lambda symbols: {s: ROWS if s == "CRUDEOIL" else [] for s in symbols})
+    real_now = md._now_ts
+    # The desk's screen reads "today" off the clock: keep it on the test's time, not the wall clock.
+    monkeypatch.setattr(md, "_now_ts", lambda: FakeSdk.now or real_now())
     desk = md.McxDesk()
     async with db() as session:
         await session.merge(McxDeskConfig(id=1, **{**SETTINGS, **over}))
