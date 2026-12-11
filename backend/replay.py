@@ -531,6 +531,7 @@ class ReplayEngine(StrategyEngine):
             target, stop = all_bots_guard.limits(row, usual=usual)
             at = all_bots_guard.squareoff_at(row)
             rule = all_bots_guard.trail_rule(row, usual=usual)
+            extra = all_bots_guard.net_extra(row) if rule else None
             trailing = all_bots_guard.tsl_rule(row)
             notes = {kind: all_bots_guard.auto_note(row, kind, stop, usual) for kind in ("trail", "stop")}
         if not (target or stop or at or rule or trailing):
@@ -542,7 +543,10 @@ class ReplayEngine(StrategyEngine):
         # The profit safety net follows this replayed day's own best P&L (a fresh engine each day).
         prev = getattr(self, "_day_peak", None)
         self._day_peak = amount if prev is None else max(prev, amount)
-        floor = all_bots_guard.trail_floor(self._day_peak, rule)
+        # Strong-start days: this replayed day's best before the strong-start time.
+        if extra and extra["strong_at"] and now.time() < extra["strong_at"]:
+            self._day_early = max(getattr(self, "_day_early", 0.0) or 0.0, amount)
+        floor = all_bots_guard.net_floor(self._day_peak, rule, extra, now.time(), getattr(self, "_day_early", 0.0) or 0.0)
         tsl = all_bots_guard.tsl_level(self._day_peak, trailing)
         kind = all_bots_guard.verdict(amount, target, stop, now, at, floor, tsl)
         if kind:

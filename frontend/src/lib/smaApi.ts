@@ -2304,6 +2304,13 @@ export interface AllBotsGuard {
   trail_keep: number;
   trail_start2: number;
   trail_keep2: number;
+  /** The net's two options: no close before this time, and strong-start days' own keep % ("" / 0 = off). */
+  trail_from?: string;
+  trail_strong_at?: string;
+  trail_strong_rs?: number;
+  trail_strong_keep?: number;
+  /** Today's best before the strong-start time. */
+  strong_start_best?: number;
   /** Today's best combined P&L so far, and the safety net it gives (null until the best reaches the start). */
   /** The practice wallet's money loaded (₹, 0 = none): the capital the % levels are read from. */
   capital: number;
@@ -2381,7 +2388,18 @@ export interface BestNumbers<R> {
   beats_hold: boolean;
   note: string | null;
 }
-export type SafetyNetRule = { stop: number; start: number; keep: number; start2: number; keep2: number };
+/** The safety net's numbers; `from` / `strong_*` are its two options ("" / 0 = not set). */
+export type SafetyNetRule = {
+  stop: number;
+  start: number;
+  keep: number;
+  start2: number;
+  keep2: number;
+  from?: string;
+  strong_at?: string;
+  strong_rs?: number;
+  strong_keep?: number;
+};
 export type DayTslRuleSet = { sl: number; step: number; move: number };
 export type SafetyNetSet = BestSet<SafetyNetRule>;
 export type SafetyNetBest = BestNumbers<SafetyNetRule>;
@@ -4035,6 +4053,10 @@ export const smaApi = {
     trail_start2_pct?: number;
     trail_mode?: "STEPS" | "AUTO";
     auto_loss?: boolean;
+    trail_from?: string;
+    trail_strong_at?: string;
+    trail_strong_rs?: number;
+    trail_strong_keep?: number;
   }) =>
     request<AllBotsGuard>("/api/bots/guard", { method: "PUT", body: JSON.stringify({ ...body, target: 0, trail_only: true }) }),
   /** The safety net played on past days: the bots' market days or one backtest run (read-only). */
@@ -4048,6 +4070,10 @@ export const smaApi = {
     keep2?: number;
     stop?: number;
     auto_loss?: boolean;
+    from?: string;
+    strong_at?: string;
+    strong_rs?: number;
+    strong_keep?: number;
   }) => {
     const params = new URLSearchParams();
     for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null) params.set(k, String(v));

@@ -219,14 +219,15 @@ def usual_today(day: dt.date) -> float | None:
 
 
 def try_days(days: list[dict], auto: bool, steps: tuple[float, float, float, float] | None = None, stop: float = 0.0,
-             loss: bool = True) -> dict:
+             loss: bool = True, extra: dict | None = None) -> dict:
     """The net played on past days, minute by minute: what each day would have ended at. Read-only.
 
     `days`: [{"day", "curve": [P&L per minute, closed + open], "times": ["HH:MM" per minute]}], oldest first (a day
     with no P&L at all is skipped). `auto`: the
     automatic numbers, each day sized from the days before it (as live); else `steps` = (start, keep %, start2,
     keep2 %) and `stop` = a ₹ loss quit (0 = none). The first minute at or under the net or the loss quit closes the
-    day at that minute's P&L (the live guard looks every 5 s, so a fast fall can close a little lower)."""
+    day at that minute's P&L (the live guard looks every 5 s, so a fast fall can close a little lower). `extra`: the
+    net's options (`net_extra` / `extra_from`, typed numbers only), read on each minute's time."""
     rows, bests = [], []
     for d in days:
         curve = [float(v or 0.0) for v in d.get("curve") or []]
@@ -237,9 +238,15 @@ def try_days(days: list[dict], auto: bool, steps: tuple[float, float, float, flo
         rule = auto_rule(usual) if auto else steps
         limit = round(AUTO_LOSS_X * usual, 2) if auto and loss and usual else float(stop or 0.0)
         best, result, closed_at, kind, net = 0.0, curve[-1], None, None, None
+        clock = [_minute(t) for t in d.get("times") or []]
+        ex = extra if extra and not auto else None
+        early, strong_m = 0.0, _mins(ex["strong_at"]) if ex else None
         for i, value in enumerate(curve):
             best = max(best, value)
-            net = trail_floor(best, rule)
+            m = clock[i] if i < len(clock) else None
+            if strong_m is not None and m is not None and m < strong_m:
+                early = max(early, value)
+            net = net_floor(best, rule, ex, dt.time(m // 60, m % 60) if m is not None else None, early)
             if limit > 0 and value <= -limit:
                 result, closed_at, kind = value, i, "loss"
                 break
@@ -277,6 +284,14 @@ BEST_KEEP2S = (75.0, 80.0, 85.0, 90.0)
 BEST_LEVEL_PCTS = (20, 35, 50, 65, 80)
 #: The second step starts at this many times the first start (or none).
 BEST_STEP2_X = (1.5, 2.0, 3.0)
+#: The options tried on the best sets found: a time the net waits for, and strong-start days (the best by a time
+#: reached a level from the days' own early bests, at these percentiles) with their own keep %.
+BEST_FROM = ("10:30", "11:30", "12:30", "13:30")
+BEST_STRONG_AT = ("10:00", "10:30", "11:00")
+BEST_STRONG_PCTS = (35, 50, 65)
+BEST_STRONG_KEEPS = (40.0, 50.0, 60.0, 80.0, 90.0)
+#: How many of the best plain sets (per judge) the options are tried on.
+BEST_EXTRA_BASES = 10
 #: Number sets listed (by the judge), and the fewest days worth searching.
 BEST_TOP = 15
 BEST_MIN_DAYS = 5
@@ -362,19 +377,85 @@ def best_numbers(days: list[dict], judge: str = "MOST") -> dict:
             holds = float(res[:half].sum()) >= hold_first - 0.5 and float(res[half:].sum()) >= hold_second - 0.5
             simple = int(steps[2] > 0) + int(stop > 0)
             scored.append({"stop": stop, "steps": steps, "total": total, "worst": worst, "holds": holds, "closed": closed,
-                           "simple": simple})
+                           "simple": simple, "extra": None})
     if not scored:
         return {"judge": judge, "days": n, "hold": hold, "tried": len(stops) * len(nets), "rows": [], "picks": {},
                 "beats_hold": False, "note": "No set of numbers closed any day early on these days."}
+    tried = len(stops) * len(nets)
+
+    # The options (a time the net waits for, strong-start days) tried on the best plain sets of each judge.
+    clocks = []
+    for d in days:
+        curve = [float(v or 0.0) for v in d.get("curve") or []]
+        if curve and any(abs(v) > 1e-9 for v in curve):
+            times = list(d.get("times") or [])
+            clocks.append(np.array([(_minute(times[i]) if i < len(times) else None) or 10**6
+                                    for i in range(len(curve))], dtype=float))
+    timed = any(np.any(ck < 10**6) for ck in clocks)
+    if timed:
+        bases: list[dict] = []
+        for judge_ in BEST_JUDGES:
+            keyf = (lambda r: (r["worst"], r["total"])) if judge_ == "SAFEST" else (lambda r: (r["holds"], r["total"])) \
+                if judge_ == "BALANCED" else (lambda r: (r["total"], r["worst"]))
+            for r in sorted(scored, key=keyf, reverse=True)[:BEST_EXTRA_BASES]:
+                if r not in bases:
+                    bases.append(r)
+        froms = [None, *(parse_time(t) for t in BEST_FROM)]
+        strongs = [None]
+        for at_text in BEST_STRONG_AT:
+            at_m = _mins(parse_time(at_text))
+            early = [float(np.max(np.where(ck < at_m, c, 0.0))) for c, ck in zip(curves, clocks)]
+            vals = [v for v in early if v > 0]
+            levels = sorted({_nice(float(np.percentile(vals, p))) for p in BEST_STRONG_PCTS} - {0.0}) if vals else []
+            for rs in levels:
+                strong_day = [e >= rs for e in early]
+                for sk in BEST_STRONG_KEEPS:
+                    strongs.append((parse_time(at_text), at_m, rs, sk, strong_day))
+        for base in bases:
+            start, keep, start2, keep2 = base["steps"]
+            floors = []
+            for c, pk in zip(curves, peaks):
+                keep_arr = np.where((start2 > 0) & (pk >= start2), keep2, keep) if start2 > 0 else np.full(c.size, keep)
+                floors.append((pk >= start, np.round(pk * keep_arr / 100.0, 2)))
+            losses = loss_at[base["stop"]]
+            for t0 in froms:
+                t0_m = _mins(t0)
+                for strong in strongs:
+                    if t0 is None and strong is None:
+                        continue  # the plain set, already scored
+                    tried += 1
+                    hits = []
+                    for i, (c, ck, (on, fl)) in enumerate(zip(curves, clocks, floors)):
+                        floor = fl
+                        if strong is not None and strong[4][i]:
+                            floor = np.where(ck >= strong[1], np.round(peaks[i] * strong[3] / 100.0, 2), fl)
+                        floor = np.where(on, floor, -np.inf)
+                        if t0_m is not None:
+                            floor = np.where(ck < t0_m, -np.inf, floor)
+                        hit = c <= floor
+                        hits.append(min(int(np.argmax(hit)) if hit.any() else c.size, losses[i]))
+                    closed = sum(1 for h, c in zip(hits, curves) if h < c.size)
+                    if not closed:
+                        continue
+                    res = np.array([c[h] if h < c.size else c[e] for c, h, e in zip(curves, hits, last)])
+                    extra = {"from": t0, "strong_at": strong[0] if strong else None,
+                             "strong_rs": strong[2] if strong else 0.0, "strong_keep": strong[3] if strong else 50.0}
+                    scored.append({"stop": base["stop"], "steps": base["steps"], "total": float(res.sum()),
+                                   "worst": float(res.min()), "closed": closed, "extra": extra,
+                                   "holds": float(res[:half].sum()) >= hold_first - 0.5
+                                   and float(res[half:].sum()) >= hold_second - 0.5,
+                                   "simple": base["simple"] + int(t0 is not None) + int(strong is not None)})
 
     def exact(r: dict) -> dict:
         start, keep, start2, keep2 = r["steps"]
-        played = try_days(days, False, (start, keep, start2, keep2), r["stop"])
-        return {"rule": {"stop": r["stop"], "start": start, "keep": keep, "start2": start2, "keep2": keep2},
+        ex = r.get("extra")
+        played = try_days(days, False, (start, keep, start2, keep2), r["stop"], extra=ex)
+        return {"rule": {"stop": r["stop"], "start": start, "keep": keep, "start2": start2, "keep2": keep2,
+                         **extra_view(ex)},
                 **_played(played["totals"], played["rows"], "with_net"), "holds": r["holds"]}
 
     out = _best_out(scored, hold, judge, exact)
-    return {**out, "days": n, "tried": len(stops) * len(nets),
+    return {**out, "days": n, "tried": tried,
             "grid": {"stops": stops, "starts": starts, "keeps": list(BEST_KEEPS), "keep2s": list(BEST_KEEP2S),
                      "step2_x": list(BEST_STEP2_X)}}
 
@@ -546,6 +627,70 @@ def trail_floor(peak: float, rule) -> float | None:
     return round(peak * keep / 100.0, 2)
 
 
+# ---- two options on the typed numbers (owner's request): a time the net waits for, and strong-start days
+
+def net_extra(cfg) -> dict | None:
+    """The profit safety net's two options on "My own numbers" (None when neither is set, or in automatic mode):
+    `from` = the net closes nothing before this time (the best still counts from the open; the loss quit is not
+    held); `strong_at` / `strong_rs` / `strong_keep` = on a day whose best reached `strong_rs` ₹ by `strong_at`, the net
+    keeps `strong_keep` % of the best from then on instead of its usual keep %."""
+    if auto_mode(cfg):
+        return None
+    start = parse_time(getattr(cfg, "all_bots_trail_from", None))
+    strong_at = parse_time(getattr(cfg, "all_bots_trail_strong_at", None))
+    strong_rs = _amount(getattr(cfg, "all_bots_trail_strong_rs", 0.0))
+    if not (strong_at and strong_rs > 0):
+        strong_at, strong_rs = None, 0.0
+    if not start and not strong_at:
+        return None
+    return {"from": start, "strong_at": strong_at, "strong_rs": strong_rs,
+            "strong_keep": _pct(getattr(cfg, "all_bots_trail_strong_keep", 50.0), 50.0)}
+
+
+def extra_from(start: str | None, strong_at: str | None, strong_rs: float, strong_keep: float) -> dict | None:
+    """The same options from typed values (the "Try it" and search routes); None when neither is set."""
+    t0, ts = parse_time(start), parse_time(strong_at)
+    if not (ts and strong_rs > 0):
+        ts, strong_rs = None, 0.0
+    if not t0 and not ts:
+        return None
+    return {"from": t0, "strong_at": ts, "strong_rs": float(strong_rs), "strong_keep": _pct(strong_keep, 50.0)}
+
+
+def net_floor(peak: float, rule, extra: dict | None, now: dt.time | None, early_best: float | None) -> float | None:
+    """The net with its options: None before `from`; on a strong-start day (the best by `strong_at`, `early_best`,
+    reached `strong_rs`) the strong keep % from `strong_at` on. Without options the same as `trail_floor`."""
+    floor = trail_floor(peak, rule)
+    if floor is None or not extra:
+        return floor
+    if extra["from"] and now is not None and now < extra["from"]:
+        return None
+    at = extra["strong_at"]
+    if at and now is not None and now >= at and (early_best or 0.0) >= extra["strong_rs"]:
+        return round(peak * extra["strong_keep"] / 100.0, 2)
+    return floor
+
+
+def extra_view(extra: dict | None) -> dict:
+    """The options as the API sends them ("" / 0 = not set)."""
+    extra = extra or {}
+    fmt = lambda t: t.strftime("%H:%M") if t else ""  # noqa: E731
+    return {"from": fmt(extra.get("from")), "strong_at": fmt(extra.get("strong_at")),
+            "strong_rs": float(extra.get("strong_rs") or 0.0), "strong_keep": float(extra.get("strong_keep") or 50.0)}
+
+
+def _minute(text) -> int | None:
+    """Minutes since midnight of "HH:MM" (also the end of "YYYY-MM-DDTHH:MM"), else None."""
+    raw = str(text or "")
+    raw = raw.split("T")[-1][:5]
+    m = _HHMM.match(raw)
+    return int(m.group(1)) * 60 + int(m.group(2)) if m else None
+
+
+def _mins(t: dt.time | None) -> int | None:
+    return t.hour * 60 + t.minute if t else None
+
+
 # ---- trailing stop on the day's P&L (all_bots_tsl), like the per-trade trailing stop (tsl.py)
 
 TSL_DEFAULTS = {"sl": 5000.0, "step": 1000.0, "move": 1000.0}
@@ -675,6 +820,45 @@ def note_peak(day: dt.date, amount: float) -> float:
     return _PEAK["peak"]
 
 
+_EARLY: dict = {"day": None, "best": 0.0, "seeded": False}
+
+
+def note_early(day: dt.date, amount: float, now: dt.time, at: dt.time | None) -> float:
+    """Today's best before the strong-start time `at` (rises only while the clock is before it); returns it."""
+    if _EARLY["day"] != day:
+        _EARLY.update(day=day, best=0.0, seeded=False)
+    if at is not None and now < at:
+        _EARLY["best"] = max(_EARLY["best"], float(amount))
+    return _EARLY["best"]
+
+
+def seed_early(day: dt.date, at: dt.time | None, desks=("1", "2", "3", "4")) -> None:
+    """After a restart: today's best before `at` from the open P&L log (bots 1-4 added up per minute). Never raises."""
+    if at is None or (_EARLY["day"] == day and _EARLY["seeded"]):
+        return
+    if _EARLY["day"] != day:
+        _EARLY.update(day=day, best=0.0, seeded=False)
+    _EARLY["seeded"] = True
+    try:
+        import open_pnl_log
+
+        per_minute: dict[str, float] = {}
+        for desk in desks:
+            for p in open_pnl_log.points(day.isoformat(), desk):
+                per_minute[p["t"]] = per_minute.get(p["t"], 0.0) + float(p.get("total_gross") or 0.0)
+    except Exception:  # noqa: BLE001
+        log.exception("all-bots guard: could not read today's P&L log")
+        return
+    at_m = _mins(at)
+    early = [v for t, v in per_minute.items() if (_minute(t) or 10**6) < at_m]
+    if early:
+        _EARLY["best"] = max(_EARLY["best"], max(early))
+
+
+def early_today(day: dt.date) -> float:
+    return _EARLY["best"] if _EARLY["day"] == day else 0.0
+
+
 def seed_peak(day: dt.date, desks=("1", "2", "3", "4")) -> float | None:
     """After a restart: today's best from the open P&L log (bots 1-4 added up per minute). Never raises."""
     if _PEAK["day"] == day and _PEAK["peak"] is not None:
@@ -758,7 +942,8 @@ def may_restart(engines, cfg, now: dt.datetime | None = None) -> bool:
     amount = total(engines)
     peak = peak_today(now.date()) if now else None
     best = max(peak or amount, amount)
-    floor = trail_floor(best, trail_rule(cfg, usual=usual))
+    floor = net_floor(best, trail_rule(cfg, usual=usual), net_extra(cfg), now.time() if now else None,
+                      early_today(now.date()) if now else 0.0)
     return verdict(amount, target, stop, now, squareoff_at(cfg), floor, tsl_level(best, tsl_rule(cfg))) is None
 
 
@@ -827,7 +1012,12 @@ async def run(engines_fn, config_fn, is_open_fn, poll: float = POLL_SEC, now_fn=
                         if (rule or trailing) and _PEAK["day"] != now.date():
                             await asyncio.to_thread(seed_peak, now.date())
                         peak = note_peak(now.date(), amount)
-                        floor = trail_floor(peak, rule)
+                        extra = net_extra(cfg) if rule else None
+                        early = 0.0
+                        if extra and extra["strong_at"]:
+                            await asyncio.to_thread(seed_early, now.date(), extra["strong_at"])
+                            early = note_early(now.date(), amount, now.time(), extra["strong_at"])
+                        floor = net_floor(peak, rule, extra, now.time(), early)
                         tsl = tsl_level(peak, trailing)
                         kind = verdict(amount, target, stop, now_fn() if now_fn else None, at, floor, tsl)
                     except PriceMissing as exc:

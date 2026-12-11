@@ -17,6 +17,8 @@ const JUDGES: { key: SafetyNetJudge; title: string; text: string }[] = [
 export function ruleText(r: SafetyNetRule): string {
   const parts = [r.stop > 0 ? `quit at -${inr(r.stop)}` : "no loss quit", `from +${inr(r.start)} keep ${r.keep} %`];
   if (r.start2 > 0) parts.push(`from +${inr(r.start2)} keep ${r.keep2} %`);
+  if (r.from) parts.push(`not before ${r.from}`);
+  if (r.strong_at && (r.strong_rs ?? 0) > 0) parts.push(`best +${inr(r.strong_rs ?? 0)} by ${r.strong_at} → keep ${r.strong_keep ?? 50} %`);
   return parts.join(" · ");
 }
 
@@ -35,7 +37,7 @@ export function SafetyNetBest({ source, run, onUse }: { source: "market" | "repl
   return (
     <BestNumbersPanel<SafetyNetRule>
       tag="safety-net-best"
-      what="the loss quit, the profit that starts the net, the % kept, a second step or none"
+      what="the loss quit, the profit that starts the net, the % kept, a second step; then, on the best of those, a time before which it waits and its own % on strong-start days"
       ready={source === "market" || Boolean(run)}
       load={(judge) => smaApi.findProfitNet({ source, run: source === "replay" ? (run ?? undefined) : undefined, judge })}
       describe={ruleText}
@@ -45,6 +47,11 @@ export function SafetyNetBest({ source, run, onUse }: { source: "market" | "repl
         { head: "Keep", cell: (r) => `${r.keep} %` },
         { head: "Then from", cell: (r) => (r.start2 > 0 ? inr(r.start2) : "—") },
         { head: "Keep", cell: (r) => (r.start2 > 0 ? `${r.keep2} %` : "—") },
+        { head: "Not before", cell: (r) => r.from || "—" },
+        {
+          head: "Strong start",
+          cell: (r) => (r.strong_at && (r.strong_rs ?? 0) > 0 ? `+${inr(r.strong_rs ?? 0)} by ${r.strong_at} → ${r.strong_keep} %` : "—"),
+        },
       ]}
       onUse={onUse}
     />

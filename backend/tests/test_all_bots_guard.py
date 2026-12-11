@@ -319,6 +319,41 @@ async def test_a_backtest_stops_at_the_profit_safety_net(db):  # noqa: F811
     assert len(rows) < len(plain)
 
 
+
+@pytest.mark.asyncio
+async def test_a_backtest_waits_for_the_net_time(db):  # noqa: F811
+    # the same tight net, but it may close nothing before 15:20: the day runs on until then
+    tight = dict(all_bots_trail=True, all_bots_trail_start=1.0, all_bots_trail_keep=99.0, all_bots_trail_start2=0.0)
+    eng, rows = await _replay_day(db, **tight)
+    late, late_rows = await _replay_day(db, **tight, all_bots_trail_from="15:20")
+    assert "safety net" in eng.halt_reason
+    assert len(late_rows) >= len(rows)
+
+
+def test_api_saves_the_net_options(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMA_DATABASE_URL", f"sqlite:///{tmp_path}/opts.db")
+    monkeypatch.setenv("OPEN_PNL_FILE", str(tmp_path / "pnl.db"))
+    import database
+
+    database.reset_engine()
+    database.init_db()
+    from fastapi.testclient import TestClient
+    from main import app
+
+    with TestClient(app) as client:
+        bad = client.put("/api/bots/guard", json={"target": 0, "stop": 0, "trail_only": True, "trail_from": "16:00"})
+        assert bad.status_code == 422
+        got = client.put("/api/bots/guard", json={"target": 0, "stop": 0, "trail_only": True, "trail_from": "11:30",
+                                                  "trail_strong_at": "10:30", "trail_strong_rs": 40000,
+                                                  "trail_strong_keep": 85}).json()
+        assert (got["trail_from"], got["trail_strong_at"], got["trail_strong_rs"], got["trail_strong_keep"]) == \
+            ("11:30", "10:30", 40000, 85)
+        off = client.put("/api/bots/guard", json={"target": 0, "stop": 0, "trail_only": True, "trail_from": "",
+                                                  "trail_strong_at": ""}).json()
+        assert off["trail_from"] == "" and off["trail_strong_at"] == ""
+    database.reset_engine()
+
+
 def test_levels_in_percent_of_capital():
     cfg = type("C", (), {"all_bots_unit": "PCT", "all_bots_target": 9999, "all_bots_stop": 9999,
                          "all_bots_target_pct": 2.0, "all_bots_stop_pct": 0.8, "all_bots_trail": True,
@@ -760,7 +795,10 @@ def _search_days(n=8, minutes=60, seed=7):
     return out
 
 
-def test_best_numbers_finds_the_same_best_as_playing_every_set():
+def test_best_numbers_finds_the_same_best_as_playing_every_set(monkeypatch):
+    # the plain sets only here (the options are tested below)
+    monkeypatch.setattr(guard, "BEST_FROM", ())
+    monkeypatch.setattr(guard, "BEST_STRONG_AT", ())
     days = _search_days()
     out = guard.best_numbers(days, "MOST")
     assert out["tried"] > 100 and len(out["rows"]) == guard.BEST_TOP
@@ -877,3 +915,63 @@ def test_api_finds_the_best_day_trailing_stop(tmp_path, monkeypatch):
         tried = client.get("/api/bots/guard/tsl-try", params={"source": "replay", "run": 78, "unit": "RS", **rule}).json()
         assert tried["totals"]["with_tsl"] == got["picks"]["MOST"]["with_net"]
     database.reset_engine()
+
+
+def _session_days(n=10, seed=3):
+    """Days over the whole session (09:15 on, one point a minute), some strong in the morning."""
+    import random
+
+    rnd = random.Random(seed)
+    out = []
+    for d in range(n):
+        v, curve, times = 0.0, [], []
+        morning = rnd.uniform(-200, 400)
+        for i in range(360):
+            m = 9 * 60 + 15 + i
+            v += (morning if i < 60 else rnd.uniform(-150, 120)) + rnd.gauss(0, 900)
+            curve.append(round(v, 2))
+            times.append(f"{m // 60:02d}:{m % 60:02d}")
+        out.append({"day": f"2026-11-{d + 2:02d}", "curve": curve, "times": times})
+    return out
+
+
+def test_net_options_wait_for_the_time_and_keep_more_on_strong_days():
+    rule = (1000.0, 50.0, 0.0, 75.0)
+    late = guard.extra_from("11:00", "", 0, 50)
+    assert guard.net_floor(4000, rule, late, dt.time(10, 59), 0) is None
+    assert guard.net_floor(4000, rule, late, dt.time(11, 0), 0) == 2000.0
+    strong = guard.extra_from("", "10:00", 3000, 90)
+    assert guard.net_floor(4000, rule, strong, dt.time(9, 59), 3500) == 2000.0  # not decided before 10:00
+    assert guard.net_floor(4000, rule, strong, dt.time(10, 0), 3500) == 3600.0  # strong: 90 %
+    assert guard.net_floor(4000, rule, strong, dt.time(10, 0), 2500) == 2000.0  # not strong
+    assert guard.extra_from("", "10:00", 0, 90) is None and guard.extra_from("9:00", "", 0, 50) is None
+    # played on a day: up to 4,000 by 09:30, back to 2,500 at 09:40, 1,000 by 11:30
+    times = [f"{9 + (15 + i) // 60:02d}:{(15 + i) % 60:02d}" for i in range(140)]
+    curve = [min(4000.0, i * 300.0) if i <= 15 else max(1000.0, 4000.0 - (i - 15) * 30.0) for i in range(140)]
+    day = [{"day": "2026-11-02", "curve": curve, "times": times}]
+    plain = guard.try_days(day, False, rule)["rows"][0]
+    assert plain["kind"] == "net" and plain["result"] <= 2000.0
+    waited = guard.try_days(day, False, rule, extra=late)["rows"][0]
+    assert waited["closed_at"] == "11:00"
+    tight = guard.try_days(day, False, rule, extra=strong)["rows"][0]
+    # strong by 10:00 (4,000 ≥ 3,000): from 10:00 the net keeps 90 %, already under it, so it closes then
+    assert tight["closed_at"] == "10:00" and tight["result"] == 3100.0 > plain["result"]
+
+
+def test_best_numbers_tries_the_options_and_plays_them_exactly(monkeypatch):
+    days = _session_days()
+    out = guard.best_numbers(days, "MOST")
+    monkeypatch.setattr(guard, "BEST_FROM", ())
+    monkeypatch.setattr(guard, "BEST_STRONG_AT", ())
+    plain = guard.best_numbers(days, "MOST")
+    assert out["tried"] > plain["tried"]
+    assert out["picks"]["MOST"]["with_net"] >= plain["picks"]["MOST"]["with_net"]
+    # the fast search ranks what the exact replay gives: the listed sets come out in order
+    assert [r["with_net"] for r in out["rows"]] == sorted((r["with_net"] for r in out["rows"]), reverse=True)
+    for r in out["rows"]:
+        rule = r["rule"]
+        extra = guard.extra_from(rule["from"], rule["strong_at"], rule["strong_rs"], rule["strong_keep"])
+        t = guard.try_days(days, False, (rule["start"], rule["keep"], rule["start2"], rule["keep2"]), rule["stop"],
+                           extra=extra)["totals"]
+        assert t["with_net"] == r["with_net"]
+    assert any(r["rule"]["from"] or r["rule"]["strong_at"] for r in out["rows"])

@@ -4,14 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import { SettingsCard } from "@/components/Settings/SettingsCard";
 import { NewTag } from "@/components/ui/NewTag";
-import { inr, smaApi, type AllBotsGuard as Guard, type PnlDashRun, type SafetyNetAuto, type SafetyNetTry } from "@/lib/smaApi";
+import { inr, smaApi, type AllBotsGuard as Guard, type PnlDashRun, type SafetyNetAuto, type SafetyNetTry, type SafetyNetRule } from "@/lib/smaApi";
 import { LevelBox, UnitSwitch, type LevelUnit } from "@/components/Settings/CapitalLevel";
 import { SafetyNetBest, ruleText } from "@/components/Settings/SafetyNetBest";
 
 const input = "min-h-9 w-28 rounded-md border border-white/15 bg-black/30 px-2 text-sm text-slate-100";
 const num = (v: string) => Math.max(0, Number(v) || 0);
 type Mode = "AUTO" | "STEPS";
-type Rule = { stop: number; start: number; keep: number; start2: number; keep2: number };
+type Rule = SafetyNetRule;
 
 /**
  * All bots: a profit safety net on the day's live P&L (MTM = closed + open, before charges) of Bots 1-4, and a loss
@@ -30,6 +30,10 @@ export function ProfitSafetyNet() {
   const [keep, setKeep] = useState("70");
   const [start2, setStart2] = useState("10000");
   const [keep2, setKeep2] = useState("75");
+  const [from, setFrom] = useState("");
+  const [strongAt, setStrongAt] = useState("");
+  const [strongRs, setStrongRs] = useState("");
+  const [strongKeep, setStrongKeep] = useState("50");
   const [unit, setUnit] = useState<LevelUnit>("RS");
   const [stopPct, setStopPct] = useState("");
   const [startPct, setStartPct] = useState("");
@@ -53,6 +57,10 @@ export function ProfitSafetyNet() {
           setKeep(String(g.trail_keep ?? 70));
           setStart2(String(g.trail_start2 ?? 0));
           setKeep2(String(g.trail_keep2 ?? 75));
+          setFrom(g.trail_from ?? "");
+          setStrongAt(g.trail_strong_at ?? "");
+          setStrongRs(g.trail_strong_rs ? String(g.trail_strong_rs) : "");
+          setStrongKeep(String(g.trail_strong_keep ?? 50));
           setUnit(g.unit ?? "RS");
           setStopPct(String(g.stop_pct || 0));
           setStartPct(String(g.trail_start_pct || 0));
@@ -81,7 +89,7 @@ export function ProfitSafetyNet() {
   };
 
   /** "Find the best numbers" → "Use these": my own numbers in ₹, filled in; Save applies them. */
-  const useBest = (r: { stop: number; start: number; keep: number; start2: number; keep2: number }) => {
+  const useBest = (r: Rule) => {
     setOn(true);
     setMode("STEPS");
     setUnit("RS");
@@ -90,6 +98,10 @@ export function ProfitSafetyNet() {
     setKeep(String(r.keep));
     setStart2(String(r.start2));
     setKeep2(String(r.start2 > 0 ? r.keep2 : 75));
+    setFrom(r.from ?? "");
+    setStrongAt(r.strong_at ?? "");
+    setStrongRs(r.strong_rs ? String(r.strong_rs) : "");
+    setStrongKeep(String(r.strong_keep ?? 50));
     setNote(`Filled in: ${ruleText(r)}. Press Save to apply.`);
   };
 
@@ -106,6 +118,8 @@ export function ProfitSafetyNet() {
     const b = pct ? num(start2Pct) : num(start2);
     if (on && mode === "STEPS" && a <= 0) return setNote("Set the profit that switches the safety net on.");
     if (mode === "STEPS" && b && b <= a) return setNote("The second step must start above the first (or 0 for none).");
+    const hhmm = (x: string) => !x || (/^\d\d:\d\d$/.test(x) && x >= "09:15" && x <= "15:30");
+    if (!hhmm(from.trim()) || !hhmm(strongAt.trim())) return setNote("Times must be HH:MM between 09:15 and 15:30, or empty for off.");
     const live = await smaApi.bots().then((x) => x.some((bot) => bot.mode === "LIVE")).catch(() => false);
     if (live && !window.confirm("A bot is LIVE. When the loss quit or the safety net is hit, every bot's real Groww positions are squared off. Save?"))
       return;
@@ -124,6 +138,10 @@ export function ProfitSafetyNet() {
         trail_keep: Math.min(99, Math.max(1, Number(keep) || 70)),
         trail_start2: num(start2),
         trail_keep2: Math.min(99, Math.max(1, Number(keep2) || 75)),
+        trail_from: from.trim(),
+        trail_strong_at: strongAt.trim(),
+        trail_strong_rs: num(strongRs),
+        trail_strong_keep: Math.min(99, Math.max(1, Number(strongKeep) || 50)),
       });
       setGuard(g);
       setNote(
@@ -232,6 +250,18 @@ export function ProfitSafetyNet() {
               Use -4,000 / 5,000 · 70 % / 10,000 · 75 %
             </button>
           </div>
+          <NetOptions
+            disabled={!on}
+            from={from}
+            onFrom={setFrom}
+            strongAt={strongAt}
+            onStrongAt={setStrongAt}
+            strongRs={strongRs}
+            onStrongRs={setStrongRs}
+            strongKeep={strongKeep}
+            onStrongKeep={setStrongKeep}
+            earlyBest={guard?.strong_start_best ?? 0}
+          />
           {on && s1 > 0 ? (
             <p className="mt-2 text-xs text-slate-400">
               Example: best {inr(s1)} → net {inr(example(s1))}
@@ -286,10 +316,67 @@ export function ProfitSafetyNet() {
       <TryOnPastDays
         mode={mode}
         autoLoss={autoLoss}
-        steps={{ start: s1, keep: k1, start2: s2, keep2: k2, stop: ownStop }}
+        steps={{
+          start: s1,
+          keep: k1,
+          start2: s2,
+          keep2: k2,
+          stop: ownStop,
+          from: from.trim(),
+          strong_at: strongAt.trim(),
+          strong_rs: num(strongRs),
+          strong_keep: Number(strongKeep) || 50,
+        }}
         onUse={useBest}
       />
     </SettingsCard>
+  );
+}
+
+/** The net's two options on "My own numbers" (all_bots_guard.net_extra). */
+function NetOptions(p: {
+  disabled: boolean;
+  from: string;
+  onFrom: (v: string) => void;
+  strongAt: string;
+  onStrongAt: (v: string) => void;
+  strongRs: string;
+  onStrongRs: (v: string) => void;
+  strongKeep: string;
+  onStrongKeep: (v: string) => void;
+  earlyBest: number;
+}) {
+  const strongOn = Boolean(p.strongAt) && num(p.strongRs) > 0;
+  return (
+    <div className="mt-3 rounded-md border border-white/10 p-2 text-xs text-slate-300">
+      <div className="flex items-center gap-1 font-semibold text-slate-100">
+        Options <NewTag id="safety-net-options" link={false} />
+      </div>
+      <div className="mt-2 flex flex-wrap items-end gap-3">
+        <label className="flex flex-col gap-1 text-slate-400">
+          Close nothing before (HH:MM, empty = any time)
+          <input value={p.from} onChange={(e) => p.onFrom(e.target.value)} placeholder="11:30" className={clsx(input, "w-24")} disabled={p.disabled} />
+        </label>
+        <label className="flex flex-col gap-1 text-slate-400">
+          Strong start: if the best reaches (₹)
+          <input inputMode="decimal" value={p.strongRs} onChange={(e) => p.onStrongRs(e.target.value)} placeholder="0 = off" className={clsx(input, "w-28")} disabled={p.disabled} />
+        </label>
+        <label className="flex flex-col gap-1 text-slate-400">
+          by (HH:MM)
+          <input value={p.strongAt} onChange={(e) => p.onStrongAt(e.target.value)} placeholder="10:30" className={clsx(input, "w-24")} disabled={p.disabled} />
+        </label>
+        <label className="flex flex-col gap-1 text-slate-400">
+          then keep (% of best)
+          <input inputMode="decimal" value={p.strongKeep} onChange={(e) => p.onStrongKeep(e.target.value)} className={clsx(input, "w-20")} disabled={p.disabled || !strongOn} />
+        </label>
+      </div>
+      <p className="mt-1.5 text-slate-500">
+        {p.from ? `Before ${p.from} the net closes nothing (the best still counts from the open; the loss quit still works). ` : ""}
+        {strongOn
+          ? `On a day whose best reaches ${inr(num(p.strongRs))} by ${p.strongAt}, the net keeps ${p.strongKeep} % of the best from then on instead of the % above. Today's best before ${p.strongAt}: ${inr(p.earlyBest)}.`
+          : "Strong start off. A lower % lets strong days run; a higher % locks more of them."}
+      </p>
+    </div>
   );
 }
 
@@ -398,7 +485,7 @@ function TryOnPastDays({
 }: {
   mode: Mode;
   autoLoss: boolean;
-  steps: { start: number; keep: number; start2: number; keep2: number; stop: number };
+  steps: Rule;
   onUse: (rule: Rule) => void;
 }) {
   const [source, setSource] = useState<"market" | "replay">("replay");
@@ -443,6 +530,10 @@ function TryOnPastDays({
               start2: steps.start2,
               keep2: steps.keep2,
               stop: steps.stop,
+              from: steps.from,
+              strong_at: steps.strong_at,
+              strong_rs: steps.strong_rs,
+              strong_keep: steps.strong_keep,
             },
       );
       setResult(out);
