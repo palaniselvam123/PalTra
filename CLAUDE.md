@@ -1632,6 +1632,26 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   again, cleared with the day, restored by `restore_trades_today` via `run_from_rows`), and `_loss_pause_hit` refuses every
   new entry next to `_stock_cap_hit` (a reverse closes flat, a waiting pullback is dropped) until the pause ends, when the
   count starts again. Exits are never held. The Strategy lab does not know them; the stock research baseline keeps both off.
+- `backend/whipsaw_guard.py` – **Whipsaw and give-back guards** (owner's request, Dec 2026: a three-SMA entry turned at
+  once and the late opposite cross closed it at a loss; trades that reached a big profit closed with little left; all off
+  by default; per bot and per stock, PAPER and LIVE, replays too). **Don't chase** (`use_stretch`, `stretch_line` FAST |
+  SLOW, `stretch_max_atr` 1.5, 0.2-10): an entry check through `_entry_block` (check name `stretch`, chart ✕ "Stretch")
+  refusing while the closed signal candle's close is more than that many ATR 14 (Wilder, worked out on the candles)
+  beyond the SMA on the trade's side; late entry can retry it. Settings → 2, `StrategyConfigPanel.StretchCheckCard`,
+  anchor `#sma-stretch`. **Setup failed exit** (`fail_exit`, `fail_level` SIGNAL | MEDIUM, `fail_candles` 3 (0 = any
+  time, max 30), `fail_buffer_atr` 0-2): `StrategyEngine._watch_setup_failed` (held-stock loop, after the time stop),
+  once per closed exit candle (`pos.fx_bar`) closed after the entry and within the first N, closes (`SETUP_FAILED` via
+  `_exit_now`, LIVE stop cancelled first; a LIVE position restored without its stop id is left to that stop) on a close
+  beyond the signal candle's low (buy) / high (sell) (`signal_candle`: the last exit candle closed by the entry) or the
+  middle SMA (`sma_medium`, else slow), less the buffer (`fail_verdict`). Anchor `#sma-setup-failed`. **Peak guard**
+  (`peak_guard`, `peak_min_atr` 1.5, `peak_climax_atr` 2.0 / `peak_stretch_atr` 2.5 (0 = not read), `peak_keep` 85):
+  `_watch_peak_guard` (after the profit safety net): once the best price is that many × `atr_at_entry` in profit, a
+  closed candle after the entry with a sign of a peak (`peak_sign`: a candle in the trade's way at least `peak_climax_atr`
+  × the ATR before it tall, or a close `peak_stretch_atr` ATR beyond SMA fast) arms it (`pos.pk_note`, memory only); from
+  then a price at or through `peak_floor` (keep % of the best profit) closes (`PEAK_GUARD`) and with the stop on the stop
+  is moved up to it (`_move_stop`, tighter only). Anchor `#sma-peak-guard`. Count as exits for
+  `strategyChecks.noExitOn` only through the other exits (the setup failed exit stops looking after its candles; the peak
+  guard needs a sign). The Strategy lab does not know them; the stock research baseline keeps them off.
 - `backend/trend_log.py` – **Trend readings of a backtest** (display only; owner's request: the auto-arm backtest works the
   Trend quality reading out by itself and kept none of it, so 10:45's score 86 could not be set against the trade at 12:00):
   `StrategyEngine._record_trend` (after `_trend_entry_pass` in the armed loop and `_watch_trend_exit` in the held loop),

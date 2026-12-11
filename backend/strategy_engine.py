@@ -116,6 +116,7 @@ import turn_entry
 import high52
 import fresh_entry
 import sideways_check
+import whipsaw_guard
 import room_check
 import fibonacci
 import level_check
@@ -329,6 +330,10 @@ class OpenPosition:
     tx_bar: int | None = None
     # Time stop (loss_guard.py): the last closed candle read.
     ts_bar: int | None = None
+    # Setup failed exit / peak guard (whipsaw_guard.py): the last closed candle read, and whether a peak sign armed it.
+    fx_bar: int | None = None
+    pk_bar: int | None = None
+    pk_note: str = ""
     # Last exit candle read by the mixed-candle exit (exit_candle.py), memory only.
     xc_bar: int | None = None
     # Watch smaller candles (small_candles.py): the last closed candle read per size, and what each size says.
@@ -488,6 +493,8 @@ SNAPSHOT_FIELDS = (
     "tq_entry", "tq_entry_score", "tq_entry_phase", "tq_only", "tq_exit", "tq_exit_score", "tq_exit_phase", "tq_all", "tq_skip_doji", "tq_doji_pct", "stack_entry", "stack_widen", "stack_third", "stack_min_gap", "stack_only", "stack_fresh", "stack_fresh_candles", "stack_pairs", "arm_entry", "arm_entry_wait_min",
     "setup_entry", "setup_only", "setup_side", "setup_trend", "setup_vol_mult", "setup_orb_minutes", "setup_break_candles", "setup_squeeze_candles",
     "time_stop_candles", "time_stop_atr", "loss_streak_max", "loss_streak_pause_min",
+    "use_stretch", "stretch_line", "stretch_max_atr", "fail_exit", "fail_level", "fail_candles", "fail_buffer_atr",
+    "peak_guard", "peak_min_atr", "peak_climax_atr", "peak_stretch_atr", "peak_keep",
     "entry_mode", "pattern_tf", "pattern_trend", "pattern_set", "pattern_min_edge", "colour_count", "colour_min_body", "colour_body_unit", "colour_body_by_tf", "colour_body_atr", "colour_body_seq", "colour_inside_minutes", "colour_inside_body", "colour_exit_on", "colour_exit_count", "colour_exit_body", "colour_exit_inside", "colour_force", "colour_pull", "colour_pull_candles", "colour_pull_market", "candle_minutes",
     "nth_candle_no", "nth_candle_minutes", "nth_min_body_pct", "nth_min_rvol", "nth_side_rule", "nth_majority_by", "nth_skip_checks", "nth_dir_rule",
     "exit_candle_minutes",
@@ -811,6 +818,10 @@ def _entry_block(
         sw = sideways_check.entry_reason(frame, direction, cfg)
         if sw:
             reason = f"{reason}; {sw}" if reason else sw
+    if on("stretch"):
+        sr = whipsaw_guard.stretch_reason(frame, direction, cfg)
+        if sr:
+            reason = f"{reason}; {sr}" if reason else sr
     if on("room"):
         rm = room_check.entry_reason(frame, direction, cfg)
         if rm:
@@ -940,6 +951,8 @@ def _short_block_label(reason: str) -> str:
             parts.append("Sideways")
         elif low.startswith("room"):
             parts.append("Room")
+        elif low.startswith("stretch"):
+            parts.append("Stretch")
         elif low.startswith("fibonacci"):
             parts.append("Fib")
         elif low.startswith("adx"):
@@ -1004,7 +1017,7 @@ def filter_blocks(frame: pd.DataFrame, cfg) -> list[dict]:
 _CHECK_NAMES = (
     ("vwap", "VWAP"), ("volume", "Volume"), ("density", "Density"), ("rsi", "RSI"), ("bollinger", "Bollinger"),
     ("gap", "SMA gap"), ("candle_dir", "Candle direction"), ("ema", "EMA"), ("macd", "MACD"), ("macd_grow", "MACD histogram"), ("cvd", "Cumulative delta"), ("supertrend", "Supertrend"), ("level", "Price level"), ("fresh", "Fresh trend"), ("sideways", "Sideways"), ("room", "Room"), ("fib", "Fibonacci"),
-    ("high52", "52w high"),
+    ("high52", "52w high"), ("stretch", "Don't chase"),
     ("or_volume", "Opening volume"), ("or_vwap", "Opening VWAP"), ("or_spread", "Opening SMA spread"), ("or_break", "Opening break"),
 )
 
@@ -1068,6 +1081,8 @@ def _check_passed(name: str, frame: pd.DataFrame, direction: str, cfg) -> str:
             return sideways_check.passed_text(frame, direction, cfg)
         if name == "room":
             return room_check.passed_text(frame, direction, cfg)
+        if name == "stretch":
+            return whipsaw_guard.stretch_passed(frame, direction, cfg)
         if name == "fib":
             return fibonacci.passed_text(frame, direction, cfg)
         if name == "high52":
@@ -1248,6 +1263,7 @@ _FILTER_KEYS = (
     "use_supertrend", "st_exit", "st_period", "st_mult", "use_level", "level_line", "use_fresh", "fresh_rvol", "use_sideways", "sideways_candles", "sideways_eff", "sideways_atr", "use_room", "room_min_atr", "room_min_rr", "room_levels", "room_swing_candles", "room_wait_min",
     "use_fib", "fib_zone_from", "fib_zone_to", "fib_lookback", "fib_min_swing_pct",
     "use_or_volume", "use_or_vwap", "use_or_spread", "use_or_break", "or_volume_ratio", "or_spread_pct",
+    "use_stretch", "stretch_line", "stretch_max_atr", "sma_medium",
 )
 
 
@@ -2368,6 +2384,7 @@ class StrategyEngine:
         await self._watch_pattern_exit(symbol_cfg)
         await self._watch_triple_exit(symbol_cfg)
         await self._watch_time_stop(symbol_cfg)
+        await self._watch_setup_failed(symbol_cfg)
         await self._watch_cvd_exit(symbol_cfg)
         await self._watch_exit_candle(symbol_cfg)
         await self._watch_small_candles(symbol_cfg)
@@ -2381,6 +2398,7 @@ class StrategyEngine:
         await self._watch_day_target(symbol_cfg)
         await self._watch_fib_target(symbol_cfg)
         await self._watch_profit_net(symbol_cfg)
+        await self._watch_peak_guard(symbol_cfg)
         await self._watch_pressure_fade(symbol_cfg)
         await self._watch_trend_exit(symbol_cfg)
         self._record_trend((symbol_cfg.symbol or self._focus or "").upper(), symbol_cfg, symbol_cfg)
@@ -6594,6 +6612,76 @@ class StrategyEngine:
         self._signals[symbol] = f"{symbol} time stop — {note}"
         await self._exit_now(cfg, self.ltp, loss_guard.TIME_REASON)
 
+    async def _watch_setup_failed(self, cfg: BotConfig) -> None:
+        """Once per closed exit candle in the first candles after the entry: close a trade whose setup failed (a close
+        back beyond the signal candle / the middle SMA; whipsaw_guard.py)."""
+        pos = self.position
+        if pos is None or self.status != "RUNNING" or not whipsaw_guard.fail_on(cfg) or self.ltp <= 0:
+            return
+        symbol = (cfg.symbol or self._focus or "").upper()
+        frame = self._exit_frame(symbol, cfg)
+        closed_ts = _closed_bar_ts(frame)
+        if closed_ts is None or pos.fx_bar == closed_ts:
+            return
+        if (pos.mode or "PAPER").upper() == "LIVE" and pos.stop_active and not pos.sl_order_id:
+            # Restored after a restart without its stop id: left to that stop (as the other exits).
+            return
+        pos.fx_bar = closed_ts
+        opened = pos.entry_time if pos.entry_time.tzinfo else pos.entry_time.replace(tzinfo=IST)
+        span = self._exit_minutes(symbol, cfg) * 60
+        hit, note = whipsaw_guard.fail_verdict(frame.iloc[:-1], pos.signal_direction, cfg, span, opened.timestamp())
+        if not hit:
+            return
+        self._signals[symbol] = f"{symbol} setup failed — {note}"
+        await self._exit_now(cfg, self.ltp, whipsaw_guard.FAIL_REASON)
+
+    async def _watch_peak_guard(self, cfg: BotConfig) -> None:
+        """Peak guard (whipsaw_guard.py): once well in profit, a sign of a peak on a closed candle arms it; from then
+        keep the set % of the best profit (close at that floor, move the stop up to it)."""
+        pos = self.position
+        if pos is None or self.status != "RUNNING" or not whipsaw_guard.peak_on(cfg) or self.ltp <= 0:
+            return
+        if (pos.mode or "PAPER").upper() == "LIVE" and pos.stop_active and not pos.sl_order_id:
+            return
+        symbol = (cfg.symbol or self._focus or "").upper()
+        entry = float(pos.entry_price)
+        if pos.direction == "LONG":
+            best = max(x for x in (pos.high, self.ltp) if x is not None)
+        else:
+            best = min(x for x in (pos.low, self.ltp) if x is not None)
+        atr = _finite(pos.atr_at_entry)
+        if not pos.pk_note:
+            frame = self._exit_frame(symbol, cfg)
+            closed_ts = _closed_bar_ts(frame)
+            if closed_ts is None or pos.pk_bar == closed_ts:
+                return
+            pos.pk_bar = closed_ts
+            opened = pos.entry_time if pos.entry_time.tzinfo else pos.entry_time.replace(tzinfo=IST)
+            if closed_ts + self._exit_minutes(symbol, cfg) * 60 <= opened.timestamp():
+                return
+            if atr is None or atr <= 0:
+                return
+            if whipsaw_guard.best_profit(pos.direction, entry, best) < whipsaw_guard.peak_min(cfg) * atr:
+                return
+            sign = whipsaw_guard.peak_sign(frame.iloc[:-1], pos.direction, cfg)
+            if not sign:
+                return
+            pos.pk_note = sign
+        level = round_price(symbol, whipsaw_guard.peak_floor(pos.direction, entry, best, cfg))
+        keep = whipsaw_guard.peak_keep(cfg)
+        if whipsaw_guard.hit(pos.direction, self.ltp, level):
+            self._signals[symbol] = (
+                f"{symbol} peak guard ({pos.pk_note}) — kept {keep:g}% of the best {best:.2f}, "
+                f"closed at {self.ltp:.2f} (floor {level:.2f})"
+            )
+            await self._exit_now(cfg, self.ltp, whipsaw_guard.PEAK_REASON)
+            return
+        self._signals[symbol] = f"{symbol} peak guard on ({pos.pk_note}) — floor {level:.2f}, {keep:g}% of the best {best:.2f}"
+        if pos.stop_active and pos.sl_trigger is not None:
+            tighter = level > float(pos.sl_trigger) if pos.direction == "LONG" else level < float(pos.sl_trigger)
+            if tighter:
+                await self._move_stop(pos, symbol, level, "peak-guard stop")
+
     async def _watch_pattern_exit(self, cfg: BotConfig) -> None:
         """Once per closed pattern candle that closed after the entry: exit on a candle pattern against the trade
         (pattern_check.py)."""
@@ -9131,6 +9219,8 @@ _WARN_CLEAR_MINUTES = 5
 
 _ALERT_REASON = {
     "TIME_STOP": "time stop (the trade went nowhere)",
+    "SETUP_FAILED": "setup failed (closed back beyond the signal candle / middle SMA)",
+    "PEAK_GUARD": "peak guard (kept most of the profit after a sign of a peak)",
     "MA_CROSS": "MA cross",
     "MA_APPROACH": "sold before the MA cross",
     "ATR_SL_HIT": "ATR stop",
@@ -9694,6 +9784,8 @@ def _filter_note(cfg: BotConfig) -> str:
         checked.append("sideways candles")
     if room_check.on(cfg):
         checked.append("room and reward")
+    if whipsaw_guard.stretch_on(cfg):
+        checked.append("don't chase")
     if fibonacci.check_on(cfg):
         checked.append("Fibonacci zone")
     if high52.on(cfg):
