@@ -2977,6 +2977,51 @@ spinning top), body and range) / Matched / Call columns
   days or a backtest run; one day's P&L, the stop and the P&L with the stop after it closed the bots (‹ › day picker), the
   running total held to the close against with the stop (click a day to chart it), and the days it closed. The P&L
   dashboard's `TimeChart` draws a null value as a gap.
+- `backend/own_exit.py` – **Each stock's own exit, learned from its candles** (`own_exit`, off by default; `own_exit_replace`
+  on; `own_exit_profile` "" = none, canonical JSON; per bot and per stock, PAPER and LIVE, replays too; owner's request: one
+  counter-candle number for every stock closed the ones that pull back 2-3 candles and come back). **Learn**
+  (`OwnExitLearner`, read-only job, one at a time, `own_exit.json` next to the SMA DB, `OWN_EXIT_FILE`; numpy / pandas
+  only): each stock's last `days` (40, 15-60) sessions from the shared day cache (`strategy_lab.load_tape`, today left
+  out), grouped into the candle the bot's exits read (`Spec.minutes` = `_exit_minutes`). Every stretch the SMAs stayed on
+  one side inside a day is a trade on that side (`legs`: entry at the next candle's open, walked to the candle showing the
+  opposite cross or the day's end). `measures` (shared with the engine) gives per candle: L = candles since the trade's
+  best close, depth under it in ATRs, adv = the fast SMA's slope against the trade in ATR a candle over `K` 2 candles
+  (a V) and roll = candles in a row that slope has been against it (a U). `episodes`: each pullback RECOVERED (a new
+  best followed) / REVERSED (ran into the cross) / OPEN (day ended); `survival` = "of the pullbacks that lasted n candles,
+  how many came back" (the card's evidence). `thresholds`: percentile q (`QS` 80 / 90 / 95) of the recovered pullbacks'
+  length / depth / turn / roll, pulled toward the other stocks' pool on the same candle by w = own ÷ (own + `SHRINK` 20)
+  (needs `POOL_MIN_STOCKS` 3; `fit_all`: a stock is never pooled with itself, and the `train` levels read only the other
+  stocks' pullbacks from before its own `test_from`), giving levels n, d, t, u; the rule fires when L ≥ 1 and at least `need` (`NEEDS` 1 / 2) of
+  long (L ≥ n), deep (depth ≥ d), sharp (adv ≥ t), slow (roll ≥ u) hit. `fit_stock`: q and need are picked on the first
+  two thirds of the sessions (`walk`: ATR stop first, then the rule, else held to the cross; % per trade before charges)
+  and checked on the last third: verdict `USE` only with ≥ `MIN_TEST_TRADES` 15 unseen trades of which the rule closed ≥
+  `MIN_TEST_FIRED` 8, a profit per trade, beating both the bot's common counter-candle exit (`counter_candles.run_towards`
+  as the engine reads it: Heikin Ashi colours and the ATR period from `Spec`, none while the slow SMA exit replaces it)
+  and holding by `MIN_EDGE_PCT` 0.01 % a trade and one standard error of the trade-by-trade difference (`_beats`; random
+  prices are almost never offered one), and at most `MAX_FALSE_SHARE` 35 % of its exits followed by a new best; else `KEEP_COMMON` with why, or `FEW` (under
+  `MIN_SESSIONS` 15 sessions, `MIN_RECOVERED` 20 / `MIN_REVERSED` 5 pullbacks). A `USE` row carries the profile: `{v, sym,
+  m, fast, k, q, need, asof, test_from, days, all{n,d,t,u}, train{n,d,t,u}}` (`clean_profile` validates; the chat
+  assistant can never write it, `SETTINGS_NEVER`). **Trade**: `StrategyEngine._watch_own_exit` (held-stock loop, before
+  `_watch_counter_candles`), once per closed exit candle after the entry (`pos.ox_bar`), `own_exit.judge` on the closed
+  `_exit_frame` candles (stateless: entry price and time only, so a restart judges the same) closes via `_exit_now`
+  (`OWN_EXIT`, LIVE stop cancelled first; a LIVE position restored without its stop id is left to that stop); the signal
+  line says "own exit holding — pullback 2 candle(s) … inside X's usual" or which signs fired. While the profile is usable
+  (`_own_exit_rules` → `own_exit.active`: same stock, candle size and fast SMA) and `own_exit_replace` is on,
+  `_watch_counter_candles` and `_watch_slope_exit` (turn / bend / V-turn / deceleration) return early for that stock
+  (`_own_exit_replaces`), but only while the learned exit can really judge: enough closed exit candles
+  (`own_exit.enough`) and no "How exits combine" AND group holding one of `REPLACED_KEYS` (their votes would never
+  come); an idle profile leaves them exactly as before. What hangs off the replaced exits does not follow an `OWN_EXIT`:
+  no reverse on exit, counter re-entry, losing V-turn hand-off or buyers / sellers hold (the card's confirm says so). **No look-ahead in backtests**: a replayed day before `test_from` is idle,
+  `test_from` ≤ day < `asof` uses the `train` levels, later days `all`; the profile travels in the run's settings
+  snapshot. Never grouped in "How exits combine" (it closes on its own), confirmable by the executed volume
+  (`flow_exit.CONFIRM_REASONS`), not counted by `strategyChecks.noExitOn` (it can be idle). `GET /api/own-exit[?rows=]`
+  (rows carry `in_use_asof`, view `mode` = the job bot's), `POST /api/own-exit/start` {bot 1-5, symbols ([] = the bot's
+  armed stocks, at most `MAX_STOCKS` 60), days} (same hours rule as the Trend hold test; keeps the backtest server
+  awake), `POST /api/own-exit/stop`. UI: Settings → Bots, "Each stock's own exit" (`components/Settings/StockOwnExit.tsx`,
+  anchor `#stock-own-exit`: learn, the evidence table, **Use on this stock** / Use on all that passed / Remove through the
+  usual stock settings route, PAPER bots only) and Settings → 3. When to exit, `StrategyConfigPanel.OwnExitCard` (anchor
+  `#sma-own-exit`: the switch, the replace tick, the stock's profile in words). The Strategy lab does not know it; the
+  stock research baseline keeps it off.
 - `backend/stock_net.py` – **Stock-wise safety net: best numbers** (read-only; owner's request: the all-bots "Find the best
   numbers" per stock, from past backtest records; nothing in the strategy reads it, no order path). Each stock's own
   P&L per past day (closed trades + open trade per minute, before charges: the P&L dashboard's built days' `stocks`

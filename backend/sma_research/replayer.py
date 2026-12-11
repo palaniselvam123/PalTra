@@ -101,6 +101,7 @@ BASELINE_OFF = {
     "st_exit": False,
     "setup_entry": "",
     "time_stop_candles": 0,
+    "own_exit": False,
     "use_stretch": False,
     "fail_exit": False,
     "peak_guard": False,
