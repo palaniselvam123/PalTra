@@ -8,6 +8,7 @@ import { AiKeyForm } from "@/components/Settings/AiKeyForm";
 import { RiskSettings } from "@/components/Settings/RiskSettings";
 import { MarketDataDiagnostics } from "@/components/Settings/MarketDataDiagnostics";
 import { AllBotsGuard } from "@/components/Settings/AllBotsGuard";
+import { BotsOverview } from "@/components/Settings/BotsOverview";
 import { ProfitSafetyNet } from "@/components/Settings/ProfitSafetyNet";
 import { DayTrailingStop } from "@/components/Settings/DayTrailingStop";
 import { StockSafetyNet } from "@/components/Settings/StockSafetyNet";
@@ -46,6 +47,7 @@ const GROUPS: SettingsGroup[] = [
     hint: "Rules for all bots together",
     icon: <Bot size={15} />,
     sections: [
+      ["bots-overview", "What's on"],
       ["all-bots-guard", "All-bots target and stop"],
       ["all-bots-profit-net", "Profit safety net"],
       ["all-bots-day-tsl", "Day trailing stop"],
@@ -234,6 +236,7 @@ export default function SettingsPage() {
     case "bots":
       body = (
         <>
+          <BotsOverview />
           <AllBotsGuard />
           <ProfitSafetyNet />
           <DayTrailingStop />
