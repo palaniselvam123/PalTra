@@ -10,6 +10,9 @@ import { SafetyNetBest, ruleText } from "@/components/Settings/SafetyNetBest";
 
 const input = "min-h-9 w-28 rounded-md border border-white/15 bg-black/30 px-2 text-sm text-slate-100";
 const num = (v: string) => Math.max(0, Number(v) || 0);
+/** ₹ → % of capital, 3 decimals; "0" without capital. */
+const toPct = (rs: number, cap: number) => (cap > 0 ? String(Math.round((rs / cap) * 100 * 1000) / 1000) : "0");
+const toRs = (pct: number, cap: number) => String(Math.round((pct * cap) / 100));
 type Mode = "AUTO" | "STEPS";
 type Rule = { stop: number; start: number; keep: number; start2: number; keep2: number };
 
@@ -68,32 +71,52 @@ export function ProfitSafetyNet() {
     return () => clearInterval(poll);
   }, [load]);
 
-  const useMine = () => {
-    setOn(true);
-    setMode("STEPS");
-    setUnit("RS");
-    setStop("4000");
-    setStart("5000");
-    setKeep("70");
-    setStart2("10000");
-    setKeep2("75");
-    setNote("Filled in: quit at -₹4,000; from +₹5,000 keep 70 %, from +₹10,000 keep 75 %. Press Save.");
-  };
+  const cap = guard?.capital ?? 0;
 
-  /** "Find the best numbers" → "Use these": my own numbers in ₹, filled in; Save applies them. */
-  const useBest = (r: { stop: number; start: number; keep: number; start2: number; keep2: number }) => {
+  /** Fill my own numbers given in ₹: both the ₹ and the % boxes (from the capital), so the unit picked keeps showing them. */
+  const fillRs = (r: Rule) => {
     setOn(true);
     setMode("STEPS");
-    setUnit("RS");
     setStop(String(r.stop));
     setStart(String(r.start));
     setKeep(String(r.keep));
     setStart2(String(r.start2));
     setKeep2(String(r.start2 > 0 ? r.keep2 : 75));
+    setStopPct(toPct(r.stop, cap));
+    setStartPct(toPct(r.start, cap));
+    setStart2Pct(toPct(r.start2, cap));
+    // % of capital stays picked only while there is capital to read it against.
+    if (unit === "PCT" && cap <= 0) setUnit("RS");
+  };
+
+  /** Switching ₹ ↔ % of capital carries the numbers across (from the capital), never leaving the new boxes empty. */
+  const switchUnit = (u: LevelUnit) => {
+    if (u === unit) return;
+    if (cap > 0) {
+      if (u === "PCT") {
+        setStopPct(toPct(num(stop), cap));
+        setStartPct(toPct(num(start), cap));
+        setStart2Pct(toPct(num(start2), cap));
+      } else {
+        setStop(toRs(num(stopPct), cap));
+        setStart(toRs(num(startPct), cap));
+        setStart2(toRs(num(start2Pct), cap));
+      }
+    }
+    setUnit(u);
+  };
+
+  const useMine = () => {
+    fillRs({ stop: 4000, start: 5000, keep: 70, start2: 10000, keep2: 75 });
+    setNote("Filled in: quit at -₹4,000; from +₹5,000 keep 70 %, from +₹10,000 keep 75 %. Press Save.");
+  };
+
+  /** "Find the best numbers" → "Use these": my own numbers (found in ₹), filled in the unit picked; Save applies them. */
+  const useBest = (r: Rule) => {
+    fillRs(r);
     setNote(`Filled in: ${ruleText(r)}. Press Save to apply.`);
   };
 
-  const cap = guard?.capital ?? 0;
   const s1 = unit === "PCT" ? (num(startPct) * cap) / 100 : num(start);
   const k1 = Number(keep) || 70;
   const s2 = unit === "PCT" ? (num(start2Pct) * cap) / 100 : num(start2);
@@ -215,7 +238,7 @@ export function ProfitSafetyNet() {
         <AutoPlan auto={auto} autoLoss={autoLoss} onAutoLoss={setAutoLoss} disabled={!on} ownStop={ownStop} />
       ) : (
         <>
-          <UnitSwitch unit={unit} onChange={setUnit} capital={cap} />
+          <UnitSwitch unit={unit} onChange={switchUnit} capital={cap} />
           <div className="mt-3 flex flex-wrap items-end gap-3">
             <LevelBox label="Quit at a loss of" unit={unit} rs={stop} pct={stopPct} onRs={setStop} onPct={setStopPct} capital={cap} />
             <LevelBox label="Once profit reaches" unit={unit} rs={start} pct={startPct} onRs={setStart} onPct={setStartPct} capital={cap} disabled={!on} />
