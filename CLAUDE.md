@@ -3042,7 +3042,10 @@ spinning top), body and range) / Matched / Call columns
   own per-trade settings through the usual stock settings route: `target_net` on, `target_net_start` RS /
   `target_net_start_rs`, `target_net_keep`, `target_net_at2` (second step ÷ start) / `target_net_keep2` and
   `trade_loss_rs`. The numbers are found on the stock's whole day and applied per trade (the same when the stock trades
-  once a day); the best exit time is information only (a bot has one square-off time).
+  once a day); the best exit time is information only (a bot has one square-off time). **Day by day** (owner's request): each row carries
+  `day_rows` (`day_rows`: per day held to the close, the day's best / worst P&L and minute, the picked net played that day
+  through `all_bots_guard.try_days` (`net`, `net_at`, `net_kind` net / loss) and the P&L at the best exit time); the card's
+  stock name (or Open all) opens them (`StockSafetyNet.StockDays`, bars, totals matching the row, CSV).
 - `backend/pnl_alerts.py` – all-bots P&L alerts (off by default; alerts only, never trades): `pnl_alert_profit` /
   `pnl_alert_loss` ₹ on `BotConfig` row 1 (0 = off), `pnl_alert_telegram` / `pnl_alert_call` (both on by default) and
   `pnl_alert_basis` (`GROSS` before charges, as the screens; `NET` after). While NSE is open `run` (started in

@@ -2486,6 +2486,22 @@ export type StockNetRow = {
   picks: Partial<Record<SafetyNetJudge, StockNetPick | null>>;
   verdict: "NET" | "TIME" | "HOLD" | "AVOID" | "FEW";
   why: string;
+  /** Its days, oldest first (stock_net.day_rows). Missing on an older server. */
+  day_rows?: StockNetDay[];
+};
+/** One stock's day: held to the close, the day's best / worst P&L and when, the picked net's result (closed early at
+ * `net_at` by the net or the loss quit; null without a pick) and the P&L at the best exit time. Before charges. */
+export type StockNetDay = {
+  day: string;
+  close: number;
+  best: number;
+  best_at: string;
+  low: number;
+  low_at: string;
+  net: number | null;
+  net_at: string | null;
+  net_kind: "net" | "loss" | null;
+  at_time: number | null;
 };
 export type StockNetBest = {
   source: "market" | "replay";
