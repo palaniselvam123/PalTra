@@ -6502,7 +6502,7 @@ class StrategyEngine:
         if recovery.slow_exit_on(cfg):
             return  # the slow SMA exit replaces it: minor candles against the trade are ignored
         symbol = (cfg.symbol or self._focus or "").upper()
-        if own_exit.replaces(cfg) and self._own_exit_rules(cfg, symbol) is not None:
+        if self._own_exit_replaces(cfg, symbol):
             return  # this stock's own learned exit decides instead (own_exit.py)
         frame = self._exit_frame(symbol, cfg)
         closed_ts = _closed_bar_ts(frame)
@@ -6667,6 +6667,18 @@ class StrategyEngine:
         if not own_exit.on(cfg):
             return None
         return own_exit.active(cfg, symbol, self._exit_minutes(symbol, cfg), self._now().date())[0]
+
+    def _own_exit_replaces(self, cfg, symbol: str) -> bool:
+        """Whether this stock's fixed counter-candle and SMA 9 turn exits are skipped for its learned exit right now.
+        Only while the learned exit can really judge the trade: a usable profile, enough closed exit candles to read
+        (own_exit.enough), and no "How exits combine" AND group that counts on one of the replaced exits (their votes
+        would never come, so that group could never close the trade)."""
+        if not own_exit.replaces(cfg) or self._own_exit_rules(cfg, symbol) is None:
+            return False
+        if exit_join.active(cfg) and set(exit_join.group(cfg)) & set(own_exit.REPLACED_KEYS):
+            return False
+        frame = self._exit_frame(symbol, cfg)
+        return frame is not None and own_exit.enough(len(frame) - 1, int(cfg.sma_fast))
 
     async def _watch_own_exit(self, cfg: BotConfig) -> None:
         """Once per closed candle: close the trade when its pullback goes beyond what this stock usually recovers from
@@ -6964,7 +6976,7 @@ class StrategyEngine:
         if pos is None or self.status != "RUNNING" or not slope_exit.watched(cfg) or self.ltp <= 0:
             return
         symbol = (cfg.symbol or self._focus or "").upper()
-        if own_exit.replaces(cfg) and self._own_exit_rules(cfg, symbol) is not None:
+        if self._own_exit_replaces(cfg, symbol):
             return  # this stock's own learned exit decides instead (own_exit.py)
         minutes = self._exit_minutes(symbol, cfg)
         size = slope_exit.own_size(cfg, minutes)

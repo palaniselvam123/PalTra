@@ -58,6 +58,10 @@ MIN_RECOVERED = 20
 MIN_REVERSED = 5
 MIN_TEST_TRADES = 15
 MAX_FALSE_SHARE = 0.35
+MIN_TEST_FIRED = 8  # the learned exit must have closed at least this many unseen trades to be judged
+MIN_EDGE_PCT = 0.01  # ... and beat each baseline by this much a trade and by one standard error (not noise)
+#: The fixed exits the learned exit stands in for (exit_join keys): with one of them in an AND group it never replaces.
+REPLACED_KEYS = ("COUNTER", "VTURN", "TURN", "BEND", "DECEL")
 MAX_STOCKS = 60
 STALE_DAYS = 30
 DAYS_DEFAULT, DAYS_MIN, DAYS_MAX = 40, 15, 60
@@ -126,6 +130,23 @@ def clean_profile(value) -> str:
     return json.dumps(out, sort_keys=True, separators=(",", ":"))
 
 
+def as_text(raw) -> str:
+    """A saved profile as text, whatever shape it was saved in (a settings import can hold the JSON object)."""
+    if isinstance(raw, str):
+        return raw
+    if isinstance(raw, dict):
+        try:
+            return json.dumps(raw, sort_keys=True, separators=(",", ":"))
+        except (TypeError, ValueError):
+            return ""
+    return ""
+
+
+def enough(closed_candles: int, fast: int) -> bool:
+    """Whether `judge` can read a trade on this many closed candles (the fast SMA, the ATR and its slope formed)."""
+    return int(closed_candles) >= int(fast) + ATR_PERIOD + K
+
+
 @functools.lru_cache(maxsize=512)
 def parse(raw: str | None) -> dict | None:
     """The profile a setting holds, or None when it is empty or not one."""
@@ -141,7 +162,7 @@ def active(cfg, symbol: str, minutes: int, day: dt.date) -> tuple[dict | None, s
     """({"levels", "need"} | None, why): the levels this stock's trades are judged on today, or why it is idle."""
     if not on(cfg):
         return None, "off"
-    profile = parse(getattr(cfg, "own_exit_profile", "") or "")
+    profile = parse(as_text(getattr(cfg, "own_exit_profile", "")))
     if profile is None:
         return None, "no learned exit for this stock yet"
     if profile["sym"] != (symbol or "").upper():
@@ -257,7 +278,7 @@ def judge(closed: pd.DataFrame | None, direction: str, entry_price: float, entry
     """The open trade's pullback on the last closed candle against the stock's own usual. `closed` = closed exit
     candles only (stamped at their start). None while there are too few candles to read, or no candle has closed
     since the entry."""
-    if closed is None or len(closed) < int(fast) + ATR_PERIOD + K:
+    if closed is None or not enough(len(closed), fast):
         return None
     data = series(closed, int(fast))
     after = np.nonzero(data["ts"] + int(minutes) * 60 > int(entry_ts))[0]
@@ -287,6 +308,9 @@ class Spec:
     counter_min_body: float = 0.0
     use_stop: bool = True
     atr_mult: float = 1.5
+    atr_period: int = ATR_PERIOD
+    #: The bot reads Heikin Ashi colours for its exits (the common counter-candle exit then does too).
+    ha: bool = False
 
     @classmethod
     def of(cls, raw: dict) -> "Spec":
@@ -321,8 +345,15 @@ def _rich(prep: dict) -> pd.DataFrame:
     if prep["rich"] is None:
         from indicators import enrich
 
+        import heikin_ashi
+        from types import SimpleNamespace
+
         spec = prep["spec"]
-        prep["rich"] = enrich(prep["bars"], spec.fast, spec.slow, ATR_PERIOD)
+        rich = enrich(prep["bars"], spec.fast, spec.slow, int(spec.atr_period or ATR_PERIOD))
+        if spec.ha:
+            rich = heikin_ashi.view(rich, SimpleNamespace(ha_colours=True))
+        prep["rich"] = rich
+        prep["rich_open"] = pd.to_numeric(rich["open"], errors="coerce").to_numpy(dtype=float)
     return prep["rich"]
 
 
@@ -380,7 +411,7 @@ def episodes(prep: dict, some_legs: list[dict]) -> list[dict]:
                 j += 1
             ended = "RECOVERED" if j + 1 < size else ("REVERSED" if leg["crossed"] else "OPEN")
             out.append({"len": int(L[i:j + 1].max()), "dep": float(m["depth"][i:j + 1].max()),
-                        "turn": float(m["adv"][i:j + 1].max()), "roll": int(m["roll"][i:j + 1].max()), "end": ended})
+                        "turn": float(m["adv"][i:j + 1].max()), "roll": int(m["roll"][i:j + 1].max()), "end": ended, "day": leg["day"]})
             i = j + 1
     return out
 
@@ -433,12 +464,13 @@ def _common_fire(prep: dict, leg: dict, j: int) -> bool:
     if n <= 0 or j - (leg["a"] + 1) + 1 < n:
         return False
     data, s = prep["data"], leg["s"]
-    # A quick look first: the last candle must itself have gone against the trade.
-    if spec.counter_rule in ("COLOUR", "BOTH") and not s * (data["close"][j] - data["open"][j]) < 0:
+    rich = _rich(prep)
+    # A quick look first: the last candle must itself have gone against the trade (its colour as the bot reads it).
+    if spec.counter_rule in ("COLOUR", "BOTH") and not s * (data["close"][j] - prep["rich_open"][j]) < 0:
         return False
     if spec.counter_rule in ("CLOSES", "BOTH") and not s * (data["close"][j] - data["close"][j - 1]) < 0:
         return False
-    hit, _ = counter_candles.run_towards(_rich(prep).iloc[: j + 1], "SHORT" if s > 0 else "LONG", n,
+    hit, _ = counter_candles.run_towards(rich.iloc[: j + 1], "SHORT" if s > 0 else "LONG", n,
                                          spec.counter_rule, bool(spec.counter_need_fast), float(spec.counter_min_body))
     return bool(hit)
 
@@ -495,7 +527,18 @@ def _score(prep: dict, some_legs: list[dict], rule=None, common: bool = False) -
     n = len(results)
     fired = [r for r in results if r["kind"] == "rule"]
     return {"trades": n, "avg": round(sum(r["pct"] for r in results) / n, 4) if n else 0.0,
-            "fired": len(fired), "false": sum(1 for r in fired if r["false"])}
+            "fired": len(fired), "false": sum(1 for r in fired if r["false"]), "each": [r["pct"] for r in results]}
+
+
+def _beats(own: dict, other: dict) -> bool:
+    """The learned exit beat this baseline on the same unseen trades by more than noise: the average difference per
+    trade is at least MIN_EDGE_PCT and at least one standard error of the trade-by-trade differences."""
+    diff = np.array(own["each"]) - np.array(other["each"])
+    if diff.size < 2:
+        return False
+    mean = float(diff.mean())
+    error = float(diff.std(ddof=1)) / math.sqrt(diff.size)
+    return mean >= MIN_EDGE_PCT and mean > error
 
 
 def fit_stock(symbol: str, prep: dict | None, pool_train: list[dict] | None = None, pool_all: list[dict] | None = None,
@@ -505,7 +548,8 @@ def fit_stock(symbol: str, prep: dict | None, pool_train: list[dict] | None = No
     spec: Spec = prep["spec"] if prep else Spec()
     row = {"symbol": symbol, "minutes": spec.minutes, "verdict": "FEW", "why": "", "sessions": 0, "test_from": None,
            "episodes": {"recovered": 0, "reversed": 0, "open": 0}, "survival": [], "usual": None, "q": None,
-           "need": None, "weight": None, "common": spec.common_text(), "test": None, "profile": ""}
+           "need": None, "weight": None, "common": spec.common_text(), "test": None, "profile": "",
+           "train_usual": None}
     if prep is None:
         row["why"] = "No candles for this stock."
         return row
@@ -547,20 +591,25 @@ def fit_stock(symbol: str, prep: dict | None, pool_train: list[dict] | None = No
         return row
     _key, q, need, train_levels, weight = best
     all_levels = (thresholds(all_eps, q, pool_all) or (train_levels, weight))[0]
-    row.update(usual=all_levels, q=q, need=need, weight=weight)
+    row.update(usual=all_levels, q=q, need=need, weight=weight, train_usual=train_levels)
     own = _score(prep, test_legs, own_rule(train_levels, need))
     hold = _score(prep, test_legs)
     common = _score(prep, test_legs, common=True) if spec.counter_n > 0 else {**hold, "fired": 0, "false": 0}
+    beats_hold, beats_common = _beats(own, hold), (_beats(own, common) if spec.counter_n > 0 else True)
     row["test"] = {"trades": own["trades"], "own_avg": own["avg"], "common_avg": common["avg"], "hold_avg": hold["avg"],
                    "own_false": own["false"], "common_false": common["false"], "own_fired": own["fired"],
                    "common_fired": common["fired"]}
     share = own["false"] / own["fired"] if own["fired"] else 0.0
     if own["trades"] < MIN_TEST_TRADES:
         row.update(verdict="KEEP_COMMON", why=f"Too few unseen trades to judge ({own['trades']}; {MIN_TEST_TRADES} are needed).")
-    elif own["avg"] <= hold["avg"]:
-        row.update(verdict="KEEP_COMMON", why="On the unseen days holding to the SMA cross did best"
+    elif own["fired"] < MIN_TEST_FIRED:
+        row.update(verdict="KEEP_COMMON", why=f"The learned exit closed only {own['fired']} unseen trade(s); too few to judge it ({MIN_TEST_FIRED} are needed).")
+    elif own["avg"] <= 0:
+        row.update(verdict="KEEP_COMMON", why="On the unseen days it lost money a trade, so it is not offered.")
+    elif not beats_hold:
+        row.update(verdict="KEEP_COMMON", why="On the unseen days holding to the SMA cross did as well or better"
                    + (": the counter-candle exit only cost money on this stock." if spec.counter_n > 0 and common["avg"] < hold["avg"] else "."))
-    elif own["avg"] <= common["avg"]:
+    elif not beats_common:
         row.update(verdict="KEEP_COMMON", why="On the unseen days the common setting did as well or better.")
     elif share > MAX_FALSE_SHARE:
         row.update(verdict="KEEP_COMMON", why=f"It closed too many trades that then came back ({own['false']} of {own['fired']}) on the unseen days.")
@@ -665,6 +714,7 @@ class OwnExitLearner:
         today = today or dt.datetime.now(IST).date()
         self.status, self.done, self.total = "RUNNING", 0, len(names)
         self.errors, self._stop = [], False
+        self.rows, self.answer = [], []  # the last job's rows belong to its own bot and day
         self.params = {"bot": int(bot), "bot_name": bot_name or f"Bot {bot}", "days": days, "asof": today.isoformat(),
                        "symbols": len(names)}
         self.started_at = dt.datetime.now(IST).isoformat(timespec="seconds")
@@ -729,46 +779,43 @@ class OwnExitLearner:
                     self.status = "DONE"
 
     def _fit_all(self, names, preps, specs, days: int, today: dt.date) -> list[dict]:
-        failed = {e["symbol"]: e["error"] for e in self.errors}
-        # The pool per candle size: every stock's recovered pullbacks (learning days only, and all days).
-        train_by, all_by, stocks_by = {}, {}, {}
-        cache = {}
-        for name in names:
-            prep = preps.get(name)
-            if prep is None or len(prep["sessions"]) < MIN_SESSIONS:
-                continue
-            all_legs = legs(prep)
-            cut = (2 * len(prep["sessions"])) // 3
-            train_days = set(prep["sessions"][:cut])
-            eps_all = episodes(prep, all_legs)
-            eps_train = episodes(prep, [g for g in all_legs if g["day"] in train_days])
-            cache[name] = (eps_train, eps_all)
-            m = prep["spec"].minutes
-            stocks_by[m] = stocks_by.get(m, 0) + 1
-        rows = []
-        for name in names:
-            prep = preps.get(name)
-            m = prep["spec"].minutes if prep else specs[name].minutes
-            pool_train = pool_all = None
-            if stocks_by.get(m, 0) >= POOL_MIN_STOCKS:
-                # The other stocks on the same candle (a stock is never pooled with itself).
-                pool_train = [e for other, (tr, _al) in cache.items() if other != name and preps[other]["spec"].minutes == m
-                              for e in tr if e["end"] == "RECOVERED"] or None
-                pool_all = [e for other, (_tr, al) in cache.items() if other != name and preps[other]["spec"].minutes == m
-                            for e in al] or None
-            try:
-                row = fit_stock(name, prep, pool_train, pool_all, days, today)
-            except Exception as exc:  # noqa: BLE001
-                log.exception("own exit: %s could not be fitted", name)
-                row = fit_stock(name, None)
-                row["why"] = f"Could not be worked out ({str(exc)[:120]})."
-            if name in failed:
-                row["error"] = failed[name]
-                row["why"] = f"No candles: {failed[name]}"
-            rows.append(row)
-        order = {"USE": 0, "KEEP_COMMON": 1, "FEW": 2}
-        rows.sort(key=lambda r: (order[r["verdict"]], r["symbol"]))
-        return rows
+        return fit_all([n for n in names if n in preps], preps, specs, days, today,
+                       {e["symbol"]: e["error"] for e in self.errors})
+
+
+def fit_all(names: list[str], preps: dict, specs: dict, days: int, today: dt.date, failed: dict | None = None) -> list[dict]:
+    """Every stock's row. The pool a stock leans on is the OTHER stocks' pullbacks on the same candle size; for the
+    levels used on its unseen days only their pullbacks from before its own `test_from` (no look-ahead through the
+    pool)."""
+    failed = failed or {}
+    eps_of: dict[str, list[dict]] = {}
+    for name in names:
+        prep = preps.get(name)
+        if prep is not None and len(prep["sessions"]) >= MIN_SESSIONS:
+            eps_of[name] = episodes(prep, legs(prep))
+    rows = []
+    for name in names:
+        prep = preps.get(name)
+        m = prep["spec"].minutes if prep else specs[name].minutes
+        others = [o for o in eps_of if o != name and preps[o]["spec"].minutes == m]
+        pool_train = pool_all = None
+        if prep is not None and len(others) + (1 if name in eps_of else 0) >= POOL_MIN_STOCKS and len(prep["sessions"]) >= MIN_SESSIONS:
+            test_from = prep["sessions"][(2 * len(prep["sessions"])) // 3]
+            pool_all = [e for o in others for e in eps_of[o]] or None
+            pool_train = [e for o in others for e in eps_of[o] if e["day"] < test_from] or None
+        try:
+            row = fit_stock(name, prep, pool_train, pool_all, days, today)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("own exit: %s could not be fitted", name)
+            row = fit_stock(name, None)
+            row["why"] = f"Could not be worked out ({str(exc)[:120]})."
+        if name in failed:
+            row["error"] = failed[name]
+            row["why"] = f"Could not be read: {failed[name]}"
+        rows.append(row)
+    order = {"USE": 0, "KEEP_COMMON": 1, "FEW": 2}
+    rows.sort(key=lambda r: (order[r["verdict"]], r["symbol"]))
+    return rows
 
 
 _LEARNER: OwnExitLearner | None = None

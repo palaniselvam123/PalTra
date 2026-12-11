@@ -2416,7 +2416,7 @@ def _gap_dict(row) -> dict:
         "time_stop_candles": loss_guard.time_candles(row),
         "own_exit": own_exit.on(row),
         "own_exit_replace": getattr(row, "own_exit_replace", True) is not False,
-        "own_exit_profile": getattr(row, "own_exit_profile", "") or "",
+        "own_exit_profile": own_exit.as_text(getattr(row, "own_exit_profile", "")),
         "time_stop_atr": loss_guard.time_atr(row),
         "loss_streak_max": loss_guard.streak_max(row),
         "loss_streak_pause_min": loss_guard.pause_minutes(row),
@@ -7767,9 +7767,11 @@ def _own_exit_spec(eng: StrategyEngine, cfg, symbol: str) -> dict:
     own = _cfg_for(cfg, symbol)
     return {
         "minutes": int(eng._exit_minutes(symbol, own)), "fast": int(own.sma_fast or 9), "slow": int(own.sma_slow or 21),
-        "counter_n": counter_candles.exit_count(own), "counter_rule": counter_candles.rule(own),
+        # The slow SMA exit replaces the counter-candle exit in the engine: the common baseline then has none.
+        "counter_n": 0 if recovery_mod.slow_exit_on(own) else counter_candles.exit_count(own), "counter_rule": counter_candles.rule(own),
         "counter_need_fast": counter_candles.need_fast(own), "counter_min_body": counter_candles.min_body(own),
         "use_stop": bool(getattr(own, "use_stop", True)), "atr_mult": float(own.atr_multiplier or 1.5),
+        "atr_period": int(own.atr_period or 14), "ha": heikin_ashi.on(own, "exit"),
     }
 
 
@@ -7781,9 +7783,11 @@ def _own_exit_view(with_rows: bool = True) -> dict:
     try:
         cfg = _bot_engine_for(bot).load_config()
         mode = (cfg.trading_mode or "PAPER").upper()
-        for name, fields in stock_settings(cfg).items():
-            profile = own_exit.parse(fields.get("own_exit_profile") or "") if fields.get("own_exit") else None
-            if profile:
+        for name in stock_settings(cfg):
+            # The merged settings, as the engine reads them (a stock's value equal to the shared one is not stored).
+            own = _cfg_for(cfg, name)
+            profile = own_exit.parse(own_exit.as_text(getattr(own, "own_exit_profile", ""))) if own_exit.on(own) else None
+            if profile and profile["sym"] == name.upper():
                 held[name.upper()] = profile["asof"]
     except KeyError:
         pass

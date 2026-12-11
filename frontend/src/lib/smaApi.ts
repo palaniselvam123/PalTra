@@ -2461,11 +2461,12 @@ export type OwnExitRow = {
   error?: string;
 };
 export type OwnExitView = {
-  status: "IDLE" | "RUNNING" | "DONE" | "STOPPED" | "FAILED";
+  status: "IDLE" | "RUNNING" | "DONE" | "FAILED";
   done: number;
   total: number;
-  errors: string[];
-  params: { bot?: number; bot_name?: string; days?: number; asof?: string };
+  errors: { symbol: string; error: string }[];
+  /** `stopped`: the job was stopped early; only the stocks read by then are listed. */
+  params: { bot?: number; bot_name?: string; days?: number; asof?: string; stopped?: boolean };
   mode: "PAPER" | "LIVE";
   started_at: string | null;
   finished_at: string | null;

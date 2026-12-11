@@ -138,8 +138,47 @@ def test_the_levels_used_on_unseen_days_do_not_depend_on_those_days():
     mixed = pd.concat([base[base["ts"] < cut], other[other["ts"] >= cut]], ignore_index=True)
     second = own_exit.fit_stock("QUICK", own_exit.prepare(mixed, spec(), days), asof=ASOF)
     assert first["q"] == second["q"] and first["need"] == second["need"]
-    if first["profile"] and second["profile"]:
-        assert json.loads(first["profile"])["train"] == json.loads(second["profile"])["train"]
+    assert first["train_usual"] is not None and first["train_usual"] == second["train_usual"]
+    assert json.loads(first["profile"])["train"] == first["train_usual"]
+
+
+def test_the_pool_never_carries_another_stocks_later_days_into_the_unseen_check():
+    days = weekdays(30)
+    preps = {"AAA": own_exit.prepare(tape(days, 2, seed=2), spec(), days),
+             "BBB": own_exit.prepare(tape(days, 3, seed=3), spec(), days),
+             # A newer stock: only the last 15 sessions, all inside AAA's unseen window or just before it.
+             "CCC": own_exit.prepare(tape(days[-15:], 2, seed=4), spec(), days)}
+    specs = {n: spec() for n in preps}
+    before = {r["symbol"]: r for r in own_exit.fit_all(list(preps), preps, specs, 30, ASOF)}
+    cut = int(dt.datetime.combine(days[20], dt.time(0, 0), tzinfo=IST).timestamp())
+    base, wild = tape(days[-15:], 2, seed=4), tape(days[-15:], 5, seed=8)
+    preps["CCC"] = own_exit.prepare(pd.concat([base[base["ts"] < cut], wild[wild["ts"] >= cut]], ignore_index=True), spec(), days)
+    after = {r["symbol"]: r for r in own_exit.fit_all(list(preps), preps, specs, 30, ASOF)}
+    assert before["AAA"]["test_from"] == days[20].isoformat() and before["AAA"]["weight"] < 1  # it does lean on the pool
+    for name in ("AAA", "BBB"):
+        assert before[name]["train_usual"] == after[name]["train_usual"], name
+        assert (before[name]["q"], before[name]["need"]) == (after[name]["q"], after[name]["need"])
+
+
+def test_random_prices_are_almost_never_offered_a_learned_exit():
+    """A stock with no pullback habit at all (a random walk) must not pass the unseen-days check by luck."""
+    days = weekdays(40)
+    used = 0
+    for seed in range(12):
+        rng = np.random.default_rng(100 + seed)
+        rows, price = [], 500.0
+        for d in days:
+            t0 = int(dt.datetime.combine(d, dt.time(9, 15), tzinfo=IST).timestamp())
+            for i in range(0, 375, 5):
+                o, price = price, price + rng.normal(0, 0.6)
+                rows.append({"ts": t0 + i * 60, "open": o, "high": max(o, price) + 0.1, "low": min(o, price) - 0.1,
+                             "close": price, "volume": 1000 * (i + 1)})
+        walk = pd.DataFrame(rows)
+        row = own_exit.fit_stock("RANDOM", own_exit.prepare(walk, spec(minutes=5, fast=9, counter_n=3, atr_mult=1.5), days), asof=ASOF)
+        used += row["verdict"] == "USE"
+        if row["verdict"] == "USE":
+            assert row["test"]["own_avg"] > 0 and row["test"]["own_fired"] >= own_exit.MIN_TEST_FIRED
+    assert used <= 1, used
 
 
 def test_too_little_history_gives_no_profile_and_few_pullbacks_lean_on_the_pool():
@@ -195,7 +234,9 @@ async def test_the_job_reads_fits_and_saves_and_a_failed_download_changes_nothin
     one = vars(spec())
     with pytest.raises(ValueError):
         job.start({}, fetch, 30, 1)
-    job.start({"quick": one, "SLOW": one, "BROKEN": one}, fetch, 30, 1, "Bot 1", today=today)
+    job.rows, job.answer = [{"symbol": "OLD"}], ["old"]
+    started = job.start({"quick": one, "SLOW": one, "BROKEN": one}, fetch, 30, 1, "Bot 1", today=today)
+    assert job.rows == [] and job.answer == [] and started["rows"] == []  # the last job's rows never show under this one
     with pytest.raises(RuntimeError):
         job.start({"QUICK": one}, fetch, 30, 1)
     for _ in range(400):
@@ -207,6 +248,7 @@ async def test_the_job_reads_fits_and_saves_and_a_failed_download_changes_nothin
     rows = {r["symbol"]: r for r in view["rows"]}
     assert set(rows) == {"QUICK", "SLOW", "BROKEN"}
     assert rows["BROKEN"]["verdict"] == "FEW" and "Log in" in rows["BROKEN"]["error"] and rows["BROKEN"]["profile"] == ""
+    assert "Could not be read" in rows["BROKEN"]["why"]
     assert rows["QUICK"]["usual"]["n"] < rows["SLOW"]["usual"]["n"] and view["answer"]
     # The last job is read back after a restart.
     again = own_exit.OwnExitLearner()
@@ -273,7 +315,8 @@ async def test_a_usual_pullback_is_held_and_one_beyond_it_closes_as_own_exit(mon
     import flow_exit
 
     assert {"own_exit", "own_exit_replace", "own_exit_profile"} <= set(STOCK_FIELDS) <= set(SNAPSHOT_FIELDS) | set(STOCK_FIELDS)
-    assert exit_join.KEYS["OWN"] == ("OWN_EXIT",) and "OWN_EXIT" in flow_exit.CONFIRM_REASONS
+    # It always closes on its own: never a vote in a "How exits combine" group.
+    assert exit_join.key_for("OWN_EXIT") is None and "OWN_EXIT" in flow_exit.CONFIRM_REASONS
     assert "OWN_EXIT" not in _STOP_FILLS
     eng, database = await _trade(monkeypatch, tmp_path)
     top = RISE[-1]
@@ -315,6 +358,65 @@ async def test_the_fixed_counter_exit_runs_as_before_when_the_own_exit_is_idle_o
     await _candles(eng, monkeypatch, [top - 0.2, top - 0.4])
     assert "ACME" not in eng.positions and _reason(database) == "COUNTER_CANDLES"
     database.reset_engine()
+
+
+@pytest.mark.asyncio
+async def test_the_fixed_exits_keep_running_while_the_own_exit_cannot_judge_or_an_and_group_needs_them(monkeypatch, tmp_path):
+    from strategy_engine import _cfg_for
+
+    eng, database = await _trade(monkeypatch, tmp_path)
+    cfg = _cfg_for(eng.load_config(), "ACME")
+    eng._focus = "ACME"
+    assert eng._own_exit_replaces(cfg, "ACME") is True
+    # Too few closed candles for the learned exit to read: the fixed exits are not skipped.
+    short = _frame(RISE[-10:], start=dt.time(10, 50))
+    eng._frames["ACME"], eng._tapes["ACME"] = short, short
+    assert eng._own_exit_replaces(cfg, "ACME") is False
+    full = _frame(RISE, start=dt.time(10, 30))
+    eng._frames["ACME"], eng._tapes["ACME"] = full, full
+    # An AND group that counts on the counter-candle exit keeps it voting.
+    cfg.exit_join, cfg.exit_group = "AND", "CROSS,COUNTER"
+    assert eng._own_exit_replaces(cfg, "ACME") is False
+    cfg.exit_group = "CROSS,EMA"
+    assert eng._own_exit_replaces(cfg, "ACME") is True
+    # A profile saved as an object (a settings import) is read, not a crash.
+    cfg.own_exit_profile = json.loads(profile())
+    assert eng._own_exit_rules(cfg, "ACME")["levels"]["n"] == 3
+    database.reset_engine()
+
+
+@pytest.mark.asyncio
+async def test_the_sma_turn_exits_are_replaced_too_and_come_back_when_the_own_exit_is_idle(monkeypatch, tmp_path):
+    seen = []
+
+    async def run(change):
+        patient = profile(need=4, all={"n": 12, "d": 6.0, "t": 2.0, "u": 12}, train={"n": 12, "d": 6.0, "t": 2.0, "u": 12})
+        settings = dict(slope_exit=True, slope_turn=True, slope_turn_pct=0.001, counter_exit_count=0,
+                        own_exit_profile=patient)
+        eng, database = await _trade(monkeypatch, tmp_path, **{**settings, **change})
+        top = RISE[-1]
+        fall = [top - 0.6 * (i + 1) for i in range(6)]
+        for i in range(1, len(fall) + 1):
+            if "ACME" not in eng.positions:
+                break
+            from strategy_engine import _cfg_for
+
+            frame = _frame(RISE + fall[:i], start=dt.time(10, 30))
+            eng._frames["ACME"], eng._tapes["ACME"] = frame, frame
+            clock = dt.datetime.combine(DAY, dt.time(11, 0, 5), tzinfo=IST) + dt.timedelta(minutes=i)
+            monkeypatch.setattr("strategy_engine._ist_now", lambda clock=clock: clock)
+            eng._focus, eng.ltp = "ACME", float(frame["close"].iloc[-1])
+            cfg = _cfg_for(eng.load_config(), "ACME")
+            await eng._watch_own_exit(cfg)
+            if "ACME" in eng.positions:
+                await eng._watch_slope_exit(cfg)
+        seen.append(None if "ACME" in eng.positions else _reason(database))
+        database.reset_engine()
+
+    await run({})  # a usable, very patient profile: the SMA 9 turn exit is skipped, the trade is held
+    await run({"own_exit_replace": False})
+    await run({"own_exit_profile": profile(m=5)})
+    assert seen[0] is None and seen[1] == seen[2] and str(seen[1]).startswith("SMA9_"), seen
 
 
 @pytest.mark.asyncio
@@ -374,6 +476,14 @@ def test_api_settings_round_trip_and_the_learning_routes(tmp_path, monkeypatch):
         assert client.put("/api/config/stock/SBIN", json={"own_exit_profile": "{bad"}).status_code == 422
         cleared = client.put("/api/config/stock/SBIN", json={"own_exit_profile": ""})
         assert cleared.status_code == 200 and '\\"sym\\"' not in json.dumps(client.get("/api/config/stock/SBIN").json())
+        # "In use" follows the merged settings: with the shared switch on, only the profile is stored on the stock.
+        client.put("/api/config", json={"own_exit": True})
+        client.put("/api/config/stock/SBIN", json={"own_exit": True, "own_exit_profile": text})
+        own_exit.learner().rows = [{"symbol": "SBIN"}, {"symbol": "TCS"}]
+        in_use = {r["symbol"]: r["in_use_asof"] for r in client.get("/api/own-exit").json()["rows"]}
+        assert in_use == {"SBIN": "2026-09-01", "TCS": None}
+        own_exit.learner().rows = []
+        client.put("/api/config/stock/SBIN", json={"own_exit_profile": ""})
         idle = client.get("/api/own-exit").json()
         assert idle["status"] == "IDLE" and idle["rows"] == [] and idle["mode"] == "PAPER"
         monkeypatch.setattr(main, "market_is_open", lambda *a, **k: False)

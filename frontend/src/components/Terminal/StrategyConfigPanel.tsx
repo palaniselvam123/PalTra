@@ -7357,7 +7357,7 @@ function OwnExitCard({ form, set, isOwn, stock }: GuardProps & { stock: string |
               <span className="ml-2">Then press Save.</span>
             </>
           ) : profile ? (
-            <p className="text-amber-300">{stock} has a learned exit saved, but it cannot be read here. Learn it again on the card below.</p>
+            <p className="text-amber-300">{stock} has a learned exit saved, but it cannot be read here. Learn it again on Settings → Bots → Each stock&apos;s own exit (link below).</p>
           ) : (
             <p>{stock} has no learned exit yet, so this switch changes nothing for it.</p>
           )}

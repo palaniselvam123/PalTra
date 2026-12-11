@@ -134,6 +134,7 @@ export function StockOwnExit() {
   };
   const replaced = (name: string) =>
     `While this is on, ${name} counter-candle exit and SMA 9 turn / bend / V-turn / deceleration exits are not used; the stop, targets and other exits stay. ` +
+    `What follows those exits does not follow this one: no reverse on exit, no counter-candle re-entry, no hand-off to Bot 2 after a losing V-turn, and the buyers / sellers hold on the counter-candle exit is not read. ` +
     `You can change that with the tick box under Settings → Strategy → 3. When to exit → Each stock's own exit.`;
   const use = async (r: OwnExitRow) => {
     if (!usable(r) || live || !r.usual) return;
@@ -235,8 +236,8 @@ export function StockOwnExit() {
         </p>
       ) : null}
       {error ? <p className="mt-2 text-xs text-loss">{error}</p> : null}
-      {data?.status === "FAILED" ? <p className="mt-2 text-xs text-loss">The last run did not finish. {data.errors[0] ?? ""}</p> : null}
-      {data?.status === "STOPPED" ? <p className="mt-2 text-xs text-amber-300">The last run was stopped before it finished.</p> : null}
+      {data?.status === "FAILED" ? <p className="mt-2 text-xs text-loss">The last run did not finish. {data.errors[data.errors.length - 1]?.error ?? ""}</p> : null}
+      {data?.status === "DONE" && data.params.stopped ? <p className="mt-2 text-xs text-amber-300">The last run was stopped early: only the stocks read by then are listed.</p> : null}
 
       {data && all.length ? (
         <div className="mt-4 text-xs text-slate-300">
@@ -250,7 +251,7 @@ export function StockOwnExit() {
             {testFrom ? ` · days it did not learn from: ${shortDay(testFrom)} onwards` : ""}
           </p>
           {stale ? <p className="mt-2 text-amber-300">Learned more than {STALE_DAYS} days ago: learn again, a stock&apos;s habits change.</p> : null}
-          {noCandles ? <p className="mt-2 text-amber-300">No candles for {noCandles} stock(s): log in to Groww (Settings → Account → Broker keys) and learn again.</p> : null}
+          {noCandles ? <p className="mt-2 text-amber-300">{noCandles} stock(s) could not be read (hover the row for why). If Groww is not logged in, log in (Settings → Account → Broker keys) and learn again.</p> : null}
           {live ? (
             <p className="mt-2 text-amber-300">
               Bot {jobBot} is LIVE: prove it on a practice bot first, then Copy settings. &quot;Use on this stock&quot; is off here.
@@ -272,7 +273,6 @@ export function StockOwnExit() {
               type="button"
               onClick={() => void useAll()}
               disabled={live || busy || running || !passed.length}
-              aria-label={`Use on all that passed: ${passed.length} stock(s)`}
               title="Save the learned exit for every stock whose answer is Use (asks first)"
               className={btn}
             >
