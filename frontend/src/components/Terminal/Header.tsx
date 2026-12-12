@@ -25,9 +25,11 @@ import { ReviewCards } from "./ReviewCard";
 import { ownSummary } from "./StrategyConfigPanel";
 import { ArmPrompt } from "./ArmPrompt";
 import { inTab, type TerminalTab } from "./SectionTabs";
+import { TRADE_LIST_MAX } from "@/lib/limits";
+import { NewTag } from "@/components/ui/NewTag";
 
 const DEFAULTS = ["KIRLOSFER", "ANTELOPUS"];
-const ARM_LIMIT = 24;
+const ARM_LIMIT = TRADE_LIST_MAX;
 // The research desk shares the live bot's Groww quota, so it arms fewer stocks.
 const RESEARCH_ARM_LIMIT = 10;
 // The MCX desk can arm every commodity it knows.
@@ -938,6 +940,7 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
                 <span className="ml-auto shrink-0 text-xs font-normal text-slate-400">
                   <span className="font-semibold text-emerald-300">{armedList.length}</span>
                   {folded ? " armed" : ` of ${armLimit} armed for trading`}
+                  {folded ? null : <NewTag id="fifty-stocks" />}
                   {folded && openCount > 0 ? (
                     <>
                       {" · "}

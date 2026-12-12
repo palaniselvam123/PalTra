@@ -6,6 +6,7 @@ import clsx from "clsx";
 import type { SmaState } from "@/lib/smaApi";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SideBadge } from "./ui";
+import { TRADE_LIST_MAX } from "@/lib/limits";
 
 type Props = {
   state: SmaState | null;
@@ -338,7 +339,7 @@ function HowItWorks() {
           className="absolute left-1/2 top-full z-40 mt-2 w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border border-white/15 bg-[#131722] p-4 text-sm leading-relaxed text-slate-300 shadow-2xl sm:left-0 sm:translate-x-0"
         >
           <ul className="list-disc space-y-1.5 pl-4">
-            <li>Switch a stock to <b className="text-emerald-300">Armed for trading</b> so the bot may order it, up to 24 at once. "Show on chart" only changes the chart.</li>
+            <li>Switch a stock to <b className="text-emerald-300">Armed for trading</b> so the bot may order it, up to {TRADE_LIST_MAX} at once. "Show on chart" only changes the chart.</li>
             <li>Buy and sell both wait for the next SMA 9 / SMA 21 cross on a closed 1-minute candle.</li>
             <li>Telegram warns about 3 minutes before a likely cross; the order still waits for the cross.</li>
             <li><b>Force order</b> orders the chart stock now from the current SMA side.</li>

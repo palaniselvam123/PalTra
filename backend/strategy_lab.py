@@ -48,6 +48,7 @@ import json
 import logging
 import math
 import os
+import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -2578,6 +2579,59 @@ def _trades_path(job_id: str) -> Path:
     return _data_dir() / f"{job_id}.json.gz"
 
 
+def _part_path(job_id: str) -> Path:
+    """The trades of the stocks read so far while a run reads (kept every PART_EVERY_SEC), so a run cut short by a
+    restart can carry on from there."""
+    return _data_dir() / f"{job_id}.part.json.gz"
+
+
+#: How often a running read saves the stocks read so far (seconds), so a restart loses at most this much work.
+PART_EVERY_SEC = 20
+#: The states a run can be carried on from.
+RESUMABLE = ("INTERRUPTED", "STOPPED", "FAILED")
+
+
+def _version() -> str:
+    try:
+        import server_role
+
+        return server_role.app_version()
+    except Exception:  # noqa: BLE001 - a note only
+        return "dev"
+
+
+def interrupted_why(job: dict, version_now: str) -> str:
+    """Why a run that was reading is no longer reading: the server process ended under it. A different app version at
+    the next start means a deploy; the same version a restart (a crash, the machine stopped or restarted)."""
+    was = str(job.get("app_version") or "")
+    at = str(job.get("progress_at") or job.get("started_at") or "")[11:16]
+    when = f" (last progress saved at {at})" if at else ""
+    if was and version_now and was != version_now:
+        return (f"A new version of the app was deployed while it was reading{when}: the server restarts on every "
+                f"deploy and a read in progress stops with it.")
+    if was:
+        return (f"The server restarted while it was reading{when}: a crash, a restart or the machine being stopped "
+                f"ends a read in progress.")
+    return "The server restarted while it was reading (a deploy, a crash or the machine being stopped)."
+
+
+def remaining(job: dict) -> list[str]:
+    """The stocks a resumed run still has to read (in the run's order). With auto-arm picks, before every day is
+    picked, every stock is still needed for the picking."""
+    done = {str(s).upper() for s in job.get("read") or []}
+    if job.get("pick") is not None:
+        picks = job.get("picks") or {}
+        if len(picks) < len(job.get("days") or []):
+            return list(job.get("symbols") or [])
+        chosen = sorted({str(p.get("symbol")).upper() for got in picks.values() for p in got or []})
+        return [s for s in chosen if s not in done]
+    return [s for s in job.get("symbols") or [] if str(s).upper() not in done]
+
+
+def can_resume(job: dict) -> bool:
+    return job.get("status") in RESUMABLE and bool(remaining(job))
+
+
 class StrategyLab:
     """One job at a time: download (cached), read each stock, keep the base trades. Memory plus disk."""
 
@@ -2600,6 +2654,8 @@ class StrategyLab:
             for j in self.jobs:
                 if j.get("status") == "RUNNING":
                     j["status"] = "INTERRUPTED"
+                    j["why"] = interrupted_why(j, _version())
+                    j["finished_at"] = j.get("progress_at") or j.get("finished_at")
 
     def _save(self) -> None:
         try:
@@ -2645,16 +2701,76 @@ class StrategyLab:
         return None
 
     def view(self) -> dict:
-        return {"running": self.running, "current": self.current, "jobs": list(reversed(self.jobs[-KEEP_JOBS:]))}
+        jobs = [{**j, "resumable": can_resume(j), "left": len(remaining(j))} for j in reversed(self.jobs[-KEEP_JOBS:])]
+        current = None
+        if self.current is not None:
+            current = {**self.current, "resumable": can_resume(self.current), "left": len(remaining(self.current))}
+        return {"running": self.running, "current": current, "jobs": jobs}
+
+    def _part_rows(self, job_id: str) -> list[dict]:
+        """The trades a cut-short run had kept: the part file while it read, else the table a Stop saved."""
+        for path in (_part_path(job_id), _trades_path(job_id)):
+            try:
+                with gzip.open(path, "rt") as fh:
+                    rows = json.load(fh)
+            except (OSError, ValueError):
+                continue
+            if isinstance(rows, list):
+                return rows
+        return []
+
+    def _save_part(self, job: dict, rows: list[dict]) -> None:
+        job["progress_at"] = dt.datetime.now(IST).isoformat(timespec="seconds")
+        try:
+            _data_dir().mkdir(parents=True, exist_ok=True)
+            tmp = _part_path(job["id"]).with_suffix(".tmp")
+            with gzip.open(tmp, "wt") as fh:
+                json.dump(rows, fh)
+            tmp.replace(_part_path(job["id"]))
+        except OSError as exc:
+            log.warning("strategy lab: could not save the progress: %s", exc)
+        self._save()
+
+    def resume(self, job_id: str, cfg_for, fetch, wait=None, pick_rule=None) -> dict:
+        """Carry on a run cut short (a deploy, a restart, Stop, a failure): only the stocks not read yet are read
+        (stocks that failed are tried again); the trades already kept stay. Same days, bot and numbers."""
+        if self.running:
+            raise RuntimeError("A Strategy lab run is already going. Stop it or wait for it to finish.")
+        job = self.job(job_id)
+        if job is None:
+            raise LookupError("No such run.")
+        if job.get("status") not in RESUMABLE:
+            raise ValueError("Only a run that was interrupted, stopped or failed can be resumed.")
+        if job.get("pick") is not None and pick_rule is None:
+            raise ValueError("This run picked its stocks like the auto-arm; its rule is not saved, so read it again.")
+        left = remaining(job)
+        if not left:
+            raise ValueError("Every stock of this run is read already.")
+        days = [dt.date.fromisoformat(d) for d in job.get("days") or []]
+        if not days:
+            raise ValueError("This run has no days saved.")
+        rows = self._part_rows(job_id) if job.get("read") else []
+        if not job.get("read"):
+            job["read"] = []  # saved before progress was kept: read every stock again
+        job.update(status="RUNNING", finished_at=None, why=None, errors=[], app_version=_version(),
+                   resumed=int(job.get("resumed") or 0) + 1)
+        job["resumed_at"] = dt.datetime.now(IST).isoformat(timespec="seconds")
+        self.current = job
+        self._stop = False
+        self._save()
+        names = list(job.get("symbols") or [])
+        self._task = asyncio.create_task(self._run(job, names, days, cfg_for, fetch, wait, pick_rule, rows=rows))
+        return job
 
     def delete(self, job_id: str) -> bool:
         before = len(self.jobs)
         self.jobs = [j for j in self.jobs if j.get("id") != job_id]
         self._trades.pop(job_id, None)
-        try:
-            _trades_path(job_id).unlink(missing_ok=True)
-        except OSError:
-            pass
+        for path in (_trades_path(job_id), _part_path(job_id)):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
         self._save()
         return len(self.jobs) < before
 
@@ -2709,6 +2825,11 @@ class StrategyLab:
             "phase": "pick" if pick_rule is not None else "read",
             # The bot's settings in use that the lab does not play (not_played_all), so the page can say why a backtest differs.
             "not_played": list(not_played or []),
+            # Kept for Resume: the app version it started on (a different one at the next start = a deploy), the
+            # stocks read so far (successes only; a stock that failed is tried again) and when progress was saved.
+            "app_version": _version(),
+            "read": [],
+            "progress_at": None,
         }
         self.jobs.append(job)
         self.jobs = self.jobs[-KEEP_JOBS:]
@@ -2724,15 +2845,20 @@ class StrategyLab:
 
     async def _pick(self, job: dict, names: list[str], days: list[dt.date], fetch, wait, rule) -> tuple[dict, dict]:
         """Every stock's tape, then each day's auto-arm picks (auto_arm.picks_for_day, the auto-arm replay's own
-        reading). Returns (tapes, {day ISO: [{symbol, at, side, why}]})."""
+        reading). Returns (tapes, {day ISO: [{symbol, at, side, why}]}). A resumed run keeps the days already picked;
+        once every day is, only the picked stocks still to read are loaded (from the day cache)."""
         import auto_arm
 
         first = days[0] - dt.timedelta(days=TAPE_DAYS)
         tapes: dict[str, pd.DataFrame] = {}
+        have = dict(job.get("picks") or {})
+        if all(d.isoformat() in have for d in days):
+            done = {str(s).upper() for s in job.get("read") or []}
+            names = sorted({p["symbol"] for got in have.values() for p in got} - done)
         job["phase"], job["done"], job["total"] = "load", 0, len(names)
         for name in names:
             if self._stop:
-                return tapes, {}
+                return tapes, have
             try:
                 if wait is not None:
                     await wait()
@@ -2743,22 +2869,30 @@ class StrategyLab:
                 job["errors"].append({"symbol": name, "error": str(exc)[:200]})
             job["done"] += 1
             await asyncio.sleep(0)
-        picks: dict[str, list[dict]] = {}
+        picks: dict[str, list[dict]] = have
         job["phase"], job["done"], job["total"] = "pick", 0, len(days)
         for day in days:
             if self._stop:
                 break
+            if day.isoformat() in picks:
+                job["done"] += 1
+                continue
             got = await asyncio.to_thread(auto_arm.picks_for_day, tapes, day, rule)
             picks[day.isoformat()] = [{k: p.get(k) for k in ("symbol", "at", "side", "why")} for p in got]
             job["picks"] = picks
             job["done"] += 1
+            self._save()  # a restart keeps the days picked
             await asyncio.sleep(0)
         return tapes, picks
 
-    async def _run(self, job: dict, names: list[str], days: list[dt.date], cfg_for, fetch, wait, rule=None) -> None:
+    async def _run(
+        self, job: dict, names: list[str], days: list[dt.date], cfg_for, fetch, wait, rule=None, rows: list[dict] | None = None,
+    ) -> None:
         first = days[0] - dt.timedelta(days=TAPE_DAYS)
         last = days[-1]
-        rows: list[dict] = []
+        rows = list(rows or [])
+        job.setdefault("read", [])
+        saved_at = time.monotonic()
         settings: dict | None = None
         choice: dict | None = None
         tapes: dict[str, pd.DataFrame] = {}
@@ -2773,7 +2907,11 @@ class StrategyLab:
                         cfg0 = with_candle(cfg0, int(job["minutes"]))
                     settings, choice = lab_settings(cfg0), choice_from_cfg(cfg0)
                 names = chosen
-                job["phase"], job["done"], job["total"] = "read", 0, len(names)
+            done = {str(s).upper() for s in job.get("read") or []}
+            if job.get("settings") is not None and settings is None:  # resumed: keep the first read's settings
+                settings, choice = job.get("settings"), job.get("choice")
+            job["phase"], job["done"], job["total"] = "read", len(done & set(names)), len(names)
+            names = [n for n in names if n not in done]
             for name in names:
                 if self._stop:
                     break
@@ -2795,19 +2933,32 @@ class StrategyLab:
                     if settings is None:
                         settings = s
                         choice = choice_from_cfg(cfg)
+                        job["settings"], job["choice"] = settings, choice
+                    job["read"].append(name)
                 except Exception as exc:  # noqa: BLE001 - one stock never stops the run
                     job["errors"].append({"symbol": name, "error": str(exc)[:200]})
                 job["done"] += 1
                 job["trades"] = len(rows)
+                if time.monotonic() - saved_at >= PART_EVERY_SEC:
+                    await asyncio.to_thread(self._save_part, job, rows)
+                    saved_at = time.monotonic()
                 await asyncio.sleep(0)
             job["settings"] = settings
             job["choice"] = choice
             job["status"] = "STOPPED" if self._stop else "DONE"
+            if self._stop:
+                job["why"] = "Stopped with the Stop button."
             self._keep_trades(job["id"], rows)
+            try:
+                _part_path(job["id"]).unlink(missing_ok=True)
+            except OSError:
+                pass
         except Exception as exc:  # noqa: BLE001
             log.exception("strategy lab run failed")
             job["errors"].append({"symbol": "", "error": str(exc)[:200]})
             job["status"] = "FAILED"
+            job["why"] = f"The read failed: {str(exc)[:160]}"
+            await asyncio.to_thread(self._save_part, job, rows)
         finally:
             job["finished_at"] = dt.datetime.now(IST).isoformat(timespec="seconds")
             job["errors"] = job["errors"][-30:]

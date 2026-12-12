@@ -153,11 +153,11 @@ def test_a_batch_is_never_bigger_than_a_replay_takes(store):
 
     assert sr.MAX_BATCH == MAX_TRADE_SYMBOLS
     assert max(sr.BATCH_CHOICES) <= MAX_TRADE_SYMBOLS
-    item = sr.new("2026-10-01", "2026-10-10", [f"S{i}" for i in range(218)], 1, 25, False)
+    item = sr.new("2026-10-01", "2026-10-10", [f"S{i}" for i in range(218)], 1, 60, False)
     assert item["batch"] == MAX_TRADE_SYMBOLS
     assert all(len(r["symbols"]) <= MAX_TRADE_SYMBOLS for r in item["runs"])
     assert sum(len(r["symbols"]) for r in item["runs"]) == 218
-    assert len(item["runs"]) == 10
+    assert len(item["runs"]) == 5
 
 
 @pytest.mark.asyncio

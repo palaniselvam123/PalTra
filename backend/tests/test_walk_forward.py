@@ -120,7 +120,7 @@ def test_a_start_that_cannot_work_is_refused_in_plain_words():
     assert len(job["candidates"]) == 2 and job["total"] == 2 * 22 and job["candidates"][1]["label"] == "candle_minutes 5"
     for change, word in [
         ({"symbols": []}, "at least one stock"),
-        ({"symbols": [f"S{i}" for i in range(30)]}, "At most 24"),
+        ({"symbols": [f"S{i}" for i in range(60)]}, "At most 50"),
         ({"last": dt.date(2026, 9, 3)}, "trading days"),
         ({"train": 30}, "more than"),
         ({"params": [{"field": "candle_minutes", "values": [1]}]}, "Nothing to compare"),
