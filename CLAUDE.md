@@ -590,6 +590,27 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   start=&end=&bots=&strategies=&sources=&runs=&starred=&basis=&min_days=`. Page `/terminal/best-stocks/`
   (`components/Terminal/BestStocks.tsx`, linked from the Backtests tab's Compare bar, `?runs=` = the ticked runs): filters,
   plain-words summary, sortable table with a day strip, CSV, tick boxes, Arm / Arm ticked (`useArming`). No order path.
+- `backend/strategy_router.py` – **Stock-to-strategy router** (read-only; owner's request: replace the hand-built hand-off
+  rules with something measured; nothing is armed, moved or ordered by it). `observations`: every saved backtest run
+  (`stock_leaders.all_runs`, strategy = its settings' `fingerprint`) gives, per stock and finished day it played, the P&L
+  of the trades entered at or after the decision time (`decide_at`, 09:45): a plain run's stock with no trade is ₹0, a pick
+  run (`scalp_pick`) counts only the stocks it traded that day, the newest run of a strategy wins, `REPLAY_STOPPED` rows
+  are left out. `day_kind` (per stock-day, from the strategy lab's day cache, `strategy_lab._read_cached_days`, never
+  downloaded): `GAP` (open ≥ `GAP_PCT` 1 % from the previous close), else `TREND` (morning to the decision time moved ≥
+  `TREND_MOVE_PCT` 0.4 % with efficiency ≥ `TREND_EFF` 0.35), else `CHOP`; no candles = `UNKNOWN`. `Model`: a
+  stock-strategy-kind's average day P&L shrunk toward the stock-strategy average by n ÷ (n + `SHRINK` 5), itself shrunk
+  toward the strategy across all stocks; candidates need `MIN_STOCK_DAYS` 3 days on the stock; "leave it flat" (₹0) is
+  always one (`FLAT`). `walk`: days in order, each stock-day with two or more strategies picked from the earlier days only
+  and scored against the strategy best overall up to then on the same stock-days; `USE` only with `MIN_SCORED` 20
+  scored stock-days, a mean gain above 0 at t ≥ `MIN_T` 2 and a gain in both halves of the days, else `NOT_YET` with why.
+  `propose`: each stock armed on Bots 1-5, today's kind (from the bots' `_tapes` once the decision time passed,
+  `main._today_kinds`), the best strategy and the bots whose settings now have that fingerprint (`settings_snapshot`;
+  per-stock settings not read): `MOVE` / `UNARM` (every strategy loses on it) / `KEEP` / `NO_BOT`, with the gain a day
+  against its bot now. `GET /api/router` (the last report), `POST /api/router/run` {decide_at, basis, start, end}
+  (background, one at a time, 409 while working). Settings → Bots, "Which bot for which stock (router)"
+  (`components/Settings/StrategyRouter.tsx`, anchor `#strategy-router`): the verdict, the proposals and, only with `USE`,
+  Move / Take it off buttons that arm on the target and unarm from the source through the usual trade-symbol routes,
+  PAPER bots only (a LIVE bot is refused on the page and by the routes without `confirm_live`).
 - `backend/replay.py` – "Replay a past day": a separate `ReplayEngine`
   (subclass of `StrategyEngine`) plays a past session's Groww 1-minute
   candles on its own clock (`_now`), through `ReplayBroker`, which fills

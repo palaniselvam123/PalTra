@@ -101,6 +101,7 @@ import carry_scan
 import turn_scan
 import bot_scan
 import stock_net
+import strategy_router
 import own_exit
 import candles as candles_mod
 import groww_pressure
@@ -9261,6 +9262,88 @@ def _stock_net_days(source: str, runs: list[int], days: int) -> dict[str, list[d
         kept = open_pnl_log.closed_days()
         built = [d for d in built if d["key"] in kept][-days:]
     return stock_net.stock_days(built, pnl_dashboard.GRID)
+
+
+class RouterRun(BaseModel):
+    decide_at: str = Field(default="09:45", pattern=r"^(09|1[0-4]):[0-5][0-9]$")
+    basis: Literal["gross", "net"] = "gross"
+    start: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    end: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+_router_state: dict = {"status": "IDLE", "result": None, "error": None, "at": None}
+_router_lock = asyncio.Lock()
+
+
+def _today_kinds(bots: dict, symbols: set[str], decide_at: str) -> dict[str, str]:
+    """Today's kind of day for each armed stock, from the bots' own 1-minute candles, once the decision time passed."""
+    at = strategy_router._time(decide_at)
+    now = dt.datetime.now(IST)
+    if now.time() < at:
+        return {}
+    out: dict[str, str] = {}
+    for sym in symbols:
+        tape = None
+        for eng in bots.values():
+            got = (getattr(eng, "_tapes", {}) or {}).get(sym)
+            if got is not None and not got.empty:
+                tape = got
+                break
+        if tape is None or "ts" not in tape.columns:
+            continue
+        midnight = int(dt.datetime.combine(now.date(), dt.time(0, 0), tzinfo=IST).timestamp())
+        today = tape[tape["ts"] >= midnight]
+        before = tape[tape["ts"] < midnight]
+        if today.empty:
+            continue
+        prev = float(before["close"].iloc[-1]) if not before.empty else None
+        out[sym] = strategy_router.day_kind(today, prev, at)[0]
+    return out
+
+
+async def _router_work(body: RouterRun) -> None:
+    bots = _bots_by_number()
+    configs, modes, armed = {}, {}, {}
+    for number, eng in bots.items():
+        try:
+            cfg = await asyncio.to_thread(eng.load_config)
+        except Exception:  # noqa: BLE001
+            continue
+        configs[number] = settings_snapshot(cfg)
+        modes[number] = (cfg.trading_mode or "PAPER").upper()
+        for sym in trade_names(cfg):
+            armed.setdefault(sym.upper(), []).append(number)
+    today = _today_kinds(bots, set(armed), body.decide_at)
+    try:
+        result = await asyncio.to_thread(
+            strategy_router.run, body.decide_at, body.basis, body.start, body.end, configs, modes, armed, today,
+        )
+        _router_state.update(status="DONE", result=result, error=None, at=time.time())
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("strategy router failed")
+        _router_state.update(status="FAILED", error=str(exc) or type(exc).__name__, at=time.time())
+
+
+@app.get("/api/router")
+async def router_get():
+    """Stock-to-strategy router (strategy_router.py): the last report (the walk-forward check, each strategy, where each
+    armed stock should go). Read-only: nothing is armed, moved or ordered."""
+    return _router_state
+
+
+@app.post("/api/router/run")
+async def router_run(body: RouterRun):
+    """Work the router out again from every saved backtest (in the background; poll GET /api/router)."""
+    if _router_lock.locked():
+        raise HTTPException(409, "The router is already working it out.")
+
+    async def go():
+        async with _router_lock:
+            await _router_work(body)
+
+    _router_state.update(status="RUNNING", error=None)
+    asyncio.create_task(go())
+    return _router_state
 
 
 @app.get("/api/stock-net/best")
