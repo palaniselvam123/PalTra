@@ -1568,6 +1568,8 @@ class StrategyEngine:
         self._stock_day_gross: dict[str, float] = {}
         self._stock_day_best: dict[str, float] = {}
         self._stock_day_done: dict[str, str] = {}
+        # The last minute each stock's day net was judged (judged once a minute, like the card's P&L points).
+        self._stock_day_minute: dict[str, str] = {}
         # Entries per stock today (per-stock cap, max_trades_per_stock); counted with trades_today.
         self._stock_trades: dict[str, int] = {}
         # When each stock's last trade closed today (reentry_wait.py: wait N candles before the next entry).
@@ -1938,6 +1940,7 @@ class StrategyEngine:
             self._stock_day_gross.clear()
             self._stock_day_best.clear()
             self._stock_day_done.clear()
+            self._stock_day_minute.clear()
             self._last_exit.clear()
             self._trend_sent.clear()
             self._stock_losses.clear()
@@ -7242,8 +7245,11 @@ class StrategyEngine:
         return day
 
     async def _watch_stock_day(self, cfg: BotConfig) -> None:
-        """Every price: the per-stock day net / day loss (stock_day_net.py). The stock's day P&L at or under its net (or
-        its day loss) closes it, and it takes no new entry for the rest of the day."""
+        """Once a minute (the first price of each minute): the per-stock day net / day loss (stock_day_net.py). The
+        stock's day P&L at or under its net (or its day loss) closes it, and it takes no new entry for the rest of the
+        day. Judged on the same one-point-a-minute P&L the Stock-wise safety net card measured (the P&L log keeps the
+        first tick of each minute), so a spike inside a minute, which a backtest walks through, neither raises the best
+        nor closes the stock."""
         pos = self.position
         if pos is None or not stock_day_net.on(cfg) or self.status != "RUNNING" or self.ltp <= 0:
             return
@@ -7251,6 +7257,10 @@ class StrategyEngine:
             # Restored after a restart without its stop id: left to that stop (as the other exits).
             return
         name = (cfg.symbol or self._focus or "").upper()
+        minute = self._now().strftime("%Y-%m-%d %H:%M")
+        if self._stock_day_minute.get(name) == minute:
+            return
+        self._stock_day_minute[name] = minute
         day = self._stock_day_pnl(name, pos, self.ltp)
         best = max(self._stock_day_best.get(name, 0.0), day)
         self._stock_day_best[name] = best
