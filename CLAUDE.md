@@ -2518,6 +2518,44 @@ spinning top), body and range) / Matched / Call columns
   Candle-close resolution, fills at candle opens, no pullback / candle-extreme / entry-candle waits, gap mode, hand-offs,
   reviews, fast movers, news, slope candle or Heikin Ashi; only the SMA cross or the three-SMA stack opens trades. **Three-SMA entries** (`Choice.source` `CROSS` default | `STACK`, `stack_gap` one of `STACK_GAPS` 0-0.5 %, `stack_widen` one of `STACK_WIDENS` 1-5 candles both gaps widened (unset = the bot's own count; trades carry `stack_steps` = [widen, gap] pairs, `_stack_match`; a run read before keeps only the bot's count via `gap_steps`); owner's request): `analyze_stock` also keeps `_stack_signals` (the bot's `stack_entry` read vectorised: lines in order, both gaps widening `stack_widen` candles, each run once per gap level at the first candle its smaller gap reached it; trades carry `source` and `gap_steps`; `tests/test_strategy_lab.py` checks the same candles as `stack_entry.call`), `evaluate` keeps only the chosen source's trades, `settings_for_choice` writes `stack_entry` / `stack_only` / `stack_min_gap`; a run read before has `stack_missing`. The page's "Opens trades on" box (`StrategyLab.EntrySource`). **Three-line exit** (`EXIT_RULES` `triple`, `_triple_candidate`: the bot's `triple_exit.crossed_against` on each candle from the entry, the fast / medium pair, else the two shortest of the stack lines, `_triple_pair`; `settings_for_choice` writes `triple_exit`, or `cross_exit` with two lines). "Enter between" goes in 5-minute steps to 10:30. **Fibonacci** (`fibonacci.py`; owner's request): the zone check (`ENTRY_CHECKS` `fib`, `checks["fib"]`), the extension target (`TARGETS` `fib`, from the candles closed before the entry) and the wait for a pullback (`PULLS` `fib`, `Choice.fib_pull`): a signal with a swing gets a second base trade at the level (`_fib_fill`: the bot's rules on each minute, dropped when the swing's start breaks, the SMAs cross back, `fib_pull_candles` more candles close or the cut-off comes; a minute opening past the level fills at its open), `fib_role` plain / pull / both picks one in `evaluate`, and the zone check is not read for a pullback entry (as the bot); numbers under `entry:fib` / `target:fib` / `pull:fib`. `tests/test_strategy_lab.py`
   compares it with the ReplayEngine on one day: the same trades, minutes and reasons, P&L within the fill minute's walk.
+- `backend/walk_forward.py`, `backend/wf_stats.py` – **Walk-forward optimiser** (practice money, no order path, nothing armed,
+  no bot's settings changed by the search; the Scalp page's "Walk-forward" tab, group 3 Test an idea,
+  `components/Scalp/WalkForward.tsx`; owner's request: the Strategy lab, Find best settings and Find the best numbers climb to
+  the best result on the days they are judged on; one honest answer to "will this setting work next month?").
+  **Candidates** (`build_candidates`): candidate 0 = the bot's settings as they are, plus every combination of the values
+  ticked for up to `MAX_PARAMS` 6 settings (`params`; a seeded random sample above "most settings to try", default 40, at most
+  `MAX_CANDIDATES` 200; one-at-a-time changes first) and whole `sets` handed over by another tool; each set is checked like
+  Save (`main._wf_check`: `ConfigUpdate` minus `COPY_SKIP`, fast SMA under slow; a refused set is dropped and counted) and a
+  changed field is taken off every stock's own settings (`settings_of`). `KNOBS` is the page's list with default values.
+  **Replays**: each (candidate, day) is one day of the real `ReplayEngine` (`play_day`, `DayEngine`: fixed settings, never a
+  bot's row; fresh engine, tape read at 09:15, a cross already on it not traded, to 15:30 and the square-off, all the picked
+  stocks together, at most `MAX_STOCKS` 24; `uses_wallet` / `day_guard` off, no hand-offs, no 52-week levels), `step` `EXACT`
+  = the backtest's 10-second grid (`tests/test_walk_forward.py` checks the same P&L as a plain ReplayEngine day) or `FAST` =
+  20-second steps while a trade is open or an order waits (each minute's open and both extremes still walked) and whole
+  minutes while flat. **Parallel**: a spawn `ProcessPoolExecutor` (`default_workers`: every CPU but one, half in market
+  hours; `os.nice`), each worker with its own throw-away SQLite book (`SMA_DATABASE_URL` per pid in a temp folder, removed
+  after), the tapes (day cache, `strategy_lab.load_tape` on `_history_broker()`; Nifty when a candidate reads it) handed over
+  in one temp file, Groww's tick sizes and the real `SCAN_HISTORY_FILE` passed on. The table `net[candidate][day]` (P&L
+  after charges; gross and trades too) is saved as it fills (`walk_forward.json` next to the SMA DB, `WALK_FORWARD_FILE`,
+  last `KEEP_JOBS` 10), so Stop / a restart (`INTERRUPTED`) can **Resume** only the missing replays; at most `MAX_REPLAYS`
+  6000 candidates × days, `MAX_RANGE_DAYS` 120, finished days only. **Statistics** (`wf_stats.analyze`, numpy only):
+  `walk_forward` (tune on `train` days by `judge` SHARPE default | NET, trade the next `test` days with the pick, roll on;
+  `ROLLING` or `ANCHORED`; the unseen days joined = `oos`, against candidate 0 on the same days, efficiency = unseen ÷ tuned
+  per day, `next` = the best on the latest window), `pbo` (probability of backtest overfitting by CSCV: up to 12 blocks, 924
+  splits), `deflated_sharpe` (the best candidate's Sharpe against `expected_best_sharpe` of that many tries, the tries'
+  spread never wider than 1 / sqrt(days − 1), corrected for skew and fat tails, `probabilistic_sharpe`), `bootstrap` (2,000
+  months of 21 days drawn in circular blocks from the unseen days: % in profit, P&L 5 / 50 / 95, biggest drop 50 / 95) and
+  `verdict`: `LIKELY` only with ≥ `LIKELY_TEST_DAYS` 15 unseen days in profit, PBO ≤ 0.3, the unseen days' PSR ≥ 0.8 and the
+  deflated Sharpe ≥ 0.7 (pure noise is called likely about 2 % of the time), `LUCK` (unseen days lost, or PBO ≥ 0.5),
+  `UNSURE`, `FEW` (under 10 unseen days); `plain_answer` says it in words. `GET /api/walk-forward?bot=` (searches, knobs
+  with the bot's values now, armed stocks), `POST /api/walk-forward/start` (same hours rule as the Trend hold test; keeps
+  the backtest server awake), `POST /api/walk-forward/stop`, `POST /api/walk-forward/{id}/resume`,
+  `GET /api/walk-forward/{id}`, `DELETE /api/walk-forward/{id}`. The page: bot, stocks (armed or typed), days, tune / test
+  days, judge, step, CPUs, the settings to search with their values, the backtest-day count and time estimate, the
+  searches with progress, and the result (verdict in plain words, tiles, the unseen days' running total against the bot as
+  it is, each step, every setting tried, **Use on the bot** = `saveConfigOn`, PAPER bots only). The Strategy lab ("Test
+  walk-forward" next to Apply to bot) and a backtest's Find best settings hand their sets over (`lib/walkForwardHandover.ts`).
+  The all-bots "Find the best numbers" is not searched here (it judges every bot together).
 - `backend/stock_rank.py` – **Stock ranking: which stocks does my strategy win on?** (practice money, no order path,
   nothing armed until the owner presses Arm; the Scalp page's Backtest tab, `components/Scalp/StockRanking.tsx`): the chosen
   bot's own strategy (`bot` 1-4, refused while LIVE; `play_handoffs`, on by default) backtested on the picked stocks (scan
@@ -3453,7 +3491,7 @@ spinning top), body and range) / Matched / Call columns
   assistant still only proposes. Add a setting to the form inside the matching `<Only>` (or leave it bare to always show).
 - **Scalp tabs grouped by use** (`app/scalp/page.tsx` `TAB_GROUPS` / `TABS` / `ScalpTabs`; display only): the tab bar is four
   boxes in the order of a trading day: 1 At the open (09:30 Morning, Carry-over), 2 During the day (Most active, Bot-ready, Trend quality,
-  Cross scan, Turning, 52-week high, Monitor), 3 Test an idea (Second candle, Backtest, Strategy lab, Sideways test, Morning
+  Cross scan, Turning, 52-week high, Monitor), 3 Test an idea (Second candle, Backtest, Strategy lab, Walk-forward, Sideways test, Morning
   test), 4 Look back (After the close, History, Alerts). Each tab carries `ask` (the question it answers), `use` (what it does, plain words) and
   `next` (what to do with the answer), shown in a strip under the tabs for the open tab; "Which one do I use?" lists every
   question → tab. Add a tab by adding its `TABS` entry with those three lines and a group.

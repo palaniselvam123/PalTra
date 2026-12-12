@@ -29,6 +29,9 @@ PBO_MIN_BLOCK_DAYS = 2
 JUDGES = ("SHARPE", "NET")
 MODES = ("ROLLING", "ANCHORED")
 MIN_TEST_DAYS = 10  # fewer unseen days than this = no verdict
+LIKELY_TEST_DAYS = 15  # … on at least this many unseen days
+LIKELY_DSR = 0.7  # … the best setting to beat what that many tries show by luck with this confidence
+LIKELY_PBO = 0.3  # … and the chance the choice is luck to be at most this
 LIKELY_PSR = 0.8  # "likely to hold" needs the unseen days' profit to be more than chance with this confidence
 _NORM = NormalDist()
 
@@ -192,13 +195,19 @@ def probabilistic_sharpe(values: np.ndarray, against: float = 0.0) -> float | No
     return float(_NORM.cdf((ratio - against) * math.sqrt(values.size - 1) / math.sqrt(spread)))
 
 
-def expected_best_sharpe(trial_sharpes: np.ndarray) -> float:
-    """The best Sharpe ratio that many tries with no real edge would show by luck (the "false strategy" level)."""
+def expected_best_sharpe(trial_sharpes: np.ndarray, days: int = 0) -> float:
+    """The best Sharpe ratio that many tries with no real edge would show by luck (the "false strategy" level).
+
+    The spread of the tries' Sharpe ratios sets the level. Tries that are near copies of each other spread little
+    (they are really fewer tries); tries that truly differ (one loses every day) spread a lot for a reason that is
+    not luck, so the spread is never taken wider than what `days` days of pure chance give, 1 / sqrt(days - 1)."""
     trial_sharpes = np.asarray(trial_sharpes, dtype="float64")
     tries = trial_sharpes.size
     if tries < 2:
         return 0.0
     spread = float(trial_sharpes.std(ddof=1))
+    if days > 2:
+        spread = min(spread, 1.0 / math.sqrt(days - 1))
     return spread * ((1 - EULER) * _NORM.inv_cdf(1 - 1 / tries) + EULER * _NORM.inv_cdf(1 - 1 / (tries * math.e)))
 
 
@@ -210,7 +219,7 @@ def deflated_sharpe(pnl: np.ndarray) -> dict | None:
         return None
     each = scores(pnl, "SHARPE")
     best = int(np.argmax(each))
-    luck = expected_best_sharpe(each)
+    luck = expected_best_sharpe(each, days)
     chance = probabilistic_sharpe(pnl[best], luck)
     return {
         "best": best, "sharpe": round(float(each[best]), 3), "luck_sharpe": round(luck, 3), "tries": count,
@@ -264,6 +273,14 @@ def verdict(walk: dict, over: dict | None, deflated: dict | None, boot: dict | N
             good.append(f"the chance the choice is luck is {over['pbo'] * 100:.0f}%")
         elif over["pbo"] >= 0.5:
             bad.append(f"the chance the choice is luck is {over['pbo'] * 100:.0f}%")
+    if deflated is not None and deflated.get("dsr") is not None:
+        if deflated["dsr"] < 0.5:
+            bad.append(
+                f"the best of the {deflated['tries']} settings tried is no better than luck would show "
+                f"({deflated['dsr'] * 100:.0f}% chance it is)"
+            )
+        elif deflated["dsr"] >= 0.9:
+            good.append(f"the best setting beats what {deflated['tries']} tries would show by luck")
     if oos_psr is not None and oos_psr < 0.6:
         bad.append(f"the unseen days' profit is more than chance with only {oos_psr * 100:.0f}% confidence")
     elif oos_psr is not None and oos_psr >= LIKELY_PSR:
@@ -272,8 +289,15 @@ def verdict(walk: dict, over: dict | None, deflated: dict | None, boot: dict | N
         bad.append(f"unseen days kept only {walk['efficiency'] * 100:.0f}% of the tuned profit per day")
     if walk["total"] <= 0 or (over is not None and over["pbo"] >= 0.5):
         return "LUCK", bad or good
-    if not bad and len(good) >= 2 and oos_psr is not None and oos_psr >= LIKELY_PSR:
-        return "LIKELY", good
+    sure = over is None or over["pbo"] <= LIKELY_PBO
+    beats = deflated is None or deflated.get("dsr") is None or deflated["dsr"] >= LIKELY_DSR
+    enough = walk["tested_days"] >= LIKELY_TEST_DAYS
+    if not bad and sure and beats and len(good) >= 2 and oos_psr is not None and oos_psr >= LIKELY_PSR:
+        if enough:
+            return "LIKELY", good
+        return "UNSURE", good + [
+            f"only {walk['tested_days']} unseen days were tested; {LIKELY_TEST_DAYS} or more are needed to call it likely"
+        ]
     return "UNSURE", good + bad
 
 

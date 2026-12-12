@@ -30,6 +30,7 @@ import { BotScan } from "@/components/Scalp/BotScan";
 import { MorningStudy } from "@/components/Scalp/MorningStudy";
 import { SecondCandle } from "@/components/Scalp/SecondCandle";
 import { TrendHold } from "@/components/Scalp/TrendHold";
+import { WalkForward } from "@/components/Scalp/WalkForward";
 import { High52Scan } from "@/components/Scalp/High52Scan";
 import { RegimeStudy } from "@/components/Scalp/RegimeStudy";
 import type { ScanStatus } from "@/components/Scalp/scanStatus";
@@ -104,6 +105,7 @@ const TABS = [
   { id: "trendhold", group: "test", label: "Trend hold", ask: "Does a strong trend or strong phase keep going to the end of the day?", use: "Picks stocks the moment Trend quality reads them strong (7 of 7, 6 of 7…) or in a strong phase on past days, holds them to the close and shows how far they went, as a table and price lines.", next: "If strong reads keep going, arm them on a trend bot and hold; if they fade, book early." },
   { id: "backtest", group: "test", label: "Backtest", ask: "Would my bot have made money on these stocks?", use: "Replays past days with your bot's real settings on the stocks a scan would have picked, and ranks the stocks.", next: "Keep the stocks and pick times that won; drop the rest." },
   { id: "lab", group: "test", label: "Strategy lab", ask: "Which checks and exits actually help?", use: "Switch each rule on and off and see at once how the profit changes. Much faster than a backtest.", next: "Use the best set, then prove it with a Backtest." },
+  { id: "walkforward", group: "test", label: "Walk-forward", ask: "Will this setting still work next month, or was it luck?", use: "Tries the settings you tick on real backtests, picks the best on one stretch of days and trades the next stretch with it, again and again. Only days the choice never saw count, and it says how likely the result is luck.", next: "Use a setting only when the answer is 'Likely to hold up'. Otherwise keep the bot as it is." },
   { id: "sideways", group: "test", label: "Sideways test", ask: "Which stocks trend and which stay sideways?", use: "Reads past days per stock and suggests the right bot: trend bot, chop bot or the main one.", next: "Arm each stock on the bot it suggests." },
   { id: "morningtest", group: "test", label: "Morning test", ask: "Does a strong morning lead to a strong day?", use: "Checks on past days whether stocks up (or down) by mid-morning kept going until the close.", next: "Decide whether to hold morning winners or book early." },
   { id: "afterclose", group: "back", label: "After the close", ask: "Was today's end-of-day jump real buying, or short sellers buying back?", use: "Run after 15:30 (best after 18:00). Shows buy orders still waiting vs sell orders, the last hour, delivery % and F&O open interest, and says which it looks like.", next: "Real demand = a candidate for tomorrow. Short sellers buying back = the jump often fades; be careful chasing it." },
@@ -412,6 +414,7 @@ export default function ScalpPage() {
     morningtest: morningTestStatus,
     second: secondStatus,
     trendhold: trendHoldStatus,
+    walkforward: null,
     afterclose: null,
     history: null,
     alerts: alerts?.last_run ? { when: alerts.last_run, running: false } : null,
@@ -822,6 +825,9 @@ export default function ScalpPage() {
         </div>
         <div hidden={tab !== "trendhold"}>
           <TrendHold armed={armed} onArm={(s) => arm(s, "Trend hold test")} onArmMany={(list) => armSeveral(list, "Trend hold test")} onStatus={onTrendHoldStatus} />
+        </div>
+        <div hidden={tab !== "walkforward"}>
+          <WalkForward />
         </div>
         <div hidden={tab !== "morningtest"}>
           <MorningStudy armed={armed} arming={arming} onArm={(s) => arm(s, "Morning test")} onArmMany={(list) => armSeveral(list, "Morning test")} paused={paused} onStatus={onMorningTestStatus} />

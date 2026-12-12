@@ -4,6 +4,7 @@ import clsx from "clsx";
 import { FlaskConical, Loader2, Play, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { NewTag } from "@/components/ui/NewTag";
+import { handToWalkForward, plainChanges } from "@/lib/walkForwardHandover";
 import { backtestBasis } from "@/lib/pnlBasis";
 import { smaApi, type ReplayRun, type RunTune, type TunePlan } from "@/lib/smaApi";
 import { gateBacktest, gateNote } from "@/lib/backtestGate";
@@ -86,6 +87,21 @@ export function BestSettings({ runId }: { runId: number }) {
     }
   };
 
+  const walkForward = async () => {
+    if (!data?.best) return;
+    const run = await smaApi.replayRun(runId).catch(() => null);
+    const sets = [{ label: `Best found from run #${runId}`, changes: plainChanges(data.best.changes as Record<string, unknown>) }];
+    if (data.safe && JSON.stringify(data.safe.changes) !== JSON.stringify(data.best.changes)) {
+      sets.push({ label: `Safer pick from run #${runId}`, changes: plainChanges(data.safe.changes as Record<string, unknown>) });
+    }
+    handToWalkForward({
+      from: `Find best settings on run #${runId}`,
+      bot: Math.min(4, Math.max(1, Number(run?.settings?.bot ?? 1) || 1)),
+      symbols: (run?.symbols ?? []).slice(0, 24),
+      sets,
+    });
+  };
+
   const basis = backtestBasis() === "net" ? "after charges" : "before charges";
 
   return (
@@ -128,6 +144,16 @@ export function BestSettings({ runId }: { runId: number }) {
                 ) : null
             )}
           </div>
+          {data.best ? (
+            <p className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+              <button type="button" onClick={() => void walkForward()}
+                title="These settings were found on this run's own days, so they look good on them. Walk-forward replays them through the real bot next to the bot as it is now and judges only days the choice never saw. Opens the Walk-forward tab with them filled in; nothing starts until you press Start there."
+                className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-600 px-3 text-xs text-slate-200 hover:bg-slate-800">
+                Test walk-forward <NewTag id="walk-forward" link={false} />
+              </button>
+              Are they luck? Judge them on days they were not found on.
+            </p>
+          ) : null}
           {data.singles.length > 0 && (
             <details className="rounded-lg border border-slate-800 p-3 text-xs">
               <summary className="cursor-pointer text-slate-300">Each change on its own ({data.singles.length})</summary>

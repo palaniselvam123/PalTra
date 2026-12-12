@@ -452,6 +452,14 @@ def days_with_candles(frames: dict[str, pd.DataFrame], days: list[dt.date]) -> l
     return [d for d in days if d in have]
 
 
+def _rs(value: float) -> str:
+    return f"{'−' if value < 0 else ''}₹{abs(value):,.0f}"
+
+
+def _made(value: float) -> str:
+    return f"{'made' if value >= 0 else 'lost'} ₹{abs(value):,.0f}"
+
+
 def plain_answer(report: dict, job: dict) -> list[str]:
     """The result in plain words, most important first."""
     walk, over, deflated, boot = report["walk"], report["pbo"], report["deflated"], report["bootstrap"]
@@ -467,13 +475,13 @@ def plain_answer(report: dict, job: dict) -> list[str]:
     if walk["tested_days"]:
         lines.append(
             f"Tuned on {job['train']} days and then traded on the next {job['test']} it had not seen, {len(walk['folds'])} "
-            f"time(s): on those {walk['tested_days']} unseen days the tuned settings made ₹{walk['total']:,.0f} "
-            f"(₹{walk['per_day']:,.0f} a day, {walk['green_pct']:.0f}% green days, biggest drop ₹{walk['drawdown']:,.0f}); "
-            f"the settings as they are made ₹{walk['base_total']:,.0f} on the same days."
+            f"time(s): on those {walk['tested_days']} unseen days the tuned settings {_made(walk['total'])} "
+            f"({_rs(walk['per_day'])} a day, {walk['green_pct']:.0f}% green days, biggest drop ₹{walk['drawdown']:,.0f}); "
+            f"the settings as they are {_made(walk['base_total'])} on the same days."
         )
     if walk.get("efficiency") is not None:
         lines.append(
-            f"On the days it was tuned on, the pick made ₹{walk['tuned_per_day']:,.0f} a day; unseen days kept "
+            f"On the days it was tuned on, the pick made {_rs(walk['tuned_per_day'])} a day; unseen days kept "
             f"{walk['efficiency'] * 100:.0f}% of that."
         )
     if over is not None:
@@ -490,7 +498,7 @@ def plain_answer(report: dict, job: dict) -> list[str]:
     if boot is not None:
         lines.append(
             f"A month ({boot['horizon']} trading days) drawn {boot['paths']:,} times from the unseen days: {boot['profit_pct']:.0f}% end in "
-            f"profit, usually ₹{boot['total_p50']:,.0f} (from ₹{boot['total_p5']:,.0f} in a bad month to ₹{boot['total_p95']:,.0f} in a good one); "
+            f"profit, usually {_rs(boot['total_p50'])} (from {_rs(boot['total_p5'])} in a bad month to {_rs(boot['total_p95'])} in a good one); "
             f"the biggest drop inside the month is usually ₹{boot['drawdown_p50']:,.0f} and ₹{boot['drawdown_p95']:,.0f} in a bad one."
         )
     nxt = walk.get("next")
