@@ -72,6 +72,7 @@ import ema_filter
 import heikin_ashi
 import macd
 import index_check
+import indicator_lib
 import pattern_check
 import loss_guard
 import setups
@@ -331,6 +332,8 @@ class OpenPosition:
     cvd_bar: int | None = None
     # Candle-pattern exit (pattern_check.py): the last closed pattern candle read.
     pc_bar: int | None = None
+    # Chart-indicator exit (indicator_lib.py): the last closed candle read.
+    ind_bar: int | None = None
     # Three-line fast / medium cross exit (triple_exit.py): the last closed candle read.
     tx_bar: int | None = None
     # Time stop (loss_guard.py): the last closed candle read.
@@ -457,7 +460,7 @@ SNAPSHOT_FIELDS = (
     "counter_reenter", "counter_reenter_max",
     "use_ema", "ema_exit", "ema_fast", "ema_slow",
     "use_macd", "macd_exit", "macd_fast", "macd_slow", "macd_signal", "use_macd_grow", "macd_grow_candles", "macd_shrink_exit", "macd_shrink_candles", "ha_colours", "ha_scope",
-    "pc_entry", "pc_exit", "pc_minutes", "pc_set", "pc_within", "triple_exit", "use_index", "index_rule",
+    "pc_entry", "pc_exit", "pc_minutes", "pc_set", "pc_within", "triple_exit", "use_index", "index_rule", "ind_entry", "ind_exit",
     "use_cvd", "cvd_lookback", "cvd_div_exit", "cvd_div_lookback",
     "reverse_on_exit", "reverse_colour_exit", "reverse_settings",
     "exit_join", "exit_group", "exit_need", "exit_within",
@@ -1268,7 +1271,7 @@ _FILTER_KEYS = (
     "use_candle_dir", "candle_dir_count", "candle_dir_rule",
     "use_ema", "ema_exit", "ema_fast", "ema_slow",
     "use_macd", "macd_exit", "macd_fast", "macd_slow", "macd_signal", "use_macd_grow", "macd_grow_candles", "macd_shrink_exit", "macd_shrink_candles", "ha_colours", "ha_scope",
-    "pc_entry", "pc_exit", "pc_minutes", "pc_set", "pc_within", "triple_exit", "use_index", "index_rule",
+    "pc_entry", "pc_exit", "pc_minutes", "pc_set", "pc_within", "triple_exit", "use_index", "index_rule", "ind_entry", "ind_exit",
     "use_cvd", "cvd_lookback", "cvd_div_exit", "cvd_div_lookback",
     "use_supertrend", "st_exit", "st_period", "st_mult", "use_level", "level_line", "use_fresh", "fresh_rvol", "use_sideways", "sideways_candles", "sideways_eff", "sideways_atr", "use_room", "room_min_atr", "room_min_rr", "room_levels", "room_swing_candles", "room_wait_min",
     "use_fib", "fib_zone_from", "fib_zone_to", "fib_lookback", "fib_min_swing_pct",
@@ -2418,6 +2421,7 @@ class StrategyEngine:
         await self._watch_macd_exit(symbol_cfg)
         await self._watch_macd_shrink(symbol_cfg)
         await self._watch_pattern_exit(symbol_cfg)
+        await self._watch_indicator_exit(symbol_cfg)
         await self._watch_triple_exit(symbol_cfg)
         await self._watch_time_stop(symbol_cfg)
         await self._watch_setup_failed(symbol_cfg)
@@ -3738,6 +3742,12 @@ class StrategyEngine:
             )
             if pattern:
                 entry_block = f"{entry_block}; {pattern}" if entry_block else pattern
+        if indicator_lib.entry_on(cfg):
+            # Groww's chart indicators (indicator_lib.py): every ticked one must agree with the signal's side on the
+            # closed signal candle.
+            chart = indicator_lib.entry_reason(frame.iloc[:-1], "LONG" if signal == "BULLISH" else "SHORT", cfg)
+            if chart:
+                entry_block = f"{entry_block}; {chart}" if entry_block else chart
         if index_check.on(cfg):
             # Nifty direction (index_check.py): the market must go the signal's way.
             market = index_check.entry_reason(
@@ -6879,6 +6889,32 @@ class StrategyEngine:
         self._signals[symbol] = f"{symbol} candle-pattern exit — {note}"
         await self._exit_now(cfg, self.ltp, pattern_check.REASON)
 
+    async def _watch_indicator_exit(self, cfg: BotConfig) -> None:
+        """Once per candle closed after the entry: exit when a ticked chart indicator turns against the trade
+        (indicator_lib.py)."""
+        pos = self.position
+        if pos is None or self.status != "RUNNING" or not indicator_lib.exit_on(cfg) or self.ltp <= 0:
+            return
+        symbol = (cfg.symbol or self._focus or "").upper()
+        frame = self._exit_frame(symbol, cfg)
+        closed_ts = _closed_bar_ts(frame)
+        if closed_ts is None or pos.ind_bar == closed_ts:
+            return
+        if (pos.mode or "PAPER").upper() == "LIVE" and pos.stop_active and not pos.sl_order_id:
+            # Restored after a restart without its stop id: left to that stop (as the Bollinger exit).
+            return
+        opened = pos.entry_time if pos.entry_time.tzinfo else pos.entry_time.replace(tzinfo=IST)
+        minutes = self._exit_minutes(symbol, cfg)
+        if closed_ts + minutes * 60 <= opened.timestamp():
+            # That candle had closed before the entry: a turn on it is not "after the entry".
+            return
+        pos.ind_bar = closed_ts
+        note = indicator_lib.exit_note(frame.iloc[:-1], pos.signal_direction, cfg)
+        if not note:
+            return
+        self._signals[symbol] = f"{symbol} indicator exit — {note}"
+        await self._exit_now(cfg, self.ltp, indicator_lib.REASON)
+
     async def _watch_cvd_exit(self, cfg: BotConfig) -> None:
         """Once per closed candle: exit on a price / cumulative delta divergence against the trade (cum_delta.py)."""
         pos = self.position
@@ -7612,6 +7648,7 @@ class StrategyEngine:
                     "MACD_CROSS": "MACD crossed its signal line against the trade — flat",
                     "MACD_SHRINK": "MACD histogram moved against the trade — flat",
                     pattern_check.REASON: "candle pattern against the trade — flat",
+                    indicator_lib.REASON: "a chart indicator turned against the trade — flat",
                     triple_exit.REASON: "fast SMA crossed the medium SMA against the trade — flat",
                     own_exit.REASON: "pullback beyond this stock's usual — flat",
                     "CVD_DIVERGENCE": "price made a new extreme without the cumulative delta — flat",
@@ -9479,6 +9516,7 @@ _ALERT_REASON = {
     "MACD_CROSS": "MACD cross against the trade",
     "MACD_SHRINK": "MACD histogram against the trade",
     pattern_check.REASON: "candle pattern against the trade",
+    indicator_lib.REASON: "a chart indicator turned against the trade",
     triple_exit.REASON: "fast SMA crossed the medium SMA against the trade",
     own_exit.REASON: "pullback beyond this stock's usual",
     "MANUAL_REVERSE": "reversed by hand",
@@ -9987,7 +10025,7 @@ def _stop_reason(pos: "OpenPosition") -> str:
 
 
 _TAKEN_EXITS = (
-    "TARGET_HIT", "BB_TARGET", "BB_MIDDLE", "GAP_FADE", "CANDLE_END", "COLOUR_TURN", "COUNTER_CANDLES", "EMA_CROSS", "MACD_CROSS", "MACD_SHRINK", pattern_check.REASON, triple_exit.REASON, own_exit.REASON, cum_delta.EXIT_REASON, "SUPERTREND",
+    "TARGET_HIT", "BB_TARGET", "BB_MIDDLE", "GAP_FADE", "CANDLE_END", "COLOUR_TURN", "COUNTER_CANDLES", "EMA_CROSS", "MACD_CROSS", "MACD_SHRINK", pattern_check.REASON, indicator_lib.REASON, triple_exit.REASON, own_exit.REASON, cum_delta.EXIT_REASON, "SUPERTREND",
     "SMA9_BEND", "SMA9_TURN", "SMA9_VTURN", "SMA9_TURN_AGAINST", "SMA9_DECEL",
     "SLOW_SMA_BREACH", "RECOVERY_TARGET_HIT", "EMERGENCY_RECOVERY_ABORT", "SQUARE_OFF_CUTOFF",
     "BREAKOUT_STOP", "PIVOT_TARGET", day_target.EXIT_REASON, fibonacci.EXIT_REASON, target_net.EXIT_REASON, stop_plan.EXIT_REASON, small_candles.REASON,

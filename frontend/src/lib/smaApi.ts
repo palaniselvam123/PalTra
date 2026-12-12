@@ -252,6 +252,9 @@ export type SmaConfig = {
   cvd_lookback?: number;
   cvd_div_exit?: boolean;
   cvd_div_lookback?: number;
+  /** Groww's chart indicators as entry checks and exits (indicator_lib.py): CSVs of its keys, "" = off. */
+  ind_entry?: string;
+  ind_exit?: string;
   /** Reverse instead of only closing (reverse_exit.py): CSV of VTURN / TURN / CANDLES / SMALL, "" = off. */
   reverse_on_exit?: string;
   reverse_colour_exit?: boolean;
@@ -4216,10 +4219,12 @@ export const smaApi = {
   strategyLabEvaluate: (id: string, choice: StrategyLabChoice) =>
     request<StrategyLabResult>(`/api/strategy-lab/${encodeURIComponent(id)}/evaluate`, { method: "POST", body: JSON.stringify(choice) }, 30000, false),
   strategyLabRecommend: (id: string, choice: StrategyLabChoice, judge: StrategyLabJudge = "NET") =>
-    request<StrategyLabRecommend>(`/api/strategy-lab/${encodeURIComponent(id)}/recommend`, { method: "POST", body: JSON.stringify({ ...choice, judge }) }, 60000, false),
+    request<StrategyLabRecommend>(`/api/strategy-lab/${encodeURIComponent(id)}/recommend`, { method: "POST", body: JSON.stringify({ ...choice, judge }) }, 240000, false),
   /** Put the lab's choice on the run's bot (with `reset`, every other strategy setting back to its default first). */
   strategyLabApply: (id: string, body: StrategyLabChoice & { reset?: boolean; stop_replay?: boolean; confirm_live?: boolean; to_bot?: number }) =>
     request<{ changed?: string[]; bot: number; reset: boolean }>(`/api/strategy-lab/${encodeURIComponent(id)}/apply`, { method: "POST", body: JSON.stringify(body) }, 30000, false),
+  /** Groww's chart indicators usable as entry checks and exits (indicator_lib.py). */
+  indicators: () => request<{ indicators: ChartIndicator[]; max: number }>("/api/indicators", undefined, 20000, false),
   strategyLabDelete: (id: string) => request<StrategyLabView>(`/api/strategy-lab/${encodeURIComponent(id)}`, { method: "DELETE" }, 20000, false),
   /** Saved scans: the days, and one day's runs (latest day when none is given). */
   /** A desk's open P&L through a day, one point a minute ("1"-"4" or "research"; latest day when none is given). */
@@ -4858,7 +4863,45 @@ export type StrategyLabRule = { name: string; label: string };
 /** One number behind a lab rule (a bot setting); `rule` is "general" or "entry:rsi", "stop:SMART", "target:net"... */
 export type StrategyLabNumber = { field: string; label: string; rule: string; kind: "num" | "int" | "bool" | "text" | "choice"; choices?: string[] };
 export type StrategyLabNumberValue = number | string | boolean | null;
+/** One of Groww's chart indicators (backend indicator_lib.py): what it is and how it is read. In the lab its entry
+ * check and its exit are the rules named "i_<key>". */
+export type ChartIndicator = { key: string; label: string; group: string; group_label: string; about: string; reads: string; exits: boolean };
+/** One indicator set tried as entry checks on top of the lab's choice (strategy_lab.indicator_combos). */
+export type LabIndicatorRow = {
+  keys: string[];
+  labels: string[];
+  entries: string[];
+  trades: number;
+  net: number;
+  gross: number;
+  win_pct: number;
+  profit_factor: number | null;
+  green_pct: number;
+  per_trade: number;
+  drawdown: number;
+  peak_margin: number;
+  roc: number | null;
+  delta_net: number;
+  /** Net P&L in the first and the second half of the days. */
+  halves: [number, number];
+  /** Better than without indicators in both halves of the days. */
+  holds: boolean;
+  /** Too few trades to judge. */
+  few: boolean;
+};
+export type LabIndicators = {
+  judge: StrategyLabJudge;
+  base: StrategyLabBrief & { halves: [number, number]; entries: string[] };
+  singles: LabIndicatorRow[];
+  combos: LabIndicatorRow[];
+  best: LabIndicatorRow | null;
+  best_holds: boolean;
+  split: string | null;
+  tried: number;
+  catalog: ChartIndicator[];
+};
 export type StrategyLabRules = {
+  indicators?: ChartIndicator[];
   entries: StrategyLabRule[];
   exits: StrategyLabRule[];
   stops: StrategyLabRule[];
@@ -5063,7 +5106,13 @@ export type StrategyLabRecommend = {
     totals: StrategyLabBrief;
     steps: { kind: string; name: string; net_before: number; net_after: number; trades: number; roc_before?: number | null; roc_after?: number | null }[];
     settings: Record<string, unknown>;
+    /** Better than the choice now in both halves of the days. */
+    holds?: boolean;
+    halves?: [[number, number], [number, number]];
+    split?: string | null;
   };
+  /** Groww's chart indicators tried alone and together as entry checks. */
+  indicators?: LabIndicators;
 };
 
 export type RegimeReport = {

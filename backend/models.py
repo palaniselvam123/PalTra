@@ -449,6 +449,9 @@ class BotConfig(Base):
     # Candle patterns as an entry check and an exit (pattern_check.py): the patterns of the "Candle pattern" entry
     # mode, read on pattern candles of pc_minutes (0 = the bot's exit candle), STRONG or ALL.
     pc_entry: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    # Groww's chart indicators as entry checks and exits (indicator_lib.py): CSVs of its keys, "" = off.
+    ind_entry: Mapped[str | None] = mapped_column(String(200), nullable=True, default="")
+    ind_exit: Mapped[str | None] = mapped_column(String(200), nullable=True, default="")
     pc_exit: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     pc_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)
     pc_set: Mapped[str | None] = mapped_column(String(8), nullable=True, default="STRONG")

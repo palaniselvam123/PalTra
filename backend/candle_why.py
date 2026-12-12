@@ -471,6 +471,7 @@ def _other_exits(cfg) -> list[str]:
     import loss_guard
     import macd
     import order_gate
+    import indicator_lib
     import pattern_check
     import recovery
     import small_candles
@@ -482,6 +483,7 @@ def _other_exits(cfg) -> list[str]:
     add(lambda: bool(getattr(cfg, "macd_shrink_exit", False)), "MACD histogram exit")
     add(lambda: cum_delta.exit_on(cfg), "Cumulative delta divergence exit")
     add(lambda: pattern_check.exit_on(cfg), "Candle-pattern exit")
+    add(lambda: indicator_lib.exit_on(cfg), "Chart-indicator exit")
     add(lambda: loss_guard.time_on(cfg), "Time stop")
     add(lambda: exit_candle.active(cfg, candle_minutes(cfg)), "Exit-candle cross")
     add(lambda: bool(small_candles.sizes(cfg)), "Smaller-candle exit")

@@ -183,6 +183,8 @@ def _ensure_bot_config_columns(engine) -> None:
             "use_index": "BOOLEAN DEFAULT 0",
             "index_rule": "VARCHAR DEFAULT 'SMA'",
             "pc_entry": "BOOLEAN DEFAULT 0",
+            "ind_entry": "VARCHAR(200) DEFAULT ''",
+            "ind_exit": "VARCHAR(200) DEFAULT ''",
             "pc_exit": "BOOLEAN DEFAULT 0",
             "pc_minutes": "INTEGER DEFAULT 0",
             "pc_set": "VARCHAR(8) DEFAULT 'STRONG'",

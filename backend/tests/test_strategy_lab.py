@@ -348,7 +348,14 @@ def test_api_starts_evaluates_recommends_and_deletes(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "extra", [{}, {"use_fib": True, "fib_zone_from": 0, "fib_zone_to": 100, "fib_lookback": 5, "fib_min_swing_pct": 0}]
+    "extra",
+    [
+        {},
+        {"use_fib": True, "fib_zone_from": 0, "fib_zone_to": 100, "fib_lookback": 5, "fib_min_swing_pct": 0},
+        # Groww's chart indicators as entry checks and exits (indicator_lib.py): the bot and the lab read the same
+        {"ind_entry": "roc,dmi", "ind_exit": "stoch"},
+        {"ind_entry": "mfi,obv", "ind_exit": "psar,hma", "cross_exit": False},
+    ],
 )
 async def test_the_lab_matches_the_replay_engine_on_the_base_strategy(tmp_path, monkeypatch, extra):
     """The lab's base trades (SMA cross in and out, ATR stop) land on the same minutes and sides as the bot
