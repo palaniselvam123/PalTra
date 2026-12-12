@@ -340,7 +340,9 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   stock's day P&L = its trades closed today in this book (`StrategyEngine._stock_day_gross`, added in `_finalize_trade`,
   rebuilt by `restore_trades_today`) plus the open trade, before charges; `verdict` uses `all_bots_guard.trail_floor` on the
   stock's best day P&L (`_stock_day_best`, memory; a restart starts it from the closed total). `_watch_stock_day`
-  (held-stock loop, after `_watch_trade_loss`, every price, RUNNING only) closes the stock (`STOCK_DAY_NET` /
+  (held-stock loop, after `_watch_trade_loss`, RUNNING only) judges once a minute, on the first price of each minute
+  (`_stock_day_minute`; the card's P&L log keeps the same points, so a spike a backtest walks inside a minute neither raises
+  the best nor closes; owner's PAGEIND case of 12 Nov) and closes the stock (`STOCK_DAY_NET` /
   `STOCK_DAY_LOSS` via `_exit_now`, LIVE stop cancelled first; a LIVE position restored without its stop id is left to that
   stop), and `_stock_day_hit` (next to `_stock_cap_hit`: cross / reverse / waiting pullback) refuses every new entry on it
   for the rest of the day (`_stock_day_done`, also set from today's rows closed for those reasons; cleared with the day
