@@ -1698,6 +1698,37 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
       document.removeEventListener("keydown", onKey);
     };
   }, [full, startFull]);
+  // Normal view sized like full screen (owner's request): the candles fill the window below the toolbar instead of a
+  // fixed 460-560 px box whose date axis and volume strip ran past the bottom of the screen. A chart near the top of
+  // the page fits from where it stands (no scroll); one further down fits once scrolled to its own toolbar.
+  const [fitH, setFitH] = useState<number | null>(null);
+  useEffect(() => {
+    if (full) return;
+    const fit = () => {
+      const plot = plotRef.current;
+      const sec = sectionRef.current;
+      if (!plot || !sec) return;
+      const vh = window.visualViewport?.height ?? window.innerHeight;
+      const plotTop = plot.getBoundingClientRect().top + window.scrollY;
+      const inSection = plot.getBoundingClientRect().top - sec.getBoundingClientRect().top;
+      // A toolbar taller than 40% of the screen (phones) scrolls away: the chart then fills the screen on its own.
+      const above = plotTop < vh * 0.6 ? plotTop : inSection < vh * 0.4 ? inSection : 0;
+      const min = Math.max(300, Math.round(vh * 0.5));
+      const next = Math.max(min, Math.round(vh - above - 12));
+      setFitH((h) => (h != null && Math.abs(h - next) < 4 ? h : next));
+    };
+    fit();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;
+    const head = sectionRef.current?.firstElementChild;
+    if (ro && head) ro.observe(head);
+    window.addEventListener("resize", fit);
+    window.addEventListener("orientationchange", fit);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", fit);
+      window.removeEventListener("orientationchange", fit);
+    };
+  }, [full, measuring, chartHidden]);
   // The chart redraws to its new box when the layout switches (the ResizeObserver catches most cases; this covers
   // a phone rotating while the box keeps its CSS size for a frame).
   useEffect(() => {
@@ -3175,7 +3206,8 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
           ref={rootRef}
           // On a movable board the chart panel's bottom edge sets this height (see Layout/Board).
           data-panel-sized={full ? undefined : ""}
-          className={clsx("w-full", full ? "absolute inset-0" : "h-[62svh] max-h-[560px] min-h-[300px] sm:h-[460px] sm:max-h-none lg:h-[520px]", measuring && "cursor-crosshair")}
+          className={clsx("w-full", full ? "absolute inset-0" : "h-[62svh] min-h-[300px] sm:h-[460px] lg:h-[520px]", measuring && "cursor-crosshair")}
+          style={full || fitH == null ? undefined : { height: fitH }}
         />
         {drillAsk ? (
           <DrillAsk
