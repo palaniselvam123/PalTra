@@ -30,6 +30,7 @@ import { GuideBar } from "./GuideBar";
 import { LabIndicators, isIndicatorRule } from "./LabIndicators";
 import { LabNumbers } from "./LabNumbers";
 import { DEFAULT_LAB_ARM, LabArmedList, LabAutoArmPick } from "./LabAutoArmPick";
+import { TRADE_LIST_MAX } from "@/lib/limits";
 
 /**
  * Strategy lab (backend strategy_lab.py): tick the entry checks, exits and stop and watch the P&L change at once.
@@ -794,7 +795,7 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
                     handToWalkForward({
                       from: `Strategy lab run${job.label ? ` "${job.label}"` : ""}`,
                       bot: Math.min(4, job.bot),
-                      symbols: ((choice.symbols ?? []).filter((x) => x !== NO_STOCK).length ? (choice.symbols ?? []).filter((x) => x !== NO_STOCK) : job.symbols).slice(0, 24),
+                      symbols: ((choice.symbols ?? []).filter((x) => x !== NO_STOCK).length ? (choice.symbols ?? []).filter((x) => x !== NO_STOCK) : job.symbols).slice(0, TRADE_LIST_MAX),
                       date: job.first,
                       end_date: job.last,
                       sets: [{ label: "The lab's rules", changes: plainChanges(result.settings as Record<string, unknown>) }],

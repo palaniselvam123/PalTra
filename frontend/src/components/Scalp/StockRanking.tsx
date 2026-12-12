@@ -14,11 +14,12 @@ import {
 import { lastClosedWeekdays } from "@/lib/tradingDays";
 import { GuideBar } from "./GuideBar";
 import { PickPriceRange, priceRangeText, usePriceRange } from "./PickPriceRange";
+import { TRADE_LIST_MAX } from "@/lib/limits";
 
 const DAYS = [5, 10, 15, 20, 30, 45, 60];
 const BOTS = [1, 2, 3, 4];
-/** A replay plays at most 24 stocks (backend stock_rank.MAX_BATCH), so a batch is never bigger. */
-const BATCHES = [10, 15, 20, 24];
+/** A replay plays at most TRADE_LIST_MAX stocks (backend stock_rank.MAX_BATCH), so a batch is never bigger. */
+const BATCHES = [10, 15, 20, 24, 30, 40, 50];
 const EARLIER = [
   { value: 0, label: "This test only" },
   { value: 30, label: "+ the bot's backtests of the last 30 days" },
@@ -85,7 +86,7 @@ export function StockRanking({
   useEffect(() => {
     smaApi
       .replayRuns(200)
-      .then((all) => setRuns(all.filter((r) => r.status === "FINISHED" && r.symbols.length > 0 && r.symbols.length <= 24 && !r.settings?.scalp_pick)))
+      .then((all) => setRuns(all.filter((r) => r.status === "FINISHED" && r.symbols.length > 0 && r.symbols.length <= TRADE_LIST_MAX && !r.settings?.scalp_pick)))
       .catch(() => setRuns([]));
   }, []);
   const ref = runs.find((r) => r.id === fixedRun) ?? null;

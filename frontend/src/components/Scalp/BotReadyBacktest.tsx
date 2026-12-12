@@ -9,6 +9,7 @@ import { gateBacktest, gateNote } from "@/lib/backtestGate";
 import { lastClosedWeekdays } from "@/lib/tradingDays";
 import { PICK_TIMES } from "@/lib/pickWindow";
 import { PickPriceRange, priceRangeText, usePriceRange } from "./PickPriceRange";
+import { TRADE_LIST_MAX } from "@/lib/limits";
 
 const DAYS = [1, 2, 3, 5, 10, 15, 20, 30];
 const STEPS = [1, 2, 3, 5, 10, 15, 30];
@@ -176,9 +177,9 @@ export function BotReadyBacktest({ bot, live, lists, side, armed, crossWithin = 
           <input
             type="number"
             min={1}
-            max={24}
+            max={TRADE_LIST_MAX}
             value={maxDay}
-            onChange={(e) => setMaxDay(Math.min(24, Math.max(1, Math.round(Number(e.target.value)) || 1)))}
+            onChange={(e) => setMaxDay(Math.min(TRADE_LIST_MAX, Math.max(1, Math.round(Number(e.target.value)) || 1)))}
             className={`${select} w-20`}
           />
         </label>

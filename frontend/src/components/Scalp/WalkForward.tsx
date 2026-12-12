@@ -17,6 +17,7 @@ import {
 } from "@/lib/smaApi";
 import { takeHandover, type WfHandover } from "@/lib/walkForwardHandover";
 import { GuideBar } from "./GuideBar";
+import { TRADE_LIST_MAX } from "@/lib/limits";
 
 /**
  * Walk-forward optimiser (backend walk_forward.py, wf_stats.py): a search over the bot's settings on the real replay
@@ -367,7 +368,7 @@ export function WalkForward() {
       if (got.date && got.end_date) setRange([got.date, got.end_date]);
       if (got.symbols?.length) {
         setStocksOwn(true);
-        setStocksText(got.symbols.slice(0, 24).join(", "));
+        setStocksText(got.symbols.slice(0, TRADE_LIST_MAX).join(", "));
       }
     };
     read();
@@ -425,7 +426,7 @@ export function WalkForward() {
   const folds = days > train ? Math.ceil((days - train) / test) : 0;
   const problems: string[] = [];
   if (!symbols.length) problems.push(stocksOwn ? "Type at least one stock." : `Bot ${bot} has no armed stocks: type the stocks instead.`);
-  if (symbols.length > (view?.limits.stocks ?? 24)) problems.push(`At most ${view?.limits.stocks ?? 24} stocks.`);
+  if (symbols.length > (view?.limits.stocks ?? TRADE_LIST_MAX)) problems.push(`At most ${view?.limits.stocks ?? TRADE_LIST_MAX} stocks.`);
   if (tries < 2) problems.push("Tick at least one setting with a value the bot does not have now.");
   if (params.length > (view?.limits.params ?? 6)) problems.push(`At most ${view?.limits.params ?? 6} settings in one search.`);
   if (days < train + test) problems.push(`${days} trading days is fewer than ${train} to tune on + ${test} to test on.`);
@@ -507,7 +508,7 @@ export function WalkForward() {
             </label>
             <label className="flex items-center gap-2">
               <input type="radio" name="wf-stocks" checked={stocksOwn} disabled={running} onChange={() => setStocksOwn(true)} />
-              These stocks (up to {view?.limits.stocks ?? 24})
+              These stocks (up to {view?.limits.stocks ?? TRADE_LIST_MAX})
             </label>
             {stocksOwn ? (
               <textarea value={stocksText} disabled={running} onChange={(e) => setStocksText(e.target.value)} rows={2} aria-label="Stocks to search on"

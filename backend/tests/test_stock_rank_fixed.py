@@ -101,7 +101,7 @@ def test_the_api_takes_its_days_bot_and_stocks_from_the_fixed_run_and_refuses_ru
         s.add(ReplayRun(id=2, created_at=dt.datetime(2026, 12, 6), start_date="2026-10-01", end_date="2026-10-01",
                         symbols="SBIN", settings=json.dumps({"bot": 1, "scalp_pick": {"kind": "AUTOARM"}}), status="FINISHED"))
         s.add(ReplayRun(id=3, created_at=dt.datetime(2026, 12, 6), start_date="2026-10-01", end_date="2026-10-01",
-                        symbols=",".join(f"S{i}" for i in range(30)), settings=json.dumps({"bot": 1}), status="FINISHED"))
+                        symbols=",".join(f"S{i}" for i in range(60)), settings=json.dumps({"bot": 1}), status="FINISHED"))
         s.add(ReplayRun(id=4, created_at=dt.datetime(2026, 12, 6), start_date="2026-10-01", end_date="2026-10-01",
                         symbols="SBIN", settings=json.dumps({"bot": 1}), status="STOPPED"))
         s.commit()
@@ -113,7 +113,7 @@ def test_the_api_takes_its_days_bot_and_stocks_from_the_fixed_run_and_refuses_ru
     base = {"date": "2026-11-01", "end_date": "2026-11-05", "universe": ["INFY", "TCS"], "bot": 1}
     with TestClient(main.app) as client:
         assert client.post("/api/stock-rank", json={**base, "fixed_run": 2}).status_code == 400  # a pick run
-        assert client.post("/api/stock-rank", json={**base, "fixed_run": 3}).status_code == 400  # over 24 stocks
+        assert client.post("/api/stock-rank", json={**base, "fixed_run": 3}).status_code == 400  # over 50 stocks
         assert client.post("/api/stock-rank", json={**base, "fixed_run": 4}).status_code == 400  # did not finish
         assert client.post("/api/stock-rank", json={**base, "fixed_run": 99}).status_code == 404
         got = client.post("/api/stock-rank", json={**base, "fixed_run": 1}).json()

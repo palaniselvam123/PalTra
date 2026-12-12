@@ -2538,7 +2538,7 @@ spinning top), body and range) / Matched / Call columns
   changed field is taken off every stock's own settings (`settings_of`). `KNOBS` is the page's list with default values.
   **Replays**: each (candidate, day) is one day of the real `ReplayEngine` (`play_day`, `DayEngine`: fixed settings, never a
   bot's row; fresh engine, tape read at 09:15, a cross already on it not traded, to 15:30 and the square-off, all the picked
-  stocks together, at most `MAX_STOCKS` 24; `uses_wallet` / `day_guard` off, no hand-offs, no 52-week levels), `step` `EXACT`
+  stocks together, at most `MAX_STOCKS` 50; `uses_wallet` / `day_guard` off, no hand-offs, no 52-week levels), `step` `EXACT`
   = the backtest's 10-second grid (`tests/test_walk_forward.py` checks the same P&L as a plain ReplayEngine day) or `FAST` =
   20-second steps while a trade is open or an order waits (each minute's open and both extremes still walked) and whole
   minutes while flat. **Parallel**: a spawn `ProcessPoolExecutor` (`default_workers`: every CPU but one, half in market
@@ -2568,8 +2568,8 @@ spinning top), body and range) / Matched / Call columns
 - `backend/stock_rank.py` – **Stock ranking: which stocks does my strategy win on?** (practice money, no order path,
   nothing armed until the owner presses Arm; the Scalp page's Backtest tab, `components/Scalp/StockRanking.tsx`): the chosen
   bot's own strategy (`bot` 1-4, refused while LIVE; `play_handoffs`, on by default) backtested on the picked stocks (scan
-  lists, up to `MAX_STOCKS` 250) over the same past days, `batch` (10 / 15 / 20 / 24, default 24; never above `MAX_BATCH`
-  24, a replay's stock limit: 25-stock batches used to be refused and skipped) stocks per run, one run after another
+  lists, up to `MAX_STOCKS` 250) over the same past days, `batch` (10 / 15 / 20 / 24 / 30 / 40 / 50, default 24; never above `MAX_BATCH`
+  50, a replay's stock limit: 25-stock batches used to be refused and skipped) stocks per run, one run after another
   on the bot's replay player at full speed (`trend_compare.play`, shared: `key="symbols"`, `save=stock_rank.put`;
   `main.replay_start` with `symbols`; one job at a time, never next to a pick-time comparison; keeps the backtest server
   awake). `rank` reads every closed trade of the job's runs (`trades_for_runs`; with `earlier_days` also the bot's other
@@ -2967,9 +2967,11 @@ spinning top), body and range) / Matched / Call columns
   Arm prompt's Change, Arm ticked, also over the link's `ArmRequest.auto_qty`) keeps the typed quantity. `GET
   /api/wallet/size?symbols=` is the Arm dialogs' preview (`ArmPrompt` `walletAuto`, `BulkArm` "Quantity from the wallet").
 - `backend/tick_store.py` – second-by-second prices: while the market is open
-  the live engine fetches every watched stock's last trade in one batched
-  Groww call a second (`GrowwClient.refresh_ltps`; the minute history still
-  refreshes every 55 s; a stock whose history download failed or came back short is asked again
+  the live engine fetches every watched stock's last trade in batched
+  Groww calls a second (`GrowwClient.refresh_ltps`: every bot's stocks in calls of `_LTP_BATCH_MAX` 50 sent together,
+  at most `_LTP_CALLS_MAX` 3 a second, taking turns past 150 stocks; before, only the first 50 got a price; the minute
+  history refreshes every 50-64 s per stock, `_refresh_every`, spread by name so the downloads do not all land
+  together; a stock whose history download failed or came back short is asked again
   once a minute, `_history_tried`, so it is never left on a tape of its own prices) and records real Groww prices (`price_ticks`, one row
   per stock per second, kept 10 days). `/api/ticks` serves them to the data
   table, whose rows expand into their seconds. Groww's history has no seconds,
@@ -3803,6 +3805,10 @@ wait), and `POST /api/bots/kill-all` kills every bot together, so a panic on man
 A LIVE exit sent for a square-off reason (`SQUARE_OFF_REASONS`: KILL_SWITCH, EOD_SQUARE_OFF, SQUARE_OFF_CUTOFF) that
 Groww leaves pending is cancelled (`_require_live_fill` → `ExitUnfilled`, nothing left working) and sent once more
 `SQUARE_OFF_RETRY_PCT` (0.8 %) further through the touch; an ordinary exit is still refused after one try.
+
+**Trade list size** (`strategy_engine.MAX_TRADE_SYMBOLS` 50, was 24; owner's request, Dec 2026; frontend
+`lib/limits.ts` `TRADE_LIST_MAX`): a bot's Trade list and a backtest's stocks; stock ranking batches, the Strategy lab's
+auto-armed tick and Walk-forward follow it. Research stays 10, MCX 14.
 
 ## Where Groww orders are placed
 
