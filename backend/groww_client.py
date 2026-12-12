@@ -18,6 +18,7 @@ import os
 import random
 import sqlite3
 import time
+import zlib
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo
 
@@ -44,6 +45,13 @@ _ORDER_TIMEOUT_SEC = 8
 # and letting the displayed price drift from Groww. History is refreshed once
 # a minute. The last trade is fetched on the normal quote interval.
 _CANDLE_REFRESH_SEC = 55.0
+# Each stock's history download comes every 50-64 s (its own fixed spread, `_refresh_every`), so stocks armed together
+# drift apart instead of all asking Groww in the same second every minute.
+_CANDLE_SPREAD_SEC = 15
+
+
+def _refresh_every(symbol: str) -> float:
+    return _CANDLE_REFRESH_SEC - 5 + zlib.crc32(symbol.encode()) % _CANDLE_SPREAD_SEC
 # Confirmed close (confirm_close): the last minutes asked for at a bot candle's close, and how long to wait for them.
 _CONFIRM_MINUTES = 6
 _CONFIRM_TIMEOUT_SEC = 3.0
@@ -52,6 +60,10 @@ _CONFIRM_TIMEOUT_SEC = 3.0
 # second record see each move. Groww takes up to 50 symbols per call.
 _LTP_BATCH_SEC = 1.0
 _LTP_BATCH_MAX = 50
+# Calls of 50 sent together each second: every bot's stocks together up to 150 get a price every second; past that the
+# batch goes round them in turn (owner's request: 50 stocks a bot; before, only the first 50 of every bot's stocks
+# together were ever asked for, the rest waited for the minute download).
+_LTP_CALLS_MAX = 3
 _CANDLE_MIN_BARS = 30
 _DESK_TOKEN_TTL_SEC = 30.0
 _desk_token_cache: tuple[float, str] | None = None
@@ -413,6 +425,7 @@ class GrowwClient:
         self._batch_tried = 0.0
         # Stocks any bot asked to batch lately: one call a second covers them all.
         self._batch_want: dict[str, float] = {}
+        self._batch_turn = 0
         self._retry_after: dict[str, float] = {}
         self._simulators: dict[str, CandleSimulator] = {}
         # A stock's own price to start a practice tape from when Groww has
@@ -565,7 +578,7 @@ class GrowwClient:
         # history is still re-downloaded on its own schedule.
         fresh_at = max(cached[2], self._batch_at.get(symbol, 0.0)) if cached is not None else 0.0
         if symbol in self._candle_frames:
-            candles_due = now_m - self._candle_at.get(symbol, 0.0) >= _CANDLE_REFRESH_SEC
+            candles_due = now_m - self._candle_at.get(symbol, 0.0) >= _refresh_every(symbol)
         else:
             # No history yet (the download failed or came back short). The
             # once-a-second price batch keeps the quote fresh, so without this
@@ -678,16 +691,29 @@ class GrowwClient:
         if now_m - self._batch_tried < _LTP_BATCH_SEC:
             return {}
         self._batch_tried = now_m
-        # Every bot's stocks asked for in the last few seconds, in one call.
+        # Every bot's stocks asked for in the last few seconds, in calls of 50 sent together.
         self._batch_want = {s: t for s, t in self._batch_want.items() if now_m - t < 3 * _LTP_BATCH_SEC}
         names = [s for s in self._batch_want if s in self._quotes]
-        names = names[:_LTP_BATCH_MAX]
+        room = _LTP_BATCH_MAX * _LTP_CALLS_MAX
+        if len(names) > room:  # more than a second's calls take: go round them, `room` names a second
+            start = self._batch_turn % len(names)
+            names = (names[start:] + names[:start])[:room]
+            self._batch_turn = start + room
         if not names:
             return {}
-        try:
-            raw = await asyncio.wait_for(run_bot_call(self._load_ltps, names), timeout=_QUOTE_TIMEOUT_SEC)
-        except Exception:  # noqa: BLE001
-            return {}
+        chunks = [names[i:i + _LTP_BATCH_MAX] for i in range(0, len(names), _LTP_BATCH_MAX)]
+        answers = await asyncio.gather(
+            *(asyncio.wait_for(run_bot_call(self._load_ltps, chunk), timeout=_QUOTE_TIMEOUT_SEC) for chunk in chunks),
+            return_exceptions=True,
+        )
+        got: dict[str, float] = {}
+        for chunk, raw in zip(chunks, answers):
+            if isinstance(raw, BaseException):
+                continue
+            got.update(self._take_ltps(chunk, raw))
+        return got
+
+    def _take_ltps(self, names: list[str], raw) -> dict[str, float]:
         got: dict[str, float] = {}
         for name in names:
             ltp = _batch_price(raw, name)
@@ -740,7 +766,7 @@ class GrowwClient:
         if (
             held is not None
             and len(held) >= _CANDLE_MIN_BARS
-            and time.monotonic() - self._candle_at.get(symbol, 0.0) < _CANDLE_REFRESH_SEC
+            and time.monotonic() - self._candle_at.get(symbol, 0.0) < _refresh_every(symbol)
         ):
             frame = _apply_ltp(held, ltp)
             self._candle_frames[symbol] = frame

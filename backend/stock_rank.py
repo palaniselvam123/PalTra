@@ -27,10 +27,10 @@ import trend_compare
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 KEEP = 20
 MAX_STOCKS = 250
-#: A replay plays at most `strategy_engine.MAX_TRADE_SYMBOLS` (24) stocks, so a batch is never bigger (owner's case: every
-#: 25-stock batch was refused "Replay at most 24 stocks at once." and only the last, shorter batch played).
-MAX_BATCH = 24
-BATCH_CHOICES = (10, 15, 20, 24)
+#: A replay plays at most `strategy_engine.MAX_TRADE_SYMBOLS` (50) stocks, so a batch is never bigger (owner's case: every
+#: 25-stock batch was refused "Replay at most 24 stocks at once." when the limit was 24).
+MAX_BATCH = 50
+BATCH_CHOICES = (10, 15, 20, 24, 30, 40, 50)
 MIN_TRADES = 5
 MIN_DAYS = 3
 VERDICTS = ("STRONG", "GOOD", "WEAK", "AVOID", "FEW")

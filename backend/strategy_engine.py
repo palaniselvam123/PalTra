@@ -440,7 +440,10 @@ def _parse_hhmm(value: str) -> dt.time:
     return dt.time(int(hh), int(mm))
 
 
-MAX_TRADE_SYMBOLS = 24
+# Stocks on one bot's Trade list (and in one backtest). 50 since the owner asked (Dec 2026); the shared Groww
+# account carries it because the per-second price call now covers every bot's stocks (groww_client._LTP_CALLS_MAX)
+# and each stock's minute download has its own spread (groww_client._refresh_every).
+MAX_TRADE_SYMBOLS = 50
 
 # The settings that decide a trade. Each trade keeps a copy of them from its
 # entry (TradeLog.strategy), and each replay run keeps one for the whole run.

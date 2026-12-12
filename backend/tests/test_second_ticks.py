@@ -233,3 +233,33 @@ def test_a_failed_history_download_is_tried_again_while_the_second_feed_runs(mon
     _ltp, frame, _src = asyncio.run(client.refresh("PNBHOUSING"))
     assert sdk.history_calls == 3 and len(frame) >= 300
     assert "PNBHOUSING" in client._candle_frames
+
+
+def test_many_stocks_go_in_calls_of_fifty_together_and_go_round_past_150(monkeypatch):
+    """Owner's request (Dec 2026, 50 stocks a bot): the per-second call used to take only the first 50 stocks of all bots."""
+    import groww_client
+
+    client, sdk = _client(monkeypatch)
+    frame = client._quotes["TCS"][1]
+    names = [f"S{i:03d}" for i in range(200)]
+    for name in names:
+        sdk.prices[name] = 10.0
+        client._quotes[name] = (9.0, frame, time.monotonic())
+    sizes = []
+    real = client._load_ltps
+    client._load_ltps = lambda chunk: (sizes.append(len(chunk)), real(chunk))[1]
+    first = asyncio.run(client.refresh_ltps(names))
+    assert sizes == [50, 50, 50] and len(first) == 150
+    client._batch_tried -= groww_client._LTP_BATCH_SEC
+    sizes.clear()
+    second = asyncio.run(client.refresh_ltps(names))
+    assert sizes == [50, 50, 50]
+    assert set(names) <= set(first) | set(second)  # the 50 left out the first second come in the next
+
+
+def test_history_downloads_are_spread_over_50_to_64_seconds():
+    import groww_client
+
+    gaps = {groww_client._refresh_every(f"S{i}") for i in range(300)}
+    assert min(gaps) >= 50 and max(gaps) <= 64 and len(gaps) > 5
+    assert groww_client._refresh_every("TCS") == groww_client._refresh_every("TCS")

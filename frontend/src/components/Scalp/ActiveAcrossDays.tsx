@@ -11,6 +11,7 @@ import { Pager, usePaged } from "@/components/ui/pagination";
 import { GrowwLink } from "@/components/ui/growwLink";
 import { NewTag } from "@/components/ui/NewTag";
 import { saveFile } from "@/lib/chartTable";
+import { TRADE_LIST_MAX } from "@/lib/limits";
 
 const MAX_DAYS = 10;
 const STORE = "scalp.active.across";
@@ -527,11 +528,11 @@ export function ActiveAcrossDays({
         {onArmMany && symbols.length > 0 && (
           <button
             type="button"
-            onClick={() => onArmMany(symbols.slice(0, 24))}
+            onClick={() => onArmMany(symbols.slice(0, TRADE_LIST_MAX))}
             className="min-h-8 rounded-md px-2.5 ring-1 ring-inset ring-slate-700 hover:bg-white/5"
-            title="Open the Arm ticked dialog for the stocks listed (at most 24, a bot's Trade list limit)"
+            title={`Open the Arm ticked dialog for the stocks listed (at most ${TRADE_LIST_MAX}, a bot's Trade list limit)`}
           >
-            Arm these {Math.min(24, symbols.length)}
+            Arm these {Math.min(TRADE_LIST_MAX, symbols.length)}
           </button>
         )}
         {hits.length > 0 && (

@@ -46,7 +46,7 @@ import wf_stats
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 
-MAX_STOCKS = 24  # a replay's stock limit (replay.MAX_TRADE_SYMBOLS)
+MAX_STOCKS = 50  # a replay's stock limit (strategy_engine.MAX_TRADE_SYMBOLS)
 MAX_RANGE_DAYS = 120  # calendar days, about 80 trading days
 MIN_DAYS = 8
 MAX_CANDIDATES = 200
