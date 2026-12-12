@@ -377,7 +377,7 @@ RECIPES: dict[str, dict] = {
     "candle-extreme limit": {"extreme_entry": True, "candle_minutes": 3},
     "Fibonacci": {"use_fib": True, "fib_zone_from": 0, "fib_zone_to": 100, "fib_pull": True, "fib_target": True, "candle_minutes": 3},
     "day and pivot targets with the safety net": {"day_target": True, "pivot_target": "R1", "target_net": True, "trade_loss_rs": 60, "candle_minutes": 3},
-    "opening range checks": {"or_volume": True, "or_vwap": True, "or_spread": True, "or_break": True, "candle_minutes": 5},
+    "opening range checks": {"use_or_volume": True, "use_or_vwap": True, "use_or_spread": True, "use_or_break": True, "candle_minutes": 5},
     "room, sideways, stretch and fresh checks": {"use_room": True, "use_sideways": True, "use_stretch": True, "use_fresh": True, "fresh_rvol": 0, "candle_minutes": 5},
     "indicator checks and exits": {"ind_entry": "roc,dmi,obv", "ind_exit": "stoch,psar", "candle_minutes": 3},
     "MACD, EMA, CVD, Bollinger": {"use_macd": True, "macd_exit": True, "use_ema": True, "ema_slow": 50, "ema_exit": True, "use_cvd": True,
