@@ -3087,6 +3087,37 @@ spinning top), body and range) / Matched / Call columns
   usual stock settings route, PAPER bots only) and Settings → 3. When to exit, `StrategyConfigPanel.OwnExitCard` (anchor
   `#sma-own-exit`: the switch, the replace tick, the stock's profile in words). The Strategy lab does not know it; the
   stock research baseline keeps it off.
+- `backend/fill_model.py` – **Realistic fills for backtests** (`fill_model.json` next to the SMA DB, `FILL_MODEL_FILE`; off
+  by default; backtests only: PAPER, LIVE, the research desk (`LocalFills`), the `sma_research` baseline, MCX replays and
+  the Strategy lab never read it; owner's request: backtest P&L that matches what live would have paid). **Learn**
+  (`learn`, a thread job, `Learner`; this server's own files only, no Groww call): each stock's **spread** from the
+  recorded seconds of the last `TICK_DAYS` 5 days (`spread_from_ticks`: Roll's measure, 2 × sqrt(−covariance of one
+  second's change with the next), else the lower quartile of the non-zero changes; at least one tick, at most
+  `MAX_SPREAD_BPS`); **what LIVE fills paid** from the LIVE trade book of the last `LIVE_DAYS` 90 (`_read_live`): each
+  entry / exit against the last recorded second within `REF_BEFORE_SEC` before the fill, else against a backtest of the
+  same trade (same stock, day, side, entered within `PAIR_SEC`; runs that themselves played with a model are left out),
+  each stop exit against its `sl_trigger_price`; in bps against the trade (`gap_bps`, outliers dropped), the stock's
+  median pulled toward all stocks' by n / (n + `SHRINK` 10) (`shrunk`); and the usual **quantity waiting** to buy / sell
+  from the last `SCAN_DAYS` saved Most active scans (`scan_history.active_qty`). `build` → `{defaults, stocks, summary,
+  answer}`. **A fill's cost** (`Model.cost_bps`, bps of the price, always against the trade): entry / exit = max(half the
+  spread, the learned gap) + size; stop = max(the spread, the learned stop slip) + size; size (`size_bps`) = the larger
+  of `IMPACT_Y` 0.5 × the last 20 minutes' median high-low range × sqrt(shares ÷ shares traded a minute, capped) and
+  half of `BOOK_BAND_BPS` 100 × shares ÷ the quantity waiting on the other side; at most `MAX_COST_BPS`; the price goes
+  onto a tick against the trade (`Model.fill`). A **stop** is priced from its trigger when the walked price crossed it in
+  the last step (`ReplayFeed.fill_context` → `_traded_through`), else from the replay's price (a gap: the minute opened
+  beyond it, or the stop was only just moved past the price), so stops usually fill nearer the trigger than the plain
+  10-second-step price and entries / exits a little worse. **Wiring**: `ReplayBroker.place_entry` / `place_exit` (the
+  only two fill calls a replay makes: `_open`, and the non-LIVE branch of `_close_position_inner`, which first tells the
+  broker the exit reason and stop through `note_exit`; `fill_model.STOP_REASONS`) price through `broker.fills` when
+  `ReplaySession` set it; `fills` None = the plain fill. A new stock-bot run started while the switch is on keeps
+  `fill_model.snapshot()` in its settings (`fill_model`, compact per-stock lists; a plain replay only its own stocks; a
+  "best settings" test keeps its source run's), so Resume, rewind and seek fill the same; each day's ₹ against the plain
+  fills is kept per day (`fill_cost`, `Tally`, `ReplaySession._save_fill_cost`) and `_run_dict` gives `fills` (the run
+  detail's amber "Realistic fills" line; `_settings_for_page` drops the per-stock table); the Compare page lists it as a
+  difference (`fill_model`). `GET /api/fill-model`, `POST /api/fill-model/learn`, `PUT /api/fill-model` {on} (409 until
+  learned). Settings → Bots, "Backtests: realistic fills" (`components/Settings/FillModel.tsx`, anchor `#fill-model`).
+  Not modelled: an order that would not fill at all (live's limit sits `market_protection_pct` through the touch), and
+  the size shapes are fixed textbook ones, not fitted.
 - `backend/stock_net.py` – **Stock-wise safety net: best numbers** (read-only; owner's request: the all-bots "Find the best
   numbers" per stock, from past backtest records; nothing in the strategy reads it, no order path). Each stock's own
   P&L per past day (closed trades + open trade per minute, before charges: the P&L dashboard's built days' `stocks`
@@ -3745,6 +3776,12 @@ price from the positions book, read-only), never at the stop trigger unless Grow
   restored stop of unknown id). If that fails, `_mark_naked` (critical alert with a call) and `_mind_naked` every
   `NAKED_RETRY_SEC` (5 s): Groww flat → booked at Groww's price; price through the stop → `STOP_LOST`; else try again.
   An exit whose answer was lost (`ExitUnknown`) is not followed by a new stop at once.
+- **Part-filled exit** (`_note_part_exit`, `_exit_costs`): an exit that fills only some of its shares is cancelled
+  like any unfilled one, and Groww's book then sets the quantity left: `pos.qty` shrinks, the filled shares stay on the
+  trade (`OpenPosition.part_qty` / `part_value`, saved as `trade_log.exit_part_qty` / `exit_part_value` and restored
+  after a restart; the row's `qty` stays the whole trade), so the stop placed again, every stop move and the square-off's
+  second try are for the shares really held. When the rest closes the trade is booked on all its shares at the average
+  exit price. One alert says how many filled.
 - **Stop id kept**: `trade_log.sl_order_id` (LIVE only, `_save_stop_id`), restored by `restore_open_books`.
 - **Triggered but unfilled stop** (`_stop_slipped`): price past the stop's limit (trigger ∓ `market_protection_pct`) for
   `STOP_SLIP_SEC` (5 s) → cancel (checked) and `STOP_LOST`.

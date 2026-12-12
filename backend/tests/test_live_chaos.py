@@ -135,9 +135,6 @@ FOUND = [
     # An unfilled order is called cancelled after one status read, while Groww still shows CANCELLATION_REQUESTED.
     ("unfilled exit not confirmed cancelled before the stop is placed again", _only(cancel_lag=0.5, no_fill=0.15, slow_fill=0.15), 3, "DOUBLE_EXIT"),
     ("unfilled entry not confirmed cancelled: it fills later", _only(cancel_lag=0.5, no_fill=0.15, slow_fill=0.15), 7, "UNTRACKED"),
-    # A part-filled exit leaves the bot's quantity unchanged; the next stop move sets the stop to the old quantity.
-    ("part-filled exit: the bot keeps the old quantity", _only(partial=0.3), 6, "QTY_MISMATCH"),
-    ("part-filled exit: the stop is moved with the old quantity", _only(partial=0.3), 5, "DOUBLE_EXIT"),
     # An exit Groww made is booked at the stock's average closing price of the whole day.
     ("second trade of the day booked at the day's average price", "default", 16, "PNL_MISMATCH"),
 ]
@@ -151,6 +148,9 @@ FIXED = [
     # Close / Reverse passed Groww's raw error on when the stop cancel call itself failed.
     ("a failed stop cancel is a plain refusal", _only(cancel_fail=0.25), 2, "ENGINE_ERROR"),
     ("a failed stop cancel is a plain refusal (network)", "network", 1, "ENGINE_ERROR"),
+    # A part-filled exit left the bot's quantity unchanged; the next stop move set the stop to the old quantity.
+    ("part-filled exit: the bot keeps the old quantity", _only(partial=0.3), 6, "QTY_MISMATCH"),
+    ("part-filled exit: the stop is moved with the old quantity", _only(partial=0.3), 5, "DOUBLE_EXIT"),
 ]
 
 
