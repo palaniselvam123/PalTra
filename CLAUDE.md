@@ -3810,6 +3810,24 @@ ORPHAN_ORDER, OPEN_ROWS, PNL_MISMATCH, ENGINE_ERROR. `test_safeguards_that_hold`
 seeds of the ones fixed since. A soak:
 `CHAOS_SEEDS=2000 CHAOS_PROFILE=default python -m pytest tests/test_live_chaos.py -k soak -s` (profiles in `PROFILES`).
 
+**Backtest auditor** (`backend/tests/replay_audit.py`, `tests/test_replay_audit.py`; tests only, made-up candles, local
+fills, no network): can a backtest be trusted? Three questions asked of the real engines for any set of settings
+(`audit(name, settings, seed, checks, until)`): **FUTURE** (the same morning played twice by `ReplayEngine`, the second
+time with every candle from a cut minute on replaced by another market, `other_future`; every order, exit, stop and
+target before the cut must be the same, else a rule read candles that had not happened), **LIVE** (`ReplayEngine` against
+the live bots' own class, `StrategyEngine`, on the same feed, 10-second grid and local fills: the same trades, else a
+rule acts one way in backtests and another live; settings meant for backtests only are listed in `BACKTEST_ONLY`),
+**REPEAT** (the same backtest played again in the same process: the same trades, else memory leaks from one run into
+the next) and **ERROR** (a pass that failed: a failed pass trades nothing, which hides bugs). The settings come from
+the Settings model itself (`switches()`: every on / off switch of `main.ConfigUpdate` flipped and every choice picked,
+with what each needs to be read in `NEEDS`), whole set-ups (`RECIPES`) and random mixes by seed (`mixed`), so a setting
+added later is audited without touching the file (add a `NEEDS` line when it does nothing alone). Two planted bugs (a
+rule that knows the day's close, a backtest that skips shorts) prove the auditor sees both kinds. The everyday run
+plays five set-ups; findings not fixed yet are pinned in `FOUND` (strict expected failures). The whole sweep:
+`AUDIT_SEEDS=1 python -m pytest tests/test_replay_audit.py -k sweep -n auto` (a few core-hours). Not covered: rules
+that read saved Most active scans, Nifty, the 52-week levels, hand-offs between bots and the learned own exit (the
+made-up day has none of them).
+
 The US practice desk (`app/services/us_desk.py`), the MCX practice desk (`app/services/mcx_desk.py`) and the MCX
 desk on the SMA engine (`backend/mcx_engine.py`) have no order path at all: their fills are local rows.
 
