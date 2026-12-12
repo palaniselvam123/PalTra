@@ -2366,6 +2366,52 @@ export const SLOPE_MINUTES = [0, 1, 2, 3, 5, 10, 15];
 
 export type ArmTarget = 1 | 2 | 3 | 4 | 5 | "research";
 
+/** One armed stock's proposal from the stock-to-strategy router. */
+export type RouterProposal = {
+  symbol: string;
+  kind: "GAP" | "TREND" | "CHOP" | "UNKNOWN";
+  on: { bot: number; strategy: string | null; label: string; estimate: number | null; days: number }[];
+  pick: string;
+  pick_label: string;
+  estimate: number;
+  days: number;
+  targets: number[];
+  target_modes: Record<string, string>;
+  gain: number | null;
+  action: "MOVE" | "UNARM" | "KEEP" | "NO_BOT";
+};
+export type RouterView = {
+  status: "IDLE" | "RUNNING" | "DONE" | "FAILED";
+  error: string | null;
+  at: number | null;
+  result: {
+    decide_at: string;
+    basis: "gross" | "net";
+    runs: number;
+    observations: number;
+    stocks: number;
+    days: number;
+    kinds: Record<string, number>;
+    check: {
+      verdict: "USE" | "NOT_YET";
+      why: string;
+      scored: number;
+      router: number;
+      base: number;
+      average: number;
+      hindsight: number;
+      flat_picks: number;
+      t: number | null;
+      halves: [number, number] | null;
+      gain_per_day?: number;
+    };
+    strategies: { strategy: string; label: string; stock_days: number; per_day: number; total: number; bots: number[] }[];
+    bots: { bot: number; strategy: string; label: string; mode: string }[];
+    proposals: RouterProposal[];
+    can_move: boolean;
+  } | null;
+};
+
 /** The all-bots day target / stop loss (all_bots_guard.py). */
 export interface AllBotsGuard {
   target: number;
@@ -4089,6 +4135,10 @@ export const smaApi = {
    * Arm or unarm a stock on a chosen desk, whatever desk this page is on:
    * 1 = main desk, 2-4 = bots 2-4, "research" = the practice research desk.
    */
+  /** Stock-to-strategy router (strategy_router.py): the last report. Read-only. */
+  router: () => request<RouterView>("/api/router"),
+  routerRun: (body: { decide_at: string; basis: "gross" | "net"; start?: string; end?: string }) =>
+    request<RouterView>("/api/router/run", { method: "POST", body: JSON.stringify(body) }),
   setTradeSymbolOn: (target: ArmTarget, symbol: string, armed: boolean, source?: string | null, autoQty?: boolean) =>
     request<SmaConfig>(
       target === "research" ? "/api/research/trade-symbols" : target === 1 ? "/api/trade-symbols" : `/api/bots/${target}/trade-symbols`,
