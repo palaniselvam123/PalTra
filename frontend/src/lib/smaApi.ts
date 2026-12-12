@@ -4308,6 +4308,8 @@ export const smaApi = {
   strategyLab: () => request<StrategyLabView>("/api/strategy-lab", undefined, undefined, false),
   strategyLabStart: (body: { symbols: string[]; date: string; end_date?: string; bot: number; label?: string; minutes?: number; auto_arm?: LabAutoArmBody; numbers?: Record<string, StrategyLabNumberValue> }) =>
     request<StrategyLabView & { job: StrategyLabJob }>("/api/strategy-lab/start", { method: "POST", body: JSON.stringify(body) }, 20000, false),
+  strategyLabResume: (id: string, force = false) =>
+    request<StrategyLabView & { job: StrategyLabJob }>(`/api/strategy-lab/${encodeURIComponent(id)}/resume`, { method: "POST", body: JSON.stringify({ force }) }, 30000, false),
   strategyLabStop: () => request<StrategyLabView>("/api/strategy-lab/stop", { method: "POST" }, 20000, false),
   strategyLabNotPlayed: (id: string) =>
     request<{ not_played: NonNullable<StrategyLabJob["not_played"]> }>(`/api/strategy-lab/${encodeURIComponent(id)}/not-played`, undefined, 15000, false),
@@ -5091,6 +5093,15 @@ export type StrategyLabJob = {
   phase?: "load" | "pick" | "read";
   /** The bot's settings in use that the lab does not play (backend strategy_lab.not_played_all); `stocks` = only those stocks have it. */
   not_played?: { field: string; value: unknown; stocks: string[] }[];
+  /** Why it is not DONE in plain words (a deploy / restart, the Stop button, a failure). */
+  why?: string | null;
+  /** It can be carried on from where it stopped, and how many stocks it still has to read. */
+  resumable?: boolean;
+  left?: number;
+  /** Stocks read so far (Resume skips them), how many times it was resumed, and when progress was last saved. */
+  read?: string[];
+  resumed?: number;
+  progress_at?: string | null;
 };
 /** The Trend quality auto-arm rule for the Strategy lab's picks (backend LabAutoArm); unset values = the live auto-arm's. */
 export type LabAutoArmBody = {

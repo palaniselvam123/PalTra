@@ -1,12 +1,13 @@
 "use client";
 
 import clsx from "clsx";
-import { Check, FlaskConical, Loader2, Play, Square, Trash2, Wand2 } from "lucide-react";
+import { Check, FlaskConical, Loader2, Play, RotateCcw, Square, Trash2, Wand2 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ScanListPicker, resolveScanSymbols, useScanLists, type ScanList } from "@/components/Scalp/ScanLists";
 import { SortTh, useSort } from "@/components/Terminal/sortable";
 import { money, num, pct } from "@/lib/format";
 import {
+  ApiError,
   smaApi,
   type LabAutoArmBody,
   type StrategyLabCapital,
@@ -250,6 +251,28 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
       setView(await smaApi.strategyLabStop());
     } catch (e: unknown) {
       setNote({ ok: false, text: e instanceof Error ? e.message : "Could not stop" });
+    }
+  };
+  const resume = async (j: StrategyLabJob, force = false) => {
+    setBusy(true);
+    try {
+      const v = await smaApi.strategyLabResume(j.id, force);
+      setView(v);
+      setOpenId(null);
+      lastDone.current = null;
+      const left = v.job.left ?? j.left ?? 0;
+      setNote({ ok: true, text: `Carrying on from where it stopped: ${left} stock(s) left to read; the ${(j.read?.length ?? 0).toLocaleString("en-IN")} already read are kept.` });
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : "Could not resume";
+      if (!force && e instanceof ApiError && e.status === 409 && /settings changed/i.test(msg)) {
+        if (window.confirm(`${msg}\n\nOK = resume anyway with the settings now. Cancel = leave it.`)) {
+          setBusy(false);
+          return resume(j, true);
+        }
+      }
+      setNote({ ok: false, text: msg });
+    } finally {
+      setBusy(false);
     }
   };
   const remove = async (id: string) => {
@@ -513,8 +536,24 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
                 {j.label || `${j.symbols.length} stocks`} · {j.first === j.last ? j.first : `${j.first} → ${j.last}`} · Bot {j.bot}
                 {j.minutes ? ` · ${j.minutes}-min` : ""}
                 {j.pick ? " · auto-arm picks" : ""}
-                {j.status !== "DONE" && <span className="ml-1 text-slate-500">({j.status.toLowerCase()})</span>}
+                {j.status !== "DONE" && (
+                  <span className={clsx("ml-1", j.status === "INTERRUPTED" ? "text-amber-300" : "text-slate-500")} title={j.why ?? undefined}>
+                    ({j.status.toLowerCase()}{j.resumable && j.left ? `, ${j.left} left` : ""})
+                  </span>
+                )}
               </button>
+              {j.resumable && !running && (
+                <button
+                  type="button"
+                  onClick={() => resume(j)}
+                  disabled={busy}
+                  className="inline-flex items-center gap-0.5 rounded px-1 text-amber-300 hover:bg-amber-500/10 hover:text-amber-200 disabled:opacity-50"
+                  title={`${j.why ?? "It stopped before every stock was read."} Resume reads only the ${j.left} stock(s) left; the ones read are kept.`}
+                  aria-label={`Resume this run (${j.left} stocks left)`}
+                >
+                  <RotateCcw size={12} /> Resume <NewTag id="lab-resume" link={false} />
+                </button>
+              )}
               {j.status !== "RUNNING" && (
                 <button type="button" onClick={() => remove(j.id)} className="text-slate-500 hover:text-rose-300" aria-label="Delete this run">
                   <Trash2 size={12} />

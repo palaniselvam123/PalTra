@@ -901,3 +901,140 @@ def test_fib_fill_waits_for_the_level_and_drops_a_broken_swing():
     diff2 = diff.copy()
     diff2[1] = -0.5
     assert lab._fib_fill((100.0, 95.0), x, diff2, 1, "LONG", "TEST", ts, o, h, lo, 1, 6, 60, 15 * 60, cfg) is None
+
+
+@pytest.mark.asyncio
+async def test_a_run_cut_short_by_a_restart_resumes_where_it_stopped(tmp_path, monkeypatch):
+    """A deploy restarts the server under a read: the next start marks it INTERRUPTED with why, and Resume reads only
+    the stocks not read yet, keeping the trades of the ones read (the same table as one whole read)."""
+    monkeypatch.setenv("STRATEGY_LAB_DIR", str(tmp_path))
+    monkeypatch.setattr(lab, "PART_EVERY_SEC", 0)
+    monkeypatch.setattr(lab, "_version", lambda: "v1")
+    tape = _tape()
+    hang = asyncio.Event()
+    asked: list[str] = []
+
+    async def fetch(symbol, start, end):
+        asked.append(symbol)
+        if symbol == "C":
+            await hang.wait()  # the server goes down while this one is read
+        return tape
+
+    room = lab.StrategyLab()
+    job = room.start(["A", "B", "C"], D1, D2, 1, lambda symbol: _cfg(), fetch)
+    for _ in range(200):
+        if job.get("read") == ["A", "B"] and "C" in asked:
+            break
+        await asyncio.sleep(0.05)
+    assert job["read"] == ["A", "B"] and job["progress_at"]
+    room._task.cancel()  # the process ends; nothing finishes the run
+    per_stock = len([r for r in room._part_rows(job["id"]) if r["symbol"] == "A"])
+    assert per_stock > 0
+
+    monkeypatch.setattr(lab, "_version", lambda: "v2")  # the next start runs a new version: a deploy
+    after = lab.StrategyLab()
+    cut = after.job(job["id"])
+    assert cut["status"] == "INTERRUPTED" and "deployed" in cut["why"]
+    assert lab.can_resume(cut) and lab.remaining(cut) == ["C"]
+    shown = next(j for j in after.view()["jobs"] if j["id"] == job["id"])
+    assert shown["resumable"] and shown["left"] == 1
+
+    asked.clear()
+    hang.set()
+    again = after.resume(job["id"], lambda symbol: _cfg(), fetch)
+    assert again["status"] == "RUNNING" and again["resumed"] == 1
+    for _ in range(200):
+        if not after.running:
+            break
+        await asyncio.sleep(0.05)
+    assert again["status"] == "DONE" and asked == ["C"]  # only the stock left was read
+    rows = after.trades_of(job["id"])
+    assert {r["symbol"] for r in rows} == {"A", "B", "C"} and len(rows) == 3 * per_stock == again["trades"]
+    assert again["done"] == again["total"] == 3 and not lab._part_path(job["id"]).exists()
+    assert not lab.can_resume(again)
+    with pytest.raises(ValueError):
+        after.resume(job["id"], lambda symbol: _cfg(), fetch)
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_run_resumes_and_a_restart_without_a_deploy_says_so(tmp_path, monkeypatch):
+    monkeypatch.setenv("STRATEGY_LAB_DIR", str(tmp_path))
+    monkeypatch.setattr(lab, "_version", lambda: "v1")
+    job = {"id": "x", "status": "RUNNING", "app_version": "v1", "progress_at": "2026-12-12T10:05:00+05:30",
+           "symbols": ["A"], "days": [D1.isoformat()], "read": []}
+    assert "restarted" in lab.interrupted_why(job, "v1") and "10:05" in lab.interrupted_why(job, "v1")
+    assert "deployed" in lab.interrupted_why(job, "v2")
+
+    tape = _tape()
+
+    async def fetch(symbol, start, end):
+        return tape
+
+    room = lab.StrategyLab()
+    run = room.start(["A", "B"], D1, D2, 1, lambda symbol: _cfg(), fetch)
+    room.stop()
+    for _ in range(200):
+        if not room.running:
+            break
+        await asyncio.sleep(0.05)
+    assert run["status"] == "STOPPED" and run["why"].startswith("Stopped")
+    assert lab.can_resume(run)
+    room.resume(run["id"], lambda symbol: _cfg(), fetch)
+    for _ in range(200):
+        if not room.running:
+            break
+        await asyncio.sleep(0.05)
+    assert run["status"] == "DONE" and {r["symbol"] for r in room.trades_of(run["id"])} == {"A", "B"}
+
+
+def test_api_resumes_a_cut_short_run_and_asks_when_the_settings_changed(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMA_DATABASE_URL", f"sqlite:///{tmp_path}/api.db")
+    monkeypatch.setenv("STRATEGY_LAB_DIR", str(tmp_path / "lab"))
+    monkeypatch.delenv("GROWW_ACCESS_TOKEN", raising=False)
+    import database
+
+    database.reset_engine()
+    database.init_db()
+    from fastapi.testclient import TestClient
+    import main
+
+    monkeypatch.setattr(lab, "_LAB", None)
+    monkeypatch.setattr(main, "market_is_open", lambda *a, **k: False)
+    tape = _tape()
+
+    async def fake_fetch(broker, name, start, end):
+        return tape
+
+    monkeypatch.setattr(main, "fetch_frame", fake_fetch)
+
+    def wait_done(client):
+        for _ in range(600):
+            view = client.get("/api/strategy-lab").json()
+            if not view["running"]:
+                return view
+            time.sleep(0.05)
+        return view
+
+    with TestClient(main.app) as client:
+        ok = client.post("/api/strategy-lab/start", json={"symbols": ["TCS", "INFY"], "date": D1.isoformat(), "end_date": D2.isoformat()})
+        job_id = ok.json()["job"]["id"]
+        wait_done(client)
+        assert client.post(f"/api/strategy-lab/{job_id}/resume", json={}).status_code == 400  # finished: nothing left
+        assert client.post("/api/strategy-lab/nope/resume", json={}).status_code == 404
+        # pretend a deploy cut it after TCS
+        job = lab.lab().job(job_id)
+        job.update(status="INTERRUPTED", read=["TCS"], why="deployed")
+        lab.lab()._save_part(job, [r for r in lab.lab().trades_of(job_id) if r["symbol"] == "TCS"])
+        assert client.get("/api/strategy-lab").json()["jobs"][0]["left"] == 1
+        # the bot's settings changed since: asked first
+        cfg = main.engine.load_config()
+        job["cfg_sig"] = "something-else"
+        refused = client.post(f"/api/strategy-lab/{job_id}/resume", json={})
+        assert refused.status_code == 409 and "settings changed" in refused.json()["detail"]
+        go = client.post(f"/api/strategy-lab/{job_id}/resume", json={"force": True})
+        assert go.status_code == 200 and go.json()["job"]["status"] == "RUNNING"
+        view = wait_done(client)
+        row = next(j for j in view["jobs"] if j["id"] == job_id)
+        assert row["status"] == "DONE" and not row["resumable"] and row["resumed"] == 1
+        assert {r["symbol"] for r in lab.lab().trades_of(job_id)} == {"TCS", "INFY"}
+        assert job["cfg_sig"] != "something-else" and cfg is not None

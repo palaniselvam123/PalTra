@@ -7921,11 +7921,80 @@ async def strategy_lab_start(body: StrategyLabStart):
         )
         if body.auto_arm is not None:  # kept so the Numbers panel's re-read picks the stocks the same way
             job["arm_body"] = body.auto_arm.model_dump(mode="json")
+        job["cfg_sig"] = _lab_sig(cfg, body.symbols)  # Resume checks the bot's settings are still these
     except RuntimeError as exc:
         raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return {**strategy_lab.lab().view(), "job": job, "rules": _lab_rules()}
+
+
+def _lab_sig(cfg, symbols: list[str]) -> str:
+    """A short fingerprint of the bot's strategy settings and the picked stocks' own, so a resumed read can tell
+    whether the bot's settings changed since the run started (the stocks read then and now would differ)."""
+    import hashlib
+
+    wanted = {str(s).strip().upper() for s in symbols}
+    own = {name: fields for name, fields in stock_settings(cfg).items() if name.upper() in wanted}
+    raw = json.dumps([_strategy_fields(_config_dict(cfg)), own], sort_keys=True, default=str)
+    return hashlib.sha1(raw.encode()).hexdigest()[:16]
+
+
+class StrategyLabResume(BaseModel):
+    #: Carry on even though the bot's settings changed since the run started.
+    force: bool = False
+
+
+@app.post("/api/strategy-lab/{job_id}/resume")
+async def strategy_lab_resume(job_id: str, body: StrategyLabResume | None = None):
+    """Carry on a Strategy lab read that a deploy, a restart, Stop or a failure cut short: only the stocks not read
+    yet are read (read-only, cached candles, no order). Same days, bot, candle and numbers as the run."""
+    body = body or StrategyLabResume()
+    _refuse_when_paused()
+    if server_role.is_desk() and market_is_open() and not desk_market_hours_free():
+        raise HTTPException(409, "During market hours run the Strategy lab on the backtest server, so it never shares the bots' Groww limit.")
+    lab = strategy_lab.lab()
+    job = lab.job(job_id)
+    if job is None:
+        raise HTTPException(404, "No such run.")
+    bot_engine = _bots_by_number().get(int(job.get("bot") or 1))
+    if bot_engine is None:
+        raise HTTPException(400, "The run's bot is not here.")
+    cfg = bot_engine.load_config()
+    if job.get("read") and job.get("cfg_sig") and job["cfg_sig"] != _lab_sig(cfg, job.get("symbols") or []) and not body.force:
+        raise HTTPException(
+            409,
+            f"Bot {job.get('bot')}'s settings changed since this run started, so the stocks still to read would be read "
+            "with different settings from the ones already read. Resume anyway, or start a fresh read.",
+        )
+    numbers = dict(job.get("numbers") or {})
+
+    def cfg_for(symbol: str):
+        return strategy_lab.apply_numbers(_cfg_for(cfg, symbol), numbers)
+
+    async def fetch(name, start, end):
+        return await fetch_frame(_scan_broker(), name, start, end)
+
+    rule = None
+    if job.get("pick") is not None and job.get("arm_body"):
+        try:
+            arm = LabAutoArm.model_validate(job["arm_body"])
+            arm_first, arm_last = parse_start(arm.first), parse_start(arm.last)
+        except (ValueError, ValidationError) as exc:
+            raise HTTPException(400, f"The run's auto-arm rule cannot be read again: {exc}") from exc
+        alerts = await asyncio.to_thread(scalp_alerts.load)
+        rule = _auto_arm_rule(arm, "TREND", arm_first, arm_last, None, alerts, engine.load_config())
+    try:
+        job = lab.resume(job_id, cfg_for, fetch, wait=groww_pressure.wait_for_bots, pick_rule=rule)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if body.force:
+        job["cfg_sig"] = _lab_sig(cfg, job.get("symbols") or [])
+    return {**lab.view(), "job": job, "rules": _lab_rules()}
 
 
 @app.post("/api/strategy-lab/stop")
