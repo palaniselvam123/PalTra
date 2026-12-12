@@ -81,6 +81,7 @@ import stock_leaders
 import exit_join as exit_join_mod
 import strategy_presets
 import fast_move
+import portfolio_risk
 import fresh_entry
 import sideways_check
 import whipsaw_guard
@@ -100,6 +101,7 @@ import carry_scan
 import turn_scan
 import bot_scan
 import stock_net
+import strategy_router
 import own_exit
 import candles as candles_mod
 import groww_pressure
@@ -533,6 +535,7 @@ def boot_engine() -> asyncio.Task | None:
         fast_move.watcher.start(_fast_move_prices, _fast_move_send, _fast_move_call)
         # Fast-mover hand-off (fast_bot.py): a held stock running its trade's way moves to Bot 5.
         fast_bot.watcher.start(_bots_by_number)
+    _start_portfolio_risk()
     # Auto-start (auto_start.py): presses Start for a STOPPED PAPER bot with it on while NSE is open.
     global _auto_start_task, _handoff_return_task
     if not server_role.no_orders():
@@ -745,6 +748,7 @@ async def _start_backtest_bots() -> None:
     for eng in bot_engines.values():
         _bot_tasks.append(asyncio.create_task(eng.run()))
     fast_bot.watcher.start(_bots_by_number)
+    _start_portfolio_risk()
     backtest_server.add_busy_check(_bot_running_here)
 
 
@@ -761,6 +765,14 @@ def _auto_scans_due(now: dt.datetime | None = None) -> bool:
 def _bots_by_number() -> dict[int, StrategyEngine]:
     """Every SMA bot by its number (1 = the main desk)."""
     return {1: engine, **bot_engines}
+
+
+def _start_portfolio_risk() -> None:
+    """Portfolio risk (portfolio_risk.py): one gate before every entry of Bots 1-5, on what they all hold together.
+    Off until switched on in Settings; entries only."""
+    portfolio_risk.guard.start(_bots_by_number)
+    for eng in _bots_by_number().values():
+        eng.risk_gate = portfolio_risk.guard.gate
 
 
 def _all_bots() -> list[StrategyEngine]:
@@ -6384,6 +6396,35 @@ async def fast_moves_put(body: FastMoveUpdate):
     return await asyncio.to_thread(_fast_moves)
 
 
+class PortfolioRiskUpdate(BaseModel):
+    on: bool | None = None
+    max_gross_rs: float | None = Field(default=None, ge=0, le=1e11)
+    max_net_rs: float | None = Field(default=None, ge=0, le=1e11)
+    max_positions: int | None = Field(default=None, ge=0, le=500)
+    max_stock_rs: float | None = Field(default=None, ge=0, le=1e11)
+    max_together: int | None = Field(default=None, ge=0, le=100)
+    together_corr: float | None = Field(default=None, ge=0.3, le=0.99)
+    max_sector_rs: float | None = Field(default=None, ge=0, le=1e11)
+    max_sector_positions: int | None = Field(default=None, ge=0, le=500)
+    risk_per_trade_rs: float | None = Field(default=None, ge=0, le=1e9)
+    risk_max_x: float | None = Field(default=None, ge=1, le=20)
+    vol_budget_rs: float | None = Field(default=None, ge=0, le=1e11)
+
+
+@app.get("/api/portfolio-risk")
+async def portfolio_risk_get():
+    """Portfolio risk (portfolio_risk.py): the limits, what Bots 1-5 hold together now (per PAPER / LIVE book), the
+    open trades that move together and the entries it refused. Read-only."""
+    return await asyncio.to_thread(portfolio_risk.guard.snapshot)
+
+
+@app.put("/api/portfolio-risk")
+async def portfolio_risk_put(body: PortfolioRiskUpdate):
+    """Save the portfolio limits. They only ever refuse a new entry: no trade is closed, changed or ordered."""
+    await asyncio.to_thread(portfolio_risk.save, body.model_dump(exclude_none=True))
+    return await asyncio.to_thread(portfolio_risk.guard.snapshot)
+
+
 class MorningScanStart(BaseModel):
     symbols: list[str] = Field(default_factory=list, max_length=CROSS_SCAN_MAX)
     force: bool = False
@@ -9290,6 +9331,88 @@ def _stock_net_days(source: str, runs: list[int], days: int) -> dict[str, list[d
         kept = open_pnl_log.closed_days()
         built = [d for d in built if d["key"] in kept][-days:]
     return stock_net.stock_days(built, pnl_dashboard.GRID)
+
+
+class RouterRun(BaseModel):
+    decide_at: str = Field(default="09:45", pattern=r"^(09|1[0-4]):[0-5][0-9]$")
+    basis: Literal["gross", "net"] = "gross"
+    start: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    end: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+_router_state: dict = {"status": "IDLE", "result": None, "error": None, "at": None}
+_router_lock = asyncio.Lock()
+
+
+def _today_kinds(bots: dict, symbols: set[str], decide_at: str) -> dict[str, str]:
+    """Today's kind of day for each armed stock, from the bots' own 1-minute candles, once the decision time passed."""
+    at = strategy_router._time(decide_at)
+    now = dt.datetime.now(IST)
+    if now.time() < at:
+        return {}
+    out: dict[str, str] = {}
+    for sym in symbols:
+        tape = None
+        for eng in bots.values():
+            got = (getattr(eng, "_tapes", {}) or {}).get(sym)
+            if got is not None and not got.empty:
+                tape = got
+                break
+        if tape is None or "ts" not in tape.columns:
+            continue
+        midnight = int(dt.datetime.combine(now.date(), dt.time(0, 0), tzinfo=IST).timestamp())
+        today = tape[tape["ts"] >= midnight]
+        before = tape[tape["ts"] < midnight]
+        if today.empty:
+            continue
+        prev = float(before["close"].iloc[-1]) if not before.empty else None
+        out[sym] = strategy_router.day_kind(today, prev, at)[0]
+    return out
+
+
+async def _router_work(body: RouterRun) -> None:
+    bots = _bots_by_number()
+    configs, modes, armed = {}, {}, {}
+    for number, eng in bots.items():
+        try:
+            cfg = await asyncio.to_thread(eng.load_config)
+        except Exception:  # noqa: BLE001
+            continue
+        configs[number] = settings_snapshot(cfg)
+        modes[number] = (cfg.trading_mode or "PAPER").upper()
+        for sym in trade_names(cfg):
+            armed.setdefault(sym.upper(), []).append(number)
+    today = _today_kinds(bots, set(armed), body.decide_at)
+    try:
+        result = await asyncio.to_thread(
+            strategy_router.run, body.decide_at, body.basis, body.start, body.end, configs, modes, armed, today,
+        )
+        _router_state.update(status="DONE", result=result, error=None, at=time.time())
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("strategy router failed")
+        _router_state.update(status="FAILED", error=str(exc) or type(exc).__name__, at=time.time())
+
+
+@app.get("/api/router")
+async def router_get():
+    """Stock-to-strategy router (strategy_router.py): the last report (the walk-forward check, each strategy, where each
+    armed stock should go). Read-only: nothing is armed, moved or ordered."""
+    return _router_state
+
+
+@app.post("/api/router/run")
+async def router_run(body: RouterRun):
+    """Work the router out again from every saved backtest (in the background; poll GET /api/router)."""
+    if _router_lock.locked():
+        raise HTTPException(409, "The router is already working it out.")
+
+    async def go():
+        async with _router_lock:
+            await _router_work(body)
+
+    _router_state.update(status="RUNNING", error=None)
+    asyncio.create_task(go())
+    return _router_state
 
 
 @app.get("/api/stock-net/best")
