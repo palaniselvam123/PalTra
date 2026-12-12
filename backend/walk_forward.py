@@ -312,14 +312,25 @@ def changes_of(base: dict, changes: dict) -> dict:
     return {k: v for k, v in changes.items() if not _same(base.get(k), v)}
 
 
-def build_candidates(base: dict, params: list[dict], sets: list[dict], limit: int, seed: int = 7) -> tuple[list[dict], dict]:
+def build_candidates(base: dict, params: list[dict], sets: list[dict], limit: int, seed: int = 7,
+                     check=None) -> tuple[list[dict], dict]:
     """[{changes, label}], candidate 0 = the settings as they are. `params` = [{field, values}] tried in every
-    combination (a random sample when there are more than `limit`); `sets` = [{label, changes}] kept whole."""
+    combination (a random sample when there are more than `limit`); `sets` = [{label, changes}] kept whole.
+    `check(changes)` returns the changes as the settings form would save them, or None for a set it would refuse
+    (left out and counted in `dropped`)."""
     out: list[dict] = [{"changes": {}, "label": "As it is now"}]
     seen = {json.dumps({}, sort_keys=True)}
+    dropped = 0
 
     def add(changes: dict, label: str | None = None) -> bool:
+        nonlocal dropped
         real = changes_of(base, changes)
+        if check is not None and real:
+            real = check(real)
+            if real is None:
+                dropped += 1
+                return False
+            real = changes_of(base, real)
         key = json.dumps(real, sort_keys=True, default=str)
         if key in seen:
             return False
@@ -366,6 +377,8 @@ def build_candidates(base: dict, params: list[dict], sets: list[dict], limit: in
             if len(out) >= limit:
                 break
             add(dict(zip(fields, combo)))
+    if dropped:
+        info["dropped"] = dropped
     return out, info
 
 
@@ -579,6 +592,20 @@ class WalkForward:
     def stop(self) -> None:
         self._stop = True
 
+    def shutdown(self) -> None:
+        """The server is stopping: the search is marked interrupted (Resume carries on) and its workers end."""
+        if self._task is not None and not self._task.done():
+            self._task.cancel()
+        pool = getattr(self, "_pool", None)
+        if pool is not None:
+            for proc in list(getattr(pool, "_processes", {}).values()):
+                try:
+                    proc.terminate()
+                except Exception:  # noqa: BLE001
+                    pass
+            pool.shutdown(wait=False, cancel_futures=True)
+            self._pool = None
+
     # running ------------------------------------------------------------------------------------------------------
 
     def start(self, job: dict, fetch) -> dict:
@@ -693,6 +720,7 @@ class WalkForward:
             job["workers"] = workers
             pool = ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn"),
                                        initializer=_worker_init, initargs=(str(tape_file), str(folder), scan_file))
+            self._pool = pool
             settings = [settings_of(job["base"], c["changes"]) for c in job["candidates"]]
             job["note"] = f"Replaying on {workers} worker(s)…"
             pending: set = set()
@@ -753,6 +781,7 @@ class WalkForward:
         finally:
             if pool is not None:
                 pool.shutdown(wait=False, cancel_futures=True)
+            self._pool = None
             shutil.rmtree(folder, ignore_errors=True)
             job["eta_sec"] = None
             job["finished"] = dt.datetime.now(IST).isoformat(timespec="seconds")
@@ -781,7 +810,7 @@ class WalkForward:
 
 def new_job(*, bot: int, base: dict, symbols: list[str], first: dt.date, last: dt.date, params: list[dict],
             sets: list[dict], train: int, test: int, mode: str, judge: str, max_candidates: int, workers: int,
-            label: str, step: str = "EXACT", labels: dict[str, str] | None = None, seed: int = 7) -> dict:
+            label: str, step: str = "EXACT", labels: dict[str, str] | None = None, seed: int = 7, check=None) -> dict:
     """A job ready to start, or Refused with the reason. `base` is the bot's settings row as plain values; the
     route has already checked every changed field against the settings form's own rules."""
     names = [s.upper() for s in dict.fromkeys(symbols) if s]
@@ -810,7 +839,7 @@ def new_job(*, bot: int, base: dict, symbols: list[str], first: dt.date, last: d
         if not 1 <= len(p["values"]) <= MAX_VALUES:
             raise Refused(f"{p['field']}: give 1 to {MAX_VALUES} values.")
     limit = max(2, min(int(max_candidates or DEFAULT_CANDIDATES), MAX_CANDIDATES))
-    cands, info = build_candidates(base, params, sets, limit, seed)
+    cands, info = build_candidates(base, params, sets, limit, seed, check)
     if len(cands) < 2:
         raise Refused("Nothing to compare: every value picked is what the bot already has. Pick other values.")
     if len(cands) * len(asked) > MAX_REPLAYS:
@@ -830,3 +859,13 @@ def new_job(*, bot: int, base: dict, symbols: list[str], first: dt.date, last: d
         "finished": None, "done": 0, "total": len(cands) * len(asked), "eta_sec": None, "per_replay_sec": None,
         "net": None, "gross": None, "trades": None, "report": None, "answer": None, "skipped": [], "failed": [],
     }
+
+
+_RUNNER: WalkForward | None = None
+
+
+def runner() -> WalkForward:
+    global _RUNNER
+    if _RUNNER is None:
+        _RUNNER = WalkForward()
+    return _RUNNER

@@ -169,3 +169,42 @@ async def test_a_search_runs_in_worker_processes_and_resumes_only_what_is_missin
     assert job["net"][0][0] == 12345.0  # a replay already in the table is not played again
     assert job["net"][1][0] == was  # and the missing one comes out the same
     assert runner.delete(job["id"]) and runner.find(job["id"]) is None
+
+
+def test_the_routes_check_a_start_like_the_settings_form(book, monkeypatch):
+    import main
+
+    monkeypatch.setattr(main, "_refuse_when_paused", lambda: None)
+    monkeypatch.setattr(main.server_role, "is_desk", lambda: False)
+    started = {}
+    monkeypatch.setattr(wf.WalkForward, "_begin", lambda self, job, fetch: started.update(job=job))
+    monkeypatch.setattr(wf, "_RUNNER", None)
+
+    async def go():
+        view = await main.walk_forward_get(1)
+        assert view["now"]["candle_minutes"] == 1 and view["knobs"] and view["running"] is False
+        ok = dict(bot=1, symbols=["TCS"], date="2026-09-01", end_date="2026-09-30", train=10, test=5,
+                  params=[{"field": "candle_minutes", "values": [1, 5]}, {"field": "sma_fast", "values": [9, 30]}])
+        out = await main.walk_forward_start(main.WalkForwardStart(**ok))
+        # candle 5 alone; SMA fast 30 is not under the slow 21, so its two sets are left out
+        assert out["candidates"] == 2 and out["grid"] == {"grid": 4, "sampled": False, "dropped": 2}
+        assert started["job"]["candidates"][1]["label"] == "Candle size (minutes) 5"
+        for change, word in [
+            ({"params": [{"field": "trading_mode", "values": ["LIVE"]}]}, "not a strategy setting"),
+            ({"params": [{"field": "candle_minutes", "values": [7]}]}, "not a value"),
+            ({"end_date": "2099-01-01"}, "before today"),
+            ({"symbols": ["not a symbol"]}, "NSE trading symbol"),
+        ]:
+            with pytest.raises(main.HTTPException, match=word):
+                await main.walk_forward_start(main.WalkForwardStart(**{**ok, **change}))
+        with pytest.raises(main.HTTPException) as err:
+            await main.walk_forward_detail(999)
+        assert err.value.status_code == 404
+        # in market hours the desk sends it to the backtest server
+        monkeypatch.setattr(main.server_role, "is_desk", lambda: True)
+        monkeypatch.setattr(main, "market_is_open", lambda: True)
+        monkeypatch.setattr(main, "desk_market_hours_free", lambda: False)
+        with pytest.raises(main.HTTPException, match="backtest server"):
+            await main.walk_forward_start(main.WalkForwardStart(**ok))
+
+    asyncio.run(go())
