@@ -9,13 +9,32 @@ import { smaApi, type PortfolioRiskView } from "@/lib/smaApi";
 
 const input = "min-h-9 w-32 rounded-md border border-white/15 bg-black/30 px-2 text-sm text-slate-100";
 
-type Key = "max_gross_rs" | "max_net_rs" | "max_positions" | "max_stock_rs" | "max_together" | "together_corr";
+type Key =
+  | "max_gross_rs"
+  | "max_net_rs"
+  | "max_positions"
+  | "max_stock_rs"
+  | "max_together"
+  | "together_corr"
+  | "max_sector_rs"
+  | "max_sector_positions"
+  | "risk_per_trade_rs"
+  | "risk_max_x"
+  | "vol_budget_rs";
 const FIELDS: { key: Key; label: string; hint: string }[] = [
   { key: "max_gross_rs", label: "Money in open trades (₹)", hint: "All bots together: shares × price of every open trade. Example: 2500000 = ₹25 lakh." },
   { key: "max_net_rs", label: "Bought minus sold short (₹)", hint: "How one-sided the bots may be. A trade that brings them back toward balance is always allowed." },
   { key: "max_positions", label: "Open trades at once", hint: "Across all the bots." },
   { key: "max_stock_rs", label: "Money in one stock (₹)", hint: "The same stock held by several bots is added up." },
   { key: "max_together", label: "Trades that move together", hint: "At most this many open trades that rise and fall with a new one, the new one included. Example: 4." },
+  { key: "max_sector_rs", label: "Money in one sector (₹)", hint: "Banks, IT, pharma… added up across the bots. A stock not on the sector map is in no sector." },
+  { key: "max_sector_positions", label: "Open trades in one sector", hint: "Across all the bots. Example: 3." },
+];
+
+const SIZE_FIELDS: { key: Key; label: string; hint: string }[] = [
+  { key: "risk_per_trade_rs", label: "₹ each trade risks", hint: "The quantity is set so the distance to the bot's own stop at entry costs about this much. Example: 1000 = a calm stock gets more shares, a jumpy one fewer. 0 = each bot's own quantity." },
+  { key: "risk_max_x", label: "…never more than × the bot's quantity", hint: "A very calm stock with a tight stop could ask for a huge order: the shares are capped at this many times the bot's own quantity. Example: 3." },
+  { key: "vol_budget_rs", label: "Usual day swing of all trades (₹)", hint: "How much the open trades together usually move in a day, counting how alike the stocks move (a short of a stock that moves with a long cancels some of it). A new trade is cut to the shares that fit. Example: 20000. 0 = not checked." },
 ];
 
 /** A bar of how much of a limit is used (no limit = no bar). */
@@ -53,7 +72,7 @@ export function PortfolioRisk() {
 
   const fill = (v: PortfolioRiskView) => {
     setOn(v.on);
-    setForm(Object.fromEntries([...FIELDS.map((f) => f.key), "together_corr" as Key].map((k) => [k, String(v[k])])));
+    setForm(Object.fromEntries([...FIELDS, ...SIZE_FIELDS].map((f) => f.key).concat("together_corr").map((k) => [k, String(v[k as Key])])));
   };
   const load = useCallback((first: boolean) => {
     smaApi
@@ -85,10 +104,15 @@ export function PortfolioRisk() {
         max_stock_rs: n("max_stock_rs"),
         max_together: Math.round(n("max_together")),
         together_corr: Math.min(0.99, Math.max(0.3, n("together_corr") || 0.7)),
+        max_sector_rs: n("max_sector_rs"),
+        max_sector_positions: Math.round(n("max_sector_positions")),
+        risk_per_trade_rs: n("risk_per_trade_rs"),
+        risk_max_x: Math.min(20, Math.max(1, n("risk_max_x") || 3)),
+        vol_budget_rs: n("vol_budget_rs"),
       });
       setView(v);
       fill(v);
-      setNote(v.on ? "Saved. New entries past a limit are refused from now on; open trades are left alone." : "Saved: off.");
+      setNote(v.on ? "Saved. New entries are sized and checked from now on; open trades are left alone." : "Saved: off.");
     } catch (err: unknown) {
       setNote(err instanceof Error ? err.message : "Could not save");
     } finally {
@@ -102,11 +126,11 @@ export function PortfolioRisk() {
       id="portfolio-risk"
       title={
         <>
-          All bots: portfolio limits <NewTag id="portfolio-risk" />
+          All bots: portfolio risk <NewTag id="portfolio-risk" />
         </>
       }
       status={view ? { on: view.on } : null}
-      summary="Limits on what all the bots hold together: total money in open trades, how one-sided they are, trades at once, money in one stock, and trades that move together. A new entry past a limit is refused. No trade is ever closed by it."
+      summary="All the bots as one account: every trade can risk the same ₹ to its stop, the open trades together keep within a usual day swing, and limits on money in open trades, how one-sided they are, one stock, one sector and trades that move together. A new entry is cut or refused; no trade is ever closed by it."
       help={
         <>
           Each bot has its own caps, but five bots can each be inside theirs while together they hold ten stocks that all rise and
@@ -114,7 +138,12 @@ export function PortfolioRisk() {
           against practice trades and LIVE against LIVE. A box left at 0 is not checked. &quot;Move together&quot; is worked out
           from each stock&apos;s 5-minute moves over the last few sessions; a short in a stock that moves the opposite way counts
           as the same bet. A refused entry reads &quot;portfolio risk: …&quot; on the stock&apos;s signal line; the stock stays
-          flat and the bot carries on. Backtests, the research desk and the MCX desk are not covered.
+          flat and the bot carries on. With &quot;₹ each trade risks&quot; set, the shares follow the distance to the bot&apos;s own
+          stop at entry (its ATR stop, or the trailing stop&apos;s first distance), so a jumpy stock gets fewer shares. The day swing
+          is each stock&apos;s usual day move from its 5-minute moves, added up with how alike they move; a trade that would push it
+          past the budget is cut to the shares that fit. Sizing happens first, then the swing, then the limits; the practice
+          wallet and the bot&apos;s own caps still apply, and a stock still belongs to one LIVE bot. Hand-offs and Force orders
+          are checked too. Backtests, the research desk and the MCX desk are not covered.
         </>
       }
     >
@@ -139,6 +168,14 @@ export function PortfolioRisk() {
           </button>
           {note ? <span className="text-xs text-slate-400">{note}</span> : null}
         </div>
+        <div className="flex flex-wrap items-end gap-3">
+          {SIZE_FIELDS.map((f) => (
+            <label key={f.key} className="flex flex-col gap-1 text-xs text-slate-400" title={f.hint}>
+              {f.label}
+              <input inputMode="decimal" value={form[f.key] ?? ""} onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))} className={input} />
+            </label>
+          ))}
+        </div>
         <p className="text-xs text-slate-500">0 in a box = that limit is not checked.</p>
 
         {(view?.books ?? []).map((b) => (
@@ -150,7 +187,13 @@ export function PortfolioRisk() {
               <Used label="Money in open trades" value={b.gross} limit={view?.max_gross_rs ?? 0} />
               <Used label={b.net >= 0 ? "More bought than sold" : "More sold than bought"} value={Math.abs(b.net)} limit={view?.max_net_rs ?? 0} />
               <Used label="Open trades" value={b.positions} limit={view?.max_positions ?? 0} rs={false} />
+              {b.swing != null ? <Used label="Usual day swing" value={b.swing} limit={view?.vol_budget_rs ?? 0} /> : null}
             </div>
+            {b.sectors.length ? (
+              <p className="text-xs text-slate-400">
+                By sector: {b.sectors.slice(0, 6).map((r) => `${r.sector} ${money(r.value)} (${r.positions})`).join(" · ")}
+              </p>
+            ) : null}
             {b.largest.length ? (
               <p className="text-xs text-slate-400">
                 Most money in: {b.largest.slice(0, 5).map((r) => `${r.symbol} ${money(r.value)}`).join(" · ")}
@@ -168,7 +211,7 @@ export function PortfolioRisk() {
 
         {recent.length ? (
           <div className="overflow-x-auto">
-            <div className="mb-1 text-xs font-semibold text-slate-200">Entries it refused ({view?.refused_today ?? 0} today)</div>
+            <div className="mb-1 text-xs font-semibold text-slate-200">Entries it refused or resized ({view?.refused_today ?? 0} refused today)</div>
             <table className="w-full min-w-[560px] text-left text-xs">
               <thead className="text-slate-400">
                 <tr>
@@ -188,7 +231,10 @@ export function PortfolioRisk() {
                     <td className="py-1 pr-3">{r.symbol}</td>
                     <td className="py-1 pr-3">{r.side === "LONG" ? "Buy" : "Sell"}</td>
                     <td className="py-1 pr-3 text-right tabular-nums">{money(r.value)}</td>
-                    <td className="py-1 text-slate-400">{r.why}</td>
+                    <td className="py-1 text-slate-400">
+                      {r.kind === "sized" ? <span className="mr-1 text-sky-300">Resized:</span> : null}
+                      {r.why}
+                    </td>
                   </tr>
                 ))}
               </tbody>

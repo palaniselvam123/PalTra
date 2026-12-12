@@ -5232,6 +5232,13 @@ export type PortfolioRiskLimits = {
   max_stock_rs: number;
   max_together: number;
   together_corr: number;
+  max_sector_rs: number;
+  max_sector_positions: number;
+  /** ₹ each trade risks to its stop; the quantity follows. 0 = the bots' own quantity. */
+  risk_per_trade_rs: number;
+  risk_max_x: number;
+  /** The whole book's usual day swing in ₹. 0 = not checked. */
+  vol_budget_rs: number;
 };
 export type PortfolioRiskView = PortfolioRiskLimits & {
   books: {
@@ -5244,8 +5251,11 @@ export type PortfolioRiskView = PortfolioRiskLimits & {
     largest: { symbol: string; value: number }[];
     together: { a: string; b: string; corr: number }[];
     positions_list: { bot: number; symbol: string; side: string; qty: number; price: number; value: number }[];
+    /** The book's usual day swing in ₹ (null = could not be worked out). */
+    swing: number | null;
+    sectors: { sector: string; value: number; positions: number; long: number; short: number }[];
   }[];
-  recent: { at: number; bot: number; mode: string; symbol: string; side: string; value: number; why: string }[];
+  recent: { at: number; bot: number; mode: string; symbol: string; side: string; value: number; why: string; kind?: "refused" | "sized" }[];
   refused_today: number;
 };
 

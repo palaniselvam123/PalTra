@@ -3175,23 +3175,37 @@ spinning top), body and range) / Matched / Call columns
   `day_rows` (`day_rows`: per day held to the close, the day's best / worst P&L and minute, the picked net played that day
   through `all_bots_guard.try_days` (`net`, `net_at`, `net_kind` net / loss) and the P&L at the best exit time); the card's
   stock name (or Open all) opens them (`StockSafetyNet.StockDays`, bars, totals matching the row, CSV).
-- `backend/portfolio_risk.py` – **All bots: portfolio limits** (off by default; entries only, never an exit; no order path of
+- `backend/portfolio_risk.py` – **All bots: portfolio risk** (off by default; entries only, never an exit; no order path of
   its own; `portfolio_risk.json` next to the SMA DB, `PORTFOLIO_RISK_FILE`; owner's request: the bots judged as one
-  account). `StrategyEngine.risk_gate` (None on a lone engine; set on Bots 1-5 at boot by `main._start_portfolio_risk`, on
-  the desk and the backtest server's practice bots) is asked in `_open` after the quantity and price are known and before
-  the wallet blocks margin: `Guard.gate(engine, symbol, side, qty, price)` reads what the bots hold in the **same book**
-  (`holdings`: PAPER with PAPER, LIVE with LIVE, by each bot's order client mode; qty × last price) and `verdict` refuses
-  when the new trade would pass `max_gross_rs` (₹ in open trades), `max_net_rs` (₹ long − short, either way; a trade that
-  brings the bots back toward balance always passes), `max_positions`, `max_stock_rs` (one stock across the bots) or
-  `max_together`: the open trades that bet the same way as the new one (`together`: same side with a correlation of at
-  least `together_corr` 0.7, or the other side at −0.7 or under; `moves` / `correlation` on 5-minute moves of the last
-  `CORR_BARS` 300 closed candles from the bots' own `_tapes`, overnight gaps left out, under `CORR_MIN_BARS` 30 common
-  candles = unknown, never counted), the new one included. 0 = that limit is not read. A refusal raises the usual
-  `SlCancelFailed` ("portfolio risk: … No order was placed."): the stock stays flat, the trade cap is not used, a reverse
-  has already closed the old trade. An error inside the check lets the entry through. Replays, research and the MCX desk
-  are never gated or counted. `GET/PUT /api/portfolio-risk` (limits, per-book exposure, the largest stocks, pairs moving
-  together, the last `RECENT_KEEP` 50 refusals, memory only). Settings → Bots, "All bots: portfolio limits"
-  (`components/Settings/PortfolioRisk.tsx`, anchor `#portfolio-risk`).
+  account, five correlated trades never one big bet). `StrategyEngine.risk_gate` (None on a lone engine; set on Bots 1-5
+  at boot by `main._start_portfolio_risk`, on the desk and the backtest server's practice bots) is asked in `_open` after
+  the quantity and price are known and before the wallet blocks margin (after `live_guard`, one LIVE bot per stock, and
+  `entry_gate`; caps ran before `_open`; every entry path, hand-offs and Force included):
+  `Guard.gate(engine, symbol, side, qty, price, cfg=)` gives a refusal (str), a quantity to order instead (int, the
+  signal line says "X 100 → 50 share(s) — portfolio risk") or None. It reads what the bots hold in the **same book**
+  (`holdings`: PAPER with PAPER, LIVE with LIVE, by each bot's order client mode; qty × last price), then in order:
+  **the same ₹ at risk** (`risk_per_trade_rs`, 0 = off): `risk_qty` sets the shares to that ₹ ÷ the stop distance at
+  entry (`stop_distance`: the trailing stop's first distance with stop type TSL, else `atr_multiplier` × the last closed
+  `atr_14` of the bot's frame; stop off / no ATR = the bot's own quantity), at most `risk_max_x` (3) × the bot's quantity,
+  refused when one share risks more; **the volatility budget** (`vol_budget_rs`, 0 = off): `vol_qty` cuts the shares to
+  what keeps the book's usual day swing (`book_swing` = sqrt(w' Σ w), w = ± ₹ per trade, Σ from each stock's day move
+  `day_sigma` = std of its 5-minute moves × sqrt(`DAY_BARS` 75) and their correlations; an unknown pair counts as
+  `UNKNOWN_CORR` 0.5, an unknown stock as the others' median or `UNKNOWN_DAY_PCT` 2 %) within the budget, refused when not
+  one share fits; a trade that lowers the swing is never cut (over budget already, it may go up to where it stops
+  lowering it); then `verdict` on the money the trade really uses refuses when it would pass `max_gross_rs` (₹ in open
+  trades), `max_net_rs` (₹ long − short, either way; a trade that brings the bots back toward balance always passes),
+  `max_positions`, `max_stock_rs` (one stock across the bots), `max_sector_rs` / `max_sector_positions` (`sector_of`: the
+  research map `app.research.cross_sectional.SECTOR_OF`; a stock not on it is in no sector) or `max_together`: the open
+  trades that bet the same way as the new one (`together`: same side with a correlation of at least `together_corr` 0.7,
+  or the other side at −0.7 or under; `moves` / `correlation` on 5-minute moves of the last `CORR_BARS` 300 closed candles
+  from the bots' own `_tapes`, overnight gaps left out, under `CORR_MIN_BARS` 30 common candles = unknown, never
+  counted), the new one included. 0 = that limit is not read. A refusal raises the usual `SlCancelFailed` ("portfolio
+  risk: … No order was placed."): the stock stays flat, the trade cap is not used, a reverse has already closed the old
+  trade. The paper wallet's locked-wallet cut still follows. An error inside the check lets the entry through unchanged.
+  Replays, research and the MCX desk are never gated or counted. `GET/PUT /api/portfolio-risk` (limits, per-book
+  exposure, day swing, sectors, the largest stocks, pairs moving together, the last `RECENT_KEEP` 50 resized / refused
+  entries (`kind`), memory only). Settings → Bots, "All bots: portfolio risk" (`components/Settings/PortfolioRisk.tsx`,
+  anchor `#portfolio-risk`).
 - `backend/pnl_alerts.py` – all-bots P&L alerts (off by default; alerts only, never trades): `pnl_alert_profit` /
   `pnl_alert_loss` ₹ on `BotConfig` row 1 (0 = off), `pnl_alert_telegram` / `pnl_alert_call` (both on by default) and
   `pnl_alert_basis` (`GROSS` before charges, as the screens; `NET` after). While NSE is open `run` (started in

@@ -6403,6 +6403,11 @@ class PortfolioRiskUpdate(BaseModel):
     max_stock_rs: float | None = Field(default=None, ge=0, le=1e11)
     max_together: int | None = Field(default=None, ge=0, le=100)
     together_corr: float | None = Field(default=None, ge=0.3, le=0.99)
+    max_sector_rs: float | None = Field(default=None, ge=0, le=1e11)
+    max_sector_positions: int | None = Field(default=None, ge=0, le=500)
+    risk_per_trade_rs: float | None = Field(default=None, ge=0, le=1e9)
+    risk_max_x: float | None = Field(default=None, ge=1, le=20)
+    vol_budget_rs: float | None = Field(default=None, ge=0, le=1e11)
 
 
 @app.get("/api/portfolio-risk")
