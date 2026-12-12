@@ -3741,6 +3741,12 @@ price from the positions book, read-only), never at the stop trigger unless Grow
   restored stop of unknown id). If that fails, `_mark_naked` (critical alert with a call) and `_mind_naked` every
   `NAKED_RETRY_SEC` (5 s): Groww flat → booked at Groww's price; price through the stop → `STOP_LOST`; else try again.
   An exit whose answer was lost (`ExitUnknown`) is not followed by a new stop at once.
+- **Part-filled exit** (`_note_part_exit`, `_exit_costs`): an exit that fills only some of its shares is cancelled
+  like any unfilled one, and Groww's book then sets the quantity left: `pos.qty` shrinks, the filled shares stay on the
+  trade (`OpenPosition.part_qty` / `part_value`, saved as `trade_log.exit_part_qty` / `exit_part_value` and restored
+  after a restart; the row's `qty` stays the whole trade), so the stop placed again, every stop move and the square-off's
+  second try are for the shares really held. When the rest closes the trade is booked on all its shares at the average
+  exit price. One alert says how many filled.
 - **Stop id kept**: `trade_log.sl_order_id` (LIVE only, `_save_stop_id`), restored by `restore_open_books`.
 - **Triggered but unfilled stop** (`_stop_slipped`): price past the stop's limit (trigger ∓ `market_protection_pct`) for
   `STOP_SLIP_SEC` (5 s) → cancel (checked) and `STOP_LOST`.
