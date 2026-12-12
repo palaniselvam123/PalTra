@@ -45,7 +45,7 @@ export function StatusBar({ state, config, connected, busy, onModeClick, onReset
   const mcx = mode === "MCX";
   const research = mode === "RESEARCH" || mcx;
   const bot = state ? BOT[state.bot_status] ?? { label: state.bot_status, dot: "bg-slate-400", text: "text-slate-200" } : null;
-  const source = state ? SOURCE[state.data_source] ?? state.data_source : null;
+  const source = state ? (replay?.market === "MCX" && state.data_source === "REPLAY" ? (replay.feed === "GROWW" ? "Groww MCX replay" : "Simulated replay") : SOURCE[state.data_source]) ?? state.data_source : null;
   const stopOn = state?.stop_enabled ?? config?.use_stop;
   const mult = state?.atr_multiplier ?? config?.atr_multiplier ?? 1.5;
   // The chart stock's stop, trail and target: the open trade's own levels when

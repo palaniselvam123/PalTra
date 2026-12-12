@@ -7,7 +7,7 @@ import { ChevronDown, ChevronRight, FileDown, LineChart, ListPlus, Loader2, Play
 import { BacktestQueuePanel } from "@/components/Scalp/BacktestQueue";
 import clsx from "clsx";
 import { readReverse } from "@/components/Terminal/ReverseOwnSettings";
-import { inr, replayStartBody, smaApi, type DaySwing, type ReplayCapitalPeak, type ReplayDayRow, type ReplayOrigin, type ReplayRun, type ReplayRunSource, type ReplayStockRow, type ScalpPick, type ScalpPickRule } from "@/lib/smaApi";
+import { MCX_REPLAY_BOT, replayBotName, inr, replayStartBody, smaApi, type DaySwing, type ReplayCapitalPeak, type ReplayDayRow, type ReplayOrigin, type ReplayRun, type ReplayRunSource, type ReplayStockRow, type ScalpPick, type ScalpPickRule } from "@/lib/smaApi";
 import { gateBacktest, gateNote } from "@/lib/backtestGate";
 import { SortTh, useSort } from "./sortable";
 import { ColumnHint, inOrder, useColumnOrder } from "@/components/ui/columnOrder";
@@ -28,7 +28,7 @@ function RunChartLink({ run, symbol, date }: { run: ReplayRun; symbol: string; d
   const bot = Number(run.settings.bot ?? 1) || 1;
   return (
     <a
-      href={chartHref(symbol, { date, runId: run.id, desk: bot === 1 ? "live" : `bot${bot}` })}
+      href={chartHref(symbol, { date, runId: run.id, desk: bot === 1 ? "live" : bot === MCX_REPLAY_BOT ? "mcx" : `bot${bot}` })}
       target="_blank"
       rel="noreferrer"
       title={`Chart of ${symbol} on ${date} with this run's trades`}
@@ -1107,9 +1107,9 @@ export function BacktestRuns() {
     const bot = Number(run.settings.bot ?? 1) || 1;
     const days = run.end_date !== run.start_date ? `${run.start_date} → ${run.end_date}` : run.start_date;
     const ask =
-      `Run ${days} again on Bot ${bot} with ${run.symbols.join(", ")}?\n\n` +
-      `It uses Bot ${bot}'s settings as they are now (not run #${run.id}'s), so you can compare the two runs. ` +
-      `If Bot ${bot} is already playing a backtest, you are asked whether to stop it or queue this one. Practice money only.\n\n` +
+      `Run ${days} again on ${replayBotName(bot)} with ${run.symbols.join(", ")}?\n\n` +
+      `It uses its settings as they are now (not run #${run.id}'s), so you can compare the two runs. ` +
+      `If ${replayBotName(bot)} is already playing a backtest, you are asked whether to stop it or queue this one. Practice money only.\n\n` +
       `The new run is tagged "from run #${run.id}". Notes for it (optional, e.g. what you changed):`;
     const note = window.prompt(ask, "");
     if (note === null) return;
@@ -1150,7 +1150,8 @@ export function BacktestRuns() {
   const [queueing, setQueueing] = useState<string | null>(null);
   const [queueNote, setQueueNote] = useState<string | null>(null);
   const queueable = (run: ReplayRun) =>
-    run.id > 0 && !scalpPickOf(run.settings) && (run.symbols.length > 0 || Boolean(run.settings.as_armed));
+    // An MCX run is not queued: the queue plays the stock bots' backtests (Run again starts it at once instead).
+    run.id > 0 && Number(run.settings.bot ?? 1) !== MCX_REPLAY_BOT && !scalpPickOf(run.settings) && (run.symbols.length > 0 || Boolean(run.settings.as_armed));
   /** Queue runs again: each run's stocks and days on its bot, with the bot's settings as they are when it starts. */
   const queueRuns = async (list: ReplayRun[], key: string) => {
     const ok = list.filter(queueable);
@@ -1850,6 +1851,7 @@ function RunFilterBar({
               Bot {n}
             </option>
           ))}
+          <option value={String(MCX_REPLAY_BOT)}>MCX desk</option>
         </select>
       </label>
       <label className="flex flex-col gap-1 text-[11px] uppercase tracking-wider text-slate-400">
@@ -2338,7 +2340,7 @@ capital: <td className="px-2 py-2 text-xs">{run.capital?.peak_value ? <DayCapita
           </div>
         </dl>
         {/* A real backtest run (a live book has a negative id and no saved strategy of its own). */}
-        {run.id > 0 && !settingsRows ? <ApplyRunStrategy runId={run.id} runBot={Number(run.settings.bot ?? 1) || 1} hasBot5={Boolean(fastBotOf(run.settings)?.bot5)} /> : null}
+        {run.id > 0 && !settingsRows && Number(run.settings.bot ?? 1) !== MCX_REPLAY_BOT ? <ApplyRunStrategy runId={run.id} runBot={Number(run.settings.bot ?? 1) || 1} hasBot5={Boolean(fastBotOf(run.settings)?.bot5)} /> : null}
       </div>
     </section>
   );

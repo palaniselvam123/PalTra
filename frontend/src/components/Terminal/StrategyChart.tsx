@@ -1760,7 +1760,8 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
     if (pinSeq == null || !pin) return;
     if (pin.date && (pin.symbol || symbol)) {
       pinHoldRef.current = true;
-      loadPast({ from: `${pin.date}T09:15`, to: `${pin.date}T15:30` }, bar, pin.runId, (pin.symbol || symbol).toUpperCase());
+      // An MCX day runs into the evening (to 23:30 / 23:55); a stock day to 15:30.
+      loadPast({ from: `${pin.date}T${currentDesk() === "mcx" ? "09:00" : "09:15"}`, to: `${pin.date}T${currentDesk() === "mcx" ? "23:59" : "15:30"}` }, bar, pin.runId, (pin.symbol || symbol).toUpperCase());
     }
     else backToLive();
     // Only a new pin applies; later chart changes are the user's.
@@ -3474,9 +3475,6 @@ function RangeBar({
     e.preventDefault();
     onLoad(range);
   };
-  // The MCX desk's chart shows the sessions its feed holds; Groww's past-day download here is NSE only.
-  if (currentDesk() === "mcx")
-    return <p className="px-3 py-2 text-xs text-slate-400">Live view: the last few MCX sessions. Past dates are not on the MCX desk yet.</p>;
   const chip = (active: boolean) =>
     clsx(
       "min-h-9 rounded-md px-2.5 text-xs font-semibold ring-1 ring-inset disabled:opacity-50",

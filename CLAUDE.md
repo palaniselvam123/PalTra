@@ -3560,9 +3560,29 @@ spinning top), body and range) / Matched / Call columns
   its own). Only commodities in `mcx_contracts.SPECS` can be armed or charted (`main._commodity_only`). No wallet, no
   per-second record, alerts carry "[MCX]" and never ring. Routes mirror the research desk under `/api/commodity/*`
   (state, chart, config, config/stock, trade-symbols, bot/*); started in `boot_engine` on the desk only (`MCX_BOT=off`
-  stops it). Not there yet: replays / backtests of MCX days, past dates on its chart (`/api/commodity/history` answers
-  400), copy / export settings, the arm / P&L / missed logs. Checks that read NSE data (Most active, Nifty, 52-week high)
+  stops it). Not there yet: copy / export settings, the arm / P&L / missed logs, the backtest queue and the pick backtests. Checks that read NSE data (Most active, Nifty, 52-week high)
   have nothing to read. The older MCX practice desk (`/mcx`, `app/services/mcx_desk.py`) is unchanged.
+- `backend/mcx_replay.py` – **Backtests and replays of MCX days** (owner's request; practice money, no order path): the
+  stock bots' replay player told about another market. MCX replays are **"bot 6"** on the `/api/replay*` routes
+  (`mcx_replay.BOT`; `ReplayEngine.config_id` = bot + 1 = 7, the MCX row; `main.replays[6] = ReplaySession(market=
+  mcx_replay.Market())`). `ReplaySession.market` (None = NSE stocks) gives the day's close (`mcx_market.close_time`:
+  `_day_end` → `session_cut(day, now, close_at)`, so a day plays to 23:30 / 23:55, seek included), the engine
+  (`McxReplayEngine`: MCX's session, `mcx_charges`, quantity in lots × `mcx_replay.multiplier`, `day_guard` off,
+  `uses_wallet` off) and the candles (`Loader`, one kind for the whole run: Groww's 1-minute candles of each commodity's
+  current contract on the desk's Groww session, kept in the shared day cache as `MCX-<name>` with the strategy lab's own
+  cache helpers; else `mcx_desk.sim_sessions` through `session_bars`, `MCX_FEED=sim` forces it). With a market the session
+  skips Nifty / 52-week preloads, the fast-mover and hand-off snapshots and the wallet note, and saves `market` / `feed` on
+  the run (a resume keeps the run's kind, `Market.begin(want)`); `paper_wallet._counted` leaves runs with
+  `"market": "MCX"` out. `POST /api/replay/start` with `bot: 6` → `main._mcx_replay_start` (commodities only,
+  `mcx_replay.parse_start` 09:15 to 15 minutes before the close, `parse_replay_range(..., close=)` so "today" is judged on
+  MCX's close; no "as armed", no hand-offs); resume and the boot auto-resume take bot 6 too; the tune / apply / queue /
+  pick-backtest routes do not. `ReplayInfo` carries `market`, `feed`, `session_end`. **Past days on the MCX chart**:
+  `/api/commodity/history` → `main._mcx_history` (the same loader; a run's chart reads the kind of candles the run
+  played; marks the MCX book, or the run's trades). Frontend: `smaApi.replayBotOf` (6 on the MCX desk), `route()` sends
+  the MCX desk's state / chart / bot buttons to the replay while it follows one; the terminal's MCX desk shows the
+  `ReplayBar` (`bot={MCX_REPLAY_BOT}`: start up to 23:15, no as-armed / hand-off ticks), the scrub slider runs to
+  `session_end`, REPLAY rows of bot 6 show on the MCX desk only, and the Backtests tab has an "MCX desk" bot filter (Run
+  again works; Queue and "Use this strategy on a bot" are left out for MCX runs).
 - `backend/mcx_scan.py` – **MCX scanner** (desk `/mcx/scan`, `components/MCX/McxScanner.tsx`; read-only, nothing in the
   strategy reads it): `McxScanner` (one pass at a time) reads every commodity from the MCX desk's feed on the picked candle
   (1/3/5/10/15/30/60) and SMA periods (the MCX desk's own unless sent): `chop_scan.analyze` (crosses today, score, the

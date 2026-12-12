@@ -27,6 +27,8 @@ import {
   setReplayRouting,
   smaApi,
   deskBot,
+  MCX_REPLAY_BOT,
+  replayBotOf,
   stateForSymbol,
   type Desk,
   type ChartPayload,
@@ -77,6 +79,8 @@ export default function TerminalPage() {
   // Bots 2-4 and the research desk have no stream and never follow a replay.
   const mainDesk = desk === "live";
   const botNo = deskBot(desk);
+  // Whose backtests this desk starts and follows: its bot's, the MCX desk's own ("bot 6"), none on research.
+  const replayBot = replayBotOf(desk);
   const researchRef = useRef(false);
   // The bot whose replays this desk follows (null on the research desk, which never follows one).
   const replayBotRef = useRef<number | null>(1);
@@ -84,7 +88,7 @@ export default function TerminalPage() {
     const chosen = initialDesk();
     setDesk(chosen);
     researchRef.current = chosen !== "live";
-    replayBotRef.current = deskBot(chosen);
+    replayBotRef.current = replayBotOf(chosen);
     setDeskState(chosen);
   }, []);
   const changeDesk = useCallback((next: Desk) => {
@@ -100,9 +104,13 @@ export default function TerminalPage() {
   const deskTrades = useMemo(
     () =>
       mcx
-        ? trades.filter((t) => (t.mode || "").toUpperCase() === "MCX")
+        ? trades.filter((t) => {
+            // The MCX desk's own book, and the backtests of MCX days (REPLAY rows of "bot 6").
+            const mode = (t.mode || "").toUpperCase();
+            return mode === "MCX" || (mode === "REPLAY" && t.bot === MCX_REPLAY_BOT);
+          })
         : botNo == null
-        ? trades.filter((t) => (t.mode || "").toUpperCase() !== "MCX")
+        ? trades.filter((t) => (t.mode || "").toUpperCase() !== "MCX" && t.bot !== MCX_REPLAY_BOT)
         : trades.filter((t) => {
             const mode = (t.mode || "PAPER").toUpperCase();
             if (mode === "MCX") return false; // commodities trades stay on the MCX desk
@@ -382,7 +390,7 @@ export default function TerminalPage() {
       clearTimeout(timer);
     };
   }, [onReplay, replay?.status]);
-  const routed = replayRouted(replay) && (replay?.bot ?? 1) === botNo;
+  const routed = replayRouted(replay) && (replay?.bot ?? 1) === replayBot;
   // The chart marks only the book on screen: this replay run, or the PAPER /
   // LIVE book. Each earlier replay of the same day would otherwise add its own
   // EXIT at the same time and price.
@@ -520,14 +528,14 @@ export default function TerminalPage() {
       return {
         tabs: runTabs(names, replay.run_id ?? null, true),
         label: "Replay stocks",
-        href: (name) => chartHref(name, { date: replay.date, runId: replay.run_id ?? null }),
+        href: (name) => chartHref(name, { date: replay.date, runId: replay.run_id ?? null, desk: mcx ? "mcx" : undefined }),
       };
     }
     if (endedRun && endedRun.symbols.length) {
       return {
         tabs: runTabs(endedRun.symbols, endedRun.runId, false),
         label: "Replay stocks",
-        href: (name) => chartHref(name, { date: endedRun.date, runId: endedRun.runId }),
+        href: (name) => chartHref(name, { date: endedRun.date, runId: endedRun.runId, desk: mcx ? "mcx" : undefined }),
       };
     }
     const armed = new Set((state?.trade_symbols ?? []).map((n) => n.toUpperCase()));
@@ -557,7 +565,7 @@ export default function TerminalPage() {
         onChanged={refresh}
         desk={desk}
         onDeskChange={changeDesk}
-        replay={research ? null : replay}
+        replay={research && !mcx ? null : replay}
         onReplay={onReplay}
         tab={shownTab}
         tabs={<SectionTabs tab={shownTab} onTab={setTab} alerts={!research} />}
@@ -621,6 +629,7 @@ export default function TerminalPage() {
             {replay?.follows ? <FastFollow source={replay.follows} log={state?.fast_log ?? []} /> : null}
           </>
         ) : mcx ? (
+          <>
           <div role="note" className="rounded-xl border border-amber-400/30 bg-amber-500/[0.07] px-3 py-2 text-sm text-amber-100">
             <span className="font-semibold">MCX commodities desk</span> <NewTag id="mcx-sma-desk" /> — the same bot, strategies,
             chart and settings as the stock desks, on MCX futures (gold, silver, crude oil, natural gas, base metals) with
@@ -638,6 +647,22 @@ export default function TerminalPage() {
               Open the MCX scanner
             </a>
           </div>
+          <div>
+            <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-slate-300">
+              Backtest MCX days <NewTag id="mcx-backtests" />
+            </p>
+            <ReplayBar
+              info={replay}
+              live={false}
+              armedCount={config?.trade_symbols?.length ?? 0}
+              onChanged={onReplay}
+              bot={MCX_REPLAY_BOT}
+              botName="MCX"
+              notes={replayNotes}
+              pnl={replayPnl}
+            />
+          </div>
+          </>
         ) : research ? (
           <div role="note" className="rounded-xl border border-teal-400/30 bg-teal-500/[0.07] px-3 py-2 text-sm text-teal-100">
             <span className="font-semibold">Research desk</span> — a second bot on today&apos;s live prices with practice

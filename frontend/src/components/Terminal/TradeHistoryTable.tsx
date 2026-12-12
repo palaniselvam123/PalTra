@@ -1502,7 +1502,7 @@ function TradeChartLink({ trade }: { trade: TradeRow }) {
   const mode = (trade.mode ?? "PAPER").toUpperCase();
   const book = mode === "LIVE" || mode === "PAPER" || mode === "RESEARCH" ? mode : null;
   if (trade.run_id == null && book == null) return null;
-  const desk = book === "RESEARCH" ? "research" : bot === 1 ? "live" : `bot${bot}`;
+  const desk = book === "RESEARCH" ? "research" : bot === 1 ? "live" : bot === 6 ? "mcx" : `bot${bot}`; // 6 = the MCX desk's backtests
   const what = trade.run_id != null ? "this run's trades" : `the ${book === "LIVE" ? "NSE live" : book === "RESEARCH" ? "research" : "simulation"} trades`;
   return (
     <a

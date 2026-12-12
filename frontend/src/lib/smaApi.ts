@@ -2945,6 +2945,10 @@ export type HandoffReturn = {
 };
 
 export type ReplayInfo = {
+  /** Another market's replay ("MCX": the MCX desk's backtests); where its candles came from; when its day ends (HH:MM IST). */
+  market?: string | null;
+  feed?: string | null;
+  session_end?: string;
   status: ReplayStatus;
   date: string | null;
   start: string;
@@ -3552,6 +3556,17 @@ export function deskBot(d: Desk = desk): number | null {
   return Number(d.slice(3));
 }
 
+/** The MCX desk's number on the replay routes (backend mcx_replay.BOT): its backtests are "bot 6". */
+export const MCX_REPLAY_BOT = 6;
+/** Whose replays a desk starts and follows: its bot, 6 for the MCX desk, null for the research desk (none). */
+export function replayBotOf(d: Desk = desk): number | null {
+  return d === "mcx" ? MCX_REPLAY_BOT : deskBot(d);
+}
+/** "Bot 2" / "the MCX desk" for a replay's bot number. */
+export function replayBotName(bot: number): string {
+  return bot === MCX_REPLAY_BOT ? "the MCX desk" : `Bot ${bot}`;
+}
+
 /** The desk for this page: `?desk=` in the address wins, then this browser's last choice. */
 export function initialDesk(): Desk {
   if (typeof window === "undefined") return "live";
@@ -3584,11 +3599,17 @@ const BOT_PREFIXES = [...RESEARCH_PREFIXES, "/api/mode"];
 
 /** Each bot has its own replay (they can play together): this desk's bot, 1 for the research desk. */
 function replayPath(path: string): string {
-  const bot = deskBot() ?? 1;
+  const bot = replayBotOf() ?? 1;
   return `${path}${path.includes("?") ? "&" : "?"}bot=${bot}`;
 }
 
 function route(path: string): string {
+  if (desk === "mcx" && replayRouting) {
+    // The MCX desk following its own backtest reads the MCX replay engine ("bot 6", mcx_replay.py).
+    if (path.startsWith("/api/state")) return replayPath(path.replace("/api/state", "/api/replay/state"));
+    if (path.startsWith("/api/chart")) return replayPath(path.replace("/api/chart", "/api/replay/chart"));
+    if (path.startsWith("/api/bot/")) return replayPath(path.replace("/api/bot/", "/api/replay/bot/"));
+  }
   if (desk === "research" || desk === "mcx") {
     // The research desk and the MCX commodities desk each have their own copy of these routes.
     const hit = RESEARCH_PREFIXES.find((prefix) => path.startsWith(prefix));

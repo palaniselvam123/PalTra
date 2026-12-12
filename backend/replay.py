@@ -1559,6 +1559,8 @@ class ReplaySession:
     #: The SMA bot whose settings the replay plays (1 = main desk, 2-4).
     bot: int = 1
     bot_name: str = "Bot 1"
+    #: Another market's replay (mcx_replay.Market: its close, engine and candles); None = NSE stocks.
+    market: object | None = None
     loaded: int = 0
     error: str = ""
     effective_speed: float = 0.0
@@ -1615,6 +1617,12 @@ class ReplaySession:
             "run_id": self.run_id,
             "bot": self.bot,
             "bot_name": self.bot_name,
+            # Another market's replay (MCX): its name, where its candles came from, and when the replayed day ends.
+            "market": getattr(self.market, "name", None),
+            "feed": getattr(self.market, "feed", None),
+            "session_end": (
+                self.market.close(self.day or dt.datetime.now(IST).date()) if self.market is not None else SESSION_END
+            ).strftime("%H:%M"),
             "loaded": self.loaded,
             "total": len(self.universe or self.symbols) + len(self.skipped) if self.status != "LOADING" else self._want,
             "error": self.error,
@@ -1738,6 +1746,9 @@ class ReplaySession:
         range_end = int(dt.datetime.combine(last_day, dt.time(0, 0), tzinfo=IST).timestamp()) + 86_400
         traded_days: set[dt.date] = set()
         try:
+            if self.market is not None:
+                # Groww's candles or simulated ones for the whole run; a resumed run keeps the kind it started on.
+                self.market.begin(settings.get("feed") if resume is not None else None)
             for symbol in symbols:
                 if self._stop:
                     return
@@ -1745,9 +1756,12 @@ class ReplaySession:
                     # Past days come from the shared day cache next to the SMA DB (strategy_lab.load_tape, the
                     # Strategy lab's and Second candle test's files); only days not cached yet, and today, are
                     # downloaded, so a re-run of the same days or stocks no longer downloads them again.
-                    frame = await strategy_lab.load_tape(
-                        symbol, first.date(), last_day, lambda s, a, b: fetch_frame(broker, s, a, b)
-                    )
+                    if self.market is not None:
+                        frame = await self.market.load(symbol, first.date(), last_day)
+                    else:
+                        frame = await strategy_lab.load_tape(
+                            symbol, first.date(), last_day, lambda s, a, b: fetch_frame(broker, s, a, b)
+                        )
                 except HistoryError as exc:
                     if "Log in to Groww" in str(exc):
                         raise
@@ -1771,7 +1785,7 @@ class ReplaySession:
                         f"Could not read Groww's candles for {span} ({len(self.skipped)} stock(s)): {self.error}"
                     )
                 raise HistoryError(
-                    f"Groww has no 1-minute candles for {span}. Pick trading days "
+                    f"{'MCX' if self.market is not None else 'Groww'} has no 1-minute candles for {span}. Pick trading days "
                     "(not weekends or holidays) within the last few months."
                 )
         except HistoryError as exc:
@@ -1782,7 +1796,7 @@ class ReplaySession:
         self.universe = list(frames)
         # Nifty's candles for the market check (index_check.py): quoted next to the stocks, never traded. A failed
         # download leaves the check refusing ("Nifty is not loaded yet"), as live.
-        if index_check.wanted(settings) and not self._stop:
+        if self.market is None and index_check.wanted(settings) and not self._stop:
             try:
                 index_frame = await strategy_lab.load_tape(
                     index_check.INDEX, first.date(), last_day, lambda s, a, b: fetch_frame(broker, s, a, b)
@@ -1795,7 +1809,7 @@ class ReplaySession:
         for symbol in list(frames):
             if self._stop:
                 return
-            if _wants_high52(settings, symbol):
+            if self.market is None and _wants_high52(settings, symbol):
                 await high52.preload(broker, symbol, days)
         done = 0
         if resume is not None:
@@ -1816,7 +1830,10 @@ class ReplaySession:
             pick = dict(settings.get("scalp_pick") or {})
             pick["picks"] = dict(self.picks)
             settings = {**settings, "scalp_pick": pick}
-        if resume is None:
+        if self.market is not None:
+            # Another market (MCX): none of the stock bots' hand-offs or wallet; the run says whose candles it played.
+            settings = {**settings, "market": self.market.name, "feed": self.market.feed}
+        elif resume is None:
             # The fast-mover hand-off to Bot 5 as set now, kept on the run so Resume plays the same.
             fast = fast_bot.replay_snapshot(self.bot)
             if settings.get("tuned"):
@@ -1972,7 +1989,7 @@ class ReplaySession:
                 clock = dt.datetime.combine(day, start, tzinfo=IST)
                 feed.clock = clock
                 # A fresh engine per day: its own trade count, loss limit and P&L.
-                engine = ReplayEngine(
+                engine = (self.market.engine if self.market is not None else ReplayEngine)(
                     feed, symbols, run_id=self.run_id, bot=self.bot, settings=saved, arm_windows=windows, fast=fast_snap,
                     force_on_arm=auto_force if auto_windows is not None else None,
                     chain=chain_snap, on_bot=day_on, sources=day_sources,
@@ -2321,7 +2338,8 @@ class ReplaySession:
 
     def _day_end(self) -> dt.datetime:
         assert self.day is not None
-        cut = session_cut(self.day, getattr(self, "_loaded_at", None))
+        close = self.market.close(self.day) if self.market is not None else SESSION_END
+        cut = session_cut(self.day, getattr(self, "_loaded_at", None), close)
         until = getattr(self.rule, "until", None) if self.rule is not None else None
         if until is not None:
             # A pick backtest run inside a time window (trend_picks.parse_window): the day ends, squared off, there.
@@ -2407,7 +2425,9 @@ class ReplaySession:
         self.status = "IDLE"
 
 
-def parse_replay_day(text: str, now: dt.datetime | None = None, allow_today: bool = False) -> dt.date:
+def parse_replay_day(
+    text: str, now: dt.datetime | None = None, allow_today: bool = False, close: dt.time | None = None
+) -> dt.date:
     """A finished weekday: before today, or today after 15:30 IST. With `allow_today` (the backtest server, and the
     desk unless DESK_REPLAY_HOURS=after) today may be replayed during the session too, up to the last closed minute
     (`session_cut`)."""
@@ -2419,10 +2439,12 @@ def parse_replay_day(text: str, now: dt.datetime | None = None, allow_today: boo
     if day.weekday() >= 5:
         raise ValueError("That is a weekend. Pick a trading day.")
     if day > now.date():
-        raise ValueError("Pick a day that has already closed. Today replays after 15:30 IST.")
-    if day == now.date() and (market_is_open(now) or now.time() < SESSION_END):
+        raise ValueError(f"Pick a day that has already closed. Today replays after {close or SESSION_END:%H:%M} IST.")
+    # `close`: another market's close that day (MCX); None = NSE's 15:30.
+    still_on = now.time() < close if close is not None else (market_is_open(now) or now.time() < SESSION_END)
+    if day == now.date() and still_on:
         if not allow_today:
-            raise ValueError("Pick a day that has already closed. Today replays after 15:30 IST.")
+            raise ValueError(f"Pick a day that has already closed. Today replays after {close or SESSION_END:%H:%M} IST.")
         if now.time() < TODAY_FROM:
             raise ValueError(f"Today's session has only just begun: replay today from {TODAY_FROM:%H:%M} IST.")
     return day
@@ -2432,10 +2454,18 @@ def parse_replay_day(text: str, now: dt.datetime | None = None, allow_today: boo
 TODAY_FROM = dt.time(9, 20)
 
 
-def session_cut(day: dt.date, now: dt.datetime | None = None) -> dt.datetime:
+def _is_date(text: str | None) -> bool:
+    try:
+        dt.date.fromisoformat((text or "").strip())
+    except ValueError:
+        return False
+    return True
+
+
+def session_cut(day: dt.date, now: dt.datetime | None = None, close_at: dt.time | None = None) -> dt.datetime:
     """Where a replayed day ends: 15:30 IST, or for today while the session is on, the start of the last closed
     minute when the candles were loaded (a forming candle is never played)."""
-    close = dt.datetime.combine(day, SESSION_END, tzinfo=IST)
+    close = dt.datetime.combine(day, close_at or SESSION_END, tzinfo=IST)
     now = (now or dt.datetime.now(IST)).astimezone(IST)
     if day != now.date():
         return close
@@ -2443,12 +2473,12 @@ def session_cut(day: dt.date, now: dt.datetime | None = None) -> dt.datetime:
 
 
 def parse_replay_range(
-    start_text: str, end_text: str | None, now: dt.datetime | None = None, allow_today: bool = False
+    start_text: str, end_text: str | None, now: dt.datetime | None = None, allow_today: bool = False, close=None
 ) -> tuple[dt.date, dt.date]:
     """From/To for a run: both finished days (today too with `allow_today`), To on or after From, at most
     MAX_RANGE_DAYS (90) calendar days."""
     if not end_text or end_text.strip() == (start_text or "").strip():
-        first = parse_replay_day(start_text, now, allow_today)
+        first = parse_replay_day(start_text, now, allow_today, close(dt.date.fromisoformat(start_text.strip())) if close and _is_date(start_text) else None)
         return first, first
     try:
         first = dt.date.fromisoformat((start_text or "").strip())
@@ -2460,7 +2490,7 @@ def parse_replay_range(
     # A range may start on a weekend: it begins on the next trading day.
     while first.weekday() >= 5 and first < last:
         first += dt.timedelta(days=1)
-    first = parse_replay_day(first.isoformat(), now, allow_today)
+    first = parse_replay_day(first.isoformat(), now, allow_today, close(first) if close else None)
     if last < first:
         raise ValueError("To must be on or after From.")
     if (last - first).days > MAX_RANGE_DAYS:
@@ -2468,7 +2498,7 @@ def parse_replay_range(
     # The last day must have closed too; weekends inside the range are skipped.
     while last.weekday() >= 5 and last > first:
         last -= dt.timedelta(days=1)
-    parse_replay_day(last.isoformat(), now, allow_today)
+    parse_replay_day(last.isoformat(), now, allow_today, close(last) if close else None)
     return first, last
 
 
