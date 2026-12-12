@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { DESKS, smaApi, type BotSummary, type Desk } from "@/lib/smaApi";
+import { STOCK_DESKS, smaApi, type BotSummary, type Desk } from "@/lib/smaApi";
 
 function deskName(d: Desk, bots: BotSummary[]): string {
   if (d === "research") return "Research";
@@ -14,7 +14,7 @@ function deskName(d: Desk, bots: BotSummary[]): string {
  * limits). Its Trade list, PAPER/LIVE switch and name stay; per-stock settings only when ticked.
  */
 export function CopySettings({ to, bots, onCopied }: { to: Desk; bots: BotSummary[]; onCopied: () => void }) {
-  const sources = DESKS.filter((d) => d !== to);
+  const sources = STOCK_DESKS.filter((d) => d !== to);
   const [from, setFrom] = useState<Desk>(sources[0]);
   const [withStocks, setWithStocks] = useState(false);
   const [note, setNote] = useState<string | null>(null);

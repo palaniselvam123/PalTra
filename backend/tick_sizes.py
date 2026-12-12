@@ -37,6 +37,9 @@ _BANDS = (
 _TOP_BAND_TICK = 5.00
 
 _ticks: dict[str, float] = {}
+# Names that are not NSE cash stocks (MCX commodities, mcx_engine.py): symbol -> (tick, lowest price it applies from).
+# The price floor keeps an NSE name that happens to match (an ETF called SILVER at ₹150) on its own tick.
+_extra: dict[str, tuple[float, float]] = {}
 _loaded_at = 0.0
 _lock = threading.Lock()
 
@@ -104,8 +107,21 @@ def is_stale() -> bool:
     return not _ticks or time.monotonic() - _loaded_at > _TTL_SEC
 
 
+def set_extra(symbol: str, tick: float, min_price: float = 0.0) -> None:
+    """A tick for a name outside NSE cash, used while its price is at least `min_price`."""
+    if tick and tick > 0:
+        _extra[(symbol or "").upper()] = (float(tick), float(min_price or 0.0))
+
+
 def tick_for(symbol: str | None, price: float | None = None) -> float:
     """Groww's tick for this stock, else the safe price-band fallback."""
+    extra = _extra.get((symbol or "").upper())
+    if extra is not None:
+        try:
+            if price is None or float(price) >= extra[1]:
+                return extra[0]
+        except (TypeError, ValueError):
+            return extra[0]
     tick = _ticks.get((symbol or "").upper())
     if tick is not None:
         return tick

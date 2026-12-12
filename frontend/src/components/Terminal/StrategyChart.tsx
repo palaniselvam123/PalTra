@@ -22,7 +22,7 @@ import { Skeleton } from "./ui";
 import { ChartDataTable } from "./ChartDataTable";
 import { REASON_SHORT } from "./TradeHistoryTable";
 import { entryReasonShort } from "@/lib/entryReason";
-import { inr, px, smaApi, type BlockedCross, type Candle, type ChartFilters, type ChartPayload, type SmaState, type TradeRow } from "@/lib/smaApi";
+import { currentDesk, inr, px, smaApi, type BlockedCross, type Candle, type ChartFilters, type ChartPayload, type SmaState, type TradeRow } from "@/lib/smaApi";
 import { type FlowPoint, type FlowRead, adxReads, adxValues, cvdValues, emaValues, macdValues, flowReads, heikinAshi, pressureReads, pressureValues, shown, smoothFlows, useChartStyle } from "@/lib/chartStyle";
 import { slopeZones, zoneWords, type Zone } from "@/lib/slopeZone";
 import { ChartIndicators } from "./ChartIndicators";
@@ -3111,7 +3111,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
           flowSell: look.flowSell.color,
         }}
       />
-      <ChartDelivery symbol={shownSymbol} hoverDay={istDateKey(ohlc ? Number(ohlc.time) : null)} />
+      {currentDesk() === "mcx" ? null : <ChartDelivery symbol={shownSymbol} hoverDay={istDateKey(ohlc ? Number(ohlc.time) : null)} />}
       {notesHere.length && ohlc ? (
         <CandleWhy notes={notesHere} hovered={Boolean(hoverOhlc) && !shownForming} at={hoverOhlc ? Number(ohlc.time) : null} />
       ) : whyLine && ohlc ? (
@@ -3442,6 +3442,9 @@ function RangeBar({
     e.preventDefault();
     onLoad(range);
   };
+  // The MCX desk's chart shows the sessions its feed holds; Groww's past-day download here is NSE only.
+  if (currentDesk() === "mcx")
+    return <p className="px-3 py-2 text-xs text-slate-400">Live view: the last few MCX sessions. Past dates are not on the MCX desk yet.</p>;
   const chip = (active: boolean) =>
     clsx(
       "min-h-9 rounded-md px-2.5 text-xs font-semibold ring-1 ring-inset disabled:opacity-50",

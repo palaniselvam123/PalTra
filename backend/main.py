@@ -178,6 +178,8 @@ import paper_wallet
 import review
 import tick_store
 from research import MAX_RESEARCH_SYMBOLS, ResearchEngine, ensure_research_config
+from mcx_engine import McxEngine, ensure_mcx_config, is_commodity
+import mcx_scan
 import bots as bots_mod
 from bots import EXTRA_BOTS, BotEngine, ensure_bot_config
 from strategy_engine import (
@@ -404,6 +406,9 @@ async def _live_quote(symbol: str):
 
 
 research_engine = ResearchEngine(_live_quote)
+# The SMA engine on MCX commodity futures (mcx_engine.py): practice money, its own feed and book, no order path.
+mcx_engine = McxEngine()
+mcx_scanner = mcx_scan.McxScanner(mcx_engine.feed)
 # Bots 2-4 (bots.py): full SMA bots with their own settings, book and order
 # client; quotes come through the main desk's client.
 bot_engines: dict[int, BotEngine] = {n: BotEngine(n, engine.broker) for n in EXTRA_BOTS}
@@ -412,6 +417,7 @@ bot_engines: dict[int, BotEngine] = {n: BotEngine(n, engine.broker) for n in EXT
 _booted = False
 _task: asyncio.Task | None = None
 _research_task: asyncio.Task | None = None
+_mcx_task: asyncio.Task | None = None
 _bot_tasks: list[asyncio.Task] = []
 _guard_task: asyncio.Task | None = None
 _pnl_alert_task: asyncio.Task | None = None
@@ -431,7 +437,7 @@ def _start_trend_picks_loop() -> None:
 
 def boot_engine() -> asyncio.Task | None:
     """Start the 1-second loop once. Safe if both the standalone app and a mount call it."""
-    global _booted, _task, _research_task
+    global _booted, _task, _research_task, _mcx_task
     if _booted:
         return _task
     _booted = True
@@ -464,6 +470,11 @@ def boot_engine() -> asyncio.Task | None:
     research_engine.restore_open_books()
     research_engine.restore_trades_today()
     _research_task = asyncio.create_task(research_engine.run())
+    if server_role.is_desk() and os.environ.get("MCX_BOT", "").lower() != "off":
+        ensure_mcx_config()
+        mcx_engine.restore_open_books()
+        mcx_engine.restore_trades_today()
+        _mcx_task = asyncio.create_task(mcx_engine.run())
     bots_mod.register(engine)
     for eng in bot_engines.values():
         ensure_bot_config(eng.bot_id)
@@ -668,9 +679,10 @@ def stop_engine() -> None:
     scan_worker.shutdown()
     engine.stop()
     research_engine.stop()
+    mcx_engine.stop()
     for eng in bot_engines.values():
         eng.stop()
-    for task in (_task, _research_task, _guard_task, _pnl_alert_task, _auto_start_task, _handoff_return_task, _bt_bot1_task, *_bot_tasks):
+    for task in (_task, _research_task, _mcx_task, _guard_task, _pnl_alert_task, _auto_start_task, _handoff_return_task, _bt_bot1_task, *_bot_tasks):
         if task is not None and not task.done():
             task.cancel()
 
@@ -1359,6 +1371,16 @@ def _chart_symbol(symbol: str | None) -> str | None:
     return name
 
 
+MCX_NOTE_KEY = -17  # the MCX desk's candle notes (candle_why.live_key gives -(bot × 10), research -13)
+
+
+def _note_key(eng: StrategyEngine) -> int:
+    if isinstance(eng, McxEngine):
+        return MCX_NOTE_KEY
+    research = isinstance(eng, ResearchEngine)
+    return candle_why.live_key(1 if research else eng.bot_id, research)
+
+
 NOTE_LOOKBACK_SEC = 4 * 3600  # a saved note whose candle began this long before the chart's first candle is not read
 
 
@@ -1376,8 +1398,7 @@ def _with_saved_notes(eng, out) -> None:
     earliest = min((int(n.get("start") or 0) for n in memory), default=None)
     if earliest is not None and earliest <= first:
         return  # memory already covers every candle on the chart (no restart since then)
-    research = isinstance(eng, ResearchEngine)
-    key = candle_why.live_key(1 if research else eng.bot_id, research)
+    key = _note_key(eng)
     saved = [n for n in candle_why.for_run(key, view, first - NOTE_LOOKBACK_SEC, last + 86_400) if (n.get("end") or 0) > first]
     if saved:
         out["candle_notes"] = candle_why.plain(candle_why.merged(saved, memory, first - NOTE_LOOKBACK_SEC, last + 86_400))
@@ -1414,6 +1435,8 @@ async def _history(eng: StrategyEngine, symbol: str, start: str, end: str, inter
     `run_id` marks one replay run's trades; without it, the practice/real
     trades plus the latest replay run in the range.
     """
+    if isinstance(eng, McxEngine):
+        raise HTTPException(400, "Past days are not on the MCX desk's chart yet: it shows the last few sessions it holds.")
     try:
         # Candles come through the live desk's Groww client; the research desk
         # marks only its own trades on them.
@@ -1430,8 +1453,7 @@ async def _history(eng: StrategyEngine, symbol: str, start: str, end: str, inter
     elif candles:
         # A live desk's own notes for those days: saved ones (candle_why.save_live) and the ones still in memory.
         first, last = int(candles[0]["time"]), int(candles[-1]["time"])
-        research = isinstance(eng, ResearchEngine)
-        key = candle_why.live_key(1 if research else eng.bot_id, research)
+        key = _note_key(eng)
         saved = await asyncio.to_thread(candle_why.for_run, key, symbol, first - 86_400, last + 86_400)
         memory = eng._candle_notes(symbol.upper(), candles)  # noqa: SLF001
         out["candle_notes"] = candle_why.merged(saved, memory, first - 86_400, last + 86_400)
@@ -1485,7 +1507,14 @@ def _research() -> ResearchEngine:
     return research_engine
 
 
+def _mcx() -> McxEngine:
+    ensure_mcx_config()
+    return mcx_engine
+
+
 def _symbol_cap(eng: StrategyEngine) -> int:
+    if isinstance(eng, McxEngine):
+        return len(mcx_scan.SYMBOLS)
     return MAX_RESEARCH_SYMBOLS if isinstance(eng, ResearchEngine) else MAX_TRADE_SYMBOLS
 
 
@@ -1501,11 +1530,18 @@ def _open_symbols(eng: StrategyEngine | None = None) -> set[str]:
     return {symbol for symbol, pos in eng.positions.items() if pos is not None}
 
 
+def _commodity_only(eng: StrategyEngine, symbol: str) -> None:
+    """The MCX desk takes MCX commodities only."""
+    if isinstance(eng, McxEngine) and not is_commodity(symbol):
+        raise HTTPException(400, f"{symbol} is not an MCX commodity this desk trades ({', '.join(mcx_scan.SYMBOLS)})")
+
+
 async def _set_trade_symbol(eng: StrategyEngine, body: TradeSymbolUpdate):
     """Arm or disarm a stock without changing the chart on screen."""
     symbol = (body.symbol or "").upper().strip()
     if not is_nse_symbol(symbol):
         raise HTTPException(400, "Symbol must be an NSE trading symbol")
+    _commodity_only(eng, symbol)
     with session_factory()() as db:
         row = db.get(BotConfig, eng.config_id)
         if row is None:
@@ -1692,6 +1728,8 @@ COPY_SKIP = frozenset({
 
 
 def _desk_engine(desk: str) -> StrategyEngine:
+    if desk == "mcx":
+        return _mcx()
     if desk == "research":
         ensure_research_config()
         return _research()
@@ -1978,6 +2016,7 @@ async def _put_config(eng: StrategyEngine, body: ConfigUpdate):
             data["symbol"] = data["symbol"].upper().strip()
             if not is_nse_symbol(data["symbol"]):
                 raise HTTPException(400, "Symbol must be an NSE trading symbol")
+            _commodity_only(eng, data["symbol"])
         if "square_off_time" in data:
             _validate_hhmm(data["square_off_time"])
         if "entry_cutoff_time" in data:
@@ -2024,6 +2063,8 @@ async def _put_config(eng: StrategyEngine, body: ConfigUpdate):
 
 
 def _preset_desk(eng: StrategyEngine) -> str:
+    if eng is mcx_engine:
+        return "mcx"
     return "research" if eng is research_engine else str(getattr(eng, "bot_id", 1) or 1)
 
 
@@ -3058,6 +3099,126 @@ async def kill_bot():
 @app.post("/api/research/bot/kill")
 async def research_kill_bot():
     return await _kill_bot(_research())
+
+
+# ---- MCX desk (mcx_engine.py): the same engine and routes on MCX commodity futures, practice money only ----
+
+
+@app.get("/api/commodity/state")
+async def mcx_desk_state():
+    return await _state(_mcx())
+
+
+@app.get("/api/commodity/chart")
+async def mcx_desk_chart(limit: int = 240, symbol: str | None = None, interval: int | None = None):
+    return await _chart(_mcx(), limit, symbol, interval)
+
+
+@app.get("/api/commodity/history")
+async def mcx_desk_history(symbol: str, start: str, end: str, interval: int = 1, run_id: int | None = None):
+    return await _history(_mcx(), symbol, start, end, interval, run_id)
+
+
+@app.get("/api/commodity/config")
+async def mcx_desk_get_config():
+    return await _get_config(_mcx())
+
+
+@app.post("/api/commodity/trade-symbols")
+async def mcx_desk_set_trade_symbol(body: TradeSymbolUpdate):
+    return await _set_trade_symbol(_mcx(), body)
+
+
+@app.post("/api/commodity/config/reset")
+async def mcx_desk_reset_config(body: ResetBody):
+    return await _reset_config(_desk_engine("mcx"), body)
+
+
+@app.put("/api/commodity/config")
+async def mcx_desk_put_config(body: ConfigUpdate):
+    return await _put_config(_mcx(), body)
+
+
+@app.get("/api/commodity/config/stock/{symbol}")
+async def mcx_desk_get_stock_config(symbol: str):
+    return await _get_stock_config(_mcx(), symbol)
+
+
+@app.put("/api/commodity/config/stock/{symbol}")
+async def mcx_desk_put_stock_config(symbol: str, body: StockConfigUpdate):
+    return await _put_stock_config(_mcx(), symbol, body)
+
+
+@app.delete("/api/commodity/config/stock/{symbol}")
+async def mcx_desk_reset_stock_config(symbol: str):
+    return await _reset_stock_config(_mcx(), symbol)
+
+
+@app.post("/api/commodity/bot/start")
+async def mcx_desk_start_bot():
+    return await _start_bot(_mcx())
+
+
+@app.post("/api/commodity/bot/force")
+async def mcx_desk_force_order(body: ForceOrder):
+    return await _force_order(_mcx(), body)
+
+
+@app.post("/api/commodity/bot/pause")
+async def mcx_desk_pause_bot():
+    return await _pause_bot(_mcx())
+
+
+@app.post("/api/commodity/bot/reverse")
+async def mcx_desk_reverse_position(body: ReverseOrder):
+    return await _reverse_position(_mcx(), body)
+
+
+@app.post("/api/commodity/bot/review/{review_id}/{action}")
+async def mcx_desk_answer_review(review_id: int, action: str):
+    return await _answer_review(_mcx(), review_id, action)
+
+
+@app.post("/api/commodity/bot/close")
+async def mcx_desk_close_position(body: CloseOrder):
+    return await _close_position(_mcx(), body)
+
+
+@app.post("/api/commodity/bot/reset-trades")
+async def mcx_desk_reset_trades():
+    return await _reset_trades(_mcx())
+
+
+@app.post("/api/commodity/bot/kill")
+async def mcx_desk_kill_bot():
+    return await _kill_bot(_mcx())
+
+
+class McxScanStart(BaseModel):
+    minutes: int = 5
+    sma_fast: int | None = None
+    sma_slow: int | None = None
+    symbols: list[str] | None = None
+    force: bool = False
+
+
+@app.get("/api/commodity-scan")
+async def commodity_scan():
+    """The MCX scanner's last result (mcx_scan.py). Read-only."""
+    armed = trade_names(_mcx().load_config())
+    return {**mcx_scanner.view(), "armed": armed, "held": [s for s, p in mcx_engine.positions.items() if p is not None]}
+
+
+@app.post("/api/commodity-scan/start")
+async def commodity_scan_start(body: McxScanStart):
+    """Read every MCX commodity once (candles only, no order). The SMA periods default to the MCX desk's own."""
+    cfg = _mcx().load_config()
+    try:
+        fast, slow = cross_scan.pick_smas(body.sma_fast, body.sma_slow, int(cfg.sma_fast), int(cfg.sma_slow))
+        started = mcx_scanner.start(body.minutes, fast, slow, body.symbols, force=body.force)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {**mcx_scanner.view(), "started": started}
 
 
 class ReplayStart(BaseModel):
@@ -6709,7 +6870,7 @@ async def set_tick_feed(body: TickFeedIn):
 
 @app.get("/api/trades")
 async def trades():
-    ltps = {**research_engine._ltps}
+    ltps = {**mcx_engine._ltps, **research_engine._ltps}
     for eng in bot_engines.values():
         ltps.update(eng._ltps)
     ltps.update(engine._ltps)
@@ -6729,7 +6890,7 @@ async def trades_book(mode: str = "PAPER", limit: int = BOOK_LIMIT, bot: int | N
     if bot is not None and bot not in (1, *EXTRA_BOTS):
         raise HTTPException(status_code=422, detail=f"bot must be 1 to {EXTRA_BOTS[-1]}")
     # Open research trades are priced and ranged by the research desk.
-    src = research_engine if book == "RESEARCH" else bot_engines.get(bot or 1, engine)
+    src = research_engine if book == "RESEARCH" else mcx_engine if book == "MCX" else bot_engines.get(bot or 1, engine)
     ltps = dict(src._ltps)
     only = bot if book in ("PAPER", "LIVE") else None
 
@@ -6785,8 +6946,8 @@ async def trade_curves(ids: str = ""):
         when = getattr(t, "entry_time", None)
         if when is None or when.date() != today or str(t.mode or "").upper() == "REPLAY":
             continue
-        research = str(t.mode or "").upper() == "RESEARCH"
-        for eng in [research_engine] if research else [bot_engines.get(int(t.bot or 1), engine)]:
+        book = str(t.mode or "").upper()
+        for eng in [research_engine] if book == "RESEARCH" else [mcx_engine] if book == "MCX" else [bot_engines.get(int(t.bot or 1), engine)]:
             tape = getattr(eng, "_tapes", {}).get(t.symbol)
             if tape is not None and len(tape):
                 tapes[(t.symbol, str(t.mode or ""))] = tape
@@ -6804,7 +6965,7 @@ async def trades_counts(bot: int | None = None):
 async def trades_csv(mode: str = ""):
     book = (mode or "").upper()
     data = engine.book(book if book in BOOKS else None)
-    rows = attach_market_prices(data["rows"], {**research_engine._ltps, **engine._ltps})
+    rows = attach_market_prices(data["rows"], {**mcx_engine._ltps, **research_engine._ltps, **engine._ltps})
     buffer = io.StringIO()
     fields = [
         "trade_ref",

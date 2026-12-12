@@ -42,7 +42,8 @@ export function StatusBar({ state, config, connected, busy, onModeClick, onReset
   const mode = state?.mode ?? config?.trading_mode ?? null;
   const live = mode === "LIVE";
   const replaying = mode === "REPLAY";
-  const research = mode === "RESEARCH";
+  const mcx = mode === "MCX";
+  const research = mode === "RESEARCH" || mcx;
   const bot = state ? BOT[state.bot_status] ?? { label: state.bot_status, dot: "bg-slate-400", text: "text-slate-200" } : null;
   const source = state ? SOURCE[state.data_source] ?? state.data_source : null;
   const stopOn = state?.stop_enabled ?? config?.use_stop;
@@ -118,7 +119,9 @@ export function StatusBar({ state, config, connected, busy, onModeClick, onReset
         disabled={busy || mode == null || replaying || research}
         onClick={onModeClick}
         title={
-          research
+          mcx
+            ? "MCX commodities desk: practice money only, with its own settings and book. It has no LIVE switch and never sends an order."
+            : research
             ? "Research desk: paper only, with its own settings and book. It has no LIVE switch and never touches the live bot."
             : replaying
             ? "Replaying a past day with practice money. Stop the replay to change mode."
@@ -132,7 +135,9 @@ export function StatusBar({ state, config, connected, busy, onModeClick, onReset
             ? "bg-rose-600 text-white ring-rose-300/60"
             : replaying
               ? "bg-violet-600/30 text-violet-100 ring-violet-400/60"
-              : research
+              : mcx
+                ? "bg-amber-600/25 text-amber-100 ring-amber-400/60"
+                : research
                 ? "bg-teal-600/25 text-teal-100 ring-teal-400/60"
                 : "bg-blue-600/20 text-blue-200 ring-blue-400/50",
           mode == null && "bg-white/5 text-slate-400 ring-white/10"
@@ -142,10 +147,10 @@ export function StatusBar({ state, config, connected, busy, onModeClick, onReset
           aria-hidden
           className={clsx(
             "h-2 w-2 rounded-full",
-            live ? "animate-pulse bg-white" : replaying ? "bg-violet-300" : research ? "bg-teal-300" : "bg-blue-300"
+            live ? "animate-pulse bg-white" : replaying ? "bg-violet-300" : mcx ? "bg-amber-300" : research ? "bg-teal-300" : "bg-blue-300"
           )}
         />
-        {mode == null ? "Mode…" : live ? "LIVE MONEY" : replaying ? "REPLAY" : research ? "RESEARCH" : "PAPER"}
+        {mode == null ? "Mode…" : live ? "LIVE MONEY" : replaying ? "REPLAY" : mcx ? "MCX PRACTICE" : research ? "RESEARCH" : "PAPER"}
       </button>
       <Cell label="P&L today" title="Closed trades today, before charges">
         {net == null ? (

@@ -16,7 +16,7 @@ function inr(v: number | null | undefined): string {
 
 function deskParam(): string {
   const d = currentDesk();
-  return d === "live" ? "1" : d === "research" ? "research" : d.replace("bot", "");
+  return d === "live" ? "1" : d === "research" || d === "mcx" ? d : d.replace("bot", "");
 }
 
 const FIT: Record<string, { text: string; cls: string; why: string }> = {

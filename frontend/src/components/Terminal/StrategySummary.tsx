@@ -8,7 +8,8 @@ import { BB_EXITS, inr, smaApi, type BbExit, type CandleMinutes, type SmaConfig,
 import { crossExitOn as crossExitIsOn, noExitOn, strategyNotes } from "@/lib/strategyChecks";
 
 /** The settings page section for this desk's strategy. */
-export function strategySettingsHref(research: boolean): string {
+export function strategySettingsHref(research: boolean, desk?: string): string {
+  if (desk && desk !== "live") return `/settings/?desk=${desk}#sma-strategy`;
   return research ? "/settings/?desk=research#sma-strategy" : "/settings/#sma-strategy";
 }
 
@@ -91,10 +92,13 @@ const PATTERN_TF_LABEL: Record<PatternTf, string> = {
 export function StrategySummary({
   config,
   research = false,
+  desk,
   onChanged,
 }: {
   config: SmaConfig | null;
   research?: boolean;
+  /** The desk shown (its Settings link); the main desk when left out. */
+  desk?: string;
   onChanged?: () => void;
 }) {
   const [scope, setScope] = useState<string>(ALL);
@@ -283,7 +287,7 @@ export function StrategySummary({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-xs uppercase tracking-[0.14em] text-slate-400">
-            Strategy{research ? " · research desk" : ""}
+            Strategy{desk === "mcx" ? " · MCX desk" : research ? " · research desk" : ""}
           </span>
           <label className="flex items-center gap-1.5 text-xs text-slate-400">
             For
@@ -330,7 +334,7 @@ export function StrategySummary({
           {saving ? <Loader2 size={14} aria-label="Saving" className="animate-spin text-slate-400" /> : null}
         </div>
         <a
-          href={strategySettingsHref(research)}
+          href={strategySettingsHref(research, desk)}
           className="flex min-h-9 items-center gap-1.5 rounded-md px-3 text-xs font-semibold text-sky-300 ring-1 ring-inset ring-sky-400/40 hover:bg-sky-500/10"
         >
           <Settings2 size={14} aria-hidden /> Edit numbers in Settings
@@ -585,7 +589,7 @@ export function StrategySummary({
       {notes.length ? (
         <p className="mt-2 rounded-md border border-amber-400/40 bg-amber-400/[0.08] px-2 py-1.5 text-xs text-amber-100">
           {notes.length === 1 ? "1 setting overlaps or looks lopsided" : `${notes.length} settings overlap or look lopsided`} —{" "}
-          <a href={strategySettingsHref(research)} className="font-semibold underline underline-offset-2">
+          <a href={strategySettingsHref(research, desk)} className="font-semibold underline underline-offset-2">
             see the notes in Settings
           </a>
           .

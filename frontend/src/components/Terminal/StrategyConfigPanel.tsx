@@ -30,7 +30,7 @@ type Props = {
 
 function deskLabel(): string {
   const d = currentDesk();
-  return d === "research" ? "the Research desk" : d === "live" ? "Bot 1" : `Bot ${d.replace("bot", "")}`;
+  return d === "mcx" ? "the MCX desk" : d === "research" ? "the Research desk" : d === "live" ? "Bot 1" : `Bot ${d.replace("bot", "")}`;
 }
 
 /** "" edits the shared settings; a symbol edits that stock's own. */
@@ -897,7 +897,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
         open_lock_keep: Math.min(99, Math.max(1, Number(form.open_lock_keep ?? 70) || 70)),
         open_lock_start2: Math.max(0, Number(form.open_lock_start2 ?? 0) || 0),
         open_lock_keep2: Math.min(99, Math.max(1, Number(form.open_lock_keep2 ?? 75) || 75)),
-        ...(currentDesk() === "research" ? {} : { auto_start: Boolean(form.auto_start) }),
+        ...(currentDesk() === "research" || currentDesk() === "mcx" ? {} : { auto_start: Boolean(form.auto_start) }),
       });
       markDirty(false);
       setMsg("Saved. Press Start bot. Open positions stay open.");
@@ -3759,7 +3759,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                   </p>
                 ) : null}
               </div>
-              {currentDesk() !== "research" && (
+              {currentDesk() !== "research" && currentDesk() !== "mcx" && (
                 <label className="mt-3 flex items-center gap-2 text-sm text-slate-300">
                   <input
                     type="checkbox"

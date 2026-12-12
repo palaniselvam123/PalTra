@@ -258,7 +258,9 @@ export default function StockChartPage() {
               ? following.current
                 ? `Replay · ${replayRun?.clock ? new Date(replayRun.clock).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : p.date}`
                 : `Replay ${p.date}${p.runId != null ? ` · run ${p.runId}` : ""} · ${otherDay ? `day done (run now on ${otherDay})` : "ended"}`
-              : research
+              : desk === "mcx"
+                ? "MCX desk · practice"
+                : research
                 ? "Research desk"
                 : desk !== "live"
                   ? `${state?.bot_name ?? desk.replace("bot", "Bot ")} · ${state?.mode ?? "PAPER"}`

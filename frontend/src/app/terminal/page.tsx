@@ -13,6 +13,7 @@ import { TradeHistoryTable } from "@/components/Terminal/TradeHistoryTable";
 import { AlertsStatus } from "@/components/Terminal/WhatsAppAlerts";
 import { SectionTabs, TAB_KEY, TERMINAL_TABS, inTab, type TerminalTab } from "@/components/Terminal/SectionTabs";
 import { ReplayBar } from "@/components/Terminal/ReplayBar";
+import { NewTag } from "@/components/ui/NewTag";
 import { FastFollow } from "@/components/Terminal/FastFollow";
 import { BacktestServerBar } from "@/components/Terminal/BacktestServerBar";
 import { Board } from "@/components/Layout/Board";
@@ -51,7 +52,9 @@ export default function TerminalPage() {
   // Which bot this page drives. Set before the first request (effects run in
   // order), so every call below already goes to the right desk.
   const [desk, setDeskState] = useState<Desk>("live");
-  const research = desk === "research";
+  // The research desk and the MCX commodities desk: practice only, their own engine, no replay or alerts panel.
+  const mcx = desk === "mcx";
+  const research = desk === "research" || mcx;
   // Which section is in view (display only; every section stays mounted). Remembered per browser.
   const [tab, setTabState] = useState<TerminalTab>("all");
   useEffect(() => {
@@ -96,10 +99,13 @@ export default function TerminalPage() {
   // A bot's desk shows only its own practice / real trades; replay and research rows keep their own tabs.
   const deskTrades = useMemo(
     () =>
-      botNo == null
-        ? trades
+      mcx
+        ? trades.filter((t) => (t.mode || "").toUpperCase() === "MCX")
+        : botNo == null
+        ? trades.filter((t) => (t.mode || "").toUpperCase() !== "MCX")
         : trades.filter((t) => {
             const mode = (t.mode || "PAPER").toUpperCase();
+            if (mode === "MCX") return false; // commodities trades stay on the MCX desk
             // Replays sit on the desk of the bot whose settings they played; research rows on the main desk.
             // Bot 5 also shows the Bot 1-4 replay trades the fast-mover hand-off gave it (entry reason FAST_MOVE).
             if (mode === "REPLAY")
@@ -107,7 +113,7 @@ export default function TerminalPage() {
             if (mode !== "PAPER" && mode !== "LIVE") return botNo === 1;
             return (t.bot ?? 1) === botNo;
           }),
-    [trades, botNo]
+    [trades, botNo, mcx]
   );
   const [tradesLoaded, setTradesLoaded] = useState(false);
   const [unreachable, setUnreachable] = useState(false);
@@ -172,9 +178,13 @@ export default function TerminalPage() {
     const today = istToday();
     const todays = deskTrades.filter((t) => t.date === today && (t.mode ?? "PAPER").toUpperCase() !== "REPLAY");
     return {
-      view: research ? "SMA terminal — research desk (paper only, own settings and book)" : "SMA terminal",
+      view: mcx
+        ? "SMA terminal — MCX commodities desk (practice only, own settings and book, quantity in lots)"
+        : research
+        ? "SMA terminal — research desk (paper only, own settings and book)"
+        : "SMA terminal",
       // Which bot this page shows, so the chat reads that bot's crosses for "why did it not trade".
-      bot: research ? "research" : desk === "live" ? "1" : desk.replace("bot", ""),
+      bot: mcx ? "mcx" : research ? "research" : desk === "live" ? "1" : desk.replace("bot", ""),
       chart_stock: state?.symbol ?? config?.symbol ?? null,
       bot_status: state?.bot_status,
       halt_reason: state?.halt_reason || undefined,
@@ -530,7 +540,7 @@ export default function TerminalPage() {
           trades: b.closed_trades ?? 0,
           side: b.direction !== "FLAT" ? b.direction : null,
         })),
-      label: research ? "Research stocks" : "Stocks",
+      label: mcx ? "Commodities" : research ? "Research stocks" : "Stocks",
       href: (name) => chartHref(name, { desk }),
     };
   }, [state?.books, state?.trade_symbols, trades, routed, replay, endedRun, research, desk]);
@@ -610,6 +620,24 @@ export default function TerminalPage() {
             />
             {replay?.follows ? <FastFollow source={replay.follows} log={state?.fast_log ?? []} /> : null}
           </>
+        ) : mcx ? (
+          <div role="note" className="rounded-xl border border-amber-400/30 bg-amber-500/[0.07] px-3 py-2 text-sm text-amber-100">
+            <span className="font-semibold">MCX commodities desk</span> <NewTag id="mcx-sma-desk" /> — the same bot, strategies,
+            chart and settings as the stock desks, on MCX futures (gold, silver, crude oil, natural gas, base metals) with
+            practice money only. Quantity is in <span className="font-semibold">lots</span>; trades are M-1, M-2… in their
+            own book. Entries 09:20 to the cut-off (23:00 unless changed), square-off 23:15.{" "}
+            {state?.mcx ? (
+              <span>
+                Prices: {state.mcx.feed.kind === "GROWW" ? "Groww (MCX)" : "simulated"}
+                {state.mcx.feed.error ? ` (${state.mcx.feed.error})` : ""} · MCX is {state.mcx.market.open ? "open" : "closed"}{" "}
+                (today {state.mcx.market.open_ist} to {state.mcx.market.close_ist} IST).{" "}
+              </span>
+            ) : null}
+            It never sends an order.{" "}
+            <a href="/mcx/scan/" className="font-semibold underline underline-offset-2">
+              Open the MCX scanner
+            </a>
+          </div>
         ) : research ? (
           <div role="note" className="rounded-xl border border-teal-400/30 bg-teal-500/[0.07] px-3 py-2 text-sm text-teal-100">
             <span className="font-semibold">Research desk</span> — a second bot on today&apos;s live prices with practice
@@ -696,7 +724,7 @@ export default function TerminalPage() {
               title: "Strategy",
               collapsible: true,
               out: !inTab(shownTab, "strategy"),
-              node: <StrategySummary config={config} research={research} onChanged={refresh} />,
+              node: <StrategySummary config={config} research={research} desk={desk} onChanged={refresh} />,
             },
             ...(research
               ? []

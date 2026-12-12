@@ -1917,9 +1917,11 @@ export type SmaState = {
   bot_status: string;
   halt_reason: string;
   /** REPLAY while a past day is replaying, RESEARCH on the research desk (both practice only). */
-  mode: "PAPER" | "LIVE" | "REPLAY" | "RESEARCH";
-  /** "research" on the research desk's state. */
-  desk?: "research";
+  mode: "PAPER" | "LIVE" | "REPLAY" | "RESEARCH" | "MCX";
+  /** "research" on the research desk's state, "mcx" on the MCX commodities desk's. */
+  desk?: "research" | "mcx";
+  /** MCX desk only: its price feed, MCX's session and the contracts it quotes. */
+  mcx?: McxDeskInfo;
   data_source: string;
   /** The per-second Groww price fetch and record is on (one switch for both desks). */
   second_ticks?: boolean;
@@ -2753,7 +2755,94 @@ export function pnlAtPrice(trade: Pick<TradeRow, "direction" | "entry_price" | "
   return points * (trade.qty || 0);
 }
 
-export type TradeBookMode = "PAPER" | "LIVE" | "REPLAY" | "RESEARCH";
+export type TradeBookMode = "PAPER" | "LIVE" | "REPLAY" | "RESEARCH" | "MCX";
+
+/** One commodity the MCX desk can trade, and the contract it quotes for it. */
+export type McxContractInfo = {
+  symbol: string;
+  name: string;
+  group: string;
+  unit: string;
+  lot_text: string;
+  multiplier: number;
+  tick: number;
+  trading_symbol: string | null;
+  expiry: string | null;
+  days_left: number | null;
+  margin_pct: number;
+  margin_lot: number | null;
+};
+export type McxDeskInfo = {
+  feed: { kind: string; error: string | null };
+  market: { open: boolean; ist: string; open_ist: string; close_ist: string; next_open_ist: string; minutes_to_close: number | null };
+  supported: { symbol: string; name: string; group: string; lot_text: string; multiplier: number }[];
+  contracts: McxContractInfo[];
+};
+
+/** One row of the MCX scanner (backend mcx_scan.py). */
+export type McxScanRow = {
+  symbol: string;
+  name: string;
+  group: string;
+  unit: string;
+  lot_text: string;
+  multiplier: number;
+  tick: number;
+  margin_pct: number;
+  trading_symbol: string | null;
+  expiry: string | null;
+  days_left: number | null;
+  ltp: number | null;
+  minutes: number;
+  ready: boolean;
+  lot_value?: number;
+  margin_lot?: number;
+  day_high: number | null;
+  day_low: number | null;
+  day_range_pct: number | null;
+  day_move_pct?: number | null;
+  crosses_today?: number;
+  minutes_since_last_cross?: number | null;
+  last_cross_direction?: string | null;
+  score?: string;
+  trend?: string | null;
+  trend_score?: number;
+  trend_checks?: Record<string, boolean>;
+  sma_gap_pct?: number | null;
+  vwap?: number | null;
+  rvol?: number | null;
+  fresh?: string | null;
+  phase?: string | null;
+  phase_since_ts?: number | null;
+  phase_move_pct?: number | null;
+  phase_early?: boolean;
+  speed_pct_per_min?: number | null;
+  side?: string | null;
+  cross?: { state: string; side: string; minutes_to_cross: number | null; crossed_candles_ago: number | null; gap_pct: number } | null;
+  atr?: number | null;
+  atr_pct?: number | null;
+  atr_lot?: number | null;
+};
+export type McxScanView = {
+  state: "IDLE" | "RUNNING" | "DONE" | "FAILED";
+  error: string | null;
+  rows: McxScanRow[];
+  minutes: number;
+  sma_fast: number;
+  sma_slow: number;
+  done: number;
+  total: number;
+  started_at: number | null;
+  finished_at: number | null;
+  source: string | null;
+  feed: { kind: string; error: string | null };
+  market: McxDeskInfo["market"];
+  symbols: string[];
+  sizes: number[];
+  armed: string[];
+  held: string[];
+  started?: boolean;
+};
 
 /** Each distinct strategy is sent once; rows point at it by index. */
 type TradeBookPayload = {
@@ -3436,8 +3525,14 @@ export function setReplayRouting(on: boolean): void {
  * the extra bots (each PAPER or LIVE, own settings and book), "research" the
  * paper-only research desk.
  */
-export type Desk = "live" | "bot2" | "bot3" | "bot4" | "bot5" | "research";
-export const DESKS: Desk[] = ["live", "bot2", "bot3", "bot4", "bot5", "research"];
+export type Desk = "live" | "bot2" | "bot3" | "bot4" | "bot5" | "research" | "mcx";
+export const DESKS: Desk[] = ["live", "bot2", "bot3", "bot4", "bot5", "research", "mcx"];
+/** The desks that trade NSE stocks (every desk but the MCX commodities one): copy / export settings between these. */
+export const STOCK_DESKS: Desk[] = ["live", "bot2", "bot3", "bot4", "bot5", "research"];
+/** Practice-only desks with their own engine: no PAPER/LIVE switch, no replay, no bot number. */
+export function isSideDesk(d: Desk = desk): boolean {
+  return d === "research" || d === "mcx";
+}
 const DESK_KEY = "sma.desk";
 let desk: Desk = "live";
 
@@ -3448,12 +3543,12 @@ function asDesk(value: string | null | undefined): Desk | null {
 /** The SMA bot number of a desk: 1 for the main desk, 2-4 for the extra bots, null for research. */
 /** The copy-settings route's name for a desk: "1"-"4" or "research". */
 function deskKey(d: Desk): string {
-  return d === "research" ? "research" : d === "live" ? "1" : d.slice(3);
+  return d === "research" || d === "mcx" ? d : d === "live" ? "1" : d.slice(3);
 }
 
 export function deskBot(d: Desk = desk): number | null {
   if (d === "live") return 1;
-  if (d === "research") return null;
+  if (d === "research" || d === "mcx") return null;
   return Number(d.slice(3));
 }
 
@@ -3494,9 +3589,10 @@ function replayPath(path: string): string {
 }
 
 function route(path: string): string {
-  if (desk === "research") {
+  if (desk === "research" || desk === "mcx") {
+    // The research desk and the MCX commodities desk each have their own copy of these routes.
     const hit = RESEARCH_PREFIXES.find((prefix) => path.startsWith(prefix));
-    return hit ? path.replace("/api/", "/api/research/") : path;
+    return hit ? path.replace("/api/", desk === "mcx" ? "/api/commodity/" : "/api/research/") : path;
   }
   // A desk following its own bot's replay reads that bot's replay engine (bots 2-4 too).
   if (replayRouting) {
@@ -3619,7 +3715,7 @@ export type StrategyPresets = { desk: string; presets: StrategyPreset[]; history
 /** The presets routes live on the main desk only and take the desk as a query, so they are not desk-routed. */
 function presetDesk(): string {
   const bot = deskBot();
-  return bot == null ? "research" : String(bot);
+  return bot == null ? (desk === "mcx" ? "mcx" : "research") : String(bot);
 }
 
 /** One auto-arm backtest in the backtest queue (backend backtest_queue.py). */
@@ -3803,6 +3899,19 @@ export const smaApi = {
       70000
     ),
   config: () => request<SmaConfig>("/api/config"),
+  /** The MCX scanner (backend mcx_scan.py): every commodity read once. Read-only. */
+  mcxScan: () => request<McxScanView>("/api/commodity-scan", undefined, 12000, false),
+  mcxScanStart: (minutes: number, smaFast?: number, smaSlow?: number, force = false) =>
+    request<McxScanView>(
+      "/api/commodity-scan/start",
+      { method: "POST", body: JSON.stringify({ minutes, sma_fast: smaFast ?? null, sma_slow: smaSlow ?? null, force }) },
+      20000,
+      false
+    ),
+  /** The MCX desk's state and arm switch, whatever desk the page is on. */
+  mcxDeskState: () => request<SmaState>("/api/commodity/state", undefined, 12000, false),
+  mcxArm: (symbol: string, armed: boolean) =>
+    request<SmaConfig>("/api/commodity/trade-symbols", { method: "POST", body: JSON.stringify({ symbol, armed, source: "MCX scanner" }) }, 12000, false),
   /** One trailing stop for every stock a desk has armed or holds (tsl_calc.basket). Read-only. */
   tslBasket: (desk: string, minutes = 0, atrPeriod = 14, stopMult = 1.5, trailMult = 0.5, targetMult = 3) =>
     request<TslBasketResult>(
@@ -4658,7 +4767,7 @@ export const smaApi = {
   /** `seek` moves the replayed day's clock to `at` (IST HH:MM): forward = fast-forward, back = the day replays to there. */
   replayControl: (action: "play" | "pause" | "stop" | "speed" | "seek", speed?: number, at?: string) =>
     request<ReplayInfo>(replayPath("/api/replay/control"), { method: "POST", body: JSON.stringify({ action, speed, at }) }, 20000),
-  csvUrl: (mode?: "PAPER" | "LIVE" | "REPLAY" | "RESEARCH") =>
+  csvUrl: (mode?: TradeBookMode) =>
     `${SMA_API}/api/trades.csv${mode ? `?mode=${mode}` : ""}`,
   streamUrl: () => SMA_API.replace(/^http/, "ws") + "/ws/stream",
 };
