@@ -313,11 +313,14 @@ class Runner:
         finally:
             self.starting = False
 
-    async def run(self, start: StartFn, session_of: SessionFn, run_status: RunStatusFn, poll: float = CHECK_SEC) -> None:
-        """Loop; never raises."""
+    async def run(self, start: StartFn, session_of: SessionFn, run_status: RunStatusFn, poll: float = CHECK_SEC,
+                  hold: Callable[[], bool] | None = None) -> None:
+        """Loop; never raises. While `hold()` is true the loop stands still (another process runs the queue:
+        replay_worker.py)."""
         while True:
             try:
-                await self.step(start, session_of, run_status)
+                if hold is None or not hold():
+                    await self.step(start, session_of, run_status)
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001

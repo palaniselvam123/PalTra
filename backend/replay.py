@@ -61,6 +61,7 @@ import trend_log
 import candle_why
 import recovery
 import server_role
+import replay_worker
 import strategy_lab
 import auto_arm
 import saved_picks
@@ -167,6 +168,8 @@ COLUMNS = ("ts", "open", "high", "low", "close", "volume")
 def cpu_share() -> float:
     """The replays' share of each real second here: CPU_SHARE on the desk (live bots share the event loop),
     BACKTEST_CPU_SHARE on the backtest server unless its practice bots are running."""
+    if replay_worker.is_worker():
+        return replay_worker.CPU_SHARE  # its own process: no live bot shares this event loop
     if server_role.is_backtest() and not _practice_bots_running():
         return max(CPU_SHARE, BACKTEST_CPU_SHARE)
     return CPU_SHARE
@@ -2361,6 +2364,10 @@ class ReplaySession:
                 continue
             _PLAYING.add(id(self))
             owed += real * self.speed
+            if self.speed >= max(SPEEDS) and replay_worker.is_worker():
+                # Top speed in the backtest process is "as fast as its CPU plays": nothing else shares its loop,
+                # so the clock is not held to 300x. The same 10-second grid, so the same trades.
+                owed = max(owed, 86_400.0)
             played = 0.0
             # This burst may tick for its share of the real time that passed (at most BURST_SECONDS of it).
             # Only its own ticks are timed: the page's polls and the bots run in the gaps between ticks and must

@@ -54,6 +54,12 @@ def is_rate_limited(exc: BaseException | str) -> bool:
 def note_bot_rate_limit() -> None:
     _state["bot_rate_limits"] += 1
     _state["last_bot_rate_limit"] = time.monotonic()
+    try:  # the replay worker's downloads wait too (replay_worker.py); a no-op while it is off
+        import replay_worker
+
+        replay_worker.note_pressure()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def note_feed_rate_limit() -> None:
@@ -99,7 +105,29 @@ def scans_on_own_key(now: float | None = None) -> bool:
 
 def bots_under_pressure(now: float | None = None) -> bool:
     last = _state["last_bot_rate_limit"]
-    return bool(last) and (now if now is not None else time.monotonic()) - last < HOLD_SEC
+    if bool(last) and (now if now is not None else time.monotonic()) - last < HOLD_SEC:
+        return True
+    return _desk_under_pressure()
+
+
+_desk_checked = [0.0, False]
+
+
+def _desk_under_pressure() -> bool:
+    """In the replay worker: the desk's bots were rate-limited lately (the desk leaves a stamp; read every 2 s)."""
+    if os.environ.get("PALTRA_REPLAY_WORKER", "") != "1":
+        return False
+    now = time.monotonic()
+    if now - _desk_checked[0] > 2.0:
+        _desk_checked[0] = now
+        try:
+            import replay_worker
+
+            age = replay_worker.pressure_age()
+            _desk_checked[1] = age is not None and age < HOLD_SEC
+        except Exception:  # noqa: BLE001
+            _desk_checked[1] = False
+    return bool(_desk_checked[1])
 
 
 async def wait_for_bots(max_wait: float = MAX_WAIT_SEC) -> float:

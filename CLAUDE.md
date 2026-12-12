@@ -3676,6 +3676,33 @@ spinning top), body and range) / Matched / Call columns
   `initialize` instructions (`TUNING_GUIDE`) walk an AI through the stop/target tuning loop. Calls go through the terminal's own routes (in-process via ASGI on Fly, else
   `SMA_INTERNAL_URL`, default `127.0.0.1:8001`). No tool for orders, closing, the
   PAPER/LIVE switch, start/stop or panic. Setup steps: `MCP.md`.
+- `backend/replay_worker.py` – **Backtests in their own process** (off by default, the main desk only; Settings → Bots,
+  "Backtests in their own process", `components/Settings/BacktestProcess.tsx`, anchor `#backtest-process`; practice money,
+  no order path). The desk, every bot, the page requests and the backtests shared one process and event loop, so a
+  backtest got `replay.CPU_SHARE` of one CPU between the bots' passes. With the switch on the desk starts a second
+  process, the **replay worker**: `uvicorn <the terminal module>:app` on a loopback port with `PALTRA_REPLAY_WORKER=1`,
+  whose `boot_engine` takes `main._boot_replay_worker` (no bot loop, scan, guard or alert; the backtest queue's and the
+  daily pick run's loops; Groww's tick sizes, `_worker_tick_sizes`, since a replay rounds its fills with them; it stops
+  when the desk process is gone, `watch_parent`). The desk's `_ReplayWorkerGate` (pure ASGI, the innermost middleware of
+  the terminal app; a straight pass-through while off) hands every request under `PROXIED` (`/api/replay*`,
+  `/api/backtest-queue*`, `/api/stock-rank*`, `/api/trend-picks*`) to the worker (`Manager.forward`: method, query, body,
+  content type only, never the page's cookie; 503 "starting" until it answers `/api/replay-worker/ping`), except
+  `DESK_ONLY` (`/api/replay/runs/{id}/apply`: writing a run's strategy onto a live bot needs the desk's open positions).
+  In the worker the gate answers only those routes and only with the secret made at each start (403 / 404 otherwise), and
+  `server_role.refuse_orders` refuses every order call. Nothing is copied: both processes read and write the same SMA
+  database, P&L log and candle day cache, so runs, trades and the blotter are as before, and the same backtest gives the
+  same trades in either (`tests/test_replay_worker.py` plays one in each). In the worker `replay.cpu_share()` is
+  `replay_worker.CPU_SHARE` (0.95) and the top speed is not held to 300× (`_play_loop`: as fast as its CPU plays, the same
+  10-second grid). While on, the desk's own queue and daily-pick loops stand still (`hold=_backtests_elsewhere`), the
+  two desk-side routes that need a replay's status ask the worker (`_replay_status_of` / `_replay_stop_of`: the run apply
+  and the Strategy lab's apply), the worker re-reads the saved Groww session every minute (`_history_broker`), waits while
+  the desk's bots are rate-limited (the desk leaves `groww_pressure.stamp`, `note_pressure` / `_desk_under_pressure`) and
+  reads whether Bot 5 holds a trade from the trade book (`_bot_holds_in_book`, for the Bot 5 tab's follow). The switch
+  (`replay_worker.json` next to the SMA DB, `REPLAY_WORKER_FILE`; the secret `REPLAY_WORKER=on|off` wins) changes only
+  while no backtest plays on either side (`GET/PUT /api/replay-worker`, 409 with what is playing); turning it off, or a
+  worker that dies more than `MAX_RESTARTS` (3) times in 10 minutes (then given up until the next start of the app),
+  marks the runs it left playing `INTERRUPTED` (`_take_backtests_back`) so they can be resumed. A worker that dies is
+  started again by itself (`Manager._watch_loop`).
 - `backend/stall_tracer.py` – stall tracer (logging only; `STALL_TRACE=off` turns it
   off, `STALL_TRACE_SEC` sets the 5-second threshold). The desk, every bot, replays
   and all page requests share one event loop, so a call that blocks it freezes the

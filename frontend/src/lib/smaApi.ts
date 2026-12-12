@@ -2961,6 +2961,19 @@ export type FillModelView = {
   error: string;
 };
 
+/** Backtests in their own process (replay_worker.py): the switch and how the process is doing. */
+export type ReplayWorkerStatus = {
+  on: boolean;
+  state: "off" | "starting" | "ready" | "down" | "failed";
+  saved: boolean;
+  forced: "on" | "off" | null;
+  pid: number | null;
+  restarts: number;
+  error: string;
+  /** False off the main desk (the scanner and the backtest server have no such switch). */
+  available: boolean;
+};
+
 export type HandoffReturn = {
   on: boolean;
   at: string;
@@ -4353,6 +4366,9 @@ export const smaApi = {
   fillModel: () => request<FillModelView>("/api/fill-model"),
   fillModelLearn: () => request<FillModelView>("/api/fill-model/learn", { method: "POST" }),
   fillModelSet: (on: boolean) => request<FillModelView>("/api/fill-model", { method: "PUT", body: JSON.stringify({ on }) }),
+  replayWorker: () => request<ReplayWorkerStatus>("/api/replay-worker"),
+  replayWorkerSave: (on: boolean) =>
+    request<ReplayWorkerStatus>("/api/replay-worker", { method: "PUT", body: JSON.stringify({ on }) }, 20000),
   handoffReturn: () => request<HandoffReturn>("/api/bots/handoff-return"),
   handoffReturnSave: (on: boolean, at?: string, mode?: "UNARM" | "BACK") =>
     request<HandoffReturn>("/api/bots/handoff-return", { method: "PUT", body: JSON.stringify({ on, at, mode }) }),
