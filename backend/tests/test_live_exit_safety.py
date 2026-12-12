@@ -551,3 +551,46 @@ async def test_a_restart_keeps_the_shares_a_part_filled_exit_closed(engine):  # 
     engine.restore_open_books()
     again = next(iter(engine.positions.values()))
     assert (again.qty, again.part_qty, again.part_value) == (6, 4, 4 * 1650.0)
+
+
+@pytest.mark.asyncio
+async def test_an_exit_waiting_for_the_order_lock_closes_only_the_trade_it_was_called_for(engine):  # noqa: F811
+    """Any exit can wait on the order lock while a Close / Reverse swaps the trade on the stock."""
+    import asyncio
+    import copy
+
+    cfg = _live(engine, net=1, sl_status="TRIGGER_PENDING")
+    b = engine.broker
+    old = engine.position
+    new = copy.copy(old)
+    new.sl_order_id, new.trade_id = "SL-NEW", old.trade_id + 1000
+    await engine.lock.acquire()  # another order holds the lock
+    task = asyncio.create_task(engine._exit_now(cfg, engine.ltp, "SUPERTREND", gate=False))
+    await asyncio.sleep(0)
+    engine.position = new  # ... and leaves another trade on the stock
+    engine.lock.release()
+    assert await task is False
+    assert engine.position is new
+    assert not any(e.startswith("EXIT") for e in b.events)
+
+
+@pytest.mark.asyncio
+async def test_no_stop_handoff_for_a_trade_the_stop_did_not_close(engine, monkeypatch):  # noqa: F811
+    """The trade the watch judged was closed by something else while Groww answered: not a stop-out."""
+    cfg = _live(engine, net=0, sl_status="EXECUTED", sl_fill=1619.4)
+    b = engine.broker
+    read = b.read_order
+    moved = []
+
+    async def handoff(*args, **kwargs):
+        moved.append(args)
+
+    monkeypatch.setattr(engine, "_stop_handoff", handoff)
+
+    async def read_order(order_id):
+        engine.position = None  # a Close took the trade while Groww answered
+        return await read(order_id)
+
+    b.read_order = read_order
+    await engine._watch_stop(cfg)
+    assert moved == []
