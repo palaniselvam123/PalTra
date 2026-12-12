@@ -1427,6 +1427,10 @@ class StrategyEngine:
     #: Last check before any entry, gate(engine, symbol) -> why not, or None to go ahead (counts the
     #: entry). The fast-mover hand-off sets it on Bot 5 and on replays (fast_bot.py `bot5_trades`).
     entry_gate = None
+    #: Portfolio risk (portfolio_risk.py), set on the live bots at boot: risk_gate(engine, symbol, side, qty, price,
+    #: cfg=) gives a refusal (str), a quantity to order instead (int) or None. Limits on what all the bots hold
+    #: together; entries only, never an exit. None = no check (replays, research, the MCX desk, a lone engine in tests).
+    risk_gate = None
     # Recovery handoff (recovery.handoff), set by bots.register for the live bots only:
     # replays and the research desk never move a stock between bots.
     handoff = None
@@ -5662,6 +5666,19 @@ class StrategyEngine:
         # The order goes out at the market price now. cross_price stays the
         # signal candle's close, so entry minus cross is the real fill lag.
         order_price = self._market_price(cfg.symbol, cross_price)
+        risk = self.risk_gate
+        if risk is not None:
+            # All the bots as one account: too much money, too many trades or too many alike already open (a
+            # refusal, str), or the quantity that risks the same ₹ and fits the book's volatility budget (int).
+            got = risk(self, cfg.symbol, direction, qty, order_price, cfg=cfg)
+            if isinstance(got, str) and got:
+                raise SlCancelFailed(f"{got}. No order was placed.")
+            if isinstance(got, int) and not isinstance(got, bool) and got >= 1 and got != qty:
+                sym = (cfg.symbol or "").upper()
+                note = f"{sym} {qty} → {got} share(s) — portfolio risk"
+                self._signals[sym] = note
+                self.last_signal = note
+                qty = got
         practice = (cfg.trading_mode or "PAPER").upper()
         if self.uses_wallet and practice in ("PAPER", "REPLAY"):
             # A locked wallet short of the margin buys as many shares as the free balance covers (fit_qty).
