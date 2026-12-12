@@ -126,11 +126,11 @@ export function PnlAlerts() {
           </select>
         </label>
         <label className="flex min-h-9 items-center gap-2 text-sm text-slate-300">
-          <input type="checkbox" checked={telegram} onChange={(e) => setTelegram(e.target.checked)} className="accent-[#10B981]" />
+          <input type="checkbox" checked={telegram} onChange={(e) => setTelegram(e.target.checked)} className="accent-[#26A69A]" />
           Telegram
         </label>
         <label className="flex min-h-9 items-center gap-2 text-sm text-slate-300">
-          <input type="checkbox" checked={call} onChange={(e) => setCall(e.target.checked)} className="accent-[#10B981]" />
+          <input type="checkbox" checked={call} onChange={(e) => setCall(e.target.checked)} className="accent-[#26A69A]" />
           Phone call
         </label>
         <button

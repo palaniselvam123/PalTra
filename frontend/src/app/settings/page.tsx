@@ -256,7 +256,7 @@ export default function SettingsPage() {
     case "alerts":
       body = (
         <>
-          <section id="trade-alerts" aria-labelledby="trade-alerts-title" className="terminal-dark scroll-mt-24 rounded-xl border border-white/10 bg-[#151921] p-4 sm:p-5">
+          <section id="trade-alerts" aria-labelledby="trade-alerts-title" className="terminal-dark scroll-mt-24 rounded-xl border border-white/10 bg-[#1E222D] p-4 sm:p-5">
             <CardHeader
               id="trade-alerts"
               title="Trade alerts: where the bots message you"

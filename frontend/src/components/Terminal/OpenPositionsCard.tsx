@@ -28,7 +28,7 @@ export function OpenPositionsCard({
   const total = state?.open_gross_total ?? state?.open_net_total ?? held.reduce((sum, b) => sum + (openOf(b) ?? 0), 0);
   const value = held.reduce((sum, b) => sum + (b.ltp ?? b.entry_price ?? 0) * b.qty, 0);
   return (
-    <section aria-label="Open positions" className="rounded-xl border border-white/10 bg-[#151921] p-3">
+    <section aria-label="Open positions" className="rounded-xl border border-white/10 bg-[#1E222D] p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
           Open positions · {held.length} held{held.length ? ` · ${inr(value)} in the market` : ""}

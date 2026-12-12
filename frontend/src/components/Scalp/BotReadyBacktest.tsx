@@ -184,7 +184,7 @@ export function BotReadyBacktest({ bot, live, lists, side, armed, crossWithin = 
         </label>
         <PickPriceRange value={price} onChange={setPrice} what="when the scan first asks that day" className={select} />
         <label className="flex min-h-9 items-center gap-2">
-          <input type="checkbox" checked={enterNow} onChange={(e) => setEnterNow(e.target.checked)} className="accent-[#10B981]" />
+          <input type="checkbox" checked={enterNow} onChange={(e) => setEnterNow(e.target.checked)} className="accent-[#26A69A]" />
           Enter as soon as a stock is armed <NewTag id="bot-ready-enter" />
         </label>
         <button

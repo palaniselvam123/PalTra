@@ -316,7 +316,7 @@ export function ChartDataTable({ candles, markers, trades, snap, symbol, barLabe
           <select
             value={quick}
             onChange={(e) => setQuick(e.target.value as Quick)}
-            className="min-h-9 rounded-md bg-[#0B0E14] px-2 text-xs text-slate-200 ring-1 ring-inset ring-white/10"
+            className="min-h-9 rounded-md bg-[#131722] px-2 text-xs text-slate-200 ring-1 ring-inset ring-white/10"
           >
             {QUICK.map((q) => (
               <option key={q.id} value={q.id}>
@@ -332,7 +332,7 @@ export function ChartDataTable({ candles, markers, trades, snap, symbol, barLabe
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search rows"
             aria-label="Search rows"
-            className="min-h-9 w-full rounded-md bg-[#0B0E14] pl-7 pr-2 text-xs text-slate-200 ring-1 ring-inset ring-white/10 placeholder:text-slate-500"
+            className="min-h-9 w-full rounded-md bg-[#131722] pl-7 pr-2 text-xs text-slate-200 ring-1 ring-inset ring-white/10 placeholder:text-slate-500"
           />
         </label>
         <button
@@ -395,7 +395,7 @@ export function ChartDataTable({ candles, markers, trades, snap, symbol, barLabe
       ) : null}
 
       {showColumns ? (
-        <div id="table-columns" className="mx-3 mb-2 rounded-lg border border-white/10 bg-[#0B0E14] p-2 sm:mx-4">
+        <div id="table-columns" className="mx-3 mb-2 rounded-lg border border-white/10 bg-[#131722] p-2 sm:mx-4">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
             <span>Tick to show, arrows to change the order. Saved in this browser.</span>
             <span className="flex gap-1">
@@ -496,7 +496,7 @@ export function ChartDataTable({ candles, markers, trades, snap, symbol, barLabe
                         onChange={(e) => setFilters((f) => ({ ...f, [c.id]: e.target.value }))}
                         placeholder={c.kind === "text" ? "contains" : ">, <, a..b"}
                         aria-label={`Filter ${c.label}`}
-                        className="min-h-7 w-full min-w-[64px] rounded bg-[#0B0E14] px-1.5 pr-5 text-xs text-slate-200 ring-1 ring-inset ring-white/10 placeholder:text-slate-600"
+                        className="min-h-7 w-full min-w-[64px] rounded bg-[#131722] px-1.5 pr-5 text-xs text-slate-200 ring-1 ring-inset ring-white/10 placeholder:text-slate-600"
                       />
                       {filters[c.id] ? (
                         <button
@@ -581,7 +581,7 @@ export function ChartDataTable({ candles, markers, trades, snap, symbol, barLabe
               setPageSize(next);
               remember(PAGE_KEY, String(next));
             }}
-            className="min-h-9 rounded-md bg-[#0B0E14] px-2 text-slate-200 ring-1 ring-inset ring-white/10"
+            className="min-h-9 rounded-md bg-[#131722] px-2 text-slate-200 ring-1 ring-inset ring-white/10"
           >
             {PAGE_SIZES.map((n) => (
               <option key={n} value={n}>

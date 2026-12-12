@@ -143,7 +143,7 @@ function Candles({
       {bars.map((b, i) => {
         const x = x0 + i * cw + cw / 2;
         const up = b.c >= b.o;
-        const colour = colourOf ? colourOf(b, i) : up ? "#10B981" : "#F43F5E";
+        const colour = colourOf ? colourOf(b, i) : up ? "#26A69A" : "#EF5350";
         const top = y(Math.max(b.o, b.c));
         const bottom = y(Math.min(b.o, b.c));
         return (
@@ -251,8 +251,8 @@ export function AtrPicture({ form, set }: Props) {
         <text x={x0} y={y(fill) - 4} fill="#94a3b8" fontSize={11} fontFamily={MONO}>
           fill {clean(fill)} ({side === "LONG" ? "buy" : "short"})
         </text>
-        <line x1={x0} x2={W - 8} y1={y(stop)} y2={y(stop)} stroke={active ? "#F43F5E" : "rgba(244,63,94,0.4)"} strokeWidth={2} strokeDasharray="6 4" />
-        <text x={x0} y={side === "LONG" ? y(stop) + 14 : y(stop) - 5} fill={active ? "#F43F5E" : "rgba(244,63,94,0.6)"} fontSize={11} fontFamily={MONO}>
+        <line x1={x0} x2={W - 8} y1={y(stop)} y2={y(stop)} stroke={active ? "#EF5350" : "rgba(244,63,94,0.4)"} strokeWidth={2} strokeDasharray="6 4" />
+        <text x={x0} y={side === "LONG" ? y(stop) + 14 : y(stop) - 5} fill={active ? "#EF5350" : "rgba(244,63,94,0.6)"} fontSize={11} fontFamily={MONO}>
           stop {clean(stop)} = fill {side === "LONG" ? "−" : "+"} {clean(mult)} × ATR{active ? "" : " (not in use)"}
         </text>
         {/* the multiplier as a stack of ATR brackets */}
@@ -708,10 +708,10 @@ export function GapModePicture({ form, set }: Props) {
         ) : null}
         <path d={path(gap.map(yg))} fill="none" stroke="#e2e8f0" strokeWidth={2} />
         {/* levels */}
-        <line x1={x0} x2={W - 8} y1={yg(entryLevel)} y2={yg(entryLevel)} stroke="#10B981" strokeWidth={1.5} strokeDasharray="6 4" />
-        <text x={x0} y={yg(entryLevel) - 4} fill="#10B981" fontSize={11} fontFamily={MONO}>enter at gap {long ? "≥" : "≤"} {levelText(entryLevel)}</text>
-        <line x1={x0} x2={W - 8} y1={yg(exitLevel)} y2={yg(exitLevel)} stroke="#F43F5E" strokeWidth={1.5} strokeDasharray="6 4" />
-        <text x={x0} y={yg(exitLevel) + 12} fill="#F43F5E" fontSize={11} fontFamily={MONO}>exit at gap {long ? "≤" : "≥"} {levelText(exitLevel)}{exitLevel > entryLevel ? " (lock-in: arms once the gap has been this wide)" : ""}</text>
+        <line x1={x0} x2={W - 8} y1={yg(entryLevel)} y2={yg(entryLevel)} stroke="#26A69A" strokeWidth={1.5} strokeDasharray="6 4" />
+        <text x={x0} y={yg(entryLevel) - 4} fill="#26A69A" fontSize={11} fontFamily={MONO}>enter at gap {long ? "≥" : "≤"} {levelText(entryLevel)}</text>
+        <line x1={x0} x2={W - 8} y1={yg(exitLevel)} y2={yg(exitLevel)} stroke="#EF5350" strokeWidth={1.5} strokeDasharray="6 4" />
+        <text x={x0} y={yg(exitLevel) + 12} fill="#EF5350" fontSize={11} fontFamily={MONO}>exit at gap {long ? "≤" : "≥"} {levelText(exitLevel)}{exitLevel > entryLevel ? " (lock-in: arms once the gap has been this wide)" : ""}</text>
         {giveLevel !== null ? (
           <>
             <line x1={x(play.entry!)} x2={W - 8} y1={yg(giveLevel)} y2={yg(giveLevel)} stroke="#fb923c" strokeWidth={1} strokeDasharray="2 3" />
@@ -729,14 +729,14 @@ export function GapModePicture({ form, set }: Props) {
         ) : null}
         {play.entry !== null ? (
           <>
-            <circle cx={x(play.entry)} cy={yg(gap[play.entry])} r={5} fill={long ? "#10B981" : "#F43F5E"} />
-            <text x={x(play.entry) + 7} y={yg(gap[play.entry]) - 6} fill={long ? "#10B981" : "#F43F5E"} fontSize={11} fontFamily={MONO}>{long ? "BUY" : "SELL"}</text>
+            <circle cx={x(play.entry)} cy={yg(gap[play.entry])} r={5} fill={long ? "#26A69A" : "#EF5350"} />
+            <text x={x(play.entry) + 7} y={yg(gap[play.entry]) - 6} fill={long ? "#26A69A" : "#EF5350"} fontSize={11} fontFamily={MONO}>{long ? "BUY" : "SELL"}</text>
           </>
         ) : null}
         {play.exit !== null ? (
           <>
-            <circle cx={x(play.exit)} cy={yg(gap[play.exit])} r={5} fill="#F43F5E" stroke="#fff" strokeWidth={1} />
-            <text x={x(play.exit) + 7} y={yg(gap[play.exit]) - 7} fill="#F43F5E" fontSize={11} fontFamily={MONO}>exit</text>
+            <circle cx={x(play.exit)} cy={yg(gap[play.exit])} r={5} fill="#EF5350" stroke="#fff" strokeWidth={1} />
+            <text x={x(play.exit) + 7} y={yg(gap[play.exit]) - 7} fill="#EF5350" fontSize={11} fontFamily={MONO}>exit</text>
           </>
         ) : null}
       </svg>

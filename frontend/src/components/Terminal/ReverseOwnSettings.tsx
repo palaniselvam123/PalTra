@@ -200,7 +200,7 @@ export function ReverseOwnSettings({
           return (
             <div key={g.id} className={clsx("rounded-md p-2 ring-1 ring-inset", on ? "bg-emerald-500/[0.05] ring-emerald-400/40" : "ring-white/10")}>
               <label className="flex items-center gap-2 text-sm text-slate-200">
-                <input type="checkbox" checked={on} onChange={(e) => toggleGroup(g, e.target.checked)} className="accent-[#10B981]" />
+                <input type="checkbox" checked={on} onChange={(e) => toggleGroup(g, e.target.checked)} className="accent-[#26A69A]" />
                 <b>{g.title}</b>
                 <span className="text-xs text-slate-400">{on ? "own" : "same as the bot"}</span>
               </label>
@@ -214,7 +214,7 @@ export function ReverseOwnSettings({
                           type="checkbox"
                           checked={Boolean(current[f.key])}
                           onChange={(e) => setField(f.key, e.target.checked)}
-                          className="accent-[#10B981]"
+                          className="accent-[#26A69A]"
                         />
                         {f.label}
                       </label>

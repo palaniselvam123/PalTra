@@ -111,7 +111,7 @@ export function ChartIndicatorPicker({
                 <div className="grid gap-x-4 sm:grid-cols-2">
                   {rows.map((ind) => (
                     <label key={ind.key} className="flex items-start gap-2 py-0.5 text-xs text-slate-300" title={ind.about}>
-                      <input type="checkbox" className="mt-0.5 accent-[#10B981]" checked={picked.has(ind.key)} disabled={!picked.has(ind.key) && picked.size >= max} onChange={() => toggle(ind.key)} />
+                      <input type="checkbox" className="mt-0.5 accent-[#26A69A]" checked={picked.has(ind.key)} disabled={!picked.has(ind.key) && picked.size >= max} onChange={() => toggle(ind.key)} />
                       <span>
                         {ind.label}
                         <span className="block text-slate-500">{ind.reads}</span>

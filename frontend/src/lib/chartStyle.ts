@@ -71,16 +71,16 @@ export const LINE_NAMES: Record<LineKey, { name: string; auto: string; color2?: 
 };
 
 export const DEFAULT_CHART_STYLE: ChartStyle = {
-  candleUp: "#10B981",
-  candleDown: "#F43F5E",
+  candleUp: "#26A69A",
+  candleDown: "#EF5350",
   heikinAshi: false,
   tradeReads: true,
   pressureOver: true,
   flowSmooth: 1,
-  sma9: { show: "on", color: "#F43F5E", width: 2, style: 0 },
+  sma9: { show: "on", color: "#EF5350", width: 2, style: 0 },
   sma21: { show: "on", color: "#3B82F6", width: 2, style: 0 },
   vwap: { show: "auto", color: "#22D3EE", width: 2, style: 1 },
-  ema: { show: "auto", color: "#F59E0B", color2: "#10B981", width: 2, style: 1 },
+  ema: { show: "auto", color: "#F59E0B", color2: "#26A69A", width: 2, style: 1 },
   bb: { show: "auto", color: "#C4B5FD", width: 1, style: 2 },
   st: { show: "auto", color: "#16A34A", color2: "#DC2626", width: 2, style: 0 },
   atr: { show: "auto", color: "#A78BFA", width: 2, style: 0 },
@@ -88,8 +88,8 @@ export const DEFAULT_CHART_STYLE: ChartStyle = {
   adx: { show: "auto", color: "#FBBF24", width: 2, style: 0 },
   macd: { show: "auto", color: "#38BDF8", color2: "#F97316", width: 2, style: 0 },
   cvd: { show: "auto", color: "#2DD4BF", width: 2, style: 0 },
-  pressure: { show: "auto", color: "#10B981", width: 2, style: 0 },
-  pressureSell: { show: "auto", color: "#F43F5E", width: 2, style: 0 },
+  pressure: { show: "auto", color: "#26A69A", width: 2, style: 0 },
+  pressureSell: { show: "auto", color: "#EF5350", width: 2, style: 0 },
   flow: { show: "auto", color: "#6EE7B7", width: 2, style: 2 },
   flowSell: { show: "auto", color: "#FDA4AF", width: 2, style: 2 },
   pivots: { show: "auto", color: "#EAB308", color2: "#94A3B8", width: 1, style: 2 },
@@ -104,7 +104,9 @@ function clean(raw: unknown): ChartStyle {
   if (!raw || typeof raw !== "object") return out;
   const src = raw as Record<string, unknown>;
   for (const k of ["candleUp", "candleDown"] as const) {
-    if (typeof src[k] === "string" && HEX.test(src[k] as string)) out[k] = src[k] as string;
+    // The candle colours before the TradingView-style theme: a browser that saved them unchanged gets the new ones.
+    const old = k === "candleUp" ? "#10B981" : "#F43F5E";
+    if (typeof src[k] === "string" && HEX.test(src[k] as string) && (src[k] as string).toUpperCase() !== old) out[k] = src[k] as string;
   }
   out.heikinAshi = src.heikinAshi === true;
   out.tradeReads = src.tradeReads !== false;

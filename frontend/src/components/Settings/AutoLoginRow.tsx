@@ -64,7 +64,7 @@ export function AutoLoginRow({ onLoggedIn }: { onLoggedIn?: () => void }) {
     <div className="rounded-lg border border-white/10 p-3 text-xs text-slate-300 space-y-2">
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-2">
-          <input type="checkbox" checked={view.on} onChange={(e) => save({ on: e.target.checked })} className="accent-[#10B981]" />
+          <input type="checkbox" checked={view.on} onChange={(e) => save({ on: e.target.checked })} className="accent-[#26A69A]" />
           Log in to Groww by itself every morning at
         </label>
         <input

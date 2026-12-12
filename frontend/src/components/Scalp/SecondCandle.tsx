@@ -435,7 +435,7 @@ export function SecondCandle({ armed, arming, onArm, onArmMany, paused, onStatus
           </select>
         </label>
         <label className="flex items-center gap-1.5 self-end pb-2" title="Read each candle's colour and body from its Heikin Ashi candle (smoothed: HA close = average of O, H, L, C; HA open = middle of the last HA candle). Entry, stop and target prices stay real.">
-          <input type="checkbox" checked={ha} onChange={(e) => setHa(e.target.checked)} disabled={running} className="accent-[#10B981]" />
+          <input type="checkbox" checked={ha} onChange={(e) => setHa(e.target.checked)} disabled={running} className="accent-[#26A69A]" />
           Heikin Ashi candles
         </label>
         {sideRule !== "NTH" && (

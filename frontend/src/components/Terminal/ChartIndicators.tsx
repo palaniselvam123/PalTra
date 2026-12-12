@@ -125,7 +125,7 @@ export function ChartIndicators({
       role="dialog"
       aria-label="Chart indicators"
       className={clsx(
-        "flex flex-col border-white/10 bg-[#151921] text-slate-200",
+        "flex flex-col border-white/10 bg-[#1E222D] text-slate-200",
         floating
           ? "fixed inset-x-0 bottom-0 z-40 max-h-[75vh] rounded-t-2xl border shadow-2xl sm:absolute sm:inset-auto sm:bottom-2 sm:right-2 sm:top-2 sm:z-20 sm:w-[360px] sm:max-h-none sm:rounded-xl"
           : "border-t"
@@ -323,7 +323,7 @@ export function ChartIndicators({
                 type="checkbox"
                 checked={style.heikinAshi}
                 onChange={(e) => onChange({ ...style, heikinAshi: e.target.checked })}
-                className="accent-[#10B981]"
+                className="accent-[#26A69A]"
               />
               Heikin Ashi
             </label>
@@ -337,7 +337,7 @@ export function ChartIndicators({
                 type="checkbox"
                 checked={style.tradeReads}
                 onChange={(e) => onChange({ ...style, tradeReads: e.target.checked })}
-                className="mt-0.5 accent-[#10B981]"
+                className="mt-0.5 accent-[#26A69A]"
               />
               <span>
                 <span className="font-semibold text-slate-100">Mark what the bot read at each entry and exit</span>{" "}
@@ -355,7 +355,7 @@ export function ChartIndicators({
                 type="checkbox"
                 checked={style.pressureOver}
                 onChange={(e) => onChange({ ...style, pressureOver: e.target.checked })}
-                className="mt-0.5 accent-[#10B981]"
+                className="mt-0.5 accent-[#26A69A]"
               />
               <span>
                 <span className="font-semibold text-slate-100">Draw the buyers / sellers lines over the candles</span>{" "}

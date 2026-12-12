@@ -398,7 +398,7 @@ class TradeBoxes implements ISeriesPrimitive<Time> {
 
 const VWAP_COLOR = "#22D3EE";
 const EMA_FAST_COLOR = "#F59E0B";
-const EMA_SLOW_COLOR = "#10B981";
+const EMA_SLOW_COLOR = "#26A69A";
 const ST_UP_COLOR = "#16A34A";
 const ST_DOWN_COLOR = "#DC2626";
 const RSI_COLOR = "#F472B6";
@@ -1029,8 +1029,8 @@ function tradeTip(
 
 /** Chart canvas colours per page theme (the canvas cannot read CSS). */
 const CHART_LOOK = {
-  dark: { background: "#151921", text: "#94a3b8", grid: "#1c2230" },
-  light: { background: "#ffffff", text: "#475569", grid: "#e5eaf1" },
+  dark: { background: "#131722", text: "#b2b5be", grid: "#1f2430", edge: "#2a2e39", cross: "#758696", tag: "#363a45" },
+  light: { background: "#ffffff", text: "#434651", grid: "#f0f3fa", edge: "#e0e3eb", cross: "#9598a1", tag: "#131722" },
 } as const;
 
 function pageTheme(): "dark" | "light" {
@@ -1150,7 +1150,7 @@ function entryLook(gross: number | null): { title: string; color: string } {
   if (gross == null) return { title: "", color: "#94a3b8" };
   return {
     title: "",
-    color: gross >= 0 ? "#10B981" : "#F43F5E",
+    color: gross >= 0 ? "#26A69A" : "#EF5350",
   };
 }
 
@@ -1187,8 +1187,12 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
     apiRef.current?.applyOptions({
       layout: { background: { type: ColorType.Solid, color: look.background }, textColor: look.text },
       grid: { vertLines: { color: look.grid }, horzLines: { color: look.grid } },
-      rightPriceScale: { borderColor: look.grid },
-      timeScale: { borderColor: look.grid },
+      rightPriceScale: { borderColor: look.edge },
+      timeScale: { borderColor: look.edge },
+      crosshair: {
+        vertLine: { color: look.cross, labelBackgroundColor: look.tag },
+        horzLine: { color: look.cross, labelBackgroundColor: look.tag },
+      },
     });
   }, [theme]);
   const profileLines = useRef<IPriceLine[]>([]);
@@ -1810,9 +1814,9 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
         vertLines: { color: look.grid },
         horzLines: { color: look.grid },
       },
-      rightPriceScale: { borderColor: look.grid },
+      rightPriceScale: { borderColor: look.edge },
       timeScale: {
-        borderColor: look.grid,
+        borderColor: look.edge,
         timeVisible: true,
         secondsVisible: false,
         // 0 year, 1 month, 2 day: a new day starts here, so show the date.
@@ -1825,16 +1829,20 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
         },
       },
       // Free crosshair, as on Groww: the price label follows the mouse instead of snapping to each candle's close.
-      crosshair: { mode: 0 },
+      crosshair: {
+        mode: 0,
+        vertLine: { color: look.cross, style: 3, width: 1, labelBackgroundColor: look.tag },
+        horzLine: { color: look.cross, style: 3, width: 1, labelBackgroundColor: look.tag },
+      },
       autoSize: true,
     });
     const candles = instance.addCandlestickSeries({
-      upColor: "#10B981",
-      downColor: "#F43F5E",
-      borderUpColor: "#10B981",
-      borderDownColor: "#F43F5E",
-      wickUpColor: "#10B981",
-      wickDownColor: "#F43F5E",
+      upColor: "#26A69A",
+      downColor: "#EF5350",
+      borderUpColor: "#26A69A",
+      borderDownColor: "#EF5350",
+      wickUpColor: "#26A69A",
+      wickDownColor: "#EF5350",
     });
     candles.priceScale().applyOptions({ scaleMargins: CANDLE_MARGINS });
     const profileBars = new VolumeProfileBars();
@@ -1863,7 +1871,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
       },
     });
     const fast = instance.addLineSeries({
-      color: "#F43F5E",
+      color: "#EF5350",
       lineWidth: 2,
       priceLineVisible: false,
       lastValueVisible: false,
@@ -2007,7 +2015,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
         priceFormat: { type: "custom", minMove: 1, formatter: (v: number) => `${v.toFixed(0)}%` },
         autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }),
       });
-    pressureSellRef.current = stripLine("Sellers waiting %", "#F43F5E", false, true);
+    pressureSellRef.current = stripLine("Sellers waiting %", "#EF5350", false, true);
     flowRef.current = stripLine("Buyers executed %", "#6EE7B7", true, false);
     flowSellRef.current = stripLine("Sellers executed %", "#FDA4AF", true, false);
     // SMA 9 slope (%/candle): green bars while the line rises, red while it falls.
@@ -2785,7 +2793,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
       ref={sectionRef}
       aria-label="Price chart"
       className={clsx(
-        "min-w-0 max-w-full overflow-hidden border-white/5 bg-[#151921]",
+        "min-w-0 max-w-full overflow-hidden border-white/5 bg-[#1E222D]",
         full ? "chart-full fixed inset-0 z-[60] flex h-[100dvh] flex-col overflow-hidden" : "rounded-xl border"
       )}
       data-tools={full ? (toolsOpen ? "open" : "closed") : undefined}
@@ -2793,7 +2801,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
       <div
         className={clsx(
           "flex flex-col gap-1.5 px-3 py-2 sm:px-4",
-          headPinned && !full && "sticky top-0 z-20 bg-[#151921]",
+          headPinned && !full && "sticky top-0 z-20 bg-[#1E222D]",
           full && "chart-full-head max-h-[45dvh] shrink-0 overflow-y-auto"
         )}
       >
@@ -3224,7 +3232,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
           <TradeTipCard at={tradeTipAt} width={rootRef.current?.clientWidth ?? 0} height={rootRef.current?.clientHeight ?? 0} />
         ) : null}
         {!view && (
-          <div aria-busy="true" aria-label="Loading chart" className="absolute inset-0 z-[5] flex flex-col justify-end gap-2 bg-[#151921] p-4">
+          <div aria-busy="true" aria-label="Loading chart" className="absolute inset-0 z-[5] flex flex-col justify-end gap-2 bg-[#1E222D] p-4">
             <Skeleton className="h-2/3 w-full opacity-60" />
             <Skeleton className="h-1/6 w-full opacity-40" />
           </div>
@@ -3234,7 +3242,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
             ref={boxRef}
             style={boxPos ? { left: boxPos.x, top: boxPos.y } : undefined}
             className={clsx(
-              "pointer-events-none absolute z-10 rounded-lg border border-white/10 bg-[#0B0E14]/90 shadow-lg",
+              "pointer-events-none absolute z-10 rounded-lg border border-white/10 bg-[#131722]/90 shadow-lg",
               !boxPos && "left-2 top-2 sm:left-3 sm:top-3",
               boxSmall ? "max-w-[170px] p-1.5" : "max-w-[200px] p-2 sm:max-w-[240px] sm:p-2.5"
             )}
@@ -3286,7 +3294,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
               className={clsx(
                 "font-mono font-semibold",
                 boxSmall ? "text-sm" : "mt-1 text-base leading-6 sm:text-xl",
-                pnl.gross >= 0 ? "text-[#10B981]" : "text-[#F43F5E]"
+                pnl.gross >= 0 ? "text-[#26A69A]" : "text-[#EF5350]"
               )}
             >
               {pnl.gross >= 0 ? "+" : ""}
@@ -3309,7 +3317,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
                     <>
                       {px(slLevel)}
                       {slCash != null ? (
-                        <span className={slCash >= 0 ? "text-[#10B981]" : "text-[#F43F5E]"}> {signedInr(slCash)}</span>
+                        <span className={slCash >= 0 ? "text-[#26A69A]" : "text-[#EF5350]"}> {signedInr(slCash)}</span>
                       ) : null}
                     </>
                   )}
@@ -3323,7 +3331,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
                   ) : (
                     <>
                       {px(targetLevel)}
-                      {targetCash != null ? <span className="text-[#10B981]"> {signedInr(targetCash)}</span> : null}
+                      {targetCash != null ? <span className="text-[#26A69A]"> {signedInr(targetCash)}</span> : null}
                     </>
                   )}
                 </dd>
@@ -4027,7 +4035,7 @@ function TradeTipCard({ at, width, height }: { at: { box: TradeBox; x: number; y
   return (
     <div
       role="tooltip"
-      className="pointer-events-none absolute z-20 space-y-1 rounded-lg border border-white/10 bg-[#151921] p-2.5 text-xs shadow-xl"
+      className="pointer-events-none absolute z-20 space-y-1 rounded-lg border border-white/10 bg-[#1E222D] p-2.5 text-xs shadow-xl"
       style={{ left, top, width: cardW }}
     >
       <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-100">

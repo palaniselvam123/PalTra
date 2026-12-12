@@ -137,7 +137,7 @@ export function TslCalculator({
           <div className="flex gap-2">
             {SIZES.map((n) => (
               <label key={n} className="flex min-h-9 items-center gap-1 text-sm text-slate-300">
-                <input type="checkbox" checked={sizes.includes(n)} onChange={() => toggleSize(n)} className="accent-[#10B981]" />
+                <input type="checkbox" checked={sizes.includes(n)} onChange={() => toggleSize(n)} className="accent-[#26A69A]" />
                 {n}m
               </label>
             ))}
@@ -204,7 +204,7 @@ export function TslCalculator({
             </tbody>
           </table>
           <label className="mt-2 flex items-center gap-2 text-xs text-slate-300">
-            <input type="checkbox" checked={withCandle} onChange={(e) => setWithCandle(e.target.checked)} className="accent-[#10B981]" />
+            <input type="checkbox" checked={withCandle} onChange={(e) => setWithCandle(e.target.checked)} className="accent-[#26A69A]" />
             Use also sets the bot&apos;s candle size to that row
           </label>
         </div>

@@ -25,7 +25,7 @@ function Equity({ points }: { points: Result["equity"] }) {
     <figure className="mt-3">
       <svg viewBox={`0 0 ${w} ${h}`} className="h-36 w-full" role="img" aria-label={`Running total after charges, ending ${rupees(last, true)}`}>
         <line x1={0} x2={w} y1={y(0)} y2={y(0)} stroke="rgba(148,163,184,0.35)" strokeDasharray="4 4" />
-        <path d={path} fill="none" stroke={last >= 0 ? "#10B981" : "#EF4444"} strokeWidth={2} />
+        <path d={path} fill="none" stroke={last >= 0 ? "#26A69A" : "#EF4444"} strokeWidth={2} />
       </svg>
       <figcaption className="text-[11px] text-slate-500">Running total after charges, trade by trade (dashed line: ₹0).</figcaption>
     </figure>

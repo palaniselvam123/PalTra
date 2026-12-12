@@ -21,18 +21,16 @@
 [data-theme="dark"] {
   /* Space-separated RGB channels so Tailwind's <alpha-value> works and
      existing classes like `bg-bot/20` keep functioning. */
-  /* Deep indigo-navy rather than neutral near-black. The previous values sat
-     on the grey axis, which is why the app read as an admin panel: with no
-     hue in the ground, every accent floats on top of it instead of belonging
-     to it. Carrying a blue cast through base/surface/border makes the whole
-     surface feel like one material. */
-  --c-base: 9 12 30;
-  --c-surface: 19 24 51;
-  --c-border: 42 50 92;
+  /* Flat neutral charcoal, the look of a trading chart app (owner's request: like TradingView): #131722 page,
+     #1e222d panels, #2a2e39 raised, #363a45 hairlines, #d1d4dc text, teal-green #26a69a / red #ef5350. The
+     Tailwind slate scale is set to the same greys in tailwind.config.js. */
+  --c-base: 19 23 34;
+  --c-surface: 30 34 45;
+  --c-border: 54 58 69;
   /* A second surface level. Depth needs more than one step: without this,
      nested panels either float with a shadow that reads wrong on dark, or
      disappear into their parent. */
-  --c-surface-2: 28 35 70;
+  --c-surface-2: 42 46 57;
   /* Categorical accents. These identify things — a section, a nav item, a
      metric's subject — and must never be used for financial direction, which
      stays exclusively green/red so those two keep their meaning. */
@@ -45,12 +43,12 @@
   --c-teal: 45 212 191;
   --c-pink: 244 114 182;
   --c-indigo: 129 140 248;
-  --c-profit: 16 185 129;
-  --c-loss: 244 63 94;
+  --c-profit: 38 166 154;
+  --c-loss: 239 83 80;
   --c-bot: 6 182 212;
 
-  --c-body-text: 226 232 240;
-  --c-scrollbar: 30 41 59;
+  --c-body-text: 209 212 220;
+  --c-scrollbar: 54 58 69;
   --c-hover: 255 255 255;      /* white tint over dark surfaces */
   --hover-strong: 0.06;
   --hover-soft: 0.03;
@@ -62,8 +60,8 @@
      Text is a deep navy (about 13:1 on white). */
   --c-base: 255 255 255;
   --c-surface: 255 255 255;
-  --c-surface-2: 245 247 251;
-  --c-border: 214 222 233;
+  --c-surface-2: 240 243 250;
+  --c-border: 224 227 235;
 
   /* Deep enough for text on white and for white text on a filled button
      (4.5 : 1 or better both ways, and on their own 15-20 % tints): profit green 7.4, loss red 6.3, sky 7.6. */
@@ -79,7 +77,7 @@
   --c-pink: 219 39 119;
   --c-indigo: 79 86 232;
 
-  --c-body-text: 15 28 51;
+  --c-body-text: 19 23 34;
   --c-scrollbar: 191 209 235;
   --c-hover: 15 28 51;
   --hover-strong: 0.06;
@@ -112,11 +110,9 @@ body::before {
   background: none;
 }
 
+/* Dark: a flat charcoal ground like a trading chart app (owner's request: the look of TradingView). No glow. */
 [data-theme="dark"] body::before {
-  background:
-    radial-gradient(65% 55% at 8% -8%, rgb(var(--c-indigo) / 0.26), transparent 66%),
-    radial-gradient(60% 50% at 98% 2%, rgb(var(--c-bot) / 0.16), transparent 66%),
-    radial-gradient(70% 60% at 62% 106%, rgb(var(--c-violet) / 0.18), transparent 68%);
+  background: none;
 }
 
 /* Prices, P&L and quantities must line up column-to-column. Proportional
@@ -142,12 +138,12 @@ body::before {
 /* Helper text: Tailwind's slate-500 is 3.4-3.7:1 on the dark surfaces, under the 4.5:1 that small text needs.
    This value is 5.3:1 on the second surface and still clearly quieter than slate-400. */
 [data-theme="dark"] .text-slate-500,
-:root:not([data-theme]) .text-slate-500 { color: #8b99b3; }
+:root:not([data-theme]) .text-slate-500 { color: #9598a1; }
 
 /* The dark theme's faintest text (slate-600) was 2.6:1 on the page; it is the small print under tables and
    charts, so it has to be readable too. 4.9:1 on the page, 4.6:1 on a card. */
 [data-theme="dark"] .text-slate-600,
-:root:not([data-theme]) .text-slate-600 { color: #8290ab; }
+:root:not([data-theme]) .text-slate-600 { color: #9094a0; }
 
 /* White text on a filled sky / violet button was 4.1-4.2:1 in the dark theme: one shade deeper is 5.9 / 5.7. */
 [data-theme="dark"] .bg-sky-600.text-white { background-color: #0369a1; }
@@ -373,10 +369,10 @@ select {
 [data-theme="light"] .text-teal-200,
 [data-theme="light"] .text-teal-300 { color: #115e59; }
 
-/* Hard-coded hex text (P&L green / red, the simulation amber) was picked for the dark ground: #10B981 is 2.5 : 1
+/* Hard-coded hex text (P&L green / red, the simulation amber) was picked for the dark ground: #26A69A is 2.5 : 1
    on white. Same meaning, the light theme's own profit / loss / amber. */
-[data-theme="light"] .text-\[\#10B981\] { color: rgb(var(--c-profit)); }
-[data-theme="light"] .text-\[\#F43F5E\] { color: rgb(var(--c-loss)); }
+[data-theme="light"] .text-\[\#26A69A\] { color: rgb(var(--c-profit)); }
+[data-theme="light"] .text-\[\#EF5350\] { color: rgb(var(--c-loss)); }
 [data-theme="light"] .text-\[\#FBBF24\],
 [data-theme="light"] .text-\[\#F59E0B\] { color: #92610a; }
 
@@ -387,8 +383,8 @@ select {
 /* Dark terminal contrast (display only). Muted slate text was under the 4.5:1
    AA ratio on the near-black surfaces; lift it a step, and give hairline card
    borders enough weight to see. Light theme keeps its own remap above. */
-:root:not([data-theme="light"]) .terminal-dark .text-slate-500 { color: #94a3b8; }
-:root:not([data-theme="light"]) .terminal-dark .text-slate-600 { color: #8391a7; }
+:root:not([data-theme="light"]) .terminal-dark .text-slate-500 { color: #a3a6af; }
+:root:not([data-theme="light"]) .terminal-dark .text-slate-600 { color: #9094a0; }
 :root:not([data-theme="light"]) .terminal-dark .border-white\/5 { border-color: rgb(255 255 255 / 0.1); }
 :root:not([data-theme="light"]) .terminal-dark .divide-white\/5 > :not([hidden]) ~ :not([hidden]) { border-color: rgb(255 255 255 / 0.08); }
 :root:not([data-theme="light"]) .terminal-dark input::placeholder,
@@ -396,7 +392,7 @@ select {
 
 /* Blotter: Trade ID and Stock stay put while the table scrolls sideways. Sticky
    cells need a solid fill, matched to the card and its striped rows. */
-.terminal-dark .blotter-sticky { position: sticky; z-index: 1; background-color: #151921; }
+.terminal-dark .blotter-sticky { position: sticky; z-index: 1; background-color: #1E222D; }
 .terminal-dark tbody tr:nth-child(odd) > .blotter-sticky { background-color: #191d25; }
 .terminal-dark thead .blotter-sticky { z-index: 2; background-color: #1b2130; }
 .terminal-dark .blotter-sticky-edge { box-shadow: inset -1px 0 0 rgb(255 255 255 / 0.1); }
@@ -418,8 +414,8 @@ select {
 }
 
 /* --- SMA terminal --------------------------------------------------------
-   The terminal was written dark-only with hard-coded surfaces (#0B0E14 page,
-   #151921 cards) and white-alpha borders. In dark theme those stand as
+   The terminal was written dark-only with hard-coded surfaces (#131722 page,
+   #1E222D cards) and white-alpha borders. In dark theme those stand as
    written. In light theme they are remapped here, scoped to the terminal, so
    it follows the same light theme as the rest of the desk: white cards on a
    pale ground, dark-tint borders and washes, and accent text dark enough to
@@ -444,15 +440,15 @@ select {
 }
 
 /* Surfaces */
-[data-theme="light"] .terminal-dark.bg-\[\#0B0E14\],
-[data-theme="light"] .terminal-dark .bg-\[\#0B0E14\] { background-color: #ffffff; }
-[data-theme="light"] .terminal-dark .bg-\[\#0B0E14\]\/90 { background-color: rgb(255 255 255 / 0.94); }
-[data-theme="light"] .terminal-dark .bg-\[\#0B0E14\]\/95 { background-color: rgb(255 255 255 / 0.95); }
-[data-theme="light"] .terminal-dark .bg-\[\#151921\],
-[data-theme="light"] .terminal-dark.bg-\[\#151921\] { background-color: #ffffff; }
+[data-theme="light"] .terminal-dark.bg-\[\#131722\],
+[data-theme="light"] .terminal-dark .bg-\[\#131722\] { background-color: #ffffff; }
+[data-theme="light"] .terminal-dark .bg-\[\#131722\]\/90 { background-color: rgb(255 255 255 / 0.94); }
+[data-theme="light"] .terminal-dark .bg-\[\#131722\]\/95 { background-color: rgb(255 255 255 / 0.95); }
+[data-theme="light"] .terminal-dark .bg-\[\#1E222D\],
+[data-theme="light"] .terminal-dark.bg-\[\#1E222D\] { background-color: #ffffff; }
 /* White cards on the white page: a visible edge and a soft lift (the Settings cards carry the class themselves). */
-[data-theme="light"] .terminal-dark .rounded-xl.bg-\[\#151921\],
-[data-theme="light"] .terminal-dark.rounded-xl.bg-\[\#151921\] {
+[data-theme="light"] .terminal-dark .rounded-xl.bg-\[\#1E222D\],
+[data-theme="light"] .terminal-dark.rounded-xl.bg-\[\#1E222D\] {
   border-color: rgb(var(--c-border));
   box-shadow: 0 1px 2px rgb(15 28 51 / 0.06), 0 4px 12px -6px rgb(15 28 51 / 0.1);
 }

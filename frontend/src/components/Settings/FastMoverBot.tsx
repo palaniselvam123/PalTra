@@ -156,7 +156,7 @@ export function FastMoverBot() {
       <div className="mt-3 space-y-3">
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex min-h-9 items-center gap-2 text-sm text-slate-300">
-            <input type="checkbox" checked={Boolean(form.on)} onChange={(e) => set("on", e.target.checked)} className="accent-[#10B981]" />
+            <input type="checkbox" checked={Boolean(form.on)} onChange={(e) => set("on", e.target.checked)} className="accent-[#26A69A]" />
             On
           </label>
           <label className="flex flex-col gap-1 text-xs text-slate-400">
@@ -180,7 +180,7 @@ export function FastMoverBot() {
                     onChange={(e) =>
                       setSources((cur) => (e.target.checked ? [...cur, n].sort() : cur.filter((b) => b !== n)))
                     }
-                    className="accent-[#10B981]"
+                    className="accent-[#26A69A]"
                   />
                   Bot {n}
                 </label>
@@ -227,14 +227,14 @@ export function FastMoverBot() {
             className="flex basis-full items-center gap-2 text-xs text-slate-300"
             title="On: before a trade is cut, Bot 5's own ticked entry checks (VWAP, volume, density, RSI, ADX, EMA, Supertrend, level, opening range, gap, candle direction, as set in Settings → SMA strategy on the Bot 5 tab) are read on the stock's candles; a refusal leaves the trade on its bot and is listed below. Off: Bot 5 enters whatever they say. The SMA cross, candle patterns and pullback waits are never read here."
           >
-            <input type="checkbox" checked={Boolean(form.entry_checks)} onChange={(e) => set("entry_checks", e.target.checked)} className="accent-[#10B981]" />
+            <input type="checkbox" checked={Boolean(form.entry_checks)} onChange={(e) => set("entry_checks", e.target.checked)} className="accent-[#26A69A]" />
             Read Bot 5&apos;s own entry checks first (VWAP, RSI, ADX and the rest ticked in its strategy settings); a refusal leaves the trade where it is
           </label>
           <label
             className="flex basis-full items-center gap-2 text-xs text-slate-300"
             title="On: the trade stays open on its own bot and keeps that bot's stop and exits; Bot 5 opens a new order on the same side at its own size, and the stock is armed on both bots (both keep trading it). When Bot 5 is done with it (trades per stock), it only lets go of the stock. Two LIVE bots cannot hold one stock, so a LIVE trade is left alone in this mode. Replays cannot play Bot 5's second order (one bot per run); they note the move. Off: the trade is cut on its bot and moved to Bot 5 (the old behaviour)."
           >
-            <input type="checkbox" checked={Boolean(form.keep_trade)} onChange={(e) => set("keep_trade", e.target.checked)} className="accent-[#10B981]" />
+            <input type="checkbox" checked={Boolean(form.keep_trade)} onChange={(e) => set("keep_trade", e.target.checked)} className="accent-[#26A69A]" />
             Keep the trade on its bot: don&apos;t cut it, Bot 5 opens its own order next to it (the stock is armed on both bots)
           </label>
           <label
@@ -251,7 +251,7 @@ export function FastMoverBot() {
             className="flex basis-full items-center gap-2 text-xs text-slate-300"
             title="On: Bots 1-4 can stay in PAPER and just watch many stocks with practice money; when one of their trades moves fast its way (and passes the profit guard and Bot 5's entry checks), it hands off to a LIVE Bot 5, which places a REAL Groww order at its own quantity. Each stock once a day, at most 'Max moves a day'. Off: a LIVE Bot 5 only takes trades from LIVE bots. A LIVE trade is never cut for a PAPER Bot 5 either way."
           >
-            <input type="checkbox" checked={Boolean(form.paper_to_live)} onChange={(e) => set("paper_to_live", e.target.checked)} className="accent-[#F43F5E]" />
+            <input type="checkbox" checked={Boolean(form.paper_to_live)} onChange={(e) => set("paper_to_live", e.target.checked)} className="accent-[#EF5350]" />
             <span>
               Practice bots watch, <span className="font-semibold text-rose-300">LIVE Bot 5 trades</span>: a PAPER bot&apos;s fast mover becomes a real-money Bot 5 order
             </span>

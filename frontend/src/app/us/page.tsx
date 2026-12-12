@@ -126,7 +126,7 @@ export default function UsDeskPage() {
         type="checkbox"
         checked={Boolean(draft?.[key])}
         onChange={(e) => draft && setDraft({ ...draft, [key]: e.target.checked })}
-        className="accent-[#10B981]"
+        className="accent-[#26A69A]"
       />
       {label}
     </label>

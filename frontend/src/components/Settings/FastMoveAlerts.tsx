@@ -89,7 +89,7 @@ export function FastMoveAlerts() {
       <div className="mt-3 space-y-3">
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex min-h-9 items-center gap-2 text-sm text-slate-300">
-            <input type="checkbox" checked={Boolean(form.on)} onChange={(e) => set("on", e.target.checked)} className="accent-[#10B981]" />
+            <input type="checkbox" checked={Boolean(form.on)} onChange={(e) => set("on", e.target.checked)} className="accent-[#26A69A]" />
             Armed and held stocks (Bots 1–5), checked every 5 s
           </label>
           <label className="flex flex-col gap-1 text-xs text-slate-400">
@@ -106,7 +106,7 @@ export function FastMoveAlerts() {
         </div>
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex min-h-9 items-center gap-2 text-sm text-slate-300">
-            <input type="checkbox" checked={Boolean(form.scan_on)} onChange={(e) => set("scan_on", e.target.checked)} className="accent-[#10B981]" />
+            <input type="checkbox" checked={Boolean(form.scan_on)} onChange={(e) => set("scan_on", e.target.checked)} className="accent-[#26A69A]" />
             All stocks in the Trend quality scan (after each pass, manual or auto re-scan)
           </label>
           <label className="flex flex-col gap-1 text-xs text-slate-400">
@@ -123,7 +123,7 @@ export function FastMoveAlerts() {
             <input inputMode="numeric" value={String(form.cooldown_min ?? "")} onChange={(e) => set("cooldown_min", e.target.value)} className={input} />
           </label>
           <label className="flex min-h-9 items-center gap-2 text-sm text-slate-300">
-            <input type="checkbox" checked={Boolean(form.call)} onChange={(e) => set("call", e.target.checked)} className="accent-[#10B981]" />
+            <input type="checkbox" checked={Boolean(form.call)} onChange={(e) => set("call", e.target.checked)} className="accent-[#26A69A]" />
             Phone call too
           </label>
           <button

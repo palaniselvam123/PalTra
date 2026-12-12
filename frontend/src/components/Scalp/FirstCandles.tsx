@@ -151,7 +151,7 @@ export function FirstCandleControls({
         className="flex items-center gap-1"
         title="Read each candle's colour and body from its Heikin Ashi candle (smoothed), as the bot does with Heikin Ashi colours on. The icons then draw the Heikin Ashi candles."
       >
-        <input type="checkbox" checked={rule.ha} onChange={(e) => setRule((r) => ({ ...r, ha: e.target.checked }))} className="accent-[#10B981]" />
+        <input type="checkbox" checked={rule.ha} onChange={(e) => setRule((r) => ({ ...r, ha: e.target.checked }))} className="accent-[#26A69A]" />
         Heikin Ashi
       </label>
       <label className="flex items-center gap-1" title="Also draw the last candles that had closed when the scan ran (a saved scan: its time; live: now).">
@@ -230,7 +230,7 @@ function MiniCandles({ ohlc }: { ohlc: [number, number, number, number][] }) {
     <svg width={ohlc.length * (W + GAP) - GAP} height={H} className="block" aria-hidden>
       {ohlc.map(([o, h, l, c], i) => {
         const x = i * (W + GAP);
-        const colour = c > o ? "#10B981" : c < o ? "#F43F5E" : "#94A3B8";
+        const colour = c > o ? "#26A69A" : c < o ? "#EF5350" : "#94A3B8";
         const bodyTop = y(Math.max(o, c));
         const bodyH = Math.max(1, y(Math.min(o, c)) - bodyTop);
         return (

@@ -20,8 +20,8 @@ const MID_LINE_COLOR = "#F59E0B";
 export const CANDLE_SIZES = [1, 3, 5, 15] as const;
 
 const LOOK = {
-  dark: { background: "#151921", text: "#94a3b8", grid: "#1c2230" },
-  light: { background: "#ffffff", text: "#475569", grid: "#e5eaf1" },
+  dark: { background: "#131722", text: "#b2b5be", grid: "#1f2430" },
+  light: { background: "#ffffff", text: "#434651", grid: "#f0f3fa" },
 } as const;
 
 const OPEN_MIN = 9 * 60 + 15;

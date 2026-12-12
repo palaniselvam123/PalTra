@@ -70,7 +70,7 @@ export function ScalpAlertsCard() {
         <div className="grid gap-3 lg:grid-cols-2">
           <div className={clsx(box, view.strong_on ? "border-emerald-400/40 bg-emerald-400/[0.04]" : "border-slate-800")}>
             <label className="flex min-h-9 items-center gap-2 text-sm font-semibold text-slate-100">
-              <input type="checkbox" checked={view.strong_on} disabled={busy} onChange={(e) => void save({ strong_on: e.target.checked })} className="accent-[#10B981]" />
+              <input type="checkbox" checked={view.strong_on} disabled={busy} onChange={(e) => void save({ strong_on: e.target.checked })} className="accent-[#26A69A]" />
               Strong up or down trend
               <span className={clsx("ml-auto text-xs font-normal", view.strong_on ? "text-emerald-300" : "text-slate-500")}>{view.strong_on ? "On" : "Off"}</span>
             </label>
@@ -111,7 +111,7 @@ export function ScalpAlertsCard() {
           </div>
           <div className={clsx(box, view.pressure_on ? "border-emerald-400/40 bg-emerald-400/[0.04]" : "border-slate-800")}>
             <label className="flex min-h-9 items-center gap-2 text-sm font-semibold text-slate-100">
-              <input type="checkbox" checked={view.pressure_on} disabled={busy} onChange={(e) => void save({ pressure_on: e.target.checked })} className="accent-[#10B981]" />
+              <input type="checkbox" checked={view.pressure_on} disabled={busy} onChange={(e) => void save({ pressure_on: e.target.checked })} className="accent-[#26A69A]" />
               Buyers or sellers in control
               <span className={clsx("ml-auto text-xs font-normal", view.pressure_on ? "text-emerald-300" : "text-slate-500")}>{view.pressure_on ? "On" : "Off"}</span>
             </label>
@@ -422,7 +422,7 @@ function StackCondition({
           checked={on}
           disabled={busy}
           onChange={(e) => void save(e.target.checked ? { arm_strong_stack: true } : { arm_strong_stack: false, arm_strong_widen: 0 })}
-          className="accent-[#10B981]"
+          className="accent-[#26A69A]"
         />
         Arm only when the three SMAs are stacked the trend&apos;s way
         <NewTag id="arm-stack-widen" />
@@ -483,7 +483,7 @@ function ReadyCondition({
           checked={on}
           disabled={busy}
           onChange={(e) => void save({ arm_strong_ready: e.target.checked })}
-          className="accent-[#10B981]"
+          className="accent-[#26A69A]"
         />
         Arm only when Bot {view.arm_strong_bot} would trade it straight away
         <NewTag id="arm-strong-ready" />

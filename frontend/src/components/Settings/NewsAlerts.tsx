@@ -92,7 +92,7 @@ export function NewsAlerts() {
         checked={Boolean(cfg?.[key])}
         disabled={!cfg || busy}
         onChange={(e) => save({ [key]: e.target.checked } as Partial<NewsWatchSettings>)}
-        className="accent-[#10B981]"
+        className="accent-[#26A69A]"
       />
       {label}
     </label>
@@ -268,7 +268,7 @@ export function NewsAlerts() {
           <div className="flex flex-wrap items-center gap-3">
             <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">All F&amp;O news feed (NSE filings, last 3 days)</h3>
             <label className="flex items-center gap-1.5 text-xs text-slate-400">
-              <input type="checkbox" checked={feedHigh} onChange={(e) => setFeedHigh(e.target.checked)} className="accent-[#10B981]" />
+              <input type="checkbox" checked={feedHigh} onChange={(e) => setFeedHigh(e.target.checked)} className="accent-[#26A69A]" />
               High impact only
             </label>
           </div>

@@ -61,7 +61,7 @@ export function McxSettings({
   );
   const tick = (key: keyof McxDraft, label: ReactNode) => (
     <label className="flex min-h-9 items-center gap-2 text-sm text-slate-300">
-      <input type="checkbox" checked={Boolean(draft[key])} onChange={(e) => set(key, e.target.checked as never)} className="accent-[#10B981]" />
+      <input type="checkbox" checked={Boolean(draft[key])} onChange={(e) => set(key, e.target.checked as never)} className="accent-[#26A69A]" />
       {label}
     </label>
   );

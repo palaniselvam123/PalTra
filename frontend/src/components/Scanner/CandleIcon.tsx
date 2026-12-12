@@ -43,7 +43,7 @@ export function CandleIcon({
   const y = (price: number) => pad + ((high - price) / range) * usable;
 
   const up = close >= open;
-  const colour = up ? "#10b981" : "#f43f5e";
+  const colour = up ? "#26a69a" : "#ef5350";
   const bodyTop = y(Math.max(open, close));
   const bodyBottom = y(Math.min(open, close));
   // A doji's body is zero-height; give it a visible hairline so the candle

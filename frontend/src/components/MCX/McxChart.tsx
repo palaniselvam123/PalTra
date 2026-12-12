@@ -45,10 +45,10 @@ export function McxChart({ chart, show }: { chart: Chart | null; show: { trend: 
       autoSize: true,
     });
     const candles = instance.addCandlestickSeries({
-      upColor: "#10B981",
+      upColor: "#26A69A",
       downColor: "#EF4444",
       borderVisible: false,
-      wickUpColor: "#10B981",
+      wickUpColor: "#26A69A",
       wickDownColor: "#EF4444",
     });
     const line = (color: string, style: LineStyle = LineStyle.Solid, width: 1 | 2 = 2) =>
@@ -98,7 +98,7 @@ export function McxChart({ chart, show }: { chart: Chart | null; show: { trend: 
         return {
           time: t(m.time - (m.time % span)),
           position: buy ? "belowBar" : "aboveBar",
-          color: m.kind === "entry" ? (buy ? "#10B981" : "#EF4444") : "#64748B",
+          color: m.kind === "entry" ? (buy ? "#26A69A" : "#EF4444") : "#64748B",
           shape: buy ? "arrowUp" : "arrowDown",
           text:
             m.kind === "entry"
@@ -118,7 +118,7 @@ export function McxChart({ chart, show }: { chart: Chart | null; show: { trend: 
       };
       add(lv.entry, "#94A3B8", "Entry", LineStyle.Dotted);
       add(lv.stop, "#EF4444", "Stop");
-      add(lv.target, "#10B981", "Target");
+      add(lv.target, "#26A69A", "Target");
     }
     const key = `${chart?.symbol}-${chart?.candle_minutes}`;
     if (rows.length && fitted.current !== key) {

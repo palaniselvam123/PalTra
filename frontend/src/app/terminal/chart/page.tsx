@@ -236,9 +236,9 @@ export default function StockChartPage() {
   const [pinned, setPinned] = usePinned("chart-page-header");
 
   return (
-    <div className="terminal-dark min-h-screen w-full min-w-0 bg-[#0B0E14] text-slate-200">
+    <div className="terminal-dark min-h-screen w-full min-w-0 bg-[#131722] text-slate-200">
       <header
-        className={`${pinned ? "sticky" : "relative"} top-0 z-30 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#0B0E14] px-3 py-2 sm:px-4`}
+        className={`${pinned ? "sticky" : "relative"} top-0 z-30 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#131722] px-3 py-2 sm:px-4`}
       >
         <div className="flex min-w-0 items-center gap-3">
           <PinToggle pinned={pinned} onChange={setPinned} what="this header" />

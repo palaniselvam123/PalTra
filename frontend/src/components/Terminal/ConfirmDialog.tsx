@@ -72,7 +72,7 @@ export function ConfirmDialog({
         aria-modal="true"
         aria-labelledby="confirm-title"
         className={clsx(
-          "w-full max-w-md rounded-xl border bg-[#151921] p-4 shadow-2xl sm:p-6",
+          "w-full max-w-md rounded-xl border bg-[#1E222D] p-4 shadow-2xl sm:p-6",
           danger ? "border-rose-500/50" : "border-white/15"
         )}
       >

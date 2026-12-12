@@ -1406,7 +1406,7 @@ export function BacktestRuns() {
         />
         {/* Pinned under the blotter bar, so runs far down the list can be ticked and compared without scrolling back. */}
         <div
-          className="z-10 flex flex-wrap items-center gap-2 border-b border-white/10 bg-[#151921] px-4 py-2 text-xs md:sticky"
+          className="z-10 flex flex-wrap items-center gap-2 border-b border-white/10 bg-[#1E222D] px-4 py-2 text-xs md:sticky"
           style={{ top: "var(--blotter-pin-top, 0px)" }}
         >
           {picked.length ? (

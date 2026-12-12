@@ -62,7 +62,7 @@ export function StockNewsPanel({ symbol, onClose }: { symbol: string; onClose: (
 
   const items = (data?.items ?? []).filter((i) => only === "all" || i.kind === only);
   return (
-    <div role="region" aria-label={`${symbol} news`} className="border-t border-white/10 bg-[#151921] px-3 py-3 sm:px-4">
+    <div role="region" aria-label={`${symbol} news`} className="border-t border-white/10 bg-[#1E222D] px-3 py-3 sm:px-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-slate-100">
           News · <span className="text-amber-300">{symbol}</span>

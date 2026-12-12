@@ -108,7 +108,7 @@ export function EquityCurve({ points }: { points: EquityPoint[] }) {
               cx={geometry.x(i)}
               cy={geometry.y(p.cumulative)}
               r={hover === i ? 5 : 3}
-              fill={(p.pnl ?? 0) >= 0 ? "#10b981" : "#f43f5e"}
+              fill={(p.pnl ?? 0) >= 0 ? "#26a69a" : "#ef5350"}
               stroke="#0b0f19"
               strokeWidth="1"
               onMouseEnter={() => setHover(i)}

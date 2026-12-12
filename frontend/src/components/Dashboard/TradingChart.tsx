@@ -59,11 +59,11 @@ export function TradingChart({ symbol, tick, stopLoss, target }: Props) {
       },
     });
     const series = chart.addCandlestickSeries({
-      upColor: "#10b981",
-      downColor: "#f43f5e",
+      upColor: "#26a69a",
+      downColor: "#ef5350",
       borderVisible: false,
-      wickUpColor: "#10b981",
-      wickDownColor: "#f43f5e",
+      wickUpColor: "#26a69a",
+      wickDownColor: "#ef5350",
     });
     chartRef.current = chart;
     seriesRef.current = series;
@@ -105,7 +105,7 @@ export function TradingChart({ symbol, tick, stopLoss, target }: Props) {
     if (stopLoss) {
       slLineRef.current = series.createPriceLine({
         price: stopLoss,
-        color: "#f43f5e",
+        color: "#ef5350",
         lineWidth: 1,
         lineStyle: 2,
         title: "SL",
@@ -120,7 +120,7 @@ export function TradingChart({ symbol, tick, stopLoss, target }: Props) {
     if (target) {
       targetLineRef.current = series.createPriceLine({
         price: target,
-        color: "#10b981",
+        color: "#26a69a",
         lineWidth: 1,
         lineStyle: 2,
         title: "Target",

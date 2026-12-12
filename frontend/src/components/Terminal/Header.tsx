@@ -785,7 +785,7 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
       <div
         className={clsx(
           pinned ? "sticky top-0" : "relative",
-          "z-40 flex h-11 items-stretch gap-1 border-b border-white/10 bg-[#0B0E14]/95 px-2 backdrop-blur sm:gap-2 sm:px-4"
+          "z-40 flex h-11 items-stretch gap-1 border-b border-white/10 bg-[#131722]/95 px-2 backdrop-blur sm:gap-2 sm:px-4"
         )}
       >
         <a href="/" className="mr-1 flex min-h-10 min-w-10 shrink-0 items-center gap-2 py-2 pr-2" aria-label="PalTra home">
@@ -801,7 +801,7 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
         aria-label="SMA terminal"
         className={clsx(
           pinned ? "sticky top-11" : "relative",
-          "z-30 bg-[#0B0E14]",
+          "z-30 bg-[#131722]",
           live ? "border-2 border-rose-500 shadow-[0_0_0_1px_rgba(244,63,94,0.25)]" : "border-b border-white/10"
         )}
       >
@@ -899,7 +899,7 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
         />
         </div>
         <div ref={searchRef} className={clsx("relative min-w-0", !inTab(tab, "watchlist") && "hidden")}>
-          <div className="rounded-xl border border-white/10 bg-[#151921]">
+          <div className="rounded-xl border border-white/10 bg-[#1E222D]">
             <h2 className={clsx("flex items-center", !folded && "border-b border-white/10")}>
               <button
                 type="button"
@@ -1071,7 +1071,7 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
               {searching && <Loader2 size={14} className="shrink-0 animate-spin text-slate-400" />}
             </form>
             {open && listHits.length > 0 && (
-              <div className="absolute left-3 top-full z-40 mt-1 w-[min(32rem,calc(100vw-2rem))] rounded-xl border border-white/10 bg-[#151921] shadow-xl">
+              <div className="absolute left-3 top-full z-40 mt-1 w-[min(32rem,calc(100vw-2rem))] rounded-xl border border-white/10 bg-[#1E222D] shadow-xl">
                 <div className="flex flex-wrap items-center gap-2 border-b border-white/10 px-3 py-2 text-xs text-slate-300">
                   <label className="flex min-h-8 cursor-pointer items-center gap-2">
                     <input
@@ -1143,12 +1143,12 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
               </div>
             )}
             {open && query.trim() && !searching && hits.length === 0 && listHits.length === 0 && listTokens(query).length < 2 && (
-              <div className="absolute left-3 top-full z-40 mt-1 w-56 rounded-xl border border-white/10 bg-[#151921] px-3 py-2 text-xs text-slate-400 shadow-xl">
+              <div className="absolute left-3 top-full z-40 mt-1 w-56 rounded-xl border border-white/10 bg-[#1E222D] px-3 py-2 text-xs text-slate-400 shadow-xl">
                 No NSE match
               </div>
             )}
             {open && hits.length > 0 && (
-              <div className="absolute left-3 top-full z-40 mt-1 max-h-72 w-[min(24rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-white/10 bg-[#151921] shadow-xl">
+              <div className="absolute left-3 top-full z-40 mt-1 max-h-72 w-[min(24rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-white/10 bg-[#1E222D] shadow-xl">
                 {hits.map((hit) => (
                   <button
                     key={hit.symbol}
@@ -1168,7 +1168,7 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
             {!config ? (
               <ul aria-busy="true" aria-label="Loading stocks" className="grid grid-cols-1 gap-2 p-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
                 {[0, 1, 2].map((i) => (
-                  <li key={i} className="space-y-2 rounded-lg bg-[#151921] p-3 ring-1 ring-inset ring-white/10">
+                  <li key={i} className="space-y-2 rounded-lg bg-[#1E222D] p-3 ring-1 ring-inset ring-white/10">
                     <Skeleton className="h-5 w-28" />
                     <Skeleton className="h-4 w-48" />
                     <Skeleton className="h-11 w-full" />
@@ -1220,7 +1220,7 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
                       title="Copy the ticked stocks to another bot's Trade list. The source bot keeps them."
                       className="min-h-9 rounded-md border border-sky-400/40 bg-transparent px-2 font-semibold text-sky-200 hover:bg-sky-500/10 disabled:opacity-40"
                     >
-                      <option value="" className="bg-[#0B0E14]">
+                      <option value="" className="bg-[#131722]">
                         Copy to…
                       </option>
                       {([1, 2, 3, 4, 5] as const)
@@ -1229,7 +1229,7 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
                           const b = copyBots.find((x) => x.bot === n);
                           const label = b?.name ? `Bot ${n} · ${b.name}` : `Bot ${n}`;
                           return (
-                            <option key={n} value={n} className="bg-[#0B0E14]">
+                            <option key={n} value={n} className="bg-[#131722]">
                               {label}
                             </option>
                           );
@@ -1330,9 +1330,9 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
       </div>
       {confirm && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4">
-          <div className="w-full max-w-md rounded-xl border border-[#F43F5E]/40 bg-[#151921] p-4 sm:p-6">
+          <div className="w-full max-w-md rounded-xl border border-[#EF5350]/40 bg-[#1E222D] p-4 sm:p-6">
             <div className="flex gap-3">
-              <AlertTriangle className="mt-0.5 text-[#F43F5E]" size={20} />
+              <AlertTriangle className="mt-0.5 text-[#EF5350]" size={20} />
               <div>
                 <h2 className="text-xl font-semibold text-slate-100">
                   Enable LIVE REAL MONEY{state?.bot_name ? ` for ${state.bot_name}` : ""}?
@@ -1354,7 +1354,7 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
               </button>
               <button
                 disabled={busy}
-                className="rounded-md bg-[#F43F5E] px-3 py-1.5 text-sm font-semibold text-white"
+                className="rounded-md bg-[#EF5350] px-3 py-1.5 text-sm font-semibold text-white"
                 onClick={() => switchMode("LIVE", true)}
               >
                 Confirm LIVE

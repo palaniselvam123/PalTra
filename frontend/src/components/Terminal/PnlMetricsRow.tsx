@@ -60,7 +60,7 @@ export function PnlMetricsRow({ state }: { state: SmaState | null }) {
           </Card>
         </button>
         {open && b && (
-          <ul className="absolute left-0 right-0 top-full z-20 mt-1 rounded-lg border border-white/15 bg-[#0B0E14] p-3 text-sm text-slate-200 shadow-xl">
+          <ul className="absolute left-0 right-0 top-full z-20 mt-1 rounded-lg border border-white/15 bg-[#131722] p-3 text-sm text-slate-200 shadow-xl">
             <Li k="Brokerage" v={b.brokerage} />
             <Li k="STT (sell)" v={b.stt} />
             <Li k="NSE txn" v={b.exchange_charge} />
@@ -121,7 +121,7 @@ function Card({
   return (
     <div
       className={clsx(
-        "h-full rounded-xl border bg-[#151921] p-3 sm:p-4",
+        "h-full rounded-xl border bg-[#1E222D] p-3 sm:p-4",
         strong ? "border-white/20" : "border-white/10"
       )}
     >
