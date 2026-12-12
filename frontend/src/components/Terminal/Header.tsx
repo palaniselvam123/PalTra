@@ -30,6 +30,8 @@ const DEFAULTS = ["KIRLOSFER", "ANTELOPUS"];
 const ARM_LIMIT = 24;
 // The research desk shares the live bot's Groww quota, so it arms fewer stocks.
 const RESEARCH_ARM_LIMIT = 10;
+// The MCX desk can arm every commodity it knows.
+const MCX_ARM_LIMIT = 14;
 
 /** "Armed now: 3 up · 2 down · 5 choppy" from each armed stock's trend read (display only). */
 function RegimeSummary({
@@ -159,6 +161,12 @@ function DeskSwitch({ desk, onChange }: { desk: Desk; onChange: (desk: Desk) => 
       live: false,
       title: "A paper-only bot on today's live prices, with its own settings and book. Never sends an order.",
     },
+    {
+      id: "mcx",
+      label: "MCX",
+      live: false,
+      title: "The same bot on MCX commodity futures (gold, silver, crude oil…), practice money only, 09:00 to 23:30 IST. Never sends an order.",
+    },
   ];
   return (
     <span role="group" aria-label="Bot" className="inline-flex max-w-full shrink-0 overflow-x-auto rounded-md ring-1 ring-inset ring-white/15">
@@ -174,6 +182,8 @@ function DeskSwitch({ desk, onChange }: { desk: Desk; onChange: (desk: Desk) => 
             desk === o.id
               ? o.id === "research"
                 ? "bg-teal-600/30 text-teal-100"
+                : o.id === "mcx"
+                ? "bg-amber-600/30 text-amber-100"
                 : "bg-white/10 text-slate-100"
               : "text-slate-400 hover:bg-white/5 hover:text-slate-200"
           )}
@@ -188,7 +198,7 @@ function DeskSwitch({ desk, onChange }: { desk: Desk; onChange: (desk: Desk) => 
 
 export function Header({ state, config, connected, loadNote, onChanged, notice, desk = "live", onDeskChange, replay, onReplay, tabs, tab = "all" }: Props) {
   // The browser tab names the desk: "Bot 3 · SMA Terminal · PalTra".
-  const deskName = desk === "research" ? "Research" : state?.bot_name || (desk === "live" ? "Bot 1" : `Bot ${desk.slice(3)}`);
+  const deskName = desk === "research" ? "Research" : desk === "mcx" ? "MCX" : state?.bot_name || (desk === "live" ? "Bot 1" : `Bot ${desk.slice(3)}`);
   useTitle(`${deskName} · SMA Terminal · PalTra`);
   const badge = serverBadge(useServerRole()?.role);
   // The stock list shows the armed (and held) stocks only, unless switched off; kept per browser.
@@ -208,7 +218,7 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
       /* private window */
     }
   };
-  const armLimit = desk === "research" ? RESEARCH_ARM_LIMIT : ARM_LIMIT;
+  const armLimit = desk === "research" ? RESEARCH_ARM_LIMIT : desk === "mcx" ? MCX_ARM_LIMIT : ARM_LIMIT;
   const deskBot: 1 | 2 | 3 | 4 | 5 | null =
     desk === "live" ? 1 : desk === "bot2" ? 2 : desk === "bot3" ? 3 : desk === "bot4" ? 4 : desk === "bot5" ? 5 : null;
   const [copyBots, setCopyBots] = useState<BotSummary[]>([]);
@@ -305,6 +315,28 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
       return;
     }
     const tokens = listTokens(q);
+    if (desk === "mcx") {
+      // The MCX desk arms commodities, not NSE stocks: the list comes with its state, nothing is looked up.
+      const all = state?.mcx?.supported ?? [];
+      if (tokens.length >= 2) {
+        const found = tokens.map((typed): ListHit => {
+          const hit = all.find((c) => c.symbol === typed);
+          return { typed, symbol: hit?.symbol ?? null, name: hit ? `${hit.name} · 1 lot = ${hit.lot_text}` : "", exact: !!hit };
+        });
+        setHits([]);
+        setListHits(found);
+        setListTicked(new Set(found.filter((h) => h.symbol).map((h) => h.symbol as string)));
+      } else {
+        setListHits([]);
+        setHits(
+          all
+            .filter((c) => c.symbol.includes(q.toUpperCase()) || c.name.toUpperCase().includes(q.toUpperCase()))
+            .map((c) => ({ symbol: c.symbol, name: `${c.name} · 1 lot = ${c.lot_text}` }))
+        );
+      }
+      setOpen(true);
+      return;
+    }
     if (tokens.length >= 2) {
       // A list: look each name up (exact NSE symbol first, else the closest match, left unticked).
       setHits([]);
@@ -352,7 +384,8 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
         .finally(() => setSearching(false));
     }, 200);
     return () => clearTimeout(id);
-  }, [query]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, desk, state?.mcx?.supported]);
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
@@ -744,7 +777,7 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
           deskName={state?.bot_name || (desk === "research" ? "Research" : undefined)}
           live={live}
           price={bookBySymbol.get(armAsk)?.ltp ?? (state?.symbol?.toUpperCase() === armAsk ? state?.ltp : null)}
-          walletAuto={!live && desk !== "research"}
+          walletAuto={!live && desk !== "research" && desk !== "mcx"}
           onArm={(save, opts) => setTrade(armAsk, true, save, opts?.autoQty)}
           onClose={() => setArmAsk(null)}
         />
@@ -829,7 +862,7 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
             onToggleBot={toggleBot}
             onForce={forceOrder}
             onPanic={panic}
-            onPanicAll={desk === "research" ? undefined : panicAll}
+            onPanicAll={desk === "research" || desk === "mcx" ? undefined : panicAll}
             botName={state?.bot_name}
           />
           </div>
@@ -861,7 +894,7 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
           onToggleBot={toggleBot}
           onForce={forceOrder}
           onPanic={panic}
-          onPanicAll={desk === "research" ? undefined : panicAll}
+          onPanicAll={desk === "research" || desk === "mcx" ? undefined : panicAll}
           botName={state?.bot_name}
         />
         </div>
@@ -881,7 +914,7 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
                   aria-hidden
                   className={clsx("shrink-0 text-slate-400 transition-transform", folded && "-rotate-90")}
                 />
-                <span className="shrink-0 text-sm font-semibold text-slate-100">Stocks</span>
+                <span className="shrink-0 text-sm font-semibold text-slate-100">{desk === "mcx" ? "Commodities" : "Stocks"}</span>
                 {openCount > 0 ? (
                   // Every open position and its live net, in the bar's empty middle.
                   <span className="flex min-w-0 flex-1 items-center gap-x-3 overflow-hidden whitespace-nowrap pl-2 font-mono text-xs" aria-label="Open positions">
@@ -913,51 +946,63 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
                   ) : null}
                 </span>
               </button>
-              <button
-                type="button"
-                onClick={() => setPnlLog(true)}
-                title="P&L through the day: closed + open P&L, saved every minute"
-                aria-label="P&L log: P&L through the day"
-                className="mr-2 inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-white/10 px-2 text-xs font-normal text-slate-300 hover:bg-white/5"
-              >
-                <LineChart size={14} aria-hidden /> <span className="hidden md:inline">P&amp;L log</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setArmLog(true)}
-                title="Arm log: when each stock was armed on or taken off this desk"
-                aria-label="Arm log"
-                className="mr-2 inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-white/10 px-2 text-xs font-normal text-slate-300 hover:bg-white/5"
-              >
-                <ListChecks size={14} aria-hidden /> <span className="hidden md:inline">Arm log</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setMissed(true)}
-                title="Missed entries: every trade the bot was asked to take and did not, with the reasons (VWAP, RSI, wallet…)"
-                aria-label="Missed entries"
-                className="mr-2 inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-white/10 px-2 text-xs font-normal text-slate-300 hover:bg-white/5"
-              >
-                <Ban size={14} aria-hidden /> <span className="hidden md:inline">Missed</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setHandoffs(true)}
-                title="Hand-offs: which stocks went to Bot 2 (choppy), Bot 3 (trend) or Bot 5, when and why"
-                aria-label="Hand-offs"
-                className="mr-2 inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-white/10 px-2 text-xs font-normal text-slate-300 hover:bg-white/5"
-              >
-                <ArrowRightLeft size={14} aria-hidden /> <span className="hidden md:inline">Hand-offs</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setScanArm(true)}
-                title="Scan & arm: run the Trend quality scan and arm what it finds on a bot, now or at set times"
-                aria-label="Scan & arm"
-                className="mr-2 inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-white/10 px-2 text-xs font-normal text-slate-300 hover:bg-white/5"
-              >
-                <ScanSearch size={14} aria-hidden /> <span className="hidden md:inline">Scan &amp; arm</span>
-              </button>
+              {desk === "mcx" ? (
+                <a
+                  href="/mcx/scan/"
+                  title="MCX scanner: every commodity's trend, crosses and what a move costs"
+                  className="mr-2 inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-white/10 px-2 text-xs font-normal text-slate-300 hover:bg-white/5"
+                >
+                  <ScanSearch size={14} aria-hidden /> <span className="hidden md:inline">MCX scanner</span>
+                </a>
+              ) : (
+                <>
+                <button
+                  type="button"
+                  onClick={() => setPnlLog(true)}
+                  title="P&L through the day: closed + open P&L, saved every minute"
+                  aria-label="P&L log: P&L through the day"
+                  className="mr-2 inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-white/10 px-2 text-xs font-normal text-slate-300 hover:bg-white/5"
+                >
+                  <LineChart size={14} aria-hidden /> <span className="hidden md:inline">P&amp;L log</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setArmLog(true)}
+                  title="Arm log: when each stock was armed on or taken off this desk"
+                  aria-label="Arm log"
+                  className="mr-2 inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-white/10 px-2 text-xs font-normal text-slate-300 hover:bg-white/5"
+                >
+                  <ListChecks size={14} aria-hidden /> <span className="hidden md:inline">Arm log</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMissed(true)}
+                  title="Missed entries: every trade the bot was asked to take and did not, with the reasons (VWAP, RSI, wallet…)"
+                  aria-label="Missed entries"
+                  className="mr-2 inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-white/10 px-2 text-xs font-normal text-slate-300 hover:bg-white/5"
+                >
+                  <Ban size={14} aria-hidden /> <span className="hidden md:inline">Missed</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHandoffs(true)}
+                  title="Hand-offs: which stocks went to Bot 2 (choppy), Bot 3 (trend) or Bot 5, when and why"
+                  aria-label="Hand-offs"
+                  className="mr-2 inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-white/10 px-2 text-xs font-normal text-slate-300 hover:bg-white/5"
+                >
+                  <ArrowRightLeft size={14} aria-hidden /> <span className="hidden md:inline">Hand-offs</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScanArm(true)}
+                  title="Scan & arm: run the Trend quality scan and arm what it finds on a bot, now or at set times"
+                  aria-label="Scan & arm"
+                  className="mr-2 inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-white/10 px-2 text-xs font-normal text-slate-300 hover:bg-white/5"
+                >
+                  <ScanSearch size={14} aria-hidden /> <span className="hidden md:inline">Scan &amp; arm</span>
+                </button>
+                </>
+              )}
             </h2>
             {scanArm && (
               <ScanArm
@@ -1019,7 +1064,7 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
                 value={query}
                 onChange={(e) => setQuery(e.target.value.toUpperCase())}
                 onFocus={() => hits.length > 0 && setOpen(true)}
-                placeholder="Find a stock, or paste several: SBIN, TCS, INFY"
+                placeholder={desk === "mcx" ? "Find a commodity: GOLDM, SILVERM, CRUDEOIL" : "Find a stock, or paste several: SBIN, TCS, INFY"}
                 className="min-w-0 flex-1 bg-transparent py-1 text-sm uppercase text-slate-100 outline-none placeholder:normal-case placeholder:text-slate-400"
                 aria-label="Find an NSE stock"
               />

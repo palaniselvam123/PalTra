@@ -30,7 +30,7 @@ export function setBusyAsker(fn: Asker | null) {
 
 async function ask(q: BusyQuestion): Promise<BusyChoice> {
   if (asker) return asker(q);
-  return window.confirm(`Bot ${q.bot} is already running a backtest. Stop it and run "${q.label}"?`) ? "terminate" : "cancel";
+  return window.confirm(`${q.bot === 6 ? "The MCX desk" : `Bot ${q.bot}`} is already running a backtest. Stop it and run "${q.label}"?`) ? "terminate" : "cancel";
 }
 
 export type GateResult = "go" | "queued" | "cancelled";

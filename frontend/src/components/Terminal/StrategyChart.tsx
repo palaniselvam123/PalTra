@@ -22,7 +22,7 @@ import { Skeleton } from "./ui";
 import { ChartDataTable } from "./ChartDataTable";
 import { REASON_SHORT } from "./TradeHistoryTable";
 import { entryReasonShort } from "@/lib/entryReason";
-import { inr, px, smaApi, type BlockedCross, type Candle, type ChartFilters, type ChartPayload, type SmaState, type TradeRow } from "@/lib/smaApi";
+import { currentDesk, inr, px, smaApi, type BlockedCross, type Candle, type ChartFilters, type ChartPayload, type SmaState, type TradeRow } from "@/lib/smaApi";
 import { type FlowPoint, type FlowRead, adxReads, adxValues, cvdValues, emaValues, macdValues, flowReads, heikinAshi, pressureReads, pressureValues, shown, smoothFlows, useChartStyle } from "@/lib/chartStyle";
 import { slopeZones, zoneWords, type Zone } from "@/lib/slopeZone";
 import { ChartIndicators } from "./ChartIndicators";
@@ -1760,7 +1760,8 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
     if (pinSeq == null || !pin) return;
     if (pin.date && (pin.symbol || symbol)) {
       pinHoldRef.current = true;
-      loadPast({ from: `${pin.date}T09:15`, to: `${pin.date}T15:30` }, bar, pin.runId, (pin.symbol || symbol).toUpperCase());
+      // An MCX day runs into the evening (to 23:30 / 23:55); a stock day to 15:30.
+      loadPast({ from: `${pin.date}T${currentDesk() === "mcx" ? "09:00" : "09:15"}`, to: `${pin.date}T${currentDesk() === "mcx" ? "23:59" : "15:30"}` }, bar, pin.runId, (pin.symbol || symbol).toUpperCase());
     }
     else backToLive();
     // Only a new pin applies; later chart changes are the user's.
@@ -3142,7 +3143,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
           flowSell: look.flowSell.color,
         }}
       />
-      <ChartDelivery symbol={shownSymbol} hoverDay={istDateKey(ohlc ? Number(ohlc.time) : null)} />
+      {currentDesk() === "mcx" ? null : <ChartDelivery symbol={shownSymbol} hoverDay={istDateKey(ohlc ? Number(ohlc.time) : null)} />}
       {notesHere.length && ohlc ? (
         <CandleWhy notes={notesHere} hovered={Boolean(hoverOhlc) && !shownForming} at={hoverOhlc ? Number(ohlc.time) : null} />
       ) : whyLine && ohlc ? (

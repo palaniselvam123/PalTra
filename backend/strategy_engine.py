@@ -600,7 +600,7 @@ def settings_snapshot(cfg: BotConfig) -> dict:
 # Most trades the blotter loads for one book. /api/trades stays at the newest
 # 200 across all books, because the page polls it every few seconds.
 BOOK_LIMIT = 20000
-BOOKS = ("PAPER", "LIVE", "REPLAY", "RESEARCH")
+BOOKS = ("PAPER", "LIVE", "REPLAY", "RESEARCH", "MCX")
 
 
 def bot_rows(bot: int):
@@ -1437,6 +1437,19 @@ class StrategyEngine:
     #: (paper_wallet). Bots 1-4 and their replays do; the research engines don't.
     uses_wallet = True
 
+    # ---- what another market overrides (mcx_engine.McxEngine) -------------------------------
+    def _market_open(self, now: dt.datetime | None = None) -> bool:
+        """Whether this engine's market is in session (NSE cash: 09:15-15:30 IST, Mon-Fri)."""
+        return market_is_open(now)
+
+    def _charges(self, buy_price: float, sell_price: float, qty: int) -> dict:
+        """One round trip's charges and P&L (NSE intraday rates)."""
+        return calculate_charges(buy_price, sell_price, qty)
+
+    def _order_qty(self, cfg: BotConfig) -> int:
+        """Units a new entry orders: the saved quantity (shares). The MCX desk turns lots into units."""
+        return int(cfg.qty)
+
     def __init__(self, broker: GrowwClient | None = None):
         self.broker = broker or GrowwClient(mode="PAPER")
         self.lock = asyncio.Lock()
@@ -1987,7 +2000,7 @@ class StrategyEngine:
             self.last_tick_at = time.monotonic()
             # A stopped book after the close does not need two quotes a second.
             # That loop was keeping the only CPU busy while the desk waited.
-            pause = 5.0 if (not market_is_open(self._now()) and self.status != "RUNNING") else 0.5
+            pause = 5.0 if (not self._market_open(self._now()) and self.status != "RUNNING") else 0.5
             await self._sleep(pause)
 
     def _refresh_tick_sizes(self) -> None:
@@ -2143,7 +2156,7 @@ class StrategyEngine:
             frame = resample(frame, candle_minutes(cfg, stock_overrides(cfg, symbol)))
             self._frames[symbol] = frame
             self._ltps[symbol] = float(ltp)
-            if seconds and tick_store.records(source) and market_is_open(now):
+            if seconds and tick_store.records(source) and self._market_open(now):
                 tick_store.add(symbol, now, float(ltp))
             if symbol != view:
                 continue
@@ -2536,7 +2549,7 @@ class StrategyEngine:
 
         # No new position outside the cash session, in PAPER or LIVE. The
         # practice tape keeps moving on screen, but it does not trade.
-        if not market_is_open(now):
+        if not self._market_open(now):
             self.last_signal = "market closed — no new orders until 09:20 IST"
             symbol = (cfg.symbol or "").upper()
             if symbol:
@@ -2648,7 +2661,7 @@ class StrategyEngine:
         day = now.date()
         if self._pe_done.get(symbol) == day or symbol in self.positions or symbol in self._pullback:
             return
-        if not market_is_open(now) or now.time() < OPENING_BUFFER_END or now.time() >= _entry_cutoff(symbol_cfg):
+        if not self._market_open(now) or now.time() < OPENING_BUFFER_END or now.time() >= _entry_cutoff(symbol_cfg):
             return
         if not self._still_armed(symbol):
             return
@@ -2706,7 +2719,7 @@ class StrategyEngine:
         if symbol in self.positions or symbol in self._pullback:
             self._ft_note(symbol, end, "holding a trade (or a waiting entry) on this stock — no new entry")
             return
-        if not market_is_open(now) or now.time() < OPENING_BUFFER_END or now.time() >= _entry_cutoff(symbol_cfg):
+        if not self._market_open(now) or now.time() < OPENING_BUFFER_END or now.time() >= _entry_cutoff(symbol_cfg):
             self._ft_note(symbol, end, f"outside entry hours (09:20 to the cut-off {_entry_cutoff(symbol_cfg):%H:%M})")
             return
         if not self._still_armed(symbol):
@@ -2801,7 +2814,7 @@ class StrategyEngine:
         closed_ts = _closed_bar_ts(frame)
         if closed_ts is None or self._always_tried.get(symbol) == closed_ts:
             return
-        if not market_is_open(now) or now.time() < dt.time(9, 20) or self._past_square_off(now, symbol_cfg):
+        if not self._market_open(now) or now.time() < dt.time(9, 20) or self._past_square_off(now, symbol_cfg):
             return
         if not self._still_armed(symbol):
             return
@@ -2847,7 +2860,7 @@ class StrategyEngine:
         closed_ts = _closed_bar_ts(frame)
         if closed_ts is None or self._stack_tried.get(symbol) == closed_ts:
             return
-        if not market_is_open(now) or now.time() < dt.time(9, 20) or self._past_square_off(now, symbol_cfg):
+        if not self._market_open(now) or now.time() < dt.time(9, 20) or self._past_square_off(now, symbol_cfg):
             return
         if not self._still_armed(symbol):
             return
@@ -2894,7 +2907,7 @@ class StrategyEngine:
             return
         if symbol in self.positions or symbol in self._pullback:
             return
-        if not market_is_open(now) or now.time() < OPENING_BUFFER_END or now.time() >= _entry_cutoff(symbol_cfg):
+        if not self._market_open(now) or now.time() < OPENING_BUFFER_END or now.time() >= _entry_cutoff(symbol_cfg):
             return
         closed_ts = _closed_bar_ts(frame)
         if closed_ts is None or self._ae_tried.get(symbol) == closed_ts:
@@ -2935,7 +2948,7 @@ class StrategyEngine:
         closed_ts = _closed_bar_ts(frame)
         if closed_ts is None or self._setup_tried.get(symbol) == closed_ts:
             return
-        if not market_is_open(now) or now.time() < dt.time(9, 20) or self._past_square_off(now, symbol_cfg):
+        if not self._market_open(now) or now.time() < dt.time(9, 20) or self._past_square_off(now, symbol_cfg):
             return
         if not self._still_armed(symbol):
             return
@@ -3856,7 +3869,7 @@ class StrategyEngine:
         cfg = _cfg_for(cfg if cfg is not None else self.load_config(), symbol)
         now = self._now()
         if hours:
-            if not market_is_open(now):
+            if not self._market_open(now):
                 return no("the market is closed")
             if now.time() < OPENING_BUFFER_END:
                 return no("before 09:20")
@@ -4396,7 +4409,7 @@ class StrategyEngine:
         is (replays, research, market closed, Groww slow or without that minute, or after `CONFIRM_WINDOW_SEC`), so a
         candle is never skipped. Candles only: no order is placed or changed here."""
         confirm = getattr(self.broker, "confirm_close", None)
-        if confirm is None or frame is None or getattr(frame, "empty", True) or not market_is_open(now):
+        if confirm is None or frame is None or getattr(frame, "empty", True) or not self._market_open(now):
             return None
         try:
             own = _cfg_for(cfg, symbol)
@@ -5107,7 +5120,7 @@ class StrategyEngine:
             raise ForceRefused(f"{name} is already {want}")
         cfg = self.load_config()
         clock = self._now()
-        if not market_is_open(clock):
+        if not self._market_open(clock):
             raise ForceRefused("market is closed")
         if clock.time() < OPENING_BUFFER_END:
             raise ForceRefused("opening auction buffer (09:15–09:20): no new order until 09:20 IST")
@@ -5206,7 +5219,7 @@ class StrategyEngine:
             raise ForceRefused(f"{name} is already {direction}. Force does not add a second order.")
         cfg = self.load_config()
         clock = self._now()
-        if not market_is_open(clock) or clock.time() < OPENING_BUFFER_END:
+        if not self._market_open(clock) or clock.time() < OPENING_BUFFER_END:
             raise ForceRefused("Market is closed. No new order until 09:20 IST.")
         if clock.time() >= _parse_hhmm(cfg.square_off_time):
             raise ForceRefused(f"Past {cfg.square_off_time} IST square-off. No new order.")
@@ -5348,7 +5361,7 @@ class StrategyEngine:
             raise ForceRefused(f"{name}: that trade has already closed")
         cfg = self.load_config()
         clock = self._now()
-        if not market_is_open(clock):
+        if not self._market_open(clock):
             raise ForceRefused("Market is closed. Use Close instead.")
         if clock.time() < OPENING_BUFFER_END:
             raise ForceRefused("Opening auction buffer: no new order until 09:20 IST. Use Close instead.")
@@ -5573,7 +5586,7 @@ class StrategyEngine:
             refused = gate(self, cfg.symbol)
             if refused:
                 raise SlCancelFailed(refused)
-        qty = int(cfg.qty)
+        qty = self._order_qty(cfg)
         # The order goes out at the market price now. cross_price stays the
         # signal candle's close, so entry minus cross is the real fill lag.
         order_price = self._market_price(cfg.symbol, cross_price)
@@ -7757,7 +7770,7 @@ class StrategyEngine:
                     # (its own square-off): book Groww's real price, send nothing.
                     px = round_price(cfg.symbol, await self._real_exit_price(pos, cfg.symbol))
                     buy, sell = legs_for(pos.direction, pos.entry_price, px)
-                    costs = calculate_charges(buy, sell, pos.qty)
+                    costs = self._charges(buy, sell, pos.qty)
                     self._finalize_trade(pos.trade_id, px, STOP_SOLD_OUTSIDE, now, costs, extremes=(pos.high, pos.low))
                     return
                 if net == 0:
@@ -7806,7 +7819,7 @@ class StrategyEngine:
             if ack.fill_price:
                 px = round_price(cfg.symbol, ack.fill_price)
         buy, sell = legs_for(pos.direction, pos.entry_price, px)
-        costs = calculate_charges(buy, sell, pos.qty)
+        costs = self._charges(buy, sell, pos.qty)
         self._finalize_trade(pos.trade_id, px, reason, now, costs, extremes=(pos.high, pos.low))
 
     def _insert_open_trade(
@@ -8071,7 +8084,7 @@ class StrategyEngine:
                 stop=float(pos.sl_trigger),
             ),
         )
-        if not market_is_open(now) and self.data_source != "GROWW":
+        if not self._market_open(now) and self.data_source != "GROWW":
             self._gate_warning((symbol, "squareoff"), None, "")
             return
         ahead = minutes_until_clock(now, cfg.square_off_time)
@@ -8113,7 +8126,7 @@ class StrategyEngine:
         if cfg is None:
             cfg = self._cfg_cache
         mode = (cfg.trading_mode if cfg is not None else "PAPER") or "PAPER"
-        return mode.upper() != "LIVE" and not market_is_open(self._now())
+        return mode.upper() != "LIVE" and not self._market_open(self._now())
 
     def _cap_the_day(self, reason: str) -> None:
         if self._practice_off_session():
@@ -8224,7 +8237,7 @@ class StrategyEngine:
             return
         if symbol in self.positions or symbol in self._pullback:
             return
-        if not market_is_open(now) or now.time() < OPENING_BUFFER_END or now.time() >= _entry_cutoff(symbol_cfg):
+        if not self._market_open(now) or now.time() < OPENING_BUFFER_END or now.time() >= _entry_cutoff(symbol_cfg):
             return
         if not self._still_armed(symbol):
             return
@@ -8501,7 +8514,7 @@ class StrategyEngine:
         never carried overnight.
         """
         if (cfg.trading_mode or "").upper() == "LIVE":
-            if not market_is_open(now) and self.data_source != "GROWW":
+            if not self._market_open(now) and self.data_source != "GROWW":
                 return False
             return now.time() >= _parse_hhmm(cfg.square_off_time)
         if now.weekday() >= 5:
@@ -8576,7 +8589,7 @@ class StrategyEngine:
             buy, sell = pos.entry_price, self.ltp
         else:
             buy, sell = self.ltp, pos.entry_price
-        costs = calculate_charges(buy, sell, pos.qty)
+        costs = self._charges(buy, sell, pos.qty)
         # Distance to the stop, signed so a positive number means "room left".
         # No stop, no distance.
         room = None
@@ -9363,7 +9376,7 @@ class StrategyEngine:
             per["gross"] += float(row.gross_pnl or 0)
             per["trades"] += 1
             buy, sell = legs_for(row.direction, row.entry_price, sign_exit)
-            part = calculate_charges(buy, sell, row.qty)
+            part = self._charges(buy, sell, row.qty)
             for key in breakdown:
                 breakdown[key] += part[key]
         n = len(rows)

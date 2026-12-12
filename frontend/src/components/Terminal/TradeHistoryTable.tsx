@@ -101,7 +101,7 @@ const REASON: Record<string, string> = {
   AUTO_REVIEW_REVERSE: "REVERSED ON REVIEW",
 };
 
-type Book = "PAPER" | "LIVE" | "REPLAY" | "RESEARCH";
+type Book = "PAPER" | "LIVE" | "REPLAY" | "RESEARCH" | "MCX";
 
 const BOOKS: { id: Book; title: string; note: string }[] = [
   {
@@ -120,6 +120,11 @@ const BOOKS: { id: Book; title: string; note: string }[] = [
     note: "The research desk: a paper-only second bot on today's live prices, with its own settings. Never sent to Groww.",
   },
   {
+    id: "MCX",
+    title: "MCX",
+    note: "The MCX commodities desk: practice trades on MCX futures (gold, silver, crude oil…). Qty is lots × the lot size. Never sent to Groww.",
+  },
+  {
     id: "REPLAY",
     title: "Replay",
     note: "Practice trades on a replayed past day (Groww candles). No order was ever sent; dates are the replayed day.",
@@ -133,7 +138,7 @@ function tradeId(trade: TradeRow): string {
 
 function bookOf(trade: TradeRow): Book {
   const mode = (trade.mode || "PAPER").toUpperCase();
-  return mode === "LIVE" ? "LIVE" : mode === "REPLAY" ? "REPLAY" : mode === "RESEARCH" ? "RESEARCH" : "PAPER";
+  return mode === "LIVE" ? "LIVE" : mode === "REPLAY" ? "REPLAY" : mode === "RESEARCH" ? "RESEARCH" : mode === "MCX" ? "MCX" : "PAPER";
 }
 
 type PnlSide = "all" | "profit" | "loss" | "open";
@@ -509,7 +514,7 @@ export function TradeHistoryTable({
   };
   useEffect(() => {
     if (picked || !state?.mode) return;
-    setBook(state.mode === "LIVE" ? "LIVE" : state.mode === "REPLAY" ? "REPLAY" : state.mode === "RESEARCH" ? "RESEARCH" : "PAPER");
+    setBook(state.mode === "LIVE" ? "LIVE" : state.mode === "REPLAY" ? "REPLAY" : state.mode === "RESEARCH" ? "RESEARCH" : state.mode === "MCX" ? "MCX" : "PAPER");
   }, [picked, state?.mode]);
   const inBook = full.rows;
   // The lists below cover the whole book (up to 20,000 trades), so they are
@@ -1497,7 +1502,7 @@ function TradeChartLink({ trade }: { trade: TradeRow }) {
   const mode = (trade.mode ?? "PAPER").toUpperCase();
   const book = mode === "LIVE" || mode === "PAPER" || mode === "RESEARCH" ? mode : null;
   if (trade.run_id == null && book == null) return null;
-  const desk = book === "RESEARCH" ? "research" : bot === 1 ? "live" : `bot${bot}`;
+  const desk = book === "RESEARCH" ? "research" : bot === 1 ? "live" : bot === 6 ? "mcx" : `bot${bot}`; // 6 = the MCX desk's backtests
   const what = trade.run_id != null ? "this run's trades" : `the ${book === "LIVE" ? "NSE live" : book === "RESEARCH" ? "research" : "simulation"} trades`;
   return (
     <a

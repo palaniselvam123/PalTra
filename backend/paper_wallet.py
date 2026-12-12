@@ -92,9 +92,12 @@ def _counted(since: dt.datetime):
     """The trades the wallet counts: PAPER ones opened since the start, and
     REPLAY ones of runs started since then (a replayed trade's own times are
     the past day it replays, so the run's start decides)."""
-    # Runs copied in from another server (merge_backtests.py, `copied_from` in their settings) never used this wallet.
+    # Runs copied in from another server (merge_backtests.py, `copied_from` in their settings) never used this wallet,
+    # and neither did MCX replays (mcx_replay.py: futures margins, `"market": "MCX"` in their settings).
     runs = select(ReplayRun.id).where(
-        ReplayRun.created_at >= since, ReplayRun.settings.notlike('%"copied_from"%')
+        ReplayRun.created_at >= since,
+        ReplayRun.settings.notlike('%"copied_from"%'),
+        ReplayRun.settings.notlike('%"market": "MCX"%'),
     )
     return or_(
         and_(TradeLog.mode == "PAPER", TradeLog.entry_time >= since),

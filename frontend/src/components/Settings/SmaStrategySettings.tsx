@@ -128,13 +128,13 @@ export function SmaStrategySettings() {
               )}
             >
               {(() => {
-                const b = d === "research" ? null : bots.find((x) => x.bot === (d === "live" ? 1 : Number(d.slice(3))));
-                const label = d === "research" ? "Research" : b?.name ?? (d === "live" ? "Bot 1" : `Bot ${d.slice(3)}`);
+                const b = d === "research" || d === "mcx" ? null : bots.find((x) => x.bot === (d === "live" ? 1 : Number(d.slice(3))));
+                const label = d === "research" ? "Research" : d === "mcx" ? "MCX" : b?.name ?? (d === "live" ? "Bot 1" : `Bot ${d.slice(3)}`);
                 return (
                   <span className="flex items-center gap-1.5">
                     {b?.status === "RUNNING" ? <span aria-hidden title="Running" className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> : null}
                     {label}
-                    {d === "research" ? (
+                    {d === "research" || d === "mcx" ? (
                       <span className="rounded bg-white/10 px-1 text-[10px] font-semibold text-slate-300">practice</span>
                     ) : b ? (
                       <span
@@ -159,7 +159,7 @@ export function SmaStrategySettings() {
           {error}
         </p>
       ) : null}
-      {config && desk !== "research" ? (
+      {config && desk !== "research" && desk !== "mcx" ? (
         <form
           className="mb-2 flex flex-wrap items-end gap-2"
           onSubmit={async (e) => {
@@ -194,10 +194,12 @@ export function SmaStrategySettings() {
       ) : config ? (
         // Same height as the name form, so switching to Research does not shift the page.
         <p className="mb-2 flex min-h-[3.75rem] items-end text-xs text-slate-400">
-          The research desk always trades practice money next to the live bots; it has no name of its own.
+          {desk === "mcx"
+            ? "The MCX desk trades MCX commodity futures with practice money. Quantity is in lots, times run to MCX's evening close, and checks that read NSE data (Most active, Nifty, 52-week high) have nothing to read here."
+            : "The research desk always trades practice money next to the live bots; it has no name of its own."}
         </p>
       ) : null}
-      {config ? (
+      {config && desk !== "mcx" ? (
         <div className="mb-2">
           <CopySettings key={desk} to={desk} bots={bots} onCopied={load} />
           <SettingsTransfer bots={bots} onImported={load} />
@@ -211,7 +213,7 @@ export function SmaStrategySettings() {
         <p className="text-sm text-slate-400">Loading the strategy settings…</p>
       )}
       <p className="mt-2 text-xs text-slate-400">
-        <a href={desk === "research" ? "/terminal/?desk=research" : "/terminal/"} className="text-sky-300 underline-offset-2 hover:underline">
+        <a href={desk === "research" || desk === "mcx" ? `/terminal/?desk=${desk}` : "/terminal/"} className="text-sky-300 underline-offset-2 hover:underline">
           Back to the terminal
         </a>
       </p>

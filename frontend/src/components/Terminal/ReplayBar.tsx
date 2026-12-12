@@ -5,12 +5,17 @@ import { useEffect, useState, type FormEvent } from "react";
 import { ChevronsLeft, ChevronsRight, History, Loader2, Pause, Play, Plus, RotateCcw, Square } from "lucide-react";
 import clsx from "clsx";
 import { money } from "@/lib/format";
-import { smaApi, replayActive, replayStartBody, type ReplayInfo, type ResumableRun } from "@/lib/smaApi";
+import { MCX_REPLAY_BOT, smaApi, replayActive, replayStartBody, type ReplayInfo, type ResumableRun } from "@/lib/smaApi";
 import { gateBacktest, gateNote } from "@/lib/backtestGate";
 
 const HIDE_KEY = "replay.resumeHidden";
 const SESSION_START = 9 * 60 + 15;
 const SESSION_END = 15 * 60 + 30;
+/** The minute a replayed day ends: 15:30 for stocks, MCX's close (23:30 / 23:55) for an MCX backtest (`session_end`). */
+function endMinute(info: ReplayInfo | null | undefined): number {
+  const m = /^(\d{2}):(\d{2})$/.exec(info?.session_end ?? "");
+  return m ? Number(m[1]) * 60 + Number(m[2]) : SESSION_END;
+}
 
 /** "05 Oct" from YYYY-MM-DD. */
 function shortDay(iso: string): string {
@@ -73,7 +78,7 @@ export function replayProgress(info: ReplayInfo | null): number {
   if (!info) return 0;
   if (info.status === "FINISHED") return 1;
   const clock = clockParts(info.clock ?? null);
-  const dayProgress = clock ? Math.min(1, Math.max(0, (clock.minute - SESSION_START) / (SESSION_END - SESSION_START))) : 0;
+  const dayProgress = clock ? Math.min(1, Math.max(0, (clock.minute - SESSION_START) / (endMinute(info) - SESSION_START))) : 0;
   const daysTotal = info.days_total ?? 1;
   return daysTotal > 1 ? Math.min(1, ((info.day_index ?? 0) + dayProgress) / daysTotal) : dayProgress;
 }
@@ -81,7 +86,7 @@ export function replayProgress(info: ReplayInfo | null): number {
 const hhmm = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
 
 /**
- * Rewind / fast-forward on the replayed day: a slider from 09:15 to 15:30 plus ± 5 / 15 minute buttons. Forward
+ * Rewind / fast-forward on the replayed day: a slider from 09:15 to 15:30 (MCX: to its close) plus ± 5 / 15 minute buttons. Forward
  * fast-forwards on the same 10-second grid (same trades, only real time skipped); back replays the day from its
  * first candle up to there (its trades after that point go). The pause state is kept.
  */
@@ -94,7 +99,7 @@ export function ReplayScrub({ info, onChanged, compact = false }: { info: Replay
   const can = (info.status === "PLAYING" || info.status === "PAUSED") && !info.seeking;
   const value = drag ?? now;
   const seek = async (minute: number) => {
-    const target = Math.min(SESSION_END - 1, Math.max(SESSION_START, Math.round(minute)));
+    const target = Math.min(endMinute(info) - 1, Math.max(SESSION_START, Math.round(minute)));
     setDrag(null);
     if (target === now || !can) return;
     setBusy(true);
@@ -120,7 +125,7 @@ export function ReplayScrub({ info, onChanged, compact = false }: { info: Replay
       <input
         type="range"
         min={SESSION_START}
-        max={SESSION_END - 1}
+        max={endMinute(info) - 1}
         step={1}
         value={value}
         disabled={!can || busy}
@@ -201,7 +206,7 @@ export function ReplayChip({ info, onChanged }: { info: ReplayInfo; onChanged?: 
                 if (minute == null) return;
                 setBusy(true);
                 smaApi
-                  .replayControl("seek", undefined, hhmm(Math.min(SESSION_END - 1, Math.max(SESSION_START, minute))))
+                  .replayControl("seek", undefined, hhmm(Math.min(endMinute(info) - 1, Math.max(SESSION_START, minute))))
                   .then((next) => onChanged?.(next))
                   .catch(() => undefined)
                   .finally(() => setBusy(false));
@@ -380,6 +385,8 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
   const [msg, setMsg] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  // The MCX desk's backtests (backend mcx_replay.py): MCX's hours, no "as armed" log and no stock-bot hand-offs.
+  const mcx = bot === MCX_REPLAY_BOT;
   // While a backtest plays, "New backtest" opens the start form under the bar (the busy question then asks).
   const [newOpen, setNewOpen] = useState(false);
   const active = replayActive(info);
@@ -452,18 +459,18 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
     e.preventDefault();
     const args = [
       day,
-      asArmed ? "09:15" : start,
+      asArmed && !mcx ? "09:15" : start,
       speed,
       endDay && endDay !== day ? endDay : undefined,
       undefined,
       bot,
-      asArmed,
-      playHandoffs,
+      asArmed && !mcx,
+      playHandoffs && !mcx,
       "replay",
     ] as const;
     const days = endDay && endDay !== day ? `${day} → ${endDay}` : day;
     void gated(
-      `replay ${days}${asArmed ? " as armed live" : ` of the ${armedCount} armed stock(s)`}`,
+      `replay ${days}${asArmed && !mcx ? " as armed live" : ` of the ${armedCount} armed ${mcx ? "commodity(ies)" : "stock(s)"}`}`,
       { path: "/api/replay/start", payload: replayStartBody(...args) },
       () => smaApi.replayStart(...args),
     );
@@ -515,7 +522,7 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
                 type="time"
                 value={start}
                 min="09:15"
-                max="15:14"
+                max={mcx ? "23:15" : "15:14"}
                 onChange={(e) => setStart(e.target.value)}
                 className="min-h-9 rounded-md border border-white/15 bg-black/30 px-2 font-mono text-sm normal-case tracking-normal text-slate-100 [color-scheme:dark]"
               />
@@ -533,6 +540,8 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
                 <option value={300}>300×</option>
               </select>
             </label>
+            {mcx ? null : (
+            <>
             <label
               className="flex min-h-9 items-center gap-1.5 self-end text-xs text-slate-200"
               title="Replay the stocks this bot had armed on those days, each one only from the time it was armed live until it was taken off (see the Arm log). Starts at 09:15; the armed list on screen is not used."
@@ -557,9 +566,11 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
               />
               Play hand-offs (Bot 2 / Bot 3)
             </label>
+            </>
+            )}
             <button
               type="submit"
-              disabled={busy || live || (armedCount === 0 && !asArmed)}
+              disabled={busy || live || (armedCount === 0 && !(asArmed && !mcx))}
               className="flex min-h-9 items-center gap-1.5 rounded-md bg-violet-500 px-3 text-sm font-semibold text-white hover:bg-violet-400 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {busy ? <Loader2 size={14} aria-hidden className="animate-spin" /> : <Play size={14} aria-hidden />}
@@ -568,12 +579,24 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
             <p className="basis-full text-xs leading-snug text-slate-400">
               {live
                 ? `Switch ${botName ?? "this bot"} to PAPER to replay its settings. `
+                : mcx
+                  ? armedCount === 0
+                    ? "Arm at least one commodity in the Commodities panel first. "
+                    : `Replays the ${armedCount} armed commodit${armedCount > 1 ? "ies" : "y"} with the MCX desk's settings, each day from 09:15 to MCX's close (23:30 or 23:55 IST). `
                 : asArmed
                   ? `Replays the stocks ${botName ?? "this bot"} had armed on those days, each only while it was armed live (see the Arm log), from 09:15. `
                   : armedCount === 0
                   ? "Arm at least one stock in the Stocks panel first. "
                   : `Replays the ${armedCount} armed stock${armedCount > 1 ? "s" : ""} with ${botName ? `${botName}'s` : "your current"} settings. `}
-              {open ? (
+              {open && mcx ? (
+                <>
+              The bot trades each MCX day as it would live (signals, checks, stop, target, your cut-off and square-off
+              times), in lots with MCX&apos;s charges, then moves to the next weekday. A range is up to 90 days. Candles are
+              Groww&apos;s 1-minute MCX candles of each commodity&apos;s current contract when the desk&apos;s Groww login serves MCX;
+              without it the run plays simulated prices and says so. Each run is saved in the Backtests tab; its trades
+              go to the REPLAY book and never touch the MCX desk&apos;s own book. Nothing is ever sent to Groww.
+                </>
+              ) : open ? (
                 <>
               The bot trades each day as it would live (crosses, filters, stop, target, 15:00 cut-off, 15:15
               square-off), then moves to the next trading day; weekends and holidays are skipped. A range is up to 90
@@ -753,7 +776,10 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
             {info?.symbols.length ? `${info.symbols.join(", ")} · ` : ""}practice only — no orders reach Groww
           </span>
         )}
-        <span>{multi && info?.date && info?.end_date ? `${info.days?.[0] ?? info.date} → ${info.end_date}` : "09:15 → 15:30"}</span>
+        <span>
+          {info?.market === "MCX" ? `MCX · ${info.feed === "GROWW" ? "Groww candles" : "simulated prices"} · ` : ""}
+          {multi && info?.date && info?.end_date ? `${info.days?.[0] ?? info.date} → ${info.end_date}` : `09:15 → ${info?.session_end ?? "15:30"}`}
+        </span>
       </div>
       {info?.chain && Object.keys(info.chain.on_bot).length ? (
         <p className="mt-1 text-xs text-sky-200" title="Hand-offs played in this backtest: these stocks now trade with the named bot's settings.">

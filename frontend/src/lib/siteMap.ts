@@ -50,6 +50,7 @@ export const MAIN_PAGES: SitePage[] = [
     about: "The bots: start and stop them, the stocks they trade, the chart, today's trades and backtests.",
     parts: [
       { href: "/terminal/?desk=research", label: "Research desk", about: "A second practice bot that runs next to the live one." },
+      { href: "/terminal/?desk=mcx", label: "MCX desk", about: "The same bot, strategies and chart on MCX commodity futures. Practice money only." },
       { href: "/terminal/compare", label: "Compare backtests", about: "Up to 8 backtest runs side by side." },
       { href: "/terminal/best-stocks", label: "Best stocks across backtests", about: "The stocks that made money on every day and strategy." },
     ],
@@ -118,7 +119,16 @@ export const MENU_GROUPS: SiteGroup[] = [
       { href: "/chart", label: "Charts", icon: LineChart, about: "A price chart of any stock with indicators and candle patterns." },
       { href: "/movers", label: "Movers", icon: Zap, about: "Today's biggest gainers and losers." },
       { href: "/options", label: "Options", icon: Layers, about: "Option chain of an index or stock, with a practice book." },
-      { href: "/mcx", label: "MCX", icon: Flame, about: "Auto-trades gold, silver, crude oil and other MCX futures. Practice money only." },
+      {
+        href: "/mcx",
+        label: "MCX",
+        icon: Flame,
+        about: "Auto-trades gold, silver, crude oil and other MCX futures. Practice money only.",
+        parts: [
+          { href: "/terminal/?desk=mcx", label: "MCX desk (SMA terminal)", about: "Commodities with the stock bots' strategies, chart, settings and blotter." },
+          { href: "/mcx/scan", label: "MCX scanner", about: "Every commodity's trend, crosses and what a move costs for one lot." },
+        ],
+      },
       { href: "/us", label: "US", icon: Globe, about: "The SMA cross on US stocks. Practice money only." },
       { href: "/scanner", label: "Scanner", icon: Radar, about: "The ORB desk's stock scanner." },
     ],

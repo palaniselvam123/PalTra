@@ -23,7 +23,7 @@ export function PnlMetricsRow({ state }: { state: SmaState | null }) {
     return () => document.removeEventListener("mousedown", onDown);
   }, [open]);
 
-  const book = state?.mode === "LIVE" ? "Live book" : state?.mode === "RESEARCH" ? "Research book" : "Paper book";
+  const book = state?.mode === "LIVE" ? "Live book" : state?.mode === "RESEARCH" ? "Research book" : state?.mode === "MCX" ? "MCX book" : "Paper book";
   const trades = k?.trades ?? 0;
   // Wins counted before charges, like the P&L shown (older servers: after charges).
   const wins = k?.gross_wins ?? k?.wins ?? 0;
