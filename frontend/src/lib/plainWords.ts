@@ -237,6 +237,30 @@ export const PLAIN_WORDS: Record<string, PlainWord> = {
     example: "The running total reached ₹8,000, fell to ₹5,000, then rose again: the biggest drop was ₹3,000.",
     why: "It tells you how painful the strategy gets, not just how it ends.",
   },
+  walk_forward: {
+    term: "Walk-forward",
+    means: "Pick the best settings on one stretch of days, then trade the next stretch with them, days the choice never saw. Move forward and repeat. Only the second stretches count.",
+    example: "Tune on days 1-20, trade days 21-25 with the winner; tune on days 6-25, trade days 26-30; and so on.",
+    why: "A setting always looks good on the days it was chosen on. Days it has not seen show what it is really worth.",
+  },
+  overfitting: {
+    term: "Chance it is luck (overfitting)",
+    means: "Try enough settings and one will look great by accident. This number is how often the best pick on one half of the days landed in the worse half of all the settings on the other half.",
+    example: "50% = choosing is a coin toss. Under 30% = the best pick usually stays good.",
+    why: "It tells you whether to trust the choosing itself, not just one result.",
+  },
+  sharpe: {
+    term: "Sharpe ratio (steadiness)",
+    means: "The average day's profit divided by how much the days swing. Higher = steadier profit. Here it is per day, not per year.",
+    example: "₹1,000 a day on average with days swinging ₹4,000 either way = 0.25.",
+    why: "A big total from two lucky days scores low; a smaller total earned on most days scores high.",
+  },
+  bootstrap: {
+    term: "Redrawn months",
+    means: "The real unseen days are drawn again at random, 2,000 times, to make 2,000 possible months. It shows the range a month can land in, not one number.",
+    example: "72% of the months end in profit; a bad month loses ₹18,000; the biggest drop in a bad month is ₹30,000.",
+    why: "Next month will not repeat last month. This shows how good and how bad it can reasonably get.",
+  },
   per_trade: {
     term: "Per trade (average)",
     means: "The average profit or loss of one trade.",

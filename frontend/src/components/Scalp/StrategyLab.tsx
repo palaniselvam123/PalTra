@@ -23,6 +23,7 @@ import {
 import { gateBacktest, gateNote } from "@/lib/backtestGate";
 import { lastClosedWeekdays } from "@/lib/tradingDays";
 import { NewTag } from "@/components/ui/NewTag";
+import { handToWalkForward, plainChanges } from "@/lib/walkForwardHandover";
 import { settingLabel } from "@/lib/settingLabels";
 import { GuideBar } from "./GuideBar";
 import { LabIndicators, isIndicatorRule } from "./LabIndicators";
@@ -746,6 +747,24 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
                     <Check size={13} /> Apply to bot <NewTag id="lab-apply-bot" link={false} />
                   </button>
                 </span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  title="The lab chose these rules on the same days it shows the result for. Walk-forward replays them through the real bot next to the bot as it is now and judges only days the choice never saw. Opens the Walk-forward tab with these rules, stocks and days filled in; nothing starts until you press Start there."
+                  onClick={() =>
+                    handToWalkForward({
+                      from: `Strategy lab run${job.label ? ` "${job.label}"` : ""}`,
+                      bot: Math.min(4, job.bot),
+                      symbols: ((choice.symbols ?? []).filter((x) => x !== NO_STOCK).length ? (choice.symbols ?? []).filter((x) => x !== NO_STOCK) : job.symbols).slice(0, 24),
+                      date: job.first,
+                      end_date: job.last,
+                      sets: [{ label: "The lab's rules", changes: plainChanges(result.settings as Record<string, unknown>) }],
+                    })
+                  }
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-md px-3 text-xs font-semibold text-slate-200 ring-1 ring-inset ring-slate-600 hover:bg-slate-800 disabled:opacity-50"
+                >
+                  Test walk-forward <NewTag id="walk-forward" link={false} />
+                </button>
                 <label
                   className="inline-flex items-center gap-1.5 text-xs text-slate-300"
                   title="Off: only the lab's switches change on the bot; its other settings (entry mode, pullbacks, smart stop, hand-offs…) stay and play in the replay too. On: every other strategy setting goes back to its default first and the lab's numbers are put on, so the replay trades only what the lab tested. The Trade list, PAPER/LIVE, name, per-stock settings and the bot's daily limits (max daily loss, max trades a day) stay."

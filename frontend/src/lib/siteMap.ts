@@ -73,6 +73,7 @@ export const MAIN_PAGES: SitePage[] = [
       { href: "/scalp/#trendhold", label: "Trend hold" },
       { href: "/scalp/#backtest", label: "Backtest" },
       { href: "/scalp/#lab", label: "Strategy lab" },
+      { href: "/scalp/#walkforward", label: "Walk-forward" },
       { href: "/scalp/#sideways", label: "Sideways test" },
       { href: "/scalp/#morningtest", label: "Morning test" },
       { href: "/scalp/#afterclose", label: "After the close" },

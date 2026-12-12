@@ -63,6 +63,7 @@ import tsl_calc as tsl_calc_mod
 import regime_study
 import second_candle
 import trend_hold
+import walk_forward
 import miss_follow
 import miss_tune
 import wait_agree
@@ -199,6 +200,7 @@ from strategy_engine import (
     StrategyEngine,
     attach_market_prices,
     apply_trade_sources,
+    config_row,
     is_nse_symbol,
     trade_names,
     trade_sources,
@@ -645,6 +647,7 @@ def _boot_backtest_server() -> asyncio.Task:
     backtest_server.add_busy_check(lambda: strategy_lab.lab().running)
     backtest_server.add_busy_check(lambda: second_candle.test().running)
     backtest_server.add_busy_check(lambda: trend_hold.test().running)
+    backtest_server.add_busy_check(lambda: walk_forward.runner().running)
     backtest_server.add_busy_check(lambda: own_exit.learner().running)
     backtest_server.add_busy_check(lambda: wait_agree.test().running)
     backtest_server.add_busy_check(lambda: morning_study.study().running)
@@ -791,6 +794,7 @@ def stop_engine() -> None:
         _skip_save_task.cancel()
     scan_checker.stop("Stopped: the app is shutting down.")
     scan_worker.shutdown()
+    walk_forward.runner().shutdown()
     engine.stop()
     research_engine.stop()
     mcx_engine.stop()
@@ -8322,6 +8326,168 @@ async def trend_hold_start(body: TrendHoldStart):
         raise HTTPException(400, str(exc)) from exc
     out["params"]["bot_name"] = getattr(cfg, "bot_name", None) or f"Bot {body.bot}"
     return out
+
+
+class WalkForwardParam(BaseModel):
+    field: str = Field(min_length=1, max_length=64)
+    values: list[bool | int | float | str] = Field(min_length=1, max_length=walk_forward.MAX_VALUES)
+
+
+class WalkForwardSet(BaseModel):
+    label: str = Field(default="", max_length=80)
+    changes: dict[str, bool | int | float | str]
+
+
+class WalkForwardStart(BaseModel):
+    bot: int = Field(default=1, ge=1, le=4)
+    symbols: list[str] = Field(default_factory=list, max_length=walk_forward.MAX_STOCKS)  # [] = the bot's armed stocks
+    date: str
+    end_date: str
+    params: list[WalkForwardParam] = Field(default_factory=list, max_length=walk_forward.MAX_PARAMS)
+    sets: list[WalkForwardSet] = Field(default_factory=list, max_length=walk_forward.MAX_CANDIDATES)
+    train: int = Field(default=20, ge=3, le=100)
+    test: int = Field(default=5, ge=1, le=60)
+    mode: Literal["ROLLING", "ANCHORED"] = "ROLLING"
+    judge: Literal["SHARPE", "NET"] = "SHARPE"
+    step: Literal["EXACT", "FAST"] = "EXACT"
+    max_candidates: int = Field(default=walk_forward.DEFAULT_CANDIDATES, ge=2, le=walk_forward.MAX_CANDIDATES)
+    workers: int = Field(default=0, ge=0, le=64)
+    label: str = Field(default="", max_length=80)
+
+
+def _wf_base(bot: int) -> dict:
+    """A bot's settings row as plain values (never changed by a search)."""
+    if bot in EXTRA_BOTS:
+        ensure_bot_config(bot)
+    row = config_row(1 if bot == 1 else bot + 1)
+    return json.loads(json.dumps(row, default=str))
+
+
+def _wf_check(base: dict):
+    """A candidate's changes as Save would take them, or None for a set Save would refuse."""
+    allowed = set(ConfigUpdate.model_fields) - COPY_SKIP
+
+    def check(changes: dict, alone: bool = False) -> dict | None:
+        if any(k not in allowed for k in changes):
+            return None
+        try:
+            checked = ConfigUpdate(**changes).model_dump(exclude_unset=True)
+            for name in ("square_off_time", "entry_cutoff_time"):
+                if name in checked:
+                    _validate_hhmm(checked[name], name)
+        except (ValidationError, HTTPException):
+            return None
+        if alone:
+            return checked  # one value on its own: only the form's own bounds (the pair is judged per set)
+        merged = {**base, **checked}
+        try:
+            if int(merged.get("sma_fast") or 0) >= int(merged.get("sma_slow") or 0):
+                return None  # the fast line must be the shorter one
+        except (TypeError, ValueError):
+            return None
+        return checked
+
+    return check
+
+
+def _wf_fetch():
+    async def fetch(name, start, end):
+        return await fetch_frame(_history_broker(), name, start, end)
+
+    return fetch
+
+
+def _wf_hours() -> None:
+    _refuse_when_paused()
+    if server_role.is_desk() and market_is_open() and not desk_market_hours_free():
+        raise HTTPException(409, "During market hours run the walk-forward search on the backtest server, so it never shares the bots' Groww limit or CPU.")
+
+
+@app.get("/api/walk-forward")
+async def walk_forward_get(bot: int = 1):
+    """Walk-forward optimiser (walk_forward.py): the searches saved, the settings it offers with the bot's values
+    now, and the bot's armed stocks. Read-only."""
+    if bot not in (1, *EXTRA_BOTS):
+        raise HTTPException(404, f"No bot {bot}")
+    out = walk_forward.runner().view()
+    base = await asyncio.to_thread(_wf_base, bot)
+    out["bot"] = bot
+    out["now"] = {k["field"]: base.get(k["field"]) for k in walk_forward.KNOBS}
+    out["armed"] = [s for s in (base.get("trade_symbols") or "").split(",") if s]
+    return out
+
+
+@app.post("/api/walk-forward/start")
+async def walk_forward_start(body: WalkForwardStart):
+    """Search a bot's settings over the real replay engine and judge the answer on days it was not tuned on. Every
+    candidate is replayed on every day in worker processes with throw-away books; practice money, no order, nothing
+    armed and no bot's settings changed. Same hours rule as the other research tests."""
+    _wf_hours()
+    try:
+        first, last = dt.date.fromisoformat(body.date), dt.date.fromisoformat(body.end_date)
+    except ValueError as exc:
+        raise HTTPException(400, "Dates must be YYYY-MM-DD.") from exc
+    if last >= dt.datetime.now(IST).date():
+        raise HTTPException(400, "Only finished days can be searched: the last day must be before today.")
+    base = await asyncio.to_thread(_wf_base, body.bot)
+    symbols = [s.strip().upper() for s in body.symbols if (s or "").strip()]
+    if not symbols:
+        symbols = [s for s in (base.get("trade_symbols") or "").split(",") if s][: walk_forward.MAX_STOCKS]
+    bad = [s for s in symbols if not is_nse_symbol(s)]
+    if bad:
+        raise HTTPException(400, f"{', '.join(bad[:5])} is not an NSE trading symbol")
+    check = _wf_check(base)
+    for p in body.params:
+        if p.field not in set(ConfigUpdate.model_fields) - COPY_SKIP:
+            raise HTTPException(400, f"{p.field} is not a strategy setting that can be searched.")
+        for v in p.values:
+            if check({p.field: v}, alone=True) is None:
+                raise HTTPException(400, f"{p.field}: {v} is not a value the settings form takes.")
+    labels = {k["field"]: k["label"] for k in walk_forward.KNOBS}
+    try:
+        job = walk_forward.new_job(
+            bot=body.bot, base=base, symbols=symbols, first=first, last=last,
+            params=[p.model_dump() for p in body.params], sets=[s.model_dump() for s in body.sets],
+            train=body.train, test=body.test, mode=body.mode, judge=body.judge, step=body.step,
+            max_candidates=body.max_candidates, workers=body.workers, label=body.label, labels=labels, check=check,
+        )
+        job["bot_name"] = base.get("bot_name") or f"Bot {body.bot}"
+        walk_forward.runner().start(job, _wf_fetch())
+    except walk_forward.Refused as exc:
+        raise HTTPException(409 if "already running" in str(exc) else 400, str(exc)) from exc
+    return walk_forward.runner().brief(job)
+
+
+@app.post("/api/walk-forward/stop")
+async def walk_forward_stop():
+    """Stop after the replays in flight; what is done is kept and Resume plays only the rest."""
+    walk_forward.runner().stop()
+    return {"ok": True}
+
+
+@app.post("/api/walk-forward/{job_id}/resume")
+async def walk_forward_resume(job_id: int):
+    _wf_hours()
+    try:
+        job = walk_forward.runner().resume(job_id, _wf_fetch())
+    except walk_forward.Refused as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return walk_forward.runner().brief(job)
+
+
+@app.get("/api/walk-forward/{job_id}")
+async def walk_forward_detail(job_id: int):
+    out = await asyncio.to_thread(walk_forward.runner().detail, job_id)
+    if out is None:
+        raise HTTPException(404, "That search is not saved any more.")
+    return out
+
+
+@app.delete("/api/walk-forward/{job_id}")
+async def walk_forward_delete(job_id: int):
+    if not walk_forward.runner().delete(job_id):
+        raise HTTPException(409, "That search is running or already gone.")
+    return {"ok": True}
 
 
 class WaitAgreeStart(BaseModel):

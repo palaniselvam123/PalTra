@@ -1280,6 +1280,52 @@ export type TrendHoldStart = {
   phase_min: number; side: "BOTH" | "UP" | "DOWN"; minutes: number; candles: "NORMAL" | "HA"; first: string; last: string;
   every_min: number; square_off: string; qty: number; price_min: number; price_max: number; max_day: number;
 };
+export type WfValue = boolean | number | string;
+export type WfKnob = { field: string; label: string; group: string; values: WfValue[] };
+export type WfCandidate = {
+  changes: Record<string, WfValue>; label: string; index?: number; total?: number; per_day?: number; sharpe?: number;
+  drawdown?: number; green_pct?: number; picked?: number; trades?: number; gross?: number;
+};
+export type WfFold = {
+  train: [number, number]; test: [number, number]; pick: number; train_per_day: number; test_total: number;
+  test_per_day: number; base_total: number; test_rank: number; of: number;
+};
+export type WfReport = {
+  verdict: "LIKELY" | "UNSURE" | "LUCK" | "FEW"; why: string[]; oos_psr: number | null;
+  walk: {
+    folds: WfFold[]; oos: (number | null)[]; tested_days: number; total: number; per_day: number; sharpe: number;
+    drawdown: number; green_pct: number; base_total: number; base_drawdown: number; tuned_per_day: number;
+    efficiency: number | null; picks: number[]; next: number; next_from: [number, number] | null;
+  };
+  pbo: { pbo: number; splits: number; blocks: number; profit_after_pct: number; median_logit: number } | null;
+  deflated: { best: number; sharpe: number; luck_sharpe: number; tries: number; days: number; dsr: number | null } | null;
+  bootstrap: {
+    horizon: number; paths: number; block: number; profit_pct: number; total_p5: number; total_p50: number;
+    total_p95: number; drawdown_p50: number; drawdown_p95: number;
+  } | null;
+};
+export type WfStatus = "RUNNING" | "DONE" | "STOPPED" | "INTERRUPTED" | "FAILED";
+export type WfBrief = {
+  id: number; status: WfStatus; note: string; bot: number; label: string; symbols: string[]; days: string[];
+  train: number; test: number; mode: "ROLLING" | "ANCHORED"; judge: "SHARPE" | "NET"; step: "EXACT" | "FAST";
+  created: string; finished: string | null; done: number; total: number; workers: number; eta_sec: number | null;
+  per_replay_sec: number | null; grid: { grid: number; sampled: boolean; dropped?: number } | null; skipped: string[];
+  candidates: number; verdict: WfReport["verdict"] | null; answer: string | null;
+};
+export type WfJob = Omit<WfBrief, "candidates" | "verdict" | "answer"> & {
+  bot_name?: string; asked_days: string[]; params: { field: string; values: WfValue[] }[]; candidates: WfCandidate[];
+  report: WfReport | null; answer: string[] | null; failed: string[]; net?: (number | null)[][]; trades?: (number | null)[][];
+};
+export type WfView = {
+  running: boolean; jobs: WfBrief[]; knobs: WfKnob[]; bot: number; now: Record<string, WfValue | null>; armed: string[];
+  limits: { stocks: number; candidates: number; replays: number; range_days: number; min_days: number; params: number; values: number; default_candidates: number };
+  workers: number; cpus: number;
+};
+export type WfStart = {
+  bot: number; symbols: string[]; date: string; end_date: string; params: { field: string; values: WfValue[] }[];
+  sets: { label: string; changes: Record<string, WfValue> }[]; train: number; test: number; mode: "ROLLING" | "ANCHORED";
+  judge: "SHARPE" | "NET"; step: "EXACT" | "FAST"; max_candidates: number; workers: number; label: string;
+};
 export type TrendHoldChart = { symbol: string; day: string; minutes: [number, number, number, number, number][]; seconds: [number, number][] };
 export type SecondCandleView = {
   status: "IDLE" | "RUNNING" | "DONE" | "FAILED";
@@ -4243,6 +4289,12 @@ export const smaApi = {
   ownExit: (rows = true) => request<OwnExitView>(`/api/own-exit${rows ? "" : "?rows=false"}`, undefined, 30000, false),
   ownExitStart: (body: OwnExitStart) => request<OwnExitView>("/api/own-exit/start", { method: "POST", body: JSON.stringify(body) }, 20000, false),
   ownExitStop: () => request<OwnExitView>("/api/own-exit/stop", { method: "POST" }, 20000, false),
+  walkForward: (bot = 1) => request<WfView>(`/api/walk-forward?bot=${bot}`, undefined, 30000, false),
+  walkForwardJob: (id: number) => request<WfJob>(`/api/walk-forward/${id}`, undefined, 30000, false),
+  walkForwardStart: (body: WfStart) => request<WfBrief>("/api/walk-forward/start", { method: "POST", body: JSON.stringify(body) }, 30000, false),
+  walkForwardStop: () => request<{ ok: boolean }>("/api/walk-forward/stop", { method: "POST" }, 20000, false),
+  walkForwardResume: (id: number) => request<WfBrief>(`/api/walk-forward/${id}/resume`, { method: "POST" }, 30000, false),
+  walkForwardDelete: (id: number) => request<{ ok: boolean }>(`/api/walk-forward/${id}`, { method: "DELETE" }, 20000, false),
   trendHoldChart: (symbol: string, day: string, start: string, end: string, seconds: boolean) =>
     request<TrendHoldChart>(
       `/api/trend-hold/chart?symbol=${encodeURIComponent(symbol)}&day=${day}&start=${start}&end=${end}&seconds=${seconds}`,
