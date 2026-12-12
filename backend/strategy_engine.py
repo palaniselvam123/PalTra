@@ -6376,8 +6376,9 @@ class StrategyEngine:
                 reason = "TARGET_HIT"
         if not hit:
             return
-        await self._exit_now(cfg, fill_price, reason, only=pos)
-        if reason in stop_handoff.STOP_REASONS and self.positions.get(symbol) is None:
+        closed = await self._exit_now(cfg, fill_price, reason, only=pos)
+        # Only a stop this call booked moves the stock: a trade a Close or Reverse took meanwhile was not a stop-out.
+        if closed and reason in stop_handoff.STOP_REASONS and self.positions.get(symbol) is None:
             await self._stop_handoff(cfg, symbol, pos, float(fill_price))
 
     def _origin_bot(self, symbol: str) -> int | None:
@@ -7594,16 +7595,20 @@ class StrategyEngine:
 
     async def _exit_now(
         self, cfg: BotConfig, fill_price: float, reason: str, gate: bool = True, only: "OpenPosition | None" = None
-    ) -> None:
-        """Close the focused position for a stop, target or Bollinger exit.
+    ) -> bool:
+        """Close the focused position for a stop, target or Bollinger exit. True when this call closed it.
 
         With exits set to AND (exit_join.py) a grouped exit only votes until enough of the group agree.
 
         `only`: the trade the caller judged. The stop watch reads Groww between judging a trade and closing it, and
         a Close / Reverse / hand-off order can close that trade and open another on the stock meanwhile; the new
-        one must not be booked closed for the old one's stop."""
+        one must not be booked closed for the old one's stop. Without it the trade held when this is called is the
+        one judged: the wait for the order lock is such a gap too."""
         if only is not None and self.position is not only:
-            return
+            return False
+        if only is None:
+            only = self.position
+        closed = False
         if gate and self.position is not None and exit_join.in_group(cfg, reason):
             symbol = (cfg.symbol or self._focus or "").upper()
             done, text = exit_join.vote(
@@ -7611,7 +7616,7 @@ class StrategyEngine:
             )
             if not done:
                 self._signals[symbol] = f"{symbol} {reason} exit noted, holding {self.position.direction} — {text}"
-                return
+                return False
             self._signals[symbol] = f"{symbol} {text}: closed on {reason}"
         if gate and self.position is not None:
             symbol = (cfg.symbol or self._focus or "").upper()
@@ -7621,12 +7626,12 @@ class StrategyEngine:
                     f"{symbol} {reason} exit held, holding {self.position.direction} — executed volume does not "
                     f"confirm it: {held}"
                 )
-                return
+                return False
         async with self.lock:
             if self.position is None or self.inflight:
-                return
+                return False
             if only is not None and self.position is not only:
-                return
+                return False
             self.inflight = "TRANSIT"
             try:
                 if reason not in _STOP_FILLS and self.position.sl_order_id:
@@ -7648,11 +7653,12 @@ class StrategyEngine:
                         logger.warning(text)
                         self.last_error = text
                         self._signals[symbol] = text
-                        return
+                        return False
                 # SL already fired (or paper touch). Do not place a reverse.
                 self.position.sl_order_id = ""
                 await self._close_position(self.position, fill_price, reason, self._now(), cfg)
                 self.position = None
+                closed = True
                 self.last_signal = {
                     "TARGET_HIT": "target hit — flat",
                     "GAP_SL_HIT": "moving stop hit — flat",
@@ -7702,6 +7708,7 @@ class StrategyEngine:
                 self.inflight = None
         if self._loss_breached(cfg):
             await self._stop_for_loss(cfg)
+        return closed
 
     async def _square_off(self, reason: str, symbols: list[str] | None = None) -> None:
         """Close every held stock (or `symbols`), SQUARE_OFF_PARALLEL at a time, so a panic on five stocks takes as

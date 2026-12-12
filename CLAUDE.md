@@ -3725,6 +3725,10 @@ price from the positions book, read-only), never at the stop trigger unless Grow
   the shared copy the screens read; `direct_order`, `force_order`, `close_symbol`, `reverse_position`, `kill` and
   `answer_review` work on their own, so a news / hand-off / Force order running while the pass waits on Groww can no
   longer move the pass onto its stock.
+- **An exit closes only the trade it was called for** (`_exit_now(..., only=)`, True when it closed it): the stop watch
+  names the trade it judged before waiting on Groww, and every other exit takes the trade held when it is called, so a
+  Close / Reverse / hand-off that swaps the trade while the exit waits (on Groww or on the order lock) is never booked
+  closed for the old one. The stop-loss hand-off follows only a stop that call itself booked.
 - **Every bot exit cancels the exchange stop first** (`_exit_now`: every reason but `_STOP_FILLS`, the stop's own
   fills, `SOLD_ON_GROWW` and `STOP_LOST`). `_cancel_sl_verified` raises `SlAlreadyFilled` when the stop filled (booked
   at Groww's price as the stop, `_stop_reason`); a cancel not confirmed sends no exit, keeps the stop and sets
