@@ -3719,6 +3719,17 @@ price from the positions book, read-only), never at the stop trigger unless Grow
 - Order-side Groww SDK calls carry `timeout=_ORDER_TIMEOUT_SEC` (8 s; positions 4 s); net quantity and closing price
   read only MIS rows (`_intraday_row`).
 
+**Broker fault simulator** (`backend/tests/groww_chaos.py`, `tests/test_live_chaos.py`; tests only, no network, no real
+order): a fake Groww (`Exchange` keeps the truth: orders, fills, the MIS position; `FakeSdk` is the SDK object under the
+real `GrowwClient`) misbehaves by seed (`Faults`: answers lost after the order went in, refusals, slow / part fills, cancels
+that lag or fail, refused stop changes, failed reads, slow calls, outages, stops the exchange drops, gaps, a sell in the
+Groww app, restart, crash) while random entries, closes, reverses, panics and pauses run next to the real engine's passes on
+a simulated clock (`run_seed(seed, profile)`; same seed = same run). Then every fault is off for `SETTLE_SEC` and `Monitor`
+compares the truth with the bot: DOUBLE_EXIT, SILENT_NAKED, UNTRACKED, PHANTOM, QTY_MISMATCH, UNPROTECTED, WRONG_STOP,
+ORPHAN_ORDER, OPEN_ROWS, PNL_MISMATCH, ENGINE_ERROR. `test_safeguards_that_hold` pins the faults the engine rides out;
+`FOUND` pins one seed per known finding as a strict expected failure (take the marker off with the fix). A soak:
+`CHAOS_SEEDS=2000 CHAOS_PROFILE=default python -m pytest tests/test_live_chaos.py -k soak -s` (profiles in `PROFILES`).
+
 The US practice desk (`app/services/us_desk.py`), the MCX practice desk (`app/services/mcx_desk.py`) and the MCX
 desk on the SMA engine (`backend/mcx_engine.py`) have no order path at all: their fills are local rows.
 
