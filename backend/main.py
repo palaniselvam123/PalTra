@@ -115,6 +115,7 @@ import ema_filter
 import heikin_ashi
 import macd
 import index_check
+import indicator_lib
 import pattern_check
 import loss_guard
 import setups as setups_mod
@@ -837,6 +838,20 @@ class ConfigUpdate(BaseModel):
     cvd_div_lookback: int | None = Field(default=None, ge=cum_delta.MIN_DIV_LOOKBACK, le=cum_delta.MAX_DIV_LOOKBACK)
     # Reverse instead of only closing (reverse_exit.py): CSV of VTURN / TURN / CANDLES / SMALL, "" = off.
     reverse_on_exit: str | None = Field(default=None, max_length=40)
+
+    # Groww's chart indicators as entry checks and exits (indicator_lib.py): CSVs of its keys, "" = off.
+    ind_entry: str | None = Field(default=None, max_length=200)
+    ind_exit: str | None = Field(default=None, max_length=200)
+
+    @field_validator("ind_entry", mode="before")
+    @classmethod
+    def _ind_entry_keys(cls, value):
+        return None if value is None else indicator_lib.clean(value)
+
+    @field_validator("ind_exit", mode="before")
+    @classmethod
+    def _ind_exit_keys(cls, value):
+        return None if value is None else indicator_lib.clean(value, exits=True)
 
     @field_validator("reverse_on_exit", mode="before")
     @classmethod
@@ -2303,6 +2318,8 @@ def _gap_dict(row) -> dict:
         "macd_grow_candles": macd.grow_candles(row),
         "macd_shrink_exit": macd.shrink_on(row),
         "macd_shrink_candles": macd.shrink_candles(row),
+        "ind_entry": ",".join(indicator_lib.entry_keys(row)),
+        "ind_exit": ",".join(indicator_lib.exit_keys(row)),
         "pc_entry": pattern_check.entry_on(row),
         "pc_exit": pattern_check.exit_on(row),
         "pc_minutes": int(getattr(row, "pc_minutes", 0) or 0),
@@ -7589,8 +7606,17 @@ async def strategy_lab_get():
     return {**strategy_lab.lab().view(), "rules": _lab_rules()}
 
 
+@app.get("/api/indicators")
+async def indicators_get():
+    """Groww's chart indicators this app can use as entry checks and exits (indicator_lib.py): what each one is and
+    how it is read. Read-only."""
+    return {"indicators": indicator_lib.catalog(), "max": indicator_lib.MAX_KEYS}
+
+
 def _lab_rules() -> dict:
     return {
+        # Groww's chart indicators (their rules are named "i_<key>" in entries / exits): what each is and how it reads.
+        "indicators": indicator_lib.catalog(),
         "entries": [{"name": k, "label": v} for k, v in strategy_lab.ENTRY_CHECKS.items()],
         "exits": [{"name": k, "label": v} for k, v in strategy_lab.EXIT_RULES.items()],
         "stops": [{"name": k, "label": strategy_lab.STOP_LABELS[k]} for k in strategy_lab.STOPS],

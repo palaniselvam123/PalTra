@@ -1082,6 +1082,37 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   (`flow_exit.CONFIRM_REASONS`), counts as an exit for `strategyChecks.noExitOn`. Settings → 2. Checks before entering
   (`StrategyConfigPanel.PatternCheckCard`, anchor `#sma-pattern-check`) and 3. When to exit (`#sma-pattern-exit`), shown
   with the "Indicator checks" or "Candle colour & patterns" style. The Strategy lab does not know them.
+- `backend/indicator_lib.py` – **Groww's chart indicators as entry checks and exits** (owner's request: try every indicator
+  of Groww's chart in the Strategy lab; `ind_entry` / `ind_exit`, CSVs of keys, "" = off by default, at most `MAX_KEYS` 12
+  each; per bot and per stock, PAPER and LIVE, replays too). `CATALOG`: 45 indicators with fixed usual lengths (momentum:
+  CCI, MFI, ROC, Momentum, Stochastic, Stochastic RSI, Williams %R, Awesome Oscillator, TRIX, TSI, SMI Ergodic, Ultimate
+  Oscillator, Chande Momentum, DPO, Coppock, KST, Relative Vigor, Fisher, Connors RSI, Relative Volatility, Price
+  Oscillator, Majority Rule; trend: +DI / -DI, Aroon, Vortex, Parabolic SAR, Ichimoku, Donchian, Keltner, Hull MA, Double /
+  Triple EMA, Linear Regression Slope, McGinley, KAMA, Smoothed MA; volume: OBV, Chaikin Money Flow, PVT, Elder's Force,
+  Ease of Movement, VWMA, Accumulation / Distribution, Chaikin Oscillator; regime: Choppiness Index, entry only), each
+  with `about` (what it is for) and `reads` (how it is read). `read(frame, keys)` gives per closed candle (bullish,
+  bearish) arrays, looking back only (`tests/test_indicator_lib.py` checks no look-ahead); volume = the shares of each
+  candle (`derive_minute_volume`). **Entry check**: `StrategyEngine._entry_checks` (next to the candle-pattern check, joins
+  `entry_block`, so late entry can retry) → `entry_reason` on the bot's closed candles: every ticked indicator must agree
+  with the signal's side on the signal candle ("Indicators: … not bullish"). **Exit**: `_watch_indicator_exit` (held-stock
+  loop, after the candle-pattern exit), once per `_exit_frame` candle closed after the entry (`pos.ind_bar`), closes when a
+  ticked indicator turns against the signal side (against now, not on the candle before; `exit_note`): `INDICATOR_EXIT`
+  via `_exit_now` (LIVE stop cancelled first; a LIVE position restored without its stop id is left to that stop).
+  Confirmable by the executed volume (`flow_exit.CONFIRM_REASONS`), counts as an exit for `strategyChecks.noExitOn`, not
+  grouped in "How exits combine". Direct orders never read it. `GET /api/indicators` (the catalogue). Settings → 2. Checks
+  before entering (`components/Settings/ChartIndicatorPicker.tsx`, anchor `#sma-indicators`) and 3. When to exit
+  (`#sma-indicator-exit`), shown with the "Indicator checks" style. **Strategy lab**: every indicator is an entry check and
+  (with a direction) an exit named `i_<key>` (`strategy_lab.IND`; `_Series.ind` / `ind_turn`, `settings_for_choice` writes
+  the two CSVs, so "Backtest this" and "Apply to bot" play them; `tests/test_strategy_lab.py` compares lab and
+  ReplayEngine with indicators on), so "What does each rule add?" and the best-found climb include them.
+  `strategy_lab.indicator_combos` (in `recommend`'s `indicators`): on top of the choice with its own indicator checks
+  taken off, each indicator alone, then every pair and three of the best `COMBO_TOP` 8 (`COMBO_ROWS` 15 listed), each
+  with net / trades / win % / return on margin, `delta_net` against no indicators and `holds` (better in both halves of
+  the days, `_split_day` / `_halves`; `best` prefers a set that holds). `recommend`'s `best` carries `holds` too. The
+  lab page's "Groww chart indicators" card (`components/Scalp/LabIndicators.tsx`: Try every indicator, best found with
+  Use it, combinations and singles tables, the pick-by-hand list with what each one is for); the two rule boxes list only
+  the bot's own rules. A run read before has no answers for them (read the days again). The stock research baseline
+  keeps both off.
 - `backend/triple_exit.py` – **Three lines: exit on the fast / medium cross** (owner's request: with SMA 9 / 21 / 50 a
   trade opened on the stack, `closed_candle_cross_triple`, and closed only on the opposite stack, giving back profit;
   `triple_exit`, off by default, read only while `sma_medium` is set; per bot and per stock, PAPER and LIVE, replays too):

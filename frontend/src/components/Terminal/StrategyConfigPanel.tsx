@@ -9,6 +9,7 @@ import { StrategyPresetsInSlot } from "@/components/Settings/StrategyPresets";
 import { TierTag } from "@/components/Settings/SettingsCard";
 import { FreshSetup, Only, SidewaysGuard, StyleCtx, StylePicker, useStyleView } from "@/components/Settings/StylePicker";
 import { NewCountChip, NewTag } from "@/components/ui/NewTag";
+import { ChartIndicatorPicker } from "@/components/Settings/ChartIndicatorPicker";
 import { strategyGroupOf } from "@/lib/features";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
@@ -457,6 +458,8 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
     macd_shrink_candles: Math.min(5, Math.max(1, Math.round(Number(form.macd_shrink_candles ?? 2)) || 2)),
     use_index: Boolean(form.use_index),
     index_rule: ["SMA", "DAY", "BOTH"].includes(String(form.index_rule)) ? (String(form.index_rule) as SmaConfig["index_rule"]) : "SMA",
+    ind_entry: String(form.ind_entry ?? ""),
+    ind_exit: String(form.ind_exit ?? ""),
     pc_entry: Boolean(form.pc_entry),
     pc_exit: Boolean(form.pc_exit),
     pc_minutes: PATTERN_CHECK_SIZES.includes(Number(form.pc_minutes ?? 0)) ? Number(form.pc_minutes ?? 0) : 0,
@@ -2299,6 +2302,9 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
           <Only s="ind colour">
           <PatternCheckCard form={form} set={set} isOwn={isOwn} />
           </Only>
+          <Only s="ind">
+          <ChartIndicatorPicker kind="entry" value={form.ind_entry} onChange={(v) => set("ind_entry", v)} own={isOwn("ind_entry") ? <OwnTag /> : null} />
+          </Only>
           <Only s="colour">
           <label className="mt-4 flex items-center gap-2 text-sm text-slate-300">
             <input
@@ -2853,6 +2859,9 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
             Close on a candle pattern against the trade ({patternSizeWords(form)}, {patternSetWords(form)} patterns; set in step 2)
             <NewTag id="pattern-check" />
           </label>
+          </Only>
+          <Only s="ind">
+          <ChartIndicatorPicker kind="exit" value={form.ind_exit} onChange={(v) => set("ind_exit", v)} own={isOwn("ind_exit") ? <OwnTag /> : null} />
           </Only>
           <ExitJoinCard form={form} set={set} isOwn={isOwn} />
           <Only s="turn">
@@ -4384,6 +4393,7 @@ export function activeRules(f: SmaConfig): Rule[] {
     ] ?? "Nifty must go the trade's way"
   );
   check("pc_entry", f.pc_entry, `A ${patternSetWords(f)} candle pattern of the trade's side on the last ${n(f.pc_within, 1) > 1 ? `${n(f.pc_within, 1)} ` : ""}closed ${patternSizeWords(f)}`);
+  check("ind_entry", Boolean(String(f.ind_entry ?? "").trim()), `Chart indicators must agree with the trade's side: ${String(f.ind_entry ?? "").toUpperCase().replace(/,/g, ", ")}`);
   check("use_macd_grow", f.use_macd_grow, `MACD histogram must have grown the trade's way ${n(f.macd_grow_candles, 2)} candle(s) in a row`);
   check("use_cvd", f.use_cvd, `Cumulative delta must have moved the trade's way over the last ${n(f.cvd_lookback, 5)} candles`);
   check("use_supertrend", f.use_supertrend, "Supertrend must point the trade's way");
@@ -4470,6 +4480,8 @@ export function activeRules(f: SmaConfig): Rule[] {
   if (f.macd_exit) add({ group: "exit", key: "macd_exit", text: `Close when MACD ${n(f.macd_fast, 12)}/${n(f.macd_slow, 26)}/${n(f.macd_signal, 9)} crosses its signal line against the trade`, off: { macd_exit: false } });
   if (f.triple_exit && f.sma_medium != null && String(f.sma_medium).trim() !== "")
     add({ group: "exit", key: "triple_exit", text: `Close when SMA ${n(f.sma_fast, 9)} crosses SMA ${f.sma_medium} against the trade`, off: { triple_exit: false } });
+  if (String(f.ind_exit ?? "").trim())
+    add({ group: "exit", key: "ind_exit", text: `Close when a chart indicator turns against the trade: ${String(f.ind_exit).toUpperCase().replace(/,/g, ", ")}`, off: { ind_exit: "" } });
   if (f.pc_exit) add({ group: "exit", key: "pc_exit", text: `Close on a ${patternSetWords(f)} candle pattern against the trade (${patternSizeWords(f)})`, off: { pc_exit: false } });
   if (f.macd_shrink_exit) add({ group: "exit", key: "macd_shrink_exit", text: `Close when the MACD histogram moves against the trade ${n(f.macd_shrink_candles, 2)} candle(s) in a row`, off: { macd_shrink_exit: false } });
   if (f.cvd_div_exit) add({ group: "exit", key: "cvd_div_exit", text: `Close when price makes a new high / low over ${n(f.cvd_div_lookback, 10)} candles without the cumulative delta`, off: { cvd_div_exit: false } });

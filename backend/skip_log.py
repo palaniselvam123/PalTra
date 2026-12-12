@@ -64,6 +64,7 @@ _RULES: tuple[tuple[str, str, str, str], ...] = (
     ("opening", "Opening range", "check", r"opening "),
     ("small_candles", "Smaller candles' colour", "check", r"smaller candles"),
     ("pattern", "Candle pattern", "check", r"candle pattern"),
+    ("indicators", "Chart indicators", "check", r"Indicators:"),
     ("index", "Nifty direction", "check", r"NIFTY|Nifty"),
     ("flow", "Executed volume", "check", r"executed volume"),
     ("order_flow", "Order-flow check (waiting / executed)", "check", r"order-flow check"),

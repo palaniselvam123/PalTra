@@ -154,6 +154,7 @@ _CHECKS = (
     ("use_or_break", lambda c: "opening-range break"),
     ("sc_entry", lambda c: "smaller candles' colour"),
     ("pc_entry", lambda c: "candle pattern"),
+    ("ind_entry", lambda c: "chart indicators agree"),
     ("flow_entry", lambda c: f"executed volume at least {float(getattr(c, 'flow_entry_pct', 0) or 0):g}%"),
     ("og_entry_exec", lambda c: f"executed orders at least {float(getattr(c, 'og_entry_exec_pct', 0) or 0):g}%"),
     ("og_entry_wait", lambda c: f"waiting orders at least {float(getattr(c, 'og_entry_wait_pct', 0) or 0):g}%"),

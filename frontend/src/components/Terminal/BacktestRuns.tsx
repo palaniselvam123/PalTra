@@ -561,6 +561,8 @@ export function strategyLabel(s: Settings): string {
     if (s.macd_exit) parts.push(`MACD ${s.macd_fast ?? 12}/${s.macd_slow ?? 26}/${s.macd_signal ?? 9} exit`);
     if (s.use_macd_grow) parts.push(`MACD histogram growing ${s.macd_grow_candles ?? 2} entry`);
     if (s.macd_shrink_exit) parts.push(`MACD histogram ${s.macd_shrink_candles ?? 2} exit`);
+    if (s.ind_entry) parts.push(`indicators ${String(s.ind_entry).toUpperCase().replace(/,/g, " + ")} entry`);
+    if (s.ind_exit) parts.push(`indicators ${String(s.ind_exit).toUpperCase().replace(/,/g, " / ")} exit`);
     if (s.pc_entry) parts.push("candle-pattern check");
     if (s.use_index) parts.push("Nifty check");
     if (s.pc_exit) parts.push("candle-pattern exit");
@@ -942,6 +944,8 @@ export const SETTING_ROWS: [string, (s: Settings) => string][] = [
   ["Nifty direction check", (s) => (s.use_index ? `On (${{ SMA: "Nifty's averages", DAY: "Nifty up / down on the day", BOTH: "averages and the day" }[String(s.index_rule ?? "SMA")] ?? s.index_rule})` : "Off")],
   ["Candle-pattern check", (s) => (s.pc_entry ? `On (${String(s.pc_set ?? "STRONG").toUpperCase() === "ALL" ? "any" : "strong"} patterns, last ${s.pc_within ?? 1} candle(s), ${Number(s.pc_minutes ?? 0) || "bot's own"} min)` : "Off")],
   ["Candle-pattern exit", (s) => (s.pc_exit ? "On" : "Off")],
+  ["Chart indicators (entry checks)", (s) => (s.ind_entry ? String(s.ind_entry).toUpperCase().replace(/,/g, ", ") : "Off")],
+  ["Chart indicators (exits)", (s) => (s.ind_exit ? String(s.ind_exit).toUpperCase().replace(/,/g, ", ") : "Off")],
   ["Fast / medium SMA exit", (s) => (s.triple_exit && s.sma_medium ? `On (${s.sma_fast ?? 9} / ${s.sma_medium})` : "Off")],
   ["Cumulative delta entry", (s) => (s.use_cvd ? `On (${s.cvd_lookback ?? 5} candles)` : "Off")],
   ["Cumulative delta divergence exit", (s) => (s.cvd_div_exit ? `On (${s.cvd_div_lookback ?? 10} candles)` : "Off")],

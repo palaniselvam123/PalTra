@@ -162,6 +162,8 @@ export const SETTING_LABELS: Record<string, string> = {
   macd_grow_candles: "MACD histogram growing: candles",
   macd_shrink_exit: "MACD histogram exit",
   macd_shrink_candles: "MACD histogram exit: candles",
+  ind_entry: "Chart indicators that must agree (entry)",
+  ind_exit: "Chart indicators that close a trade",
   pc_entry: "Candle-pattern check (entry)",
   pc_exit: "Candle-pattern exit",
   triple_exit: "Fast / medium SMA exit (three lines)",
