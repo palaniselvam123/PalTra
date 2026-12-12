@@ -4265,6 +4265,9 @@ export const smaApi = {
     request<StrategyLabResult>(`/api/strategy-lab/${encodeURIComponent(id)}/evaluate`, { method: "POST", body: JSON.stringify(choice) }, 30000, false),
   strategyLabRecommend: (id: string, choice: StrategyLabChoice, judge: StrategyLabJudge = "NET") =>
     request<StrategyLabRecommend>(`/api/strategy-lab/${encodeURIComponent(id)}/recommend`, { method: "POST", body: JSON.stringify({ ...choice, judge }) }, 240000, false),
+  /** Is the best found real? Walk-forward, the chance it is overfit and a luck test (walk_forward.py). */
+  strategyLabWalkForward: (id: string, choice: StrategyLabChoice, judge: StrategyLabJudge = "NET") =>
+    request<LabWalkForward>(`/api/strategy-lab/${encodeURIComponent(id)}/walk-forward`, { method: "POST", body: JSON.stringify({ ...choice, judge }) }, 600000, false),
   /** Put the lab's choice on the run's bot (with `reset`, every other strategy setting back to its default first). */
   strategyLabApply: (id: string, body: StrategyLabChoice & { reset?: boolean; stop_replay?: boolean; confirm_live?: boolean; to_bot?: number }) =>
     request<{ changed?: string[]; bot: number; reset: boolean }>(`/api/strategy-lab/${encodeURIComponent(id)}/apply`, { method: "POST", body: JSON.stringify(body) }, 30000, false),
@@ -5165,6 +5168,40 @@ export type StrategyLabRecommend = {
   };
   /** Groww's chart indicators tried alone and together as entry checks. */
   indicators?: LabIndicators;
+};
+
+export type LabWalkStep = { kind: string; name: string; label: string; net_after: number };
+export type LabWalkFold = {
+  train_from: string; train_to: string; test_from: string; test_to: string;
+  train_days: number; test_days: number;
+  steps: LabWalkStep[];
+  train_net_per_day: number; test_net_per_day: number;
+  /** P&L after charges on the unseen days: the pick made from the earlier days, the rules now, the hindsight best. */
+  picked: number; now: number; hindsight: number | null;
+};
+export type LabWalkForward = {
+  judge: StrategyLabJudge;
+  days: number;
+  first_day: string | null;
+  last_day: string | null;
+  sets_tried: number;
+  walk: {
+    folds: LabWalkFold[];
+    tested_days: number;
+    picked: number; now: number; hindsight: number | null;
+    beats_now: number;
+    efficiency: number | null;
+    stable: { label: string; folds: number }[];
+  };
+  overfit: { splits: number; blocks: number; sets: number; pbo: number; loss_share: number; seen_avg: number; unseen_avg: number } | null;
+  luck: { edge_per_day: number; p: number; rounds: number; sets: number; against?: "now" | "not trading" } | null;
+  steady: { sharpe_day: number; sharpe_year: number; green_days: number; days: number } | null;
+  best: { choice: Required<StrategyLabChoice>; steps: LabWalkStep[]; net: number };
+  now_net: number;
+  /** Only the changes the search picked in more than half the stretches. */
+  robust: { choice: Required<StrategyLabChoice>; net: number } | null;
+  verdict: "REAL" | "LIKELY" | "UNCLEAR" | "LUCK" | "FEW";
+  answer: string[];
 };
 
 export type RegimeReport = {

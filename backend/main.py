@@ -59,6 +59,7 @@ import backtest_detail
 import live_book
 import fast_bot
 import fill_model
+import walk_forward
 import tsl_calc as tsl_calc_mod
 import regime_study
 import second_candle
@@ -7979,6 +7980,24 @@ async def strategy_lab_recommend(job_id: str, body: StrategyLabRecommend):
     or by return on capital)."""
     job, rows = _lab_job_or_404(job_id)
     return await asyncio.to_thread(strategy_lab.recommend, rows, body.model_dump(), job.get("settings"), body.judge)
+
+
+class StrategyLabWalkForward(StrategyLabRecommend):
+    #: Days the first pick may see and days each pick is then tested on (0 = worked out from the run's length).
+    train_days: int = Field(default=0, ge=0, le=60)
+    test_days: int = Field(default=0, ge=0, le=30)
+
+
+@app.post("/api/strategy-lab/{job_id}/walk-forward")
+async def strategy_lab_walk_forward(job_id: str, body: StrategyLabWalkForward):
+    """Is the best found real? The search repeated on earlier days only and judged on the days after (walk-forward),
+    the chance the pick is overfit, and a luck test that allows for how many rule sets were tried (walk_forward.py).
+    Arithmetic on the run's table: nothing is saved, armed or ordered."""
+    job, rows = _lab_job_or_404(job_id)
+    choice = body.model_dump(exclude={"judge", "train_days", "test_days"})
+    return await asyncio.to_thread(
+        walk_forward.analyze, rows, choice, job.get("settings"), body.judge, body.train_days, body.test_days
+    )
 
 
 class StrategyLabApply(StrategyLabChoice):

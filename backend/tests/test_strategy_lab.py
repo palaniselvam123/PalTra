@@ -298,6 +298,10 @@ def test_api_starts_evaluates_recommends_and_deletes(tmp_path, monkeypatch):
         assert three.json()["settings"]["stack_widen"] == 3
         rec = client.post(f"/api/strategy-lab/{job_id}/recommend", json={"entries": [], "exits": ["cross"], "stop": "ATR"})
         assert rec.status_code == 200 and rec.json()["rows"] and "best" in rec.json()
+        # two days are too few to tell skill from luck, and the walk-forward route says so instead of guessing
+        wf = client.post(f"/api/strategy-lab/{job_id}/walk-forward", json={"entries": [], "exits": ["cross"], "stop": "ATR", "judge": "NET"})
+        assert wf.status_code == 200 and wf.json()["verdict"] == "FEW" and wf.json()["answer"]
+        assert client.post("/api/strategy-lab/nope/walk-forward", json={}).status_code == 404
         assert client.get("/api/strategy-lab/nope").status_code == 404
         # "Backtest this in the replay": the lab's switches go on the bot; with reset the rest goes back to its default
         from models import BotConfig as Cfg

@@ -9,6 +9,7 @@ import { money, num, pct } from "@/lib/format";
 import {
   smaApi,
   type LabAutoArmBody,
+  type LabWalkForward as LabWalkForwardResult,
   type StrategyLabCapital,
   type StrategyLabChoice,
   type StrategyLabJob,
@@ -27,6 +28,7 @@ import { settingLabel } from "@/lib/settingLabels";
 import { GuideBar } from "./GuideBar";
 import { LabIndicators, isIndicatorRule } from "./LabIndicators";
 import { LabNumbers } from "./LabNumbers";
+import { LabWalkForward } from "./LabWalkForward";
 import { DEFAULT_LAB_ARM, LabArmedList, LabAutoArmPick } from "./LabAutoArmPick";
 
 /**
@@ -73,6 +75,10 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
   const [rec, setRec] = useState<StrategyLabRecommend | null>(null);
   const [judge, setJudge] = useState<StrategyLabJudge>("ROC");
   const [recFor, setRecFor] = useState<StrategyLabChoice | null>(null);
+  // "Is it real?": the walk-forward test of the best found, and the ticks it was worked out for.
+  const [wf, setWf] = useState<LabWalkForwardResult | null>(null);
+  const [wfFor, setWfFor] = useState<StrategyLabChoice | null>(null);
+  const [wfBusy, setWfBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [evaluating, setEvaluating] = useState(false);
   const [recBusy, setRecBusy] = useState(false);
@@ -124,6 +130,7 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
       setJob(null);
       setResult(null);
       setRec(null);
+      setWf(null);
       return;
     }
     let alive = true;
@@ -139,6 +146,7 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
         setResult(v.result);
         setAllStocks(v.result.per_stock);
         setRec(null);
+        setWf(null);
         setRecFor(null);
         if (kept) void evaluateRef.current(kept);
       })
@@ -270,6 +278,18 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
       setNote({ ok: false, text: e instanceof Error ? e.message : "Could not work out the rules" });
     } finally {
       setRecBusy(false);
+    }
+  };
+  const walkForward = async () => {
+    if (!openId) return;
+    setWfBusy(true);
+    try {
+      setWf(await smaApi.strategyLabWalkForward(openId, choice, judge));
+      setWfFor(choice);
+    } catch (e: unknown) {
+      setNote({ ok: false, text: e instanceof Error ? e.message : "Could not run the test" });
+    } finally {
+      setWfBusy(false);
     }
   };
   const useBest = () => {
@@ -544,6 +564,13 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
             busy={recBusy}
             onFind={recommend}
             onUse={useBest}
+          />
+          <LabWalkForward
+            res={wf}
+            stale={Boolean(wf && wfFor && !sameChoice(wfFor, choice))}
+            busy={wfBusy}
+            onRun={walkForward}
+            onUse={() => wf?.robust && change({ ...choice, ...wf.robust.choice })}
           />
           <NotPlayed job={job} />
           {missingRules.size ? (
