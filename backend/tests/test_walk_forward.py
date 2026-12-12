@@ -177,7 +177,7 @@ def test_the_routes_check_a_start_like_the_settings_form(book, monkeypatch):
     monkeypatch.setattr(main, "_refuse_when_paused", lambda: None)
     monkeypatch.setattr(main.server_role, "is_desk", lambda: False)
     started = {}
-    monkeypatch.setattr(wf.WalkForward, "_begin", lambda self, job, fetch: started.update(job=job))
+    monkeypatch.setattr(wf.WalkForward, "_begin", lambda self, job, fetch, check=None: started.update(job=job))
     monkeypatch.setattr(wf, "_RUNNER", None)
 
     async def go():
@@ -208,3 +208,76 @@ def test_the_routes_check_a_start_like_the_settings_form(book, monkeypatch):
             await main.walk_forward_start(main.WalkForwardStart(**ok))
 
     asyncio.run(go())
+
+
+def test_find_the_best_tries_each_value_alone_then_combines_the_winners():
+    base = {"use_vwap": False, "use_rsi": False, "adx_threshold": 20, "use_adx_filter": False, "atr_multiplier": 1.5}
+    params = [{"field": "use_vwap", "values": [False, True]}, {"field": "use_rsi", "values": [True]},
+              {"field": "adx_threshold", "values": [25]}, {"field": "atr_multiplier", "values": [1.5, 3.0]}]
+    cands, info = wf.climb_candidates(base, params, [])
+    assert [c["changes"] for c in cands] == [{}, {"use_vwap": True}, {"use_rsi": True}, {"adx_threshold": 25}, {"atr_multiplier": 3.0}]
+    assert all(c["kind"] == "single" for c in cands[1:]) and info["climb"]
+    # P&L a day: VWAP helps most, RSI helps too, the ADX level does nothing alone, a wide stop hurts.
+    rows = {(): [1, 1, 1], ("use_vwap",): [5, 5, 5], ("use_rsi",): [3, 3, 3], ("adx_threshold",): [1, 1, 1],
+            ("atr_multiplier",): [-4, -4, -4], ("use_rsi", "use_vwap"): [8, 8, 8], ("adx_threshold", "use_vwap"): [6, 6, 6],
+            ("adx_threshold", "use_rsi", "use_vwap"): [7, 7, 7]}
+    job = {"candidates": cands, "base": base, "judge": "NET", "days": ["a", "b", "c"], "limit": 20,
+           "net": [rows[tuple(sorted(c["changes"]))] for c in cands]}
+    path, adds, why = wf.climb(job)
+    assert path == [0, 1] and not why  # the best alone first, then its combinations go on the table
+    assert sorted(map(str, adds)) == sorted(map(str, [{"use_vwap": True, "use_rsi": True}, {"use_vwap": True, "adx_threshold": 25}]))
+    for a in adds:
+        job["candidates"].append({"changes": a, "label": "", "kind": "climb"})
+        job["net"].append(rows[tuple(sorted(a))])
+    path, adds, why = wf.climb(job)
+    assert path[-1] == 5 and job["candidates"][5]["changes"] == {"use_vwap": True, "use_rsi": True}
+    assert adds == [{"use_vwap": True, "use_rsi": True, "adx_threshold": 25}]
+    job["candidates"].append({"changes": adds[0], "label": "", "kind": "climb"})
+    job["net"].append(rows[("adx_threshold", "use_rsi", "use_vwap")])
+    path, adds, why = wf.climb(job)
+    assert path == [0, 1, 5] and adds == [] and "better" in why
+    # a budget already used up chooses among what was replayed
+    job["limit"] = len(job["candidates"])
+    assert wf.climb(job)[0] == [0, 1, 5]
+
+
+def test_find_the_best_takes_every_setting_but_needs_room_for_each_value():
+    ok = dict(bot=1, base={"candle_minutes": 1, "use_vwap": False}, symbols=["TCS"], first=dt.date(2026, 9, 1),
+              last=dt.date(2026, 9, 30), sets=[], train=10, test=5, mode="ROLLING", judge="SHARPE", workers=0, label="",
+              params=[{"field": f"f{i}", "values": [1, 2]} for i in range(10)], max_candidates=40, search="CLIMB")
+    job = wf.new_job(**ok)
+    assert job["search"] == "CLIMB" and len(job["candidates"]) == 21 and job["total"] == 40 * 22
+    with pytest.raises(wf.Refused, match="Find the best"):
+        wf.new_job(**{**ok, "search": "GRID"})
+    with pytest.raises(wf.Refused, match="at least 41"):
+        wf.new_job(**{**ok, "max_candidates": 20})
+
+
+@pytest.mark.asyncio
+async def test_find_the_best_replays_each_round_before_the_next(book, monkeypatch):
+    monkeypatch.setattr(wf, "MIN_DAYS", 4)
+    frames = {"TCS": _tape(8)}
+    days = sorted({dt.datetime.fromtimestamp(t, IST).date() for t in frames["TCS"]["ts"]})[-4:]
+
+    async def fetch(symbol, start, end):
+        frame = frames[symbol]
+        return frame[(frame["ts"] >= start.timestamp()) & (frame["ts"] <= end.timestamp())].reset_index(drop=True)
+
+    base = {**_base(), "flip_orders": True}  # flipped loses on this tape, so turning it off helps and is built on
+    job = wf.new_job(bot=1, base=base, symbols=["TCS"], first=days[0], last=days[-1],
+                     params=[{"field": "candle_minutes", "values": [3, 5]}, {"field": "flip_orders", "values": [False]}],
+                     sets=[], train=3, test=1, mode="ROLLING", judge="NET", max_candidates=8, workers=2, label="",
+                     step="FAST", search="CLIMB")
+    runner = wf.WalkForward()
+    runner.start(job, fetch)
+    await asyncio.wait_for(runner._task, 300)
+    assert job["status"] == "DONE", job["note"]
+    assert job["done"] == job["total"] == len(job["candidates"]) * 4
+    assert all(v is not None for row in job["net"] for v in row)
+    path = job["climb"]["path"]
+    assert path[0] == 0 and job["climb"]["stopped"]
+    # the climb's answer is worked out from the table alone: the same again
+    assert wf.climb(job)[0] == path
+    assert len(path) >= 2 and len(job["candidates"]) > 4  # a combining round was replayed
+    for c in job["candidates"][4:]:
+        assert c["kind"] == "climb" and len(c["changes"]) >= 2

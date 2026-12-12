@@ -1285,6 +1285,7 @@ export type WfKnob = { field: string; label: string; group: string; values: WfVa
 export type WfCandidate = {
   changes: Record<string, WfValue>; label: string; index?: number; total?: number; per_day?: number; sharpe?: number;
   drawdown?: number; green_pct?: number; picked?: number; trades?: number; gross?: number;
+  kind?: "base" | "set" | "single" | "climb";
 };
 export type WfFold = {
   train: [number, number]; test: [number, number]; pick: number; train_per_day: number; test_total: number;
@@ -1310,21 +1311,26 @@ export type WfBrief = {
   train: number; test: number; mode: "ROLLING" | "ANCHORED"; judge: "SHARPE" | "NET"; step: "EXACT" | "FAST";
   created: string; finished: string | null; done: number; total: number; workers: number; eta_sec: number | null;
   per_replay_sec: number | null; grid: { grid: number; sampled: boolean; dropped?: number } | null; skipped: string[];
-  candidates: number; verdict: WfReport["verdict"] | null; answer: string | null;
+  candidates: number; verdict: WfReport["verdict"] | null; answer: string | null; search?: "GRID" | "CLIMB";
 };
 export type WfJob = Omit<WfBrief, "candidates" | "verdict" | "answer"> & {
   bot_name?: string; asked_days: string[]; params: { field: string; values: WfValue[] }[]; candidates: WfCandidate[];
   report: WfReport | null; answer: string[] | null; failed: string[]; net?: (number | null)[][]; trades?: (number | null)[][];
+  limit?: number; climb?: { path: number[]; stopped: string } | null;
 };
 export type WfView = {
   running: boolean; jobs: WfBrief[]; knobs: WfKnob[]; bot: number; now: Record<string, WfValue | null>; armed: string[];
-  limits: { stocks: number; candidates: number; replays: number; range_days: number; min_days: number; params: number; values: number; default_candidates: number };
+  limits: {
+    stocks: number; candidates: number; replays: number; range_days: number; min_days: number; params: number; values: number;
+    default_candidates: number; climb_params?: number; climb_steps?: number;
+  };
   workers: number; cpus: number;
 };
 export type WfStart = {
   bot: number; symbols: string[]; date: string; end_date: string; params: { field: string; values: WfValue[] }[];
   sets: { label: string; changes: Record<string, WfValue> }[]; train: number; test: number; mode: "ROLLING" | "ANCHORED";
   judge: "SHARPE" | "NET"; step: "EXACT" | "FAST"; max_candidates: number; workers: number; label: string;
+  search?: "GRID" | "CLIMB";
 };
 export type TrendHoldChart = { symbol: string; day: string; minutes: [number, number, number, number, number][]; seconds: [number, number][] };
 export type SecondCandleView = {

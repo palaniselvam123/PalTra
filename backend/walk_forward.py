@@ -5,7 +5,10 @@ they are then judged on, so their answer always looks good. This asks the questi
 setting work next month?**
 
 * **Candidates**: the bot's settings as they are (candidate 0) plus every combination of the values picked for a few
-  settings (`params`), or whole sets handed over by another tool (`sets`).
+  settings (`params`), or whole sets handed over by another tool (`sets`). Or, with `search = "CLIMB"` ("Find the
+  best", like the Strategy lab's best found), any number of settings: each value is first tried on its own, then the
+  ones that helped (or did nothing alone) are added one at a time on top of the best so far (`climb`), each step's
+  combinations replayed before the next is chosen, until nothing adds more or the "most settings to try" is used up.
 * **Replays**: every candidate is replayed on every past day by the real `ReplayEngine` (the Backtests tab's engine:
   local fills, the 10-second grid, every rule the bot has), all the picked stocks together, one fresh engine per day
   as a backtest plays them. The result is one table: P&L after charges per candidate per day.
@@ -49,6 +52,9 @@ MIN_DAYS = 8
 MAX_CANDIDATES = 200
 DEFAULT_CANDIDATES = 40
 MAX_PARAMS = 6
+MAX_CLIMB_PARAMS = 40  # "Find the best" takes every setting the page offers
+MAX_CLIMB_STEPS = 8
+SEARCHES = ("GRID", "CLIMB")
 MAX_VALUES = 8
 MAX_REPLAYS = 6000  # candidates × days in one job
 KEEP_JOBS = 10
@@ -91,6 +97,8 @@ KNOBS: list[dict] = [
     {"field": "max_trades_per_stock", "label": "Max trades per stock a day", "group": "Limits", "values": [0, 2, 3]},
     {"field": "entry_cutoff_time", "label": "Entry cut-off", "group": "Limits", "values": ["13:30", "14:30", "15:00"]},
 ]
+
+_LABELS = {k["field"]: k["label"] for k in KNOBS}
 
 #: Settings a job never changes: bookkeeping, the Trade list, the mode, and the rows that belong to every bot.
 NEVER = frozenset({"id", "symbol", "trade_symbols", "trade_sources", "trading_mode", "bot_name", "stock_settings"})
@@ -382,6 +390,115 @@ def build_candidates(base: dict, params: list[dict], sets: list[dict], limit: in
     return out, info
 
 
+def climb_candidates(base: dict, params: list[dict], sets: list[dict], check=None) -> tuple[list[dict], dict]:
+    """"Find the best", round 1: the settings as they are, the handed-over sets, then every value of every ticked
+    setting on its own (`kind` "single"). The combining rounds are added while the search runs (`climb`)."""
+    out: list[dict] = [{"changes": {}, "label": "As it is now", "kind": "base"}]
+    seen = {json.dumps({}, sort_keys=True)}
+    dropped = 0
+
+    def add(changes: dict, label: str | None, kind: str) -> None:
+        nonlocal dropped
+        real = changes_of(base, changes)
+        if check is not None and real:
+            real = check(real)
+            if real is None:
+                dropped += 1
+                return
+            real = changes_of(base, real)
+        key = json.dumps(real, sort_keys=True, default=str)
+        if key in seen:
+            return
+        seen.add(key)
+        out.append({"changes": real, "label": label or "", "kind": kind})
+
+    for item in sets:
+        add(dict(item.get("changes") or {}), str(item.get("label") or "").strip()[:80] or None, "set")
+    for p in params:
+        for v in p["values"]:
+            add({p["field"]: v}, None, "single")
+    info = {"grid": sum(len(p["values"]) for p in params), "sampled": False, "climb": True}
+    if dropped:
+        info["dropped"] = dropped
+    return out, info
+
+
+def _key(changes: dict) -> str:
+    return json.dumps(changes, sort_keys=True, default=str)
+
+
+def climb(job: dict, check=None) -> tuple[list[int], list[dict], str]:
+    """The climb so far, worked out again from the table every time (so a resumed search climbs the same way):
+    (path of candidate indices from the settings as they are to the best found, the combinations still to replay
+    before the next step can be chosen, why it stopped or "" while it goes on). Scores are the job's judge on every
+    day (the Sharpe ratio a day, or the P&L added up)."""
+    cands = job["candidates"]
+    net = job.get("net") or []
+    days = len(job.get("days") or [])
+    judge = job.get("judge") or "SHARPE"
+    base = job["base"]
+    limit = int(job.get("limit") or MAX_CANDIDATES)
+
+    def complete(i: int) -> bool:
+        return i < len(net) and len(net[i]) == days and all(v is not None for v in net[i])
+
+    def score(i: int) -> float:
+        return float(wf_stats.scores(np.asarray([net[i]], dtype="float64"), judge)[0])
+
+    eps = 1.0 if judge == "NET" else 1e-6
+    if not complete(0):
+        return [0], [], ""
+    index = {_key(c["changes"]): i for i, c in enumerate(cands)}
+    s0 = score(0)
+    # The options: values that helped on their own, or changed nothing alone (they may matter once another
+    # setting is on, e.g. the ADX level with the ADX check off).
+    options: list[dict] = []
+    for i, c in enumerate(cands):
+        if c.get("kind") != "single" or not complete(i):
+            continue
+        same = all(abs(float(a) - float(b)) < 1e-9 for a, b in zip(net[i], net[0]))
+        if same or score(i) > s0 + eps:
+            options.append(c["changes"])
+    path = [0]
+    best_single = max((i for i, c in enumerate(cands) if c.get("kind") in ("single", "set") and complete(i)),
+                      key=lambda i: (score(i), -i), default=None)
+    if best_single is not None and score(best_single) > s0 + eps:
+        path.append(best_single)
+    for _ in range(MAX_CLIMB_STEPS):
+        cur = path[-1]
+        here = cands[cur]["changes"]
+        combos, missing = [], []
+        for opt in options:
+            if any(k in here for k in opt):
+                continue
+            changes = {**here, **opt}
+            real = changes_of(base, changes)
+            if check is not None:
+                real = check(real)
+                if real is None:
+                    continue
+                real = changes_of(base, real)
+            key = _key(real)
+            if key in index:
+                if index[key] != cur:
+                    combos.append(index[key])
+            elif all(_key(m) != key for m in missing):
+                missing.append(real)
+        room = limit - len(cands)
+        if missing and room > 0:
+            return path, missing[:room], ""
+        ready = [i for i in combos if complete(i)]
+        if len(ready) < len(combos):
+            return path, [], ""  # still being replayed
+        if not ready:
+            return path, [], "nothing left to add" if room > 0 or not missing else "the most settings to try was used up"
+        top = max(ready, key=lambda i: (score(i), -i))
+        if score(top) <= score(cur) + eps:
+            return path, [], "nothing added on top of the best made it better"
+        path.append(top)
+    return path, [], f"stopped after {MAX_CLIMB_STEPS} steps"
+
+
 def settings_of(base: dict, changes: dict) -> dict:
     """The base settings with a candidate's changes on; a changed field is taken off every stock's own settings, so
     the candidate's value is the one every stock trades on."""
@@ -501,6 +618,17 @@ def plain_answer(report: dict, job: dict) -> list[str]:
             f"profit, usually {_rs(boot['total_p50'])} (from {_rs(boot['total_p5'])} in a bad month to {_rs(boot['total_p95'])} in a good one); "
             f"the biggest drop inside the month is usually ₹{boot['drawdown_p50']:,.0f} and ₹{boot['drawdown_p95']:,.0f} in a bad one."
         )
+    path = (job.get("climb") or {}).get("path") or []
+    if job.get("search") == "CLIMB" and path:
+        best = path[-1]
+        if best == 0:
+            lines.append("Find the best: no setting tried, alone or combined, beat the bot as it is now on these days.")
+        else:
+            lines.append(
+                f"Find the best tried {len(cands)} settings and climbed in {len(path) - 1} step(s) to: {cands[best]['label']}. "
+                "The combinations were built from all the days, so the unseen-day numbers above are a little kinder than "
+                "a clean search: trust the verdict more than the total."
+            )
     nxt = walk.get("next")
     if nxt is not None and 0 <= nxt < len(cands):
         if kind == "LIKELY":
@@ -555,7 +683,7 @@ class WalkForward:
     @staticmethod
     def brief(job: dict) -> dict:
         keep = ("id", "status", "note", "bot", "label", "symbols", "days", "train", "test", "mode", "judge", "step", "created",
-                "finished", "done", "total", "workers", "eta_sec", "per_replay_sec", "grid", "skipped", "limits")
+                "finished", "done", "total", "workers", "eta_sec", "per_replay_sec", "grid", "skipped", "limits", "search")
         out = {k: job.get(k) for k in keep}
         out["candidates"] = len(job.get("candidates") or [])
         report = job.get("report") or {}
@@ -567,7 +695,8 @@ class WalkForward:
         return {"running": self.running, "jobs": [self.brief(j) for j in self.jobs], "knobs": KNOBS,
                 "limits": {"stocks": MAX_STOCKS, "candidates": MAX_CANDIDATES, "replays": MAX_REPLAYS,
                            "range_days": MAX_RANGE_DAYS, "min_days": MIN_DAYS, "params": MAX_PARAMS,
-                           "values": MAX_VALUES, "default_candidates": DEFAULT_CANDIDATES},
+                           "values": MAX_VALUES, "default_candidates": DEFAULT_CANDIDATES,
+                           "climb_params": MAX_CLIMB_PARAMS, "climb_steps": MAX_CLIMB_STEPS},
                 "workers": default_workers(), "cpus": os.cpu_count() or 1}
 
     def detail(self, job_id: int) -> dict | None:
@@ -616,17 +745,17 @@ class WalkForward:
 
     # running ------------------------------------------------------------------------------------------------------
 
-    def start(self, job: dict, fetch) -> dict:
+    def start(self, job: dict, fetch, check=None) -> dict:
         """`job` is checked and built by the route (new_job); `fetch(symbol, start, end)` downloads 1-minute candles."""
         if self.running:
             raise Refused("A walk-forward search is already running. Stop it or wait for it to finish.")
         job["id"] = max([int(j.get("id") or 0) for j in self.jobs] + [0]) + 1
         self.jobs.insert(0, job)
         del self.jobs[KEEP_JOBS:]
-        self._begin(job, fetch)
+        self._begin(job, fetch, check)
         return job
 
-    def resume(self, job_id: int, fetch) -> dict:
+    def resume(self, job_id: int, fetch, check=None) -> dict:
         if self.running:
             raise Refused("A walk-forward search is already running. Stop it or wait for it to finish.")
         job = self.find(job_id)
@@ -634,17 +763,17 @@ class WalkForward:
             raise Refused("That search is not saved any more.")
         if job.get("status") not in ("STOPPED", "INTERRUPTED", "FAILED"):
             raise Refused("Only a stopped or interrupted search can be resumed.")
-        self._begin(job, fetch)
+        self._begin(job, fetch, check)
         return job
 
-    def _begin(self, job: dict, fetch) -> None:
+    def _begin(self, job: dict, fetch, check=None) -> None:
         self.running = True
         self._stop = False
         job["status"] = "RUNNING"
         job["note"] = "Reading the candles…"
         job["finished"] = None
         self._save()
-        self._task = asyncio.create_task(self._run(job, fetch))
+        self._task = asyncio.create_task(self._run(job, fetch, check))
 
     async def _tapes(self, job: dict, fetch) -> tuple[dict[str, pd.DataFrame], pd.DataFrame | None, list[dt.date]]:
         import index_check
@@ -680,7 +809,7 @@ class WalkForward:
         job["skipped"] = skipped
         return frames, index, days_with_candles(frames, asked)
 
-    async def _run(self, job: dict, fetch) -> None:
+    async def _run(self, job: dict, fetch, check=None) -> None:
         folder = Path(tempfile.mkdtemp(prefix="paltra-wf-"))
         pool: ProcessPoolExecutor | None = None
         try:
@@ -703,9 +832,10 @@ class WalkForward:
                 job["net"] = [[None] * len(days) for _ in range(count)]
                 job["gross"] = [[None] * len(days) for _ in range(count)]
                 job["trades"] = [[None] * len(days) for _ in range(count)]
+            climbing = job.get("search") == "CLIMB"
             todo = [(c, d) for d in range(len(days)) for c in range(count) if job["net"][c][d] is None]
-            job["total"] = count * len(days)
-            job["done"] = job["total"] - len(todo)
+            job["total"] = (max(count, int(job.get("limit") or count)) if climbing else count) * len(days)
+            job["done"] = sum(1 for row in job["net"] for v in row if v is not None)
             tape_file = folder / "tapes.pkl"
             names = [s for s in job["symbols"] if s in frames]
             import tick_sizes
@@ -724,7 +854,8 @@ class WalkForward:
                 scan_file = str(scan_history.path())
             except Exception:  # noqa: BLE001
                 scan_file = ""
-            workers = max(1, min(int(job.get("workers") or default_workers()), os.cpu_count() or 1, max(1, len(todo))))
+            workers = max(1, min(int(job.get("workers") or default_workers()), os.cpu_count() or 1,
+                                 max(1, len(todo)) if not climbing else 64))
             job["workers"] = workers
             pool = ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn"),
                                        initializer=_worker_init, initargs=(str(tape_file), str(folder), scan_file))
@@ -739,6 +870,24 @@ class WalkForward:
             failed: list[str] = []
             spent = 0.0
 
+            def next_round() -> bool:
+                """"Find the best": once a round is in, the next step's combinations go on the table."""
+                nonlocal queue
+                path, adds, why = climb(job, check)
+                job["climb"] = {"path": path, "stopped": why}
+                if not adds:
+                    return False
+                for changes in adds:
+                    job["candidates"].append({"changes": changes, "label": label_of(changes, _LABELS), "kind": "climb"})
+                    settings.append(settings_of(job["base"], changes))
+                    for table in ("net", "gross", "trades"):
+                        job[table].append([None] * len(days))
+                first = len(job["candidates"]) - len(adds)
+                new = [(c, d) for d in range(len(days)) for c in range(first, len(job["candidates"]))]
+                queue = iter(new)
+                job["note"] = f"Combining the winners: step {len(path)}, {len(adds)} combination(s) to replay"
+                return True
+
             def feed_pool():
                 while len(pending) < workers * 2:
                     item = next(queue, None)
@@ -748,6 +897,8 @@ class WalkForward:
                     pending.add(pool.submit(_worker_task, c, d, days[d].isoformat(), settings[c], job.get("step") or "EXACT"))
 
             feed_pool()
+            if not pending and climbing and next_round():
+                feed_pool()
             while pending:
                 done, _ = await asyncio.to_thread(wait, pending, 1.0, FIRST_COMPLETED)
                 for fut in done:
@@ -758,17 +909,20 @@ class WalkForward:
                     spent += float(out.get("sec") or 0.0)
                     if out.get("failed") and len(failed) < 5:
                         failed.append(f"{job['candidates'][c]['label']} on {days[d]}: {out['failed']}")
-                job["done"] = job["total"] - len(todo) + finished
+                job["done"] = sum(1 for row in job["net"] for v in row if v is not None)
                 if finished:
                     pace = (time.monotonic() - began) / finished
-                    job["eta_sec"] = int(pace * (len(todo) - finished))
+                    job["eta_sec"] = int(pace * max(0, job["total"] - job["done"]))
                     job["per_replay_sec"] = round(spent / finished, 2)
-                    job["note"] = f"Replaying on {workers} worker(s): {job['done']} of {job['total']} done"
+                    step_no = f" · combining, step {len(job.get('climb', {}).get('path') or [0])}" if job.get("climb") else ""
+                    job["note"] = f"Replaying on {workers} worker(s): {job['done']} of {job['total']} done{step_no}"
                 if self._stop:
                     for fut in pending:
                         fut.cancel()
                     break
                 feed_pool()
+                if not pending and climbing and next_round():
+                    feed_pool()
                 if time.monotonic() - saved > SAVE_EVERY_SEC:
                     saved = time.monotonic()
                     await asyncio.to_thread(self._save)
@@ -777,6 +931,10 @@ class WalkForward:
                 job["status"] = "STOPPED"
                 job["note"] = f"Stopped at {job['done']} of {job['total']} replays. Resume plays only the rest."
                 return
+            if climbing:
+                path, _, why = climb(job, check)
+                job["climb"] = {"path": path, "stopped": why}
+                job["total"] = job["done"] = len(job["candidates"]) * len(days)
             self.finish(job)
         except Refused as exc:
             job["status"], job["note"] = "FAILED", str(exc)
@@ -818,7 +976,8 @@ class WalkForward:
 
 def new_job(*, bot: int, base: dict, symbols: list[str], first: dt.date, last: dt.date, params: list[dict],
             sets: list[dict], train: int, test: int, mode: str, judge: str, max_candidates: int, workers: int,
-            label: str, step: str = "EXACT", labels: dict[str, str] | None = None, seed: int = 7, check=None) -> dict:
+            label: str, step: str = "EXACT", labels: dict[str, str] | None = None, seed: int = 7, check=None,
+            search: str = "GRID") -> dict:
     """A job ready to start, or Refused with the reason. `base` is the bot's settings row as plain values; the
     route has already checked every changed field against the settings form's own rules."""
     names = [s.upper() for s in dict.fromkeys(symbols) if s]
@@ -839,17 +998,34 @@ def new_job(*, bot: int, base: dict, symbols: list[str], first: dt.date, last: d
         raise Refused("Tune on at least 3 days and test on at least 1.")
     if train + test > len(asked):
         raise Refused(f"{train} tuning days + {test} test days is more than the {len(asked)} days picked.")
-    if len(params) > MAX_PARAMS:
-        raise Refused(f"At most {MAX_PARAMS} settings in one search.")
+    if search not in SEARCHES:
+        raise Refused("Unknown search choice.")
+    most = MAX_CLIMB_PARAMS if search == "CLIMB" else MAX_PARAMS
+    if len(params) > most:
+        raise Refused(f"At most {most} settings in one search." + (" Pick 'Find the best' to tick more." if search == "GRID" else ""))
     for p in params:
         if p["field"] in NEVER:
             raise Refused(f"{p['field']} cannot be searched.")
         if not 1 <= len(p["values"]) <= MAX_VALUES:
             raise Refused(f"{p['field']}: give 1 to {MAX_VALUES} values.")
     limit = max(2, min(int(max_candidates or DEFAULT_CANDIDATES), MAX_CANDIDATES))
-    cands, info = build_candidates(base, params, sets, limit, seed, check)
+    if search == "CLIMB":
+        cands, info = climb_candidates(base, params, sets, check)
+        if len(cands) > limit:
+            raise Refused(
+                f"Trying each value on its own already takes {len(cands)} settings, more than the {limit} allowed: raise "
+                f"'Most settings to try' to at least {min(len(cands) + 20, MAX_CANDIDATES)} or tick fewer values."
+            )
+    else:
+        cands, info = build_candidates(base, params, sets, limit, seed, check)
     if len(cands) < 2:
         raise Refused("Nothing to compare: every value picked is what the bot already has. Pick other values.")
+    budget = limit if search == "CLIMB" else len(cands)
+    if budget * len(asked) > MAX_REPLAYS:
+        raise Refused(
+            f"{budget} settings × {len(asked)} days = {budget * len(asked):,} replays, more than the {MAX_REPLAYS:,} one "
+            "search may run. Pick fewer days or a lower 'most settings to try'."
+        )
     if len(cands) * len(asked) > MAX_REPLAYS:
         raise Refused(
             f"{len(cands)} settings × {len(asked)} days = {len(cands) * len(asked):,} replays, more than the {MAX_REPLAYS:,} one "
@@ -862,9 +1038,10 @@ def new_job(*, bot: int, base: dict, symbols: list[str], first: dt.date, last: d
         "id": 0, "status": "RUNNING", "note": "", "bot": int(bot), "label": (label or "").strip()[:80],
         "symbols": names, "asked_days": [d.isoformat() for d in asked], "days": [],
         "train": int(train), "test": int(test), "mode": mode, "judge": judge, "step": step,
-        "params": params, "candidates": cands, "grid": info, "base": base,
+        "params": params, "candidates": cands, "grid": info, "base": base, "search": search, "limit": limit,
+        "climb": None,
         "workers": int(workers or 0), "created": dt.datetime.now(IST).isoformat(timespec="seconds"),
-        "finished": None, "done": 0, "total": len(cands) * len(asked), "eta_sec": None, "per_replay_sec": None,
+        "finished": None, "done": 0, "total": budget * len(asked), "eta_sec": None, "per_replay_sec": None,
         "net": None, "gross": None, "trades": None, "report": None, "answer": None, "skipped": [], "failed": [],
     }
 
