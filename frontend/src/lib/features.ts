@@ -44,6 +44,8 @@ const TERM = "/terminal/";
 const S = (anchor: string) => `/settings/#${anchor}`;
 
 export const FEATURES: Feature[] = [
+  { id: "own-exit-simple", area: "settings", added: "2026-12-12", pr: 682, href: "/settings/#stock-own-exit", where: "Settings → Bots → Each stock's own exit: How to read this, Why only N got Use, and the Why column", title: "Each stock's own exit: a simpler table that says why",
+    purpose: "The learned-exit table is now short by default: the answer, why in plain words, the stock's normal dip, and the test result three ways (learned exit, your bot's exit now, just hold). A How to read this box explains it with one of your own stocks as the example, and a Why only N of M got Use box groups the stocks that were not offered by reason, with their names. Tick Show every number for the full table. Display only; the test itself is unchanged." },
   { id: "bots-overview", area: "settings", added: "2026-12-11", pr: 672, href: "/settings/#bots-overview", where: "Settings → Bots, at the top: What's switched on for all bots", title: "Bots tab: what's switched on, and solid Save buttons",
     purpose: "The top of the Bots tab lists every all-bots rule (day target, stop loss, square-off time, profit safety net, day trailing stop, fast movers, hand-offs back, news entries) as On or Off with its numbers in plain words; click one to go to its card. Each card's Save is now a solid blue button so it is easy to find." },
   { id: "stock-own-exit", area: "settings", added: "2026-12-11", pr: 671, href: "/settings/#stock-own-exit", where: "Settings → Bots → Each stock's own exit (learned from its candles)", title: "Each stock's own exit: learned from its own candles",
