@@ -401,7 +401,7 @@ function Filters({
                           type="checkbox"
                           checked={allPicked}
                           onChange={() => set("runs", allPicked ? [] : allIds)}
-                          className="accent-[#10B981]"
+                          className="accent-[#26A69A]"
                         />
                         Select all ({runs.length})
                       </label>
@@ -415,7 +415,7 @@ function Filters({
                   {runs.length ? (
                     runs.map((r) => (
                       <label key={r.run_id} className="flex min-h-9 cursor-pointer items-center gap-2 rounded px-2 text-sm text-slate-200 hover:bg-white/5">
-                        <input type="checkbox" checked={f.runs.includes(r.run_id)} onChange={() => set("runs", toggle(f.runs, r.run_id))} className="accent-[#10B981]" />
+                        <input type="checkbox" checked={f.runs.includes(r.run_id)} onChange={() => set("runs", toggle(f.runs, r.run_id))} className="accent-[#26A69A]" />
                         <button
                           type="button"
                           onClick={(e) => {

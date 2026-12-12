@@ -100,7 +100,7 @@ export function DrillAsk({
       role="dialog"
       aria-label={`Drill down the ${clock(at.time)} candle`}
       style={{ left: Math.max(4, at.x - 110), top: Math.max(4, at.y + 12) }}
-      className="absolute z-20 w-[230px] rounded-lg border border-white/15 bg-[#0B0E14]/95 p-2.5 text-xs text-slate-200 shadow-xl"
+      className="absolute z-20 w-[230px] rounded-lg border border-white/15 bg-[#131722]/95 p-2.5 text-xs text-slate-200 shadow-xl"
     >
       <div className="flex items-start justify-between gap-2">
         <p className="font-semibold text-slate-100">

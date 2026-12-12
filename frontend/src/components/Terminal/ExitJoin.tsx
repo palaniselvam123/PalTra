@@ -104,7 +104,7 @@ export function ExitJoinCard({
               const on = e.on(f);
               return (
                 <label key={e.key} className={clsx("flex items-center gap-1.5 text-sm", on ? "text-slate-200" : "text-slate-500")}>
-                  <input type="checkbox" checked={picked.includes(e.key)} onChange={(ev) => toggle(e.key, ev.target.checked)} className="accent-[#10B981]" />
+                  <input type="checkbox" checked={picked.includes(e.key)} onChange={(ev) => toggle(e.key, ev.target.checked)} className="accent-[#26A69A]" />
                   {e.label}
                   {picked.includes(e.key) && !on ? <span className="text-xs text-amber-300">(that exit is off)</span> : null}
                 </label>

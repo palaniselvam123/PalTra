@@ -277,7 +277,7 @@ export function TrendPickBacktest({ armed }: { armed: Map<string, string[]> }) {
         {auto ? (
           <div className="mt-2 flex flex-wrap items-end gap-3 text-xs text-slate-400">
             <label className="inline-flex min-h-9 items-center gap-2 text-sm font-semibold text-slate-200">
-              <input type="checkbox" checked={auto.on} onChange={(e) => void saveAuto({ on: e.target.checked })} className="accent-[#10B981]" />
+              <input type="checkbox" checked={auto.on} onChange={(e) => void saveAuto({ on: e.target.checked })} className="accent-[#26A69A]" />
               On
             </label>
             <label className="flex flex-col gap-1">

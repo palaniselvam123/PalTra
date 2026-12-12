@@ -119,7 +119,7 @@ export function SettingsCard({
       id={id}
       aria-labelledby={`${id}-title`}
       aria-label={ariaLabel}
-      className={clsx("terminal-dark scroll-mt-24 rounded-xl border border-white/10 bg-[#151921] p-4 sm:p-5", className)}
+      className={clsx("terminal-dark scroll-mt-24 rounded-xl border border-white/10 bg-[#1E222D] p-4 sm:p-5", className)}
     >
       <CardHeader id={id} title={title} icon={icon} summary={summary} help={help} status={status} badge={badge} tier={tier} />
       {children}

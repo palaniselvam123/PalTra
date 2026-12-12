@@ -556,7 +556,7 @@ export default function TerminalPage() {
   const activeTab = (held ?? chart?.symbol ?? state?.symbol ?? null) || null;
 
   return (
-    <div className="terminal-dark min-h-screen w-full min-w-0 bg-[#0B0E14] text-slate-200">
+    <div className="terminal-dark min-h-screen w-full min-w-0 bg-[#131722] text-slate-200">
       <Header
         state={state}
         config={config}

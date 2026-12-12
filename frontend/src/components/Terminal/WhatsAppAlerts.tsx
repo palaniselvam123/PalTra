@@ -141,10 +141,10 @@ function ChannelForm({
         : phone.trim().length > 0 && secret.trim().length > 0;
 
   return (
-    <section className="rounded-xl border border-white/5 bg-[#151921] p-4">
+    <section className="rounded-xl border border-white/5 bg-[#1E222D] p-4">
       <div className="flex items-center justify-between gap-2">
         <div className="text-xs uppercase tracking-[0.14em] text-slate-400">{heading}</div>
-        <span className={active ? "text-xs font-semibold text-[#10B981]" : "text-xs text-slate-400"}>
+        <span className={active ? "text-xs font-semibold text-[#26A69A]" : "text-xs text-slate-400"}>
           {active ? `${active.provider} live` : "not connected"}
         </span>
       </div>
@@ -261,12 +261,12 @@ function ChannelForm({
         </>
       )}
 
-      <div className="sticky bottom-0 z-10 -mx-4 mt-3 flex items-center gap-2 border-t border-white/10 bg-[#151921] px-4 py-3">
+      <div className="sticky bottom-0 z-10 -mx-4 mt-3 flex items-center gap-2 border-t border-white/10 bg-[#1E222D] px-4 py-3">
         <button
           type="button"
           disabled={busy || !canSave}
           onClick={save}
-          className="inline-flex h-11 items-center rounded-md bg-[#10B981] px-4 text-sm font-semibold text-[#04140d] hover:bg-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 disabled:cursor-not-allowed disabled:opacity-50 sm:h-9"
+          className="inline-flex h-11 items-center rounded-md bg-[#26A69A] px-4 text-sm font-semibold text-[#04140d] hover:bg-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 disabled:cursor-not-allowed disabled:opacity-50 sm:h-9"
         >
           Save & enable
         </button>
@@ -352,10 +352,10 @@ function CallForm({ channels, onSaved }: { channels: Channel[]; onSaved: (ch: Ch
   };
 
   return (
-    <section className="rounded-xl border border-white/5 bg-[#151921] p-4">
+    <section className="rounded-xl border border-white/5 bg-[#1E222D] p-4">
       <div className="flex items-center justify-between gap-2">
         <div className="text-xs uppercase tracking-[0.14em] text-slate-400">Phone call (bot stopped / app stopped)</div>
-        <span className={active ? "text-xs font-semibold text-[#10B981]" : "text-xs text-slate-400"}>
+        <span className={active ? "text-xs font-semibold text-[#26A69A]" : "text-xs text-slate-400"}>
           {active ? "on" : "not connected"}
         </span>
       </div>
@@ -417,7 +417,7 @@ function CallForm({ channels, onSaved }: { channels: Channel[]; onSaved: (ch: Ch
               }
             )
           }
-          className="inline-flex h-11 items-center rounded-md bg-[#10B981] px-4 text-sm font-semibold text-[#04140d] hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50 sm:h-9"
+          className="inline-flex h-11 items-center rounded-md bg-[#26A69A] px-4 text-sm font-semibold text-[#04140d] hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50 sm:h-9"
         >
           Save & enable
         </button>
@@ -506,10 +506,10 @@ function OwnBotForm({ bot, channels, onSaved }: { bot: (typeof OWN_BOTS)[number]
   };
 
   return (
-    <section className="rounded-xl border border-white/5 bg-[#151921] p-4">
+    <section className="rounded-xl border border-white/5 bg-[#1E222D] p-4">
       <div className="flex items-center justify-between gap-2">
         <div className="text-xs uppercase tracking-[0.14em] text-slate-400">{bot.title}</div>
-        <span className={ownActive ? "text-xs font-semibold text-[#10B981]" : "text-xs text-slate-400"}>
+        <span className={ownActive ? "text-xs font-semibold text-[#26A69A]" : "text-xs text-slate-400"}>
           {ownActive ? "own bot live" : active ? `via ${providerLabel(active.provider)}` : "not connected · sent with trade alerts"}
         </span>
       </div>
@@ -557,7 +557,7 @@ function OwnBotForm({ bot, channels, onSaved }: { bot: (typeof OWN_BOTS)[number]
               }
             )
           }
-          className="inline-flex h-11 items-center rounded-md bg-[#10B981] px-4 text-sm font-semibold text-[#04140d] hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50 sm:h-9"
+          className="inline-flex h-11 items-center rounded-md bg-[#26A69A] px-4 text-sm font-semibold text-[#04140d] hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50 sm:h-9"
         >
           Save & enable
         </button>
@@ -644,7 +644,7 @@ export function AlertsStatus() {
         : "WhatsApp (CallMeBot)"
     : null;
   return (
-    <div className="flex items-center justify-between gap-2 rounded-xl border border-white/5 bg-[#151921] px-4 py-3 text-sm">
+    <div className="flex items-center justify-between gap-2 rounded-xl border border-white/5 bg-[#1E222D] px-4 py-3 text-sm">
       <span className="flex items-center gap-2">
         <span aria-hidden className={`h-2 w-2 rounded-full ${active ? "bg-emerald-400" : "bg-slate-500"}`} />
         <span className="text-slate-300">

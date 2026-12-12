@@ -147,11 +147,11 @@ export function AdvancedChart({
       height,
     });
     const candles = chart.addCandlestickSeries({
-      upColor: "#10b981",
-      downColor: "#f43f5e",
+      upColor: "#26a69a",
+      downColor: "#ef5350",
       borderVisible: false,
-      wickUpColor: "#10b981",
-      wickDownColor: "#f43f5e",
+      wickUpColor: "#26a69a",
+      wickDownColor: "#ef5350",
     });
     // Volume shares the price pane but gets its own scale pinned to the
     // bottom fifth, so it reads as a footer rather than competing with price.
@@ -295,7 +295,7 @@ export function AdvancedChart({
       payload.candles.map((c) => ({
         time: c.time as UTCTimestamp,
         value: c.volume,
-        color: c.close >= c.open ? "#10b98133" : "#f43f5e33",
+        color: c.close >= c.open ? "#26a69a33" : "#ef535033",
       }))
     );
     const last = payload.candles[payload.candles.length - 1];
@@ -347,7 +347,7 @@ export function AdvancedChart({
         time: bucket as UTCTimestamp,
         position: (m.side === "BUY" ? "belowBar" : "aboveBar") as any,
         shape: (m.side === "BUY" ? "arrowUp" : "arrowDown") as any,
-        color: m.kind === "ENTRY" ? (m.side === "BUY" ? "#10b981" : "#f43f5e") : "#94a3b8",
+        color: m.kind === "ENTRY" ? (m.side === "BUY" ? "#26a69a" : "#ef5350") : "#94a3b8",
         text:
           m.kind === "ENTRY"
             ? `${m.side} ${m.quantity} @${m.price}`
@@ -377,7 +377,7 @@ export function AdvancedChart({
       priceLines.current.push(
         candles.createPriceLine({
           price: stopLoss,
-          color: "#f43f5e",
+          color: "#ef5350",
           lineWidth: 1,
           lineStyle: LineStyle.Dashed,
           title: "SL",
@@ -389,7 +389,7 @@ export function AdvancedChart({
       priceLines.current.push(
         candles.createPriceLine({
           price: target,
-          color: "#10b981",
+          color: "#26a69a",
           lineWidth: 1,
           lineStyle: LineStyle.Dashed,
           title: "TGT",
@@ -425,8 +425,8 @@ export function AdvancedChart({
     if (osc === "rsi" && ind.rsi) {
       line("rsi", toLine(times, ind.rsi), "#38bdf8");
       const s = oscSeriesRef.current["rsi"] as ISeriesApi<"Line"> | undefined;
-      s?.createPriceLine({ price: 70, color: "#f43f5e66", lineWidth: 1, lineStyle: LineStyle.Dashed, title: "70" });
-      s?.createPriceLine({ price: 30, color: "#10b98166", lineWidth: 1, lineStyle: LineStyle.Dashed, title: "30" });
+      s?.createPriceLine({ price: 70, color: "#ef535066", lineWidth: 1, lineStyle: LineStyle.Dashed, title: "70" });
+      s?.createPriceLine({ price: 30, color: "#26a69a66", lineWidth: 1, lineStyle: LineStyle.Dashed, title: "30" });
     }
     if (osc === "macd" && ind.macd) {
       const hist = chart.addHistogramSeries({ priceLineVisible: false });
@@ -434,7 +434,7 @@ export function AdvancedChart({
         toLine(times, ind.macd.histogram).map((p) => ({
           time: p.time,
           value: p.value,
-          color: p.value >= 0 ? "#10b98188" : "#f43f5e88",
+          color: p.value >= 0 ? "#26a69a88" : "#ef535088",
         }))
       );
       oscSeriesRef.current["hist"] = hist;
@@ -443,8 +443,8 @@ export function AdvancedChart({
     }
     if (osc === "adx" && ind.adx) {
       line("adx", toLine(times, ind.adx.adx), "#e2e8f0");
-      line("plus_di", toLine(times, ind.adx.plus_di), "#10b981", 1);
-      line("minus_di", toLine(times, ind.adx.minus_di), "#f43f5e", 1);
+      line("plus_di", toLine(times, ind.adx.plus_di), "#26a69a", 1);
+      line("minus_di", toLine(times, ind.adx.minus_di), "#ef5350", 1);
       const s = oscSeriesRef.current["adx"] as ISeriesApi<"Line"> | undefined;
       // 20 is the bot's own trend threshold — drawing it makes the ADX entry
       // filter legible instead of an invisible rule.

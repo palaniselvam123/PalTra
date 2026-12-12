@@ -21,10 +21,10 @@ export function UsChart({ chart }: { chart: Chart | null }) {
       autoSize: true,
     });
     const candles = instance.addCandlestickSeries({
-      upColor: "#10B981",
+      upColor: "#26A69A",
       downColor: "#EF4444",
       borderVisible: false,
-      wickUpColor: "#10B981",
+      wickUpColor: "#26A69A",
       wickDownColor: "#EF4444",
     });
     const fast = instance.addLineSeries({ color: "#38BDF8", lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
@@ -53,7 +53,7 @@ export function UsChart({ chart }: { chart: Chart | null }) {
         return {
           time: (m.time - (m.time % span)) as UTCTimestamp,
           position: buy ? "belowBar" : "aboveBar",
-          color: m.kind === "entry" ? (buy ? "#10B981" : "#EF4444") : "#CBD5E1",
+          color: m.kind === "entry" ? (buy ? "#26A69A" : "#EF4444") : "#CBD5E1",
           shape: buy ? "arrowUp" : "arrowDown",
           text:
             m.kind === "entry"

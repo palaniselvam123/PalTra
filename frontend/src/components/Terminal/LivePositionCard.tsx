@@ -12,7 +12,7 @@ export function LivePositionCard({ state, pending }: { state: SmaState | null; p
   const stopOff = pos ? pos.stop_active === false : state?.stop_enabled === false;
 
   return (
-    <section className="rounded-xl border border-white/5 bg-[#151921] p-4">
+    <section className="rounded-xl border border-white/5 bg-[#1E222D] p-4">
       <div className="text-xs uppercase tracking-[0.14em] text-slate-400">
         Live position{state?.symbol ? ` · ${state.symbol}` : ""}
       </div>
@@ -108,7 +108,7 @@ export function LivePositionCard({ state, pending }: { state: SmaState | null; p
               <span
                 className={clsx(
                   "min-w-[5.5rem] text-right",
-                  dayPnl(book) > 0 ? "text-[#10B981]" : dayPnl(book) < 0 ? "text-[#F43F5E]" : "text-slate-500"
+                  dayPnl(book) > 0 ? "text-[#26A69A]" : dayPnl(book) < 0 ? "text-[#EF5350]" : "text-slate-500"
                 )}
                 title={
                   openPnl(book) != null
@@ -145,7 +145,7 @@ function AllStocksTotal({ state }: { state: SmaState | null }) {
       <span className="text-slate-400">
         All stocks · open {inr(open)} · closed {inr(closed)}
       </span>
-      <span className={clsx("min-w-[5.5rem] text-right font-semibold", total >= 0 ? "text-[#10B981]" : "text-[#F43F5E]")}>
+      <span className={clsx("min-w-[5.5rem] text-right font-semibold", total >= 0 ? "text-[#26A69A]" : "text-[#EF5350]")}>
         {inr(total)}
       </span>
     </div>
@@ -166,7 +166,7 @@ function Meter({ label, value, hint }: { label: string; value: number; hint?: st
   return (
     <div className="rounded-lg bg-black/20 px-3 py-2">
       <div className="text-xs uppercase tracking-wider text-slate-400">{label}</div>
-      <div className={clsx("font-mono text-base font-semibold", up ? "text-[#10B981]" : "text-[#F43F5E]")}>{inr(value)}</div>
+      <div className={clsx("font-mono text-base font-semibold", up ? "text-[#26A69A]" : "text-[#EF5350]")}>{inr(value)}</div>
       {hint && <div className="text-xs text-slate-400">{hint}</div>}
     </div>
   );

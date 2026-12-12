@@ -68,7 +68,7 @@ export function TrailTracker({ state }: { state: SmaState | null }) {
   const lockedTotal = reads.reduce((sum, { r }) => sum + (r.locked ?? 0), 0);
   const counts = reads.reduce<Record<string, number>>((acc, { r }) => ({ ...acc, [r.status]: (acc[r.status] ?? 0) + 1 }), {});
   return (
-    <section aria-label="Trail tracker" className="rounded-xl border border-white/10 bg-[#151921] p-3">
+    <section aria-label="Trail tracker" className="rounded-xl border border-white/10 bg-[#1E222D] p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
           Trail tracker <NewTag id="term-trail-tracker" /> · {held.length} held

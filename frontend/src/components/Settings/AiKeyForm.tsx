@@ -117,7 +117,7 @@ export function AiKeyForm() {
   };
 
   return (
-    <section id="ai-key" aria-labelledby="ai-key-title" className="terminal-dark scroll-mt-24 rounded-xl border border-white/10 bg-[#151921] p-4 sm:p-5 space-y-4">
+    <section id="ai-key" aria-labelledby="ai-key-title" className="terminal-dark scroll-mt-24 rounded-xl border border-white/10 bg-[#1E222D] p-4 sm:p-5 space-y-4">
       <CardHeader
         id="ai-key"
         title="AI expert (OpenAI key)"

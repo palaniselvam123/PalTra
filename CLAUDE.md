@@ -3413,6 +3413,14 @@ spinning top), body and range) / Matched / Call columns
   `POST /api/scalp/close-orders/stop`, `GET /api/scalp/close-orders/history[?day=]`, `GET /api/scalp/close-orders/history/{id}`.
   The tab: Scan now / Stop, stock lists plus typed stocks, Show (unusual buy orders / each answer), search, saved scans,
   the table, a Why? row per stock, tick boxes, Arm / Arm ticked.
+- **TradingView-style look** (display only; owner's request): the dark theme is flat neutral charcoal (`globals.css`
+  variables: #131722 page, #1e222d panels, #2a2e39 raised, #363a45 hairlines, #d1d4dc text; no page glow), Tailwind's
+  `slate-*` scale is those greys (`tailwind.config.js` `colors.slate`), corners are squarer (`borderRadius`), profit /
+  loss and the candles are #26A69A / #EF5350 everywhere (the old #10B981 / #F43F5E are gone; a browser that saved the
+  old candle colours unchanged gets the new ones, `chartStyle.clean`), the terminal's hard-coded surfaces are #131722 /
+  #1E222D, and the charts (`StrategyChart.CHART_LOOK`, `CompareCandles`) have a #131722 canvas, faint grid and a dashed
+  grey crosshair with dark price / time tags. The light theme keeps its white ground with TradingView's greys for
+  borders and text. Server accents (below) are unchanged.
 - **One colour per server** (display only; `frontend/src/components/ServerAccent.tsx`, `app/globals.css` "One colour per
   server"): the desk keeps violet; the backtest server is **blue** and the scanner **teal** (owner's choice, so the three
   are told apart at a glance). `ServerAccent` (in the root layout) reads `/api/role` once and puts `data-server="backtest"`

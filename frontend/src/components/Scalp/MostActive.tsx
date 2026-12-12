@@ -537,7 +537,7 @@ export function MostActive({ watching, armed, arming, onArm, onWatched, paused =
               checked={auto.on}
               disabled={autoBusy}
               onChange={(e) => void saveAuto({ on: e.target.checked })}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             Auto scan
           </label>
@@ -573,7 +573,7 @@ export function MostActive({ watching, armed, arming, onArm, onWatched, paused =
                 checked={auto.flow_on ?? true}
                 disabled={autoBusy}
                 onChange={(e) => void saveAuto({ flow_on: e.target.checked })}
-                className="accent-[#10B981]"
+                className="accent-[#26A69A]"
               />
               Read executed buy vs sell <NewTag id="active-executed" link={false} />
             </label>

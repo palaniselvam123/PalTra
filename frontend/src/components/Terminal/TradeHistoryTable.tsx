@@ -778,8 +778,8 @@ export function TradeHistoryTable({
   return (
     <section
       className={clsx(
-        "min-w-0 max-w-full rounded-xl border bg-[#151921]",
-        simulation ? "border-[#F59E0B]/40" : book === "REPLAY" ? "border-violet-400/40" : "border-[#F43F5E]/40"
+        "min-w-0 max-w-full rounded-xl border bg-[#1E222D]",
+        simulation ? "border-[#F59E0B]/40" : book === "REPLAY" ? "border-violet-400/40" : "border-[#EF5350]/40"
       )}
       style={
         {
@@ -791,7 +791,7 @@ export function TradeHistoryTable({
       <div
         ref={barRef}
         className={clsx(
-          "z-20 flex flex-wrap items-center justify-between gap-3 rounded-t-xl border-b border-white/10 bg-[#151921] px-4 py-3",
+          "z-20 flex flex-wrap items-center justify-between gap-3 rounded-t-xl border-b border-white/10 bg-[#1E222D] px-4 py-3",
           barPinned && "md:sticky"
         )}
         style={{ top: boxed ? 0 : "var(--sma-header-bottom, 0px)" }}
@@ -804,7 +804,7 @@ export function TradeHistoryTable({
           <h2
             className={clsx(
               "text-sm font-medium",
-              simulation ? "text-[#F59E0B]" : book === "REPLAY" ? "text-violet-300" : "text-[#F43F5E]"
+              simulation ? "text-[#F59E0B]" : book === "REPLAY" ? "text-violet-300" : "text-[#EF5350]"
             )}
           >
             {backtests ? "Backtests" : selected.title}
@@ -826,7 +826,7 @@ export function TradeHistoryTable({
                 className={clsx(
                   "min-h-11 whitespace-nowrap rounded-md px-3 text-xs font-semibold sm:min-h-9",
                   on && item.id === "PAPER" && "bg-[#F59E0B] text-[#1a1203]",
-                  on && item.id === "LIVE" && "bg-[#F43F5E] text-white",
+                  on && item.id === "LIVE" && "bg-[#EF5350] text-white",
                   on && item.id === "REPLAY" && "bg-violet-500 text-white",
                   !on && "border border-white/10 text-slate-300 hover:bg-white/5"
                 )}

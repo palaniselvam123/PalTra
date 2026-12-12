@@ -586,7 +586,7 @@ function ExampleCandles({
       <svg viewBox={`0 0 ${W} ${H}`} className="mt-2 w-full rounded-md bg-black/30" role="img" aria-label="Example candles with the SMA line">
         {c.map((k) => {
           const green = k.close >= k.open;
-          const color = k.phase === "flat" ? "#64748b" : green ? "#10B981" : "#F43F5E";
+          const color = k.phase === "flat" ? "#64748b" : green ? "#26A69A" : "#EF5350";
           const top = y(Math.max(k.open, k.close));
           const bot = y(Math.min(k.open, k.close));
           return (
@@ -596,7 +596,7 @@ function ExampleCandles({
             </g>
           );
         })}
-        {smaPts ? <polyline points={smaPts} fill="none" stroke="#F43F5E" strokeOpacity={0.55} strokeWidth={2} strokeDasharray="4 3" /> : null}
+        {smaPts ? <polyline points={smaPts} fill="none" stroke="#EF5350" strokeOpacity={0.55} strokeWidth={2} strokeDasharray="4 3" /> : null}
         {mark(ex.steepAt, "#34d399", `steep ${clean(move)}%/c ✓`, long)}
         {mark(ex.turnExitAt != null && ex.turnExitAt !== ex.vturnAt ? ex.turnExitAt : null, "#f59e0b", `turn exit`, !long)}
         {mark(ex.vturnAt, "#fb7185", turnText, !long)}

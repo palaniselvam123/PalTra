@@ -156,7 +156,7 @@ export function BasketStopCalculator({
           {busy ? <Loader2 size={13} aria-hidden className="animate-spin" /> : <Layers size={13} aria-hidden />} Refresh now
         </button>
         <label className="flex min-h-9 items-center gap-2 text-xs text-slate-300">
-          <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} className="accent-[#10B981]" />
+          <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} className="accent-[#26A69A]" />
           Work it out by itself every minute{updated ? ` · updated ${updated}` : ""}
         </label>
       </div>

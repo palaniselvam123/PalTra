@@ -157,7 +157,7 @@ export function MorningStudy({
         <Pick label="Candle for the SMAs" value={minutes} options={SIZES} onChange={setMinutes} disabled={running} suffix=" min" />
         <Pick label="Morning move at least" value={minMove} options={MOVES} onChange={setMinMove} disabled={running} suffix="%" />
         <label className="inline-flex min-h-9 items-center gap-2 text-sm text-slate-300">
-          <input type="checkbox" checked={delivery} onChange={(e) => setDelivery(e.target.checked)} className="accent-[#10B981]" />
+          <input type="checkbox" checked={delivery} onChange={(e) => setDelivery(e.target.checked)} className="accent-[#26A69A]" />
           Delivery % (NSE)
         </label>
         {running ? (

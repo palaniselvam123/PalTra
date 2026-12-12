@@ -254,11 +254,11 @@ export function TurnScan({ armed, arming, onArm, onArmMany, paused = false, onSt
           </select>
         </label>
         <label className="inline-flex min-h-9 items-center gap-2 text-sm text-slate-300">
-          <input type="checkbox" checked={needFast} onChange={(e) => setNeedFast(e.target.checked)} className="accent-[#10B981]" />
+          <input type="checkbox" checked={needFast} onChange={(e) => setNeedFast(e.target.checked)} className="accent-[#26A69A]" />
           Last close back beyond SMA {data?.sma_fast ?? 9}
         </label>
         <label className="inline-flex min-h-9 items-center gap-2 text-sm text-slate-300" title="Market hours only; each stock once a day; the quiet-runner Telegram channel (else the trade one)">
-          <input type="checkbox" checked={alert} onChange={(e) => setAlert(e.target.checked)} className="accent-[#10B981]" />
+          <input type="checkbox" checked={alert} onChange={(e) => setAlert(e.target.checked)} className="accent-[#26A69A]" />
           Telegram me new ones
         </label>
       </div>
@@ -369,13 +369,13 @@ function TurnPicture() {
   ];
   return (
     <svg viewBox="0 0 170 90" className="float-right mb-2 ml-3 w-full max-w-[220px]" role="img" aria-label="Red candles falling, then green candles turning up before the lines cross">
-      <path d="M4 22 C40 40 70 62 100 64 S150 50 166 40" fill="none" stroke="#f43f5e" strokeWidth="1.6" />
+      <path d="M4 22 C40 40 70 62 100 64 S150 50 166 40" fill="none" stroke="#ef5350" strokeWidth="1.6" />
       <path d="M4 14 C50 30 90 52 120 58 S150 56 166 52" fill="none" stroke="#38bdf8" strokeWidth="1.6" />
       {reds.map(([x, o, c]) => (
         <rect key={`r${x}`} x={x} y={Math.min(o, c)} width="9" height={Math.abs(c - o) || 2} fill="#ef4444" rx="1" />
       ))}
       {greens.map(([x, o, c]) => (
-        <rect key={`g${x}`} x={x} y={Math.min(o, c)} width="9" height={Math.abs(c - o) || 2} fill="#10b981" rx="1" />
+        <rect key={`g${x}`} x={x} y={Math.min(o, c)} width="9" height={Math.abs(c - o) || 2} fill="#26a69a" rx="1" />
       ))}
       <line x1="92" y1="6" x2="92" y2="84" stroke="currentColor" strokeDasharray="3 3" className="text-slate-500" />
       <text x="94" y="12" fontSize="8" className="fill-slate-400">

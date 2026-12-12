@@ -283,7 +283,7 @@ export function StrategySummary({
   const gapExits = GAP_EXITS.filter((t) => !t.when || t.when(c));
 
   return (
-    <section aria-label="Strategy" className="rounded-xl border border-white/5 bg-[#151921] p-4">
+    <section aria-label="Strategy" className="rounded-xl border border-white/5 bg-[#1E222D] p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-xs uppercase tracking-[0.14em] text-slate-400">

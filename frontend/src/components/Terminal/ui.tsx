@@ -5,8 +5,8 @@ import type { ReactNode } from "react";
 
 /** Shared pieces for the SMA terminal. One palette, one type scale.
 
-Colours are picked for WCAG AA (4.5:1) on the terminal surfaces #0B0E14 and
-#151921. Green and red mean profit/loss only; sky is long and violet is short.
+Colours are picked for WCAG AA (4.5:1) on the terminal surfaces #131722 and
+#1E222D. Green and red mean profit/loss only; sky is long and violet is short.
 */
 export const tone = {
   profit: "text-emerald-400",

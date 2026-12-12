@@ -917,7 +917,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
     <section
       ref={rootRef}
       className={clsx(
-        "rounded-xl border border-white/5 bg-[#151921] p-4",
+        "rounded-xl border border-white/5 bg-[#1E222D] p-4",
         wide && "lg:p-6",
       )}
     >
@@ -1114,7 +1114,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                 type="checkbox"
                 checked={Boolean(form.triple_exit)}
                 onChange={(e) => set("triple_exit", e.target.checked)}
-                className="accent-[#10B981]"
+                className="accent-[#26A69A]"
               />
               {isOwn("triple_exit") && <OwnTag />}
               Close when SMA {String(form.sma_fast)} crosses SMA {String(form.sma_medium)} against the trade
@@ -1310,7 +1310,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                       type="checkbox"
                       checked={Boolean(form.nth_skip_checks)}
                       onChange={(e) => set("nth_skip_checks", e.target.checked)}
-                      className="mt-1 accent-[#10B981]"
+                      className="mt-1 accent-[#26A69A]"
                     />
                     <span>
                       Enter at once, skip the entry checks{isOwn("nth_skip_checks") ? " (own)" : ""}
@@ -1406,7 +1406,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                 type="checkbox"
                 checked={Boolean(form.pattern_trend)}
                 onChange={(e) => set("pattern_trend", e.target.checked)}
-                className="mt-1 accent-[#10B981]"
+                className="mt-1 accent-[#26A69A]"
               />
               <span>
                 {isOwn("pattern_trend") && <OwnTag />}
@@ -1461,7 +1461,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.always_in)}
               onChange={(e) => set("always_in", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("always_in") && <OwnTag />}
             Always in a trade: hold every armed stock, enter again right after each exit
@@ -1482,7 +1482,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               checked={Boolean(form.always_in_reverse)}
               disabled={!form.always_in}
               onChange={(e) => set("always_in_reverse", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("always_in_reverse") && <OwnTag />}
             After a losing trade, enter the opposite way
@@ -1501,7 +1501,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.join_trend)}
               onChange={(e) => set("join_trend", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("join_trend") && <OwnTag />}
             Join the morning trend
@@ -1549,7 +1549,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.counter_entry)}
               onChange={(e) => set("counter_entry", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("counter_entry") && <OwnTag />}
             Early reversal: enter before the cross after N candles against the trend
@@ -1566,7 +1566,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.turn_entry)}
               onChange={(e) => set("turn_entry", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("turn_entry") && <OwnTag />}
             SMA {form.sma_fast ?? 9} turn: order at once when the fast SMA makes a V
@@ -1583,7 +1583,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.turn_alert)}
               onChange={(e) => set("turn_alert", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("turn_alert") && <OwnTag />}
             Telegram me when the SMA {form.sma_fast ?? 9} turns (V) on an armed stock
@@ -1598,7 +1598,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               checked={Boolean(form.uturn_on)}
               disabled={!form.turn_entry && !form.turn_alert}
               onChange={(e) => set("uturn_on", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("uturn_on") && <OwnTag />}
             Also count a rounded U turn (not only a sharp V)
@@ -1616,7 +1616,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               checked={Boolean(form.turn_toward_cross)}
               disabled={!form.turn_entry}
               onChange={(e) => set("turn_toward_cross", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("turn_toward_cross") && <OwnTag />}
             Only take turns toward the 9/21 cross
@@ -1633,7 +1633,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                 checked={Boolean(form.turn_gap_on)}
                 disabled={!form.turn_entry}
                 onChange={(e) => set("turn_gap_on", e.target.checked)}
-                className="accent-[#10B981]"
+                className="accent-[#26A69A]"
               />
               {isOwn("turn_gap_on") && <OwnTag />}
               Only take turns while the SMA 9 / 21 gap is inside a range <NewTag id="turn-gap-range" />
@@ -1661,7 +1661,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               checked={Boolean(form.turn_exit_candle)}
               disabled={!form.turn_entry}
               onChange={(e) => set("turn_exit_candle", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("turn_exit_candle") && <OwnTag />}
             SMA 9 turns and SMA 9 exits close a trade only on a candle of the other colour
@@ -1680,7 +1680,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               checked={Boolean(form.turn_colour_exit)}
               disabled={!form.turn_entry}
               onChange={(e) => set("turn_colour_exit", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("turn_colour_exit") && <OwnTag />}
             Close a turn trade on the first candle of the other colour
@@ -1725,7 +1725,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.tall_pullback)}
               onChange={(e) => set("tall_pullback", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("tall_pullback") && <OwnTag />}
             Tall candle: wait for a pullback before entering
@@ -1760,7 +1760,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.extreme_entry)}
               onChange={(e) => set("extreme_entry", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("extreme_entry") && <OwnTag />}
             Limit entry at the signal candle&apos;s low / high
@@ -1806,7 +1806,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                 type="checkbox"
                 checked={form.extreme_cancel_on_cross !== false}
                 onChange={(e) => set("extreme_cancel_on_cross", e.target.checked)}
-                className="accent-[#10B981]"
+                className="accent-[#26A69A]"
               />
               {isOwn("extreme_cancel_on_cross") && <OwnTag />}
               Cancel if the SMAs cross against it
@@ -1819,7 +1819,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.entry_candle_confirm)}
               onChange={(e) => set("entry_candle_confirm", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("entry_candle_confirm") && <OwnTag />}
             Enter only while the entry candle goes the trade&apos;s way
@@ -1878,7 +1878,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                 type="checkbox"
                 checked={Boolean(form.live_sma_check)}
                 onChange={(e) => set("live_sma_check", e.target.checked)}
-                className="accent-[#10B981]"
+                className="accent-[#26A69A]"
               />
               {isOwn("live_sma_check") && <OwnTag />}
               Re-check SMA 9 vs SMA 21 on the live price when the order goes <NewTag id="live-sma-check" />
@@ -1923,7 +1923,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.day_extreme_guard)}
               onChange={(e) => set("day_extreme_guard", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("day_extreme_guard") && <OwnTag />}
             Don&apos;t buy at the day&apos;s high or short at the day&apos;s low: wait for a pullback
@@ -1984,7 +1984,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={form.use_adx_filter}
               onChange={(e) => set("use_adx_filter", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("use_adx_filter") && <OwnTag />}
             Only when the trend is strong (ADX)
@@ -1999,7 +1999,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.use_vwap)}
               onChange={(e) => set("use_vwap", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("use_vwap") && <OwnTag />}
             Price on the right side of VWAP
@@ -2010,7 +2010,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.use_volume)}
               onChange={(e) => set("use_volume", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("use_volume") && <OwnTag />}
             Volume above average
@@ -2028,7 +2028,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.use_density)}
               onChange={(e) => set("use_density", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("use_density") && <OwnTag />}
             Solid candle body (skip doji)
@@ -2046,7 +2046,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.use_rsi)}
               onChange={(e) => set("use_rsi", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("use_rsi") && <OwnTag />}
             RSI(14) in range
@@ -2063,7 +2063,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.use_bollinger)}
               onChange={(e) => set("use_bollinger", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("use_bollinger") && <OwnTag />}
             Bollinger: skip spikes and squeezes
@@ -2099,7 +2099,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                   type="checkbox"
                   checked={Boolean(form.use_gap_long)}
                   onChange={(e) => set("use_gap_long", e.target.checked)}
-                  className="accent-[#10B981]"
+                  className="accent-[#26A69A]"
                 />
                 {isOwn("use_gap_long") && <OwnTag />}
                 Buy (LONG)
@@ -2115,7 +2115,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                   type="checkbox"
                   checked={Boolean(form.use_gap_short)}
                   onChange={(e) => set("use_gap_short", e.target.checked)}
-                  className="accent-[#10B981]"
+                  className="accent-[#26A69A]"
                 />
                 {isOwn("use_gap_short") && <OwnTag />}
                 Sell (SHORT)
@@ -2138,7 +2138,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.use_candle_dir)}
               onChange={(e) => set("use_candle_dir", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("use_candle_dir") && <OwnTag />}
             Last candles must move the trade&apos;s way
@@ -2204,7 +2204,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.use_ema)}
               onChange={(e) => set("use_ema", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("use_ema") && <OwnTag />}
             Buy only while the fast EMA is above the slow one, sell only while below
@@ -2232,7 +2232,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.use_macd)}
               onChange={(e) => set("use_macd", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("use_macd") && <OwnTag />}
             Buy only while MACD is above its signal line, sell only while below
@@ -2243,7 +2243,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                 type="checkbox"
                 checked={Boolean(form.use_macd_grow)}
                 onChange={(e) => set("use_macd_grow", e.target.checked)}
-                className="accent-[#10B981]"
+                className="accent-[#26A69A]"
               />
               {isOwn("use_macd_grow") && <OwnTag />}
               Enter only while the MACD histogram is growing the trade&apos;s way for
@@ -2288,7 +2288,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.use_cvd)}
               onChange={(e) => set("use_cvd", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("use_cvd") && <OwnTag />}
             Buy only while the cumulative delta is rising, sell only while it is falling
@@ -2311,7 +2311,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.ha_colours)}
               onChange={(e) => set("ha_colours", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("ha_colours") && <OwnTag />}
             Read candle colours from Heikin Ashi candles
@@ -2384,7 +2384,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.use_supertrend)}
               onChange={(e) => set("use_supertrend", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("use_supertrend") && <OwnTag />}
             Buy only while it is green, sell only while red
@@ -2396,7 +2396,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.use_level)}
               onChange={(e) => set("use_level", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("use_level") && <OwnTag />}
             <span id="sma-level">Enter only beyond a price level</span>
@@ -2443,7 +2443,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.use_fresh)}
               onChange={(e) => set("use_fresh", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("use_fresh") && <OwnTag />}
             Enter only on a fresh trend <NewTag id="set-fresh" />
@@ -2477,7 +2477,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.use_high52)}
               onChange={(e) => set("use_high52", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("use_high52") && <OwnTag />}
             Enter only at the 52-week high
@@ -2551,7 +2551,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                 type="checkbox"
                 checked={Boolean(form[key])}
                 onChange={(e) => set(key, e.target.checked)}
-                className="accent-[#10B981]"
+                className="accent-[#26A69A]"
               />
               {isOwn(key) && <OwnTag />}
               {label}
@@ -2573,7 +2573,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={crossExitOn(form)}
               onChange={(e) => set("cross_exit", e.target.checked)}
-              className="mt-1 accent-[#10B981]"
+              className="mt-1 accent-[#26A69A]"
             />
             <span>
               {isOwn("cross_exit") && <OwnTag />}
@@ -2670,7 +2670,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.slow_sma_exit)}
               onChange={(e) => set("slow_sma_exit", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("slow_sma_exit") && <OwnTag />}
             Close when a candle closes beyond the slow SMA against the trade
@@ -2720,7 +2720,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={form.counter_need_fast !== false}
               onChange={(e) => set("counter_need_fast", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("counter_need_fast") && <OwnTag />}
             Last close must be past the fast SMA
@@ -2744,7 +2744,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               checked={Boolean(form.counter_reenter)}
               disabled={!(Number(form.counter_exit_count ?? 0) > 0)}
               onChange={(e) => set("counter_reenter", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("counter_reenter") && <OwnTag />}
             Re-enter if the move carries on
@@ -2776,7 +2776,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.ema_exit)}
               onChange={(e) => set("ema_exit", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("ema_exit") && <OwnTag />}
             Close when the EMAs cross against the trade (lengths set in step 2)
@@ -2788,7 +2788,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.macd_exit)}
               onChange={(e) => set("macd_exit", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("macd_exit") && <OwnTag />}
             Close when MACD crosses its signal line against the trade (numbers set in step 2)
@@ -2799,7 +2799,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                 type="checkbox"
                 checked={Boolean(form.macd_shrink_exit)}
                 onChange={(e) => set("macd_shrink_exit", e.target.checked)}
-                className="accent-[#10B981]"
+                className="accent-[#26A69A]"
               />
               {isOwn("macd_shrink_exit") && <OwnTag />}
               Close when the MACD histogram moves against the trade for
@@ -2830,7 +2830,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.cvd_div_exit)}
               onChange={(e) => set("cvd_div_exit", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("cvd_div_exit") && <OwnTag />}
             Close on a cumulative delta divergence
@@ -2853,7 +2853,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.pc_exit)}
               onChange={(e) => set("pc_exit", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("pc_exit") && <OwnTag />}
             Close on a candle pattern against the trade ({patternSizeWords(form)}, {patternSetWords(form)} patterns; set in step 2)
@@ -2874,7 +2874,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.st_exit)}
               onChange={(e) => set("st_exit", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("st_exit") && <OwnTag />}
             Close when the Supertrend flips against the trade (settings in step 2)
@@ -2915,7 +2915,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.slope_exit)}
               onChange={(e) => set("slope_exit", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("slope_exit") && <OwnTag />}
             Close when the SMA 9 line flattens or turns
@@ -2947,7 +2947,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                 type="checkbox"
                 checked={form.slope_turn !== false}
                 onChange={(e) => set("slope_turn", e.target.checked)}
-                className="accent-[#10B981]"
+                className="accent-[#26A69A]"
               />
               {isOwn("slope_turn") && <OwnTag />}
               Turn exit
@@ -2964,7 +2964,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.vturn_exit)}
               onChange={(e) => set("vturn_exit", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("vturn_exit") && <OwnTag />}
             V-turn exit: close on a sharp V in the SMA 9 line
@@ -3009,7 +3009,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               checked={Boolean(form.vturn_handoff)}
               disabled={!form.vturn_exit}
               onChange={(e) => set("vturn_handoff", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("vturn_handoff") && <OwnTag />}
             After a V-turn exit at a loss, move the stock to Bot 2 (flipped, gap mode)
@@ -3026,7 +3026,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.decel_exit)}
               onChange={(e) => set("decel_exit", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("decel_exit") && <OwnTag />}
             Deceleration guard: close when the SMA {form.sma_fast ?? 9} line bends, before it turns
@@ -3055,7 +3055,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               checked={form.decel_confirm !== "OFF"}
               disabled={!form.decel_exit}
               onChange={(e) => set("decel_confirm", e.target.checked ? "CLOSE" : "OFF")}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("decel_confirm") && <OwnTag />}
             Only when the candle also closes through the SMA {form.sma_fast ?? 9} (fewer early exits, a little later)
@@ -3096,7 +3096,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.use_gap_mode)}
               onChange={(e) => set("use_gap_mode", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("use_gap_mode") && <OwnTag />}
             SMA gap mode — enter when the gap widens, exit when it fades
@@ -3165,7 +3165,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.gap_fade_confirm_sma)}
               onChange={(e) => set("gap_fade_confirm_sma", e.target.checked)}
-              className="mt-1 accent-[#10B981]"
+              className="mt-1 accent-[#26A69A]"
             />
             <span>
               {isOwn("gap_fade_confirm_sma") && <OwnTag />}
@@ -3182,7 +3182,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.gap_fade_intrabar)}
               onChange={(e) => set("gap_fade_intrabar", e.target.checked)}
-              className="mt-1 accent-[#10B981]"
+              className="mt-1 accent-[#26A69A]"
             />
             <span>
               {isOwn("gap_fade_intrabar") && <OwnTag />}
@@ -3200,7 +3200,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.gap_fade_minute)}
               onChange={(e) => set("gap_fade_minute", e.target.checked)}
-              className="mt-1 accent-[#10B981]"
+              className="mt-1 accent-[#26A69A]"
             />
             <span>
               {isOwn("gap_fade_minute") && <OwnTag />}
@@ -3225,7 +3225,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={form.use_stop !== false}
               onChange={(e) => set("use_stop", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("use_stop") && <OwnTag />}
             {form.stop_type === "SMA_GAP"
@@ -3332,7 +3332,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                 type="checkbox"
                 checked={form.stop_handoff_loss !== false}
                 onChange={(e) => set("stop_handoff_loss", e.target.checked)}
-                className="accent-[#10B981]"
+                className="accent-[#26A69A]"
               />
               {isOwn("stop_handoff_loss") && <OwnTag />}
               Only when the stop closed at a loss (a trailing stop in profit leaves the stock here)
@@ -3367,7 +3367,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                 type="checkbox"
                 checked={Boolean(form.day_target)}
                 onChange={(e) => set("day_target", e.target.checked)}
-                className="accent-[#10B981]"
+                className="accent-[#26A69A]"
               />
               {isOwn("day_target") && <OwnTag />}
               Day high / low target: book the profit at today&apos;s or yesterday&apos;s high / low <NewTag id="day-hl-target" />
@@ -3436,7 +3436,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                 type="checkbox"
                 checked={Boolean(form.stock_day_net)}
                 onChange={(e) => set("stock_day_net", e.target.checked)}
-                className="accent-[#10B981]"
+                className="accent-[#26A69A]"
               />
               {isOwn("stock_day_net") && <OwnTag />}
               Stock&apos;s day net: keep the stock&apos;s profit for the day, then stop trading it <NewTag id="stock-day-net" />
@@ -3463,7 +3463,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                 type="checkbox"
                 checked={Boolean(form.target_net)}
                 onChange={(e) => set("target_net", e.target.checked)}
-                className="accent-[#10B981]"
+                className="accent-[#26A69A]"
               />
               {isOwn("target_net") && <OwnTag />}
               Profit safety net on every trade (keep part of the best profit) <NewTag id="net-any-profit" />
@@ -3514,7 +3514,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                 type="checkbox"
                 checked={Boolean(form.stop_plan)}
                 onChange={(e) => set("stop_plan", e.target.checked)}
-                className="accent-[#10B981]"
+                className="accent-[#26A69A]"
               />
               {isOwn("stop_plan") && <OwnTag />}
               Staged stop plan: breakeven, then a Supertrend trail
@@ -3732,7 +3732,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                     type="checkbox"
                     checked={Boolean(form.open_lock)}
                     onChange={(e) => set("open_lock", e.target.checked)}
-                    className="accent-[#10B981]"
+                    className="accent-[#26A69A]"
                   />
                   Lock the open profit (this bot)
                   <InfoTip label="About the open-profit lock">
@@ -3774,7 +3774,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                     type="checkbox"
                     checked={Boolean(form.auto_start)}
                     onChange={(e) => set("auto_start", e.target.checked)}
-                    className="accent-[#10B981]"
+                    className="accent-[#26A69A]"
                   />
                   Start this bot by itself (PAPER only)
                   <InfoTip label="About auto-start">
@@ -3821,7 +3821,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.recovery_hold)}
               onChange={(e) => set("recovery_hold", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("recovery_hold") && <OwnTag />}
             Recovery hold: on an opposite cross (or colour turn), close a winner, hold a loser for its recovery
@@ -3857,7 +3857,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={form.recovery_sma_target !== false}
               onChange={(e) => set("recovery_sma_target", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("recovery_sma_target") && <OwnTag />}
             A candle touching the slow SMA also counts as recovered
@@ -3874,7 +3874,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={form.recovery_handoff !== false}
               onChange={(e) => set("recovery_handoff", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("recovery_handoff") && <OwnTag />}
             After a recovery, move the stock to Bot 2 (flipped, gap mode)
@@ -3884,7 +3884,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.handoff_now)}
               onChange={(e) => set("handoff_now", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("handoff_now") && <OwnTag />}
             Bot 2 orders at once: the opposite of this bot&apos;s trade (no filters)
@@ -3914,7 +3914,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.fade_unarm)}
               onChange={(e) => set("fade_unarm", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("fade_unarm") && <OwnTag />}
             Un-arm a stock once its trend fades <NewTag id="set-fade-unarm" />
@@ -3982,7 +3982,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.breakout_handoff)}
               onChange={(e) => set("breakout_handoff", e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {isOwn("breakout_handoff") && <OwnTag />}
             On a breakout, move the stock on (back where it came from, else to Bot 3)
@@ -4028,7 +4028,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                 type="checkbox"
                 checked={Boolean(form.breakout_cut)}
                 onChange={(e) => set("breakout_cut", e.target.checked)}
-                className="accent-[#10B981]"
+                className="accent-[#26A69A]"
               />
               {isOwn("breakout_cut") && <OwnTag />}
               Close an open trade against it at once (off: it runs to its own exit first)
@@ -4128,7 +4128,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               type="checkbox"
               checked={Boolean(form.review_on)}
               onChange={(e) => set("review_on", e.target.checked)}
-              className="mt-1 accent-[#10B981]"
+              className="mt-1 accent-[#26A69A]"
             />
             <span>
               {isOwn("review_on") && <OwnTag />}
@@ -4234,7 +4234,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
         className={clsx(
           "mt-3 flex flex-wrap items-center gap-3",
           wide && saveBarPinned && "sticky bottom-0",
-          wide && "z-10 -mx-4 border-t border-white/10 bg-[#151921] px-4 py-3 shadow-[0_-8px_16px_-8px_rgba(0,0,0,0.5)] lg:-mx-6 lg:px-6",
+          wide && "z-10 -mx-4 border-t border-white/10 bg-[#1E222D] px-4 py-3 shadow-[0_-8px_16px_-8px_rgba(0,0,0,0.5)] lg:-mx-6 lg:px-6",
         )}
       >
         <button
@@ -4963,7 +4963,7 @@ function Field({
             onChange(e.target.value);
           }}
           className={clsx(
-            "block h-10 w-full min-w-[4.5rem] rounded-md border bg-black/40 px-2 font-mono text-sm tabular-nums text-[#f8fafc] outline-none focus:border-[#10B981]/50 focus-visible:ring-2 focus-visible:ring-sky-400",
+            "block h-10 w-full min-w-[4.5rem] rounded-md border bg-black/40 px-2 font-mono text-sm tabular-nums text-[#f8fafc] outline-none focus:border-[#26A69A]/50 focus-visible:ring-2 focus-visible:ring-sky-400",
             suffix && "pr-9",
             own ? "border-violet-400/50" : "border-white/10"
           )}
@@ -5075,12 +5075,12 @@ function SmallCandlesCard({
       </div>
       <div className={clsx("mt-2 grid grid-cols-2 items-end gap-2 sm:grid-cols-3", !on && "opacity-50")}>
         <label className="flex min-h-9 items-center gap-2 text-sm text-slate-300">
-          <input type="checkbox" checked={form.small_exit_cross !== false} onChange={(e) => set("small_exit_cross", e.target.checked)} className="accent-[#10B981]" />
+          <input type="checkbox" checked={form.small_exit_cross !== false} onChange={(e) => set("small_exit_cross", e.target.checked)} className="accent-[#26A69A]" />
           {isOwn("small_exit_cross") && <OwnTag />}
           SMA cross against the trade
         </label>
         <label className="flex min-h-9 items-center gap-2 text-sm text-slate-300">
-          <input type="checkbox" checked={form.small_exit_slope !== false} onChange={(e) => set("small_exit_slope", e.target.checked)} className="accent-[#10B981]" />
+          <input type="checkbox" checked={form.small_exit_slope !== false} onChange={(e) => set("small_exit_slope", e.target.checked)} className="accent-[#26A69A]" />
           {isOwn("small_exit_slope") && <OwnTag />}
           SMA 9 slope turns against it
         </label>
@@ -5122,7 +5122,7 @@ function SmallCandlesCard({
           </label>
         ))}
         <label className={clsx("ml-2 flex items-center gap-1", !upperWatched.length && "opacity-50")}>
-          <input type="checkbox" checked={Boolean(form.small_exit_upper_must)} onChange={(e) => set("small_exit_upper_must", e.target.checked)} className="accent-[#10B981]" />
+          <input type="checkbox" checked={Boolean(form.small_exit_upper_must)} onChange={(e) => set("small_exit_upper_must", e.target.checked)} className="accent-[#26A69A]" />
           {isOwn("small_exit_upper_must") && <OwnTag />}
           a bigger size must agree
         </label>
@@ -5224,12 +5224,12 @@ function SmallColourCard({
       </div>
       <div className="mt-2 flex flex-wrap gap-4 text-sm text-slate-300">
         <label className="flex min-h-9 items-center gap-2">
-          <input type="checkbox" checked={Boolean(form.sc_entry)} onChange={(e) => set("sc_entry", e.target.checked)} className="accent-[#10B981]" />
+          <input type="checkbox" checked={Boolean(form.sc_entry)} onChange={(e) => set("sc_entry", e.target.checked)} className="accent-[#26A69A]" />
           {isOwn("sc_entry") && <OwnTag />}
           Entry check: green to buy, red to sell
         </label>
         <label className="flex min-h-9 items-center gap-2">
-          <input type="checkbox" checked={Boolean(form.sc_confirm)} onChange={(e) => set("sc_confirm", e.target.checked)} className="accent-[#10B981]" />
+          <input type="checkbox" checked={Boolean(form.sc_confirm)} onChange={(e) => set("sc_confirm", e.target.checked)} className="accent-[#26A69A]" />
           {isOwn("sc_confirm") && <OwnTag />}
           Confirm a colour-turn exit on them first
         </label>
@@ -5351,7 +5351,7 @@ function ReverseOnExit({
               type="checkbox"
               checked={picked.has(r.key)}
               onChange={(e) => toggle(r.key, e.target.checked)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             After the {r.label} exit
             {picked.has(r.key) && !r.on(form) ? <span className="text-xs text-amber-300">(that exit is off)</span> : null}
@@ -5363,7 +5363,7 @@ function ReverseOnExit({
           type="checkbox"
           checked={Boolean(form.reverse_colour_exit)}
           onChange={(e) => set("reverse_colour_exit", e.target.checked)}
-          className="accent-[#10B981]"
+          className="accent-[#26A69A]"
         />
         {ownColour && <OwnTag />}
         Close a reversed trade on the first candle of the other colour
@@ -5418,7 +5418,7 @@ function ReviewConditions({
       <div className="mt-1 space-y-1">
         {REVIEW_CONDITIONS.map((c) => (
           <label key={c.key} className="flex items-start gap-2 text-sm text-slate-300">
-            <input type="checkbox" checked={current.includes(c.key)} onChange={(e) => toggle(c.key, e.target.checked)} className="mt-1 accent-[#10B981]" />
+            <input type="checkbox" checked={current.includes(c.key)} onChange={(e) => toggle(c.key, e.target.checked)} className="mt-1 accent-[#26A69A]" />
             <span>
               <b className="text-slate-100">{c.label}</b> <span className="text-xs text-slate-400">— {c.hint}</span>
             </span>
@@ -5643,7 +5643,7 @@ function ColourBodySize({
               name="colour-body-unit"
               checked={unit === u}
               onChange={() => set("colour_body_unit", u)}
-              className="accent-[#10B981]"
+              className="accent-[#26A69A]"
             />
             {u === "PCT" ? "% of price, per candle size" : "× ATR of the colour candles"}
           </label>
@@ -5856,7 +5856,7 @@ function PressureExit({
           type="checkbox"
           checked={on}
           onChange={(e) => set("pressure_exit", e.target.checked)}
-          className="mt-1 accent-[#10B981]"
+          className="mt-1 accent-[#26A69A]"
         />
         <span>
           {(isOwn("pressure_exit") || isOwn("pressure_exit_pct")) && <OwnTag />}
@@ -5906,7 +5906,7 @@ function PressureExit({
           checked={Boolean(form.pressure_exit_all)}
           disabled={!on}
           onChange={(e) => set("pressure_exit_all", e.target.checked)}
-          className="mt-1 accent-[#10B981]"
+          className="mt-1 accent-[#26A69A]"
         />
         <span>
           {isOwn("pressure_exit_all") && <OwnTag />}
@@ -5924,7 +5924,7 @@ function PressureExit({
           checked={Boolean(form.pressure_exit_any)}
           disabled={!on}
           onChange={(e) => set("pressure_exit_any", e.target.checked)}
-          className="mt-1 accent-[#10B981]"
+          className="mt-1 accent-[#26A69A]"
         />
         <span>
           {isOwn("pressure_exit_any") && <OwnTag />}
@@ -5945,7 +5945,7 @@ function PressureExit({
           checked={Boolean(form.pressure_over_counter)}
           disabled={!on}
           onChange={(e) => set("pressure_over_counter", e.target.checked)}
-          className="mt-1 accent-[#10B981]"
+          className="mt-1 accent-[#26A69A]"
         />
         <span>
           {isOwn("pressure_over_counter") && <OwnTag />}
@@ -5987,7 +5987,7 @@ function FadeFlowCheck({
           checked={checked}
           disabled={!on}
           onChange={(e) => set("pressure_exit_flow", e.target.checked ? "60" : "0")}
-          className="mt-1 accent-[#10B981]"
+          className="mt-1 accent-[#26A69A]"
         />
         <span>
           {(isOwn("pressure_exit_flow") || isOwn("pressure_exit_flow_window")) && <OwnTag />}
@@ -6171,7 +6171,7 @@ function FlowEntry({
   return (
     <div id="sma-flow-entry" className="mt-4 scroll-mt-24">
       <label className="flex items-start gap-2 text-sm text-slate-300">
-        <input type="checkbox" className="mt-1 accent-[#10B981]" checked={on} onChange={(e) => set("flow_entry", e.target.checked)} />
+        <input type="checkbox" className="mt-1 accent-[#26A69A]" checked={on} onChange={(e) => set("flow_entry", e.target.checked)} />
         <span>
           {(isOwn("flow_entry") || isOwn("flow_entry_pct") || isOwn("flow_entry_window")) && <OwnTag />}
           Enter only when the order&apos;s own side is doing the trading (executed volume) <NewTag id="flow-entry" />{" "}
@@ -6240,7 +6240,7 @@ function OrderFlowCheck({
     const raw = form[pctKey];
     return (
       <label className="flex flex-wrap items-center gap-2 text-sm text-slate-300">
-        <input type="checkbox" className="accent-[#10B981]" checked={on} onChange={(e) => set(tick, e.target.checked)} />
+        <input type="checkbox" className="accent-[#26A69A]" checked={on} onChange={(e) => set(tick, e.target.checked)} />
         <span className="min-w-[5.5rem] font-medium text-slate-200">{word}</span>
         <span className={clsx(!on && "opacity-50")}>{rule}</span>
         <input
@@ -6289,7 +6289,7 @@ function OrderFlowCheck({
             <label id="sma-og-missing" className={clsx("flex items-start gap-2 pl-6 text-xs text-slate-300", !form.og_entry_wait && "opacity-50")}>
               <input
                 type="checkbox"
-                className="mt-0.5 accent-[#10B981]"
+                className="mt-0.5 accent-[#26A69A]"
                 disabled={!form.og_entry_wait}
                 checked={Boolean(form.og_entry_wait_missing_pass)}
                 onChange={(e) => set("og_entry_wait_missing_pass", e.target.checked)}
@@ -6810,7 +6810,7 @@ function SmartStopSwitch({
               set("stop_type", "ATR");
             }
           }}
-          className="h-4 w-4 accent-[#10B981]"
+          className="h-4 w-4 accent-[#26A69A]"
         />
         Smart stop: each stock gets its own stop room <NewTag id="set-smart-stop" />{isOwn("stop_type") && <OwnTag />}
         <span className={clsx("ml-auto rounded px-1.5 py-0.5 text-[10px] font-semibold", on ? "bg-emerald-500/20 text-emerald-200" : "bg-white/10 text-slate-400")}>
@@ -6841,11 +6841,11 @@ function SmartStopSwitch({
             <Field label="Largest room" suffix="%" value={String(form.smart_max_pct ?? 2)} onChange={(v) => set("smart_max_pct", v)} own={isOwn("smart_max_pct")} />
           </div>
           <label className="mt-2 flex items-center gap-2">
-            <input type="checkbox" checked={form.smart_follow !== false} onChange={(e) => set("smart_follow", e.target.checked)} className="accent-[#10B981]" />
+            <input type="checkbox" checked={form.smart_follow !== false} onChange={(e) => set("smart_follow", e.target.checked)} className="accent-[#26A69A]" />
             Follow closer as the profit grows (down to half the room){isOwn("smart_follow") && <OwnTag />}
           </label>
           <label className="mt-1 flex items-center gap-2">
-            <input type="checkbox" checked={form.smart_live !== false} onChange={(e) => set("smart_live", e.target.checked)} className="accent-[#10B981]" />
+            <input type="checkbox" checked={form.smart_live !== false} onChange={(e) => set("smart_live", e.target.checked)} className="accent-[#26A69A]" />
             Work each stock&apos;s room out again after every candle of the trade <NewTag id="set-smart-live" />{isOwn("smart_live") && <OwnTag />}
           </label>
         </details>
@@ -7076,7 +7076,7 @@ function FlattenExit({
         on ? "bg-emerald-400/[0.06] ring-emerald-400/30" : "ring-white/10"
       )}
     >
-      <input type="checkbox" checked={on} onChange={(e) => toggle(e.target.checked)} className="mt-1 accent-[#10B981]" />
+      <input type="checkbox" checked={on} onChange={(e) => toggle(e.target.checked)} className="mt-1 accent-[#26A69A]" />
       <span>
         {isOwn("decel_exit") && <OwnTag />}
         <b className="text-slate-100">Close when the SMA {fast} line flattens after a steep run</b> <NewTag id="set-flatten-exit" />{" "}
@@ -7166,7 +7166,7 @@ function TechSetups({
       <div className="mt-2 space-y-1">
         {SETUP_CHOICES.map((c) => (
           <label key={c.key} className="flex flex-wrap items-baseline gap-2 text-sm text-slate-300">
-            <input type="checkbox" checked={has(c.key)} onChange={(e) => toggle(c.key, e.target.checked)} className="accent-[#10B981]" />
+            <input type="checkbox" checked={has(c.key)} onChange={(e) => toggle(c.key, e.target.checked)} className="accent-[#26A69A]" />
             <span className="text-slate-100">{c.name}</span>
             <span className="text-xs text-slate-400">{c.what}</span>
           </label>
@@ -7509,7 +7509,7 @@ function StackEntry({
         </InfoTip>
       </p>
       <label className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-300">
-        <input type="checkbox" checked={on} onChange={(e) => set("stack_entry", e.target.checked)} className="accent-[#10B981]" />
+        <input type="checkbox" checked={on} onChange={(e) => set("stack_entry", e.target.checked)} className="accent-[#26A69A]" />
         Enter when SMA {stackLines(form)} are stacked and both gaps have widened for
         <input type="number" min={1} max={10} step={1} disabled={!on} value={Number(form.stack_widen ?? 2)}
           onChange={(e) => set("stack_widen", e.target.value)} className={box} aria-label="Candles in a row both gaps must have widened" />
@@ -7608,7 +7608,7 @@ function ArmEntry({
         </InfoTip>
       </p>
       <label className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-300">
-        <input type="checkbox" checked={on} onChange={(e) => set("arm_entry", e.target.checked)} className="accent-[#10B981]" />
+        <input type="checkbox" checked={on} onChange={(e) => set("arm_entry", e.target.checked)} className="accent-[#26A69A]" />
         Enter at once on the arm, asking the entry checks each candle for
         <input type="number" min={0} max={330} step={1} disabled={!on} value={Number(form.arm_entry_wait_min ?? 30)}
           onChange={(e) => set("arm_entry_wait_min", e.target.value)} className={box} aria-label="Minutes after the arm the entry is asked" />
@@ -7658,7 +7658,7 @@ function TrendTrade({
         </InfoTip>
       </p>
       <label className="mt-2 flex items-center gap-2 text-sm text-slate-300">
-        <input type="checkbox" checked={entry} onChange={(e) => set("tq_entry", e.target.checked)} className="accent-[#10B981]" />
+        <input type="checkbox" checked={entry} onChange={(e) => set("tq_entry", e.target.checked)} className="accent-[#26A69A]" />
         Enter when the trend score is at least
         <input type="number" min={0} max={100} step={1} disabled={!entry} value={Number.isFinite(inScore) ? inScore : 70}
           onChange={(e) => set("tq_entry_score", e.target.value)} className={box} aria-label="Trend score to enter at least" />
@@ -7688,7 +7688,7 @@ function TrendTrade({
         </label>
       </div>
       <label className="mt-2 flex items-center gap-2 text-sm text-slate-300">
-        <input type="checkbox" checked={exit} onChange={(e) => set("tq_exit", e.target.checked)} className="accent-[#10B981]" />
+        <input type="checkbox" checked={exit} onChange={(e) => set("tq_exit", e.target.checked)} className="accent-[#26A69A]" />
         Close when the trend score falls under
         <input type="number" min={0} max={100} step={1} disabled={!exit} value={Number.isFinite(outScore) ? outScore : 40}
           onChange={(e) => set("tq_exit_score", e.target.value)} className={box} aria-label="Close when the trend score falls under" />
@@ -7762,7 +7762,7 @@ function IndexCheckCard({
           type="checkbox"
           checked={Boolean(form.use_index)}
           onChange={(e) => set("use_index", e.target.checked)}
-          className="accent-[#10B981]"
+          className="accent-[#26A69A]"
         />
         {isOwn("use_index") && <OwnTag />}
         Buy only while Nifty is going up, sell only while it is going down
@@ -7815,7 +7815,7 @@ function SidewaysCheckCard({
           type="checkbox"
           checked={Boolean(form.use_sideways)}
           onChange={(e) => set("use_sideways", e.target.checked)}
-          className="accent-[#10B981]"
+          className="accent-[#26A69A]"
         />
         {isOwn("use_sideways") && <OwnTag />}
         Don&apos;t enter while the last candles went nowhere
@@ -7899,7 +7899,7 @@ function RoomCheckCard({
         </InfoTip>
       </div>
       <label className="mt-2 flex items-center gap-2">
-        <input type="checkbox" checked={Boolean(form.use_room)} onChange={(e) => set("use_room", e.target.checked)} className="accent-[#10B981]" />
+        <input type="checkbox" checked={Boolean(form.use_room)} onChange={(e) => set("use_room", e.target.checked)} className="accent-[#26A69A]" />
         {isOwn("use_room") && <OwnTag />}
         Don&apos;t enter straight into a nearby support / resistance
       </label>
@@ -7921,7 +7921,7 @@ function RoomCheckCard({
             <legend className="mb-1">{isOwn("room_levels") && <OwnTag />}Levels to look at</legend>
             {ROOM_LEVELS.map((l) => (
               <label key={l} className="flex items-center gap-1">
-                <input type="checkbox" checked={levels.includes(l)} onChange={() => toggle(l)} className="accent-[#10B981]" />
+                <input type="checkbox" checked={levels.includes(l)} onChange={() => toggle(l)} className="accent-[#26A69A]" />
                 {ROOM_LEVEL_WORDS[l]}
               </label>
             ))}
@@ -8002,7 +8002,7 @@ function FibonacciCard({
         </InfoTip>
       </div>
       <label className="mt-2 flex items-center gap-2">
-        <input type="checkbox" checked={ticked} onChange={(e) => set(key, e.target.checked)} className="accent-[#10B981]" />
+        <input type="checkbox" checked={ticked} onChange={(e) => set(key, e.target.checked)} className="accent-[#26A69A]" />
         {isOwn(key) && <OwnTag />}
         {label}
       </label>
@@ -8083,7 +8083,7 @@ function PatternCheckCard({
           type="checkbox"
           checked={Boolean(form.pc_entry)}
           onChange={(e) => set("pc_entry", e.target.checked)}
-          className="accent-[#10B981]"
+          className="accent-[#26A69A]"
         />
         {isOwn("pc_entry") && <OwnTag />}
         Enter only after a candle pattern of the trade&apos;s side

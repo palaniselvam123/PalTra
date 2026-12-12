@@ -76,7 +76,7 @@ export function ControlBar({
     <section
       aria-label={part === "rest" ? "Order tools" : "Bot controls"}
       className={clsx(
-        part === "pinned" ? "" : "rounded-xl border border-white/10 bg-[#151921] p-2"
+        part === "pinned" ? "" : "rounded-xl border border-white/10 bg-[#1E222D] p-2"
       )}
     >
       <div
@@ -335,7 +335,7 @@ function HowItWorks() {
           id="how-it-works"
           role="dialog"
           aria-label="How the bot works"
-          className="absolute left-1/2 top-full z-40 mt-2 w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border border-white/15 bg-[#0B0E14] p-4 text-sm leading-relaxed text-slate-300 shadow-2xl sm:left-0 sm:translate-x-0"
+          className="absolute left-1/2 top-full z-40 mt-2 w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border border-white/15 bg-[#131722] p-4 text-sm leading-relaxed text-slate-300 shadow-2xl sm:left-0 sm:translate-x-0"
         >
           <ul className="list-disc space-y-1.5 pl-4">
             <li>Switch a stock to <b className="text-emerald-300">Armed for trading</b> so the bot may order it, up to 24 at once. "Show on chart" only changes the chart.</li>

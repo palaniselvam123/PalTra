@@ -16,6 +16,12 @@ module.exports = {
     },
     extend: {
       colors: {
+        // The neutral greys of a trading chart app (TradingView's look) in place of Tailwind's blue-grey slate, so
+        // every hard-coded `slate-*` class sits on the same charcoal as the theme variables in globals.css.
+        slate: {
+          50: "#f0f3fa", 100: "#e0e3eb", 200: "#d1d4dc", 300: "#b2b5be", 400: "#9598a1", 500: "#787b86",
+          600: "#50535e", 700: "#363a45", 800: "#2a2e39", 900: "#1e222d", 950: "#131722",
+        },
         // Channel triplets (not hex) so `<alpha-value>` keeps working and
         // existing classes like `bg-bot/20` or `border-profit/30` still apply.
         base: "rgb(var(--c-base) / <alpha-value>)",
@@ -53,7 +59,8 @@ module.exports = {
         card: "0 1px 2px rgb(0 0 0 / 0.04), 0 1px 3px rgb(0 0 0 / 0.06)",
         pop: "0 4px 12px rgb(0 0 0 / 0.10), 0 12px 32px rgb(0 0 0 / 0.14)",
       },
-      borderRadius: { card: "0.625rem" },
+      // Squarer corners, as on a chart terminal.
+      borderRadius: { card: "0.375rem", lg: "0.375rem", xl: "0.5rem", "2xl": "0.625rem", "3xl": "0.75rem" },
     },
   },
   plugins: [],

@@ -210,7 +210,7 @@ export function BotScan({ armed, arming, onArm, onArmMany, paused = false }: Pro
           ) : null}
           <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-slate-800 pt-3">
             <label className="flex items-center gap-2">
-              <input type="checkbox" checked={s.auto} disabled={busy} onChange={(e) => void save({ auto: e.target.checked })} className="accent-[#10B981]" />
+              <input type="checkbox" checked={s.auto} disabled={busy} onChange={(e) => void save({ auto: e.target.checked })} className="accent-[#26A69A]" />
               Scan by itself every
               <select className={select} value={s.every_min} disabled={busy || !s.auto} onChange={(e) => void save({ every_min: Number(e.target.value) })} aria-label="Minutes between automatic scans">
                 {(data?.every_choices ?? [1, 2, 3, 5, 10, 15, 30]).map((n) => (
@@ -241,7 +241,7 @@ export function BotScan({ armed, arming, onArm, onArmMany, paused = false }: Pro
               </label>
             ) : null}
             <label className="flex items-center gap-2">
-              <input type="checkbox" checked={s.arm} disabled={busy} onChange={(e) => void save({ arm: e.target.checked })} className="accent-[#10B981]" />
+              <input type="checkbox" checked={s.arm} disabled={busy} onChange={(e) => void save({ arm: e.target.checked })} className="accent-[#26A69A]" />
               Arm the ready ones on Bot {s.bot} by itself, at most
               <input
                 type="number"
@@ -264,7 +264,7 @@ export function BotScan({ armed, arming, onArm, onArmMany, paused = false }: Pro
                   if (e.target.checked && !window.confirm(`Bot ${s.bot} (practice money) will enter a stock the moment this scan arms it, without waiting for its next signal. Turn it on?`)) return;
                   void save({ enter: e.target.checked });
                 }}
-                className="accent-[#10B981]"
+                className="accent-[#26A69A]"
               />
               Enter as soon as it is armed <NewTag id="bot-ready-enter" />
             </label>

@@ -175,8 +175,8 @@ function PickChart({ row, squareOff, seconds, setSeconds }: { row: TrendHoldRow;
   const marks: Mark[] = [
     { x: at(row.at), label: `in ${row.at}`, color: "#38bdf8" },
     ...(row.lost_at ? [{ x: at(row.lost_at), label: `lost ${row.lost_at}`, color: "#f59e0b" }] : []),
-    { x: at(row.best_at), label: `best ${row.best_at}`, color: "#10b981" },
-    { x: at(row.worst_at), label: `worst ${row.worst_at}`, color: "#f43f5e" },
+    { x: at(row.best_at), label: `best ${row.best_at}`, color: "#26a69a" },
+    { x: at(row.worst_at), label: `worst ${row.worst_at}`, color: "#ef5350" },
     { x: at(row.exit_at), label: `out ${row.exit_at}`, color: "#a78bfa" },
   ];
   return (
@@ -351,7 +351,7 @@ export function TrendHold({ armed, onArm, onArmMany, onStatus }: Props) {
     const held = rows.filter((r) => r.held_to_end);
     const lost = rows.filter((r) => !r.held_to_end);
     const s: Series[] = [{ name: `All picks (${rows.length})`, color: "#64748b", points: line(rows) }];
-    if (held.length) s.push({ name: `Still strong at every check (${held.length})`, color: "#10b981", points: line(held) });
+    if (held.length) s.push({ name: `Still strong at every check (${held.length})`, color: "#26a69a", points: line(held) });
     if (lost.length) s.push({ name: `Reading lost on the way (${lost.length})`, color: "#f59e0b", points: line(lost), dashed: true });
     return s;
   }, [rows, unit, qtyRun]);
