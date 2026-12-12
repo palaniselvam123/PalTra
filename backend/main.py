@@ -8140,7 +8140,7 @@ def _wf_check(base: dict):
     """A candidate's changes as Save would take them, or None for a set Save would refuse."""
     allowed = set(ConfigUpdate.model_fields) - COPY_SKIP
 
-    def check(changes: dict) -> dict | None:
+    def check(changes: dict, alone: bool = False) -> dict | None:
         if any(k not in allowed for k in changes):
             return None
         try:
@@ -8150,6 +8150,8 @@ def _wf_check(base: dict):
                     _validate_hhmm(checked[name], name)
         except (ValidationError, HTTPException):
             return None
+        if alone:
+            return checked  # one value on its own: only the form's own bounds (the pair is judged per set)
         merged = {**base, **checked}
         try:
             if int(merged.get("sma_fast") or 0) >= int(merged.get("sma_slow") or 0):
@@ -8212,7 +8214,7 @@ async def walk_forward_start(body: WalkForwardStart):
         if p.field not in set(ConfigUpdate.model_fields) - COPY_SKIP:
             raise HTTPException(400, f"{p.field} is not a strategy setting that can be searched.")
         for v in p.values:
-            if check({p.field: v}) is None and not walk_forward._same(base.get(p.field), v):
+            if check({p.field: v}, alone=True) is None:
                 raise HTTPException(400, f"{p.field}: {v} is not a value the settings form takes.")
     labels = {k["field"]: k["label"] for k in walk_forward.KNOBS}
     try:
