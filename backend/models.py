@@ -70,6 +70,9 @@ class TradeLog(Base):
     # LIVE: the id of the exchange stop now working for this trade ("" / NULL = none known). Kept so a restart
     # can still cancel it before the bot sends its own exit; without it the old stop stayed working on Groww.
     sl_order_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    # LIVE: shares a part-filled exit already closed while the trade stayed open, and their value (qty × price).
+    exit_part_qty: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    exit_part_value: Mapped[float | None] = mapped_column(Float, nullable=True)
 
 
 BOOK_PREFIX = {"LIVE": "N", "PAPER": "P", "RESEARCH": "Q"}

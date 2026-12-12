@@ -58,6 +58,7 @@ import backtest_compare
 import backtest_detail
 import live_book
 import fast_bot
+import fill_model
 import tsl_calc as tsl_calc_mod
 import regime_study
 import second_candle
@@ -8399,6 +8400,34 @@ async def own_exit_stop():
     """Stop after the stock being read; the stocks read so far are still fitted."""
     own_exit.learner().stop()
     return await asyncio.to_thread(_own_exit_view, False)
+
+
+class FillModelSwitch(BaseModel):
+    on: bool
+
+
+@app.get("/api/fill-model")
+async def fill_model_get():
+    """Realistic fills for backtests (fill_model.py): the learned per-stock costs and whether new backtests use
+    them. Read-only."""
+    return await asyncio.to_thread(fill_model.view)
+
+
+@app.post("/api/fill-model/learn")
+async def fill_model_learn():
+    """Learn the costs again from this server's own records (recorded seconds, LIVE fills, saved Most active
+    scans). Reads local files only: no Groww call, no order. Poll GET /api/fill-model."""
+    fill_model.learner().start()
+    return await asyncio.to_thread(fill_model.view)
+
+
+@app.put("/api/fill-model")
+async def fill_model_put(body: FillModelSwitch):
+    """Use the learned costs in new backtests, or not. Backtests only: no live or practice order reads it."""
+    try:
+        return await asyncio.to_thread(fill_model.set_on, body.on)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @app.get("/api/trend-hold/chart")

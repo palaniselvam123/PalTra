@@ -554,6 +554,10 @@ def _ensure_trade_log_columns(engine) -> None:
             conn.exec_driver_sql("ALTER TABLE trade_log ADD COLUMN book_seq INTEGER")
         if "sl_order_id" not in names:
             conn.exec_driver_sql("ALTER TABLE trade_log ADD COLUMN sl_order_id VARCHAR")
+        if "exit_part_qty" not in names:
+            conn.exec_driver_sql("ALTER TABLE trade_log ADD COLUMN exit_part_qty INTEGER")
+        if "exit_part_value" not in names:
+            conn.exec_driver_sql("ALTER TABLE trade_log ADD COLUMN exit_part_value FLOAT")
         # Number older trades inside their own book (mode, and run for replays).
         conn.exec_driver_sql(
             "UPDATE trade_log SET book_seq = ("
