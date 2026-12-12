@@ -104,8 +104,8 @@ async def test_with_no_fault_the_bot_and_groww_agree(chaos_db, seed):
     assert result.stats["fills"] > 0
 
 
-# Faults the LIVE safeguards already ride out: after them the bot and Groww agree, every position has its stop and
-# nothing is left working. (A raw error from a manual Close / Reverse while Groww fails is listed apart, below.)
+# Faults the LIVE safeguards already ride out: after them the bot and Groww agree, every position has its stop,
+# nothing is left working and no action ends in an error of the bot's own.
 HOLDS = {
     "refused orders": _only(place_fail=0.2, place_reject=0.1),
     "failed reads": _only(read_fail=0.3, positions_fail=0.3),
@@ -122,8 +122,7 @@ HOLDS = {
 async def test_safeguards_that_hold(chaos_db, name):
     for seed in (1, 2, 3):
         result = await chaos.run_seed(seed, name, faults=HOLDS[name])
-        unsafe = [v for v in result.violations if v.code != "ENGINE_ERROR"]
-        assert not unsafe, result.report()
+        assert not result.violations, result.report()
 
 
 # What the simulator found (Dec 2026). Each is pinned to one seed and marked as an expected failure; `strict` makes the
@@ -139,20 +138,35 @@ FOUND = [
     # A part-filled exit leaves the bot's quantity unchanged; the next stop move sets the stop to the old quantity.
     ("part-filled exit: the bot keeps the old quantity", _only(partial=0.3), 6, "QTY_MISMATCH"),
     ("part-filled exit: the stop is moved with the old quantity", _only(partial=0.3), 5, "DOUBLE_EXIT"),
-    # The stop watch judges one trade, waits on Groww, then closes whatever trade the stock holds by then.
-    ("stop watch books a trade opened while it waited on Groww", _only(manual_sell=0.05), 8, "UNTRACKED"),
-    # Stop refused at entry and the exit at once fails too: one alert, then nothing retries.
-    ("refused stop and failed exit: no retry", "default", 6, "UNPROTECTED"),
     # An exit Groww made is booked at the stock's average closing price of the whole day.
-    ("second trade of the day booked at the day's average price", "default", 5, "PNL_MISMATCH"),
-    # Close / Reverse pass Groww's raw error on when the stop cancel call itself fails (no order is sent).
-    ("manual close raises Groww's raw error", _only(cancel_fail=0.25), 2, "ENGINE_ERROR"),
+    ("second trade of the day booked at the day's average price", "default", 16, "PNL_MISMATCH"),
+]
+
+# Found by the simulator and fixed (Dec 2026): the seeds that showed each one, kept as ordinary tests.
+FIXED = [
+    # The stop watch judged one trade, waited on Groww, then closed whatever trade the stock held by then.
+    ("stop watch closes only the trade it judged", _only(manual_sell=0.05), 8, "UNTRACKED"),
+    # Stop refused at entry and the exit at once failed too: one alert, then nothing retried.
+    ("refused stop and failed exit: the bot keeps trying", "default", 6, "UNPROTECTED"),
+    # Close / Reverse passed Groww's raw error on when the stop cancel call itself failed.
+    ("a failed stop cancel is a plain refusal", _only(cancel_fail=0.25), 2, "ENGINE_ERROR"),
+    ("a failed stop cancel is a plain refusal (network)", "network", 1, "ENGINE_ERROR"),
 ]
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("name,faults,seed,code", FIXED, ids=[row[0] for row in FIXED])
+async def test_fixed_after_the_simulator_found_it(chaos_db, name, faults, seed, code):
+    if isinstance(faults, str):
+        result = await chaos.run_seed(seed, faults)
+    else:
+        result = await chaos.run_seed(seed, name, faults=faults)
+    assert code not in result.codes, result.report()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("name,faults,seed,code", FOUND, ids=[row[0] for row in FOUND])
-@pytest.mark.xfail(strict=True, reason="found by the broker fault simulator; fix waits for the owner's OK")
+@pytest.mark.xfail(strict=True, reason="found by the broker fault simulator; not fixed yet")
 async def test_found_by_the_simulator(chaos_db, name, faults, seed, code):
     if isinstance(faults, str):
         result = await chaos.run_seed(seed, faults)

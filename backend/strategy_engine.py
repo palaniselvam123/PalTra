@@ -5816,6 +5816,12 @@ class StrategyEngine:
         try:
             await self._close_position(pos, self._ltps.get(symbol) or pos.entry_price, "SL_REJECTED", now, cfg)
         except SlCancelFailed as exc:
+            # No stop and no exit: mark it, so the stop watch keeps trying to protect or close it (`_mind_naked`:
+            # booked when Groww is flat, closed once the price is through the stop level, else the stop is tried
+            # again). It used to alert once and then leave the position alone.
+            if (pos.mode or "").upper() == "LIVE" and pos.stop_active and self.positions.get(symbol) is pos:
+                self._mark_naked(pos, symbol, "SL_REJECTED", f"stop refused: {why}; exit: {exc}")
+                return
             self.last_error = f"Stop refused ({why}) and the exit failed: {exc}. Close {symbol} by hand."
             self._signals[symbol] = self.last_error
             self._alert(f"PalTra ALERT\n{symbol} has no stop. {self.last_error}", critical=True, call=True)
@@ -6107,9 +6113,20 @@ class StrategyEngine:
         """Orphan-SL prevention: cancel, then confirm it is not still working."""
         if not pos.sl_order_id:
             return
-        await self.broker.cancel_order(pos.sl_order_id)
+        said = ""
+        try:
+            await self.broker.cancel_order(pos.sl_order_id)
+        except Exception as exc:  # noqa: BLE001
+            # Groww's answer to the cancel failed or was lost. The stop's own status decides below: it may be
+            # cancelled or filled all the same. Not confirmed = the stop stays in charge (SlCancelFailed), never
+            # Groww's raw error to the caller.
+            said = str(exc) or type(exc).__name__
+            logger.warning("cancel of stop %s failed: %s", pos.sl_order_id, said)
         for _ in range(8):
-            status = (await self.broker.get_order_status(pos.sl_order_id)).upper()
+            try:
+                status = (await self.broker.get_order_status(pos.sl_order_id)).upper()
+            except Exception:  # noqa: BLE001
+                status = "UNKNOWN"
             if status in TERMINAL_CANCELLED or status == "":
                 pos.sl_order_id = ""
                 pos.stop_cancelled = True
@@ -6120,7 +6137,9 @@ class StrategyEngine:
                     f"SL {pos.sl_order_id} already filled ({status}) — reverse blocked"
                 )
             await self._sleep(0.05)
-        raise SlCancelFailed(f"SL {pos.sl_order_id} cancel was not confirmed — reverse blocked")
+        raise SlCancelFailed(
+            f"SL {pos.sl_order_id} cancel was not confirmed — reverse blocked" + (f" (Groww: {said})" if said else "")
+        )
 
     def _save_stop_id(self, pos: OpenPosition) -> None:
         """Keep a LIVE trade's working exchange-stop id on its row, so a restart can still cancel that stop before
@@ -6209,14 +6228,14 @@ class StrategyEngine:
         if net == 0:
             price = await self._real_exit_price(pos, symbol)
             pos.naked_since = None
-            await self._exit_now(cfg, price, STOP_SOLD_OUTSIDE, gate=False)
+            await self._exit_now(cfg, price, STOP_SOLD_OUTSIDE, gate=False, only=pos)
             return
         ltp = float(self.ltp or 0.0)
         through = ltp > 0 and (
             (pos.direction == "LONG" and ltp <= pos.sl_trigger) or (pos.direction == "SHORT" and ltp >= pos.sl_trigger)
         )
         if through:
-            await self._exit_now(cfg, ltp, STOP_LOST, gate=False)
+            await self._exit_now(cfg, ltp, STOP_LOST, gate=False, only=pos)
             return
         await self._reprotect(pos, cfg, "retry")
 
@@ -6313,7 +6332,7 @@ class StrategyEngine:
                 pos.sl_order_id = ""
                 pos.stop_cancelled = True
                 self._save_stop_id(pos)
-                await self._exit_now(cfg, self.ltp, pos.pending_exit, gate=False)
+                await self._exit_now(cfg, self.ltp, pos.pending_exit, gate=False, only=pos)
                 return
             elif status in STOP_DEAD:
                 # Groww cancelled or rejected the stop: it will never sell these shares.
@@ -6357,7 +6376,7 @@ class StrategyEngine:
                 reason = "TARGET_HIT"
         if not hit:
             return
-        await self._exit_now(cfg, fill_price, reason)
+        await self._exit_now(cfg, fill_price, reason, only=pos)
         if reason in stop_handoff.STOP_REASONS and self.positions.get(symbol) is None:
             await self._stop_handoff(cfg, symbol, pos, float(fill_price))
 
@@ -6448,11 +6467,11 @@ class StrategyEngine:
         try:
             await self._cancel_sl_verified(pos)
         except SlAlreadyFilled:
-            await self._exit_now(cfg, await self._real_exit_price(pos, symbol), _stop_reason(pos), gate=False)
+            await self._exit_now(cfg, await self._real_exit_price(pos, symbol), _stop_reason(pos), gate=False, only=pos)
             return True
         except SlCancelFailed:
             return True  # not confirmed yet: the next pass reads the stop again
-        await self._exit_now(cfg, ltp, STOP_LOST, gate=False)
+        await self._exit_now(cfg, ltp, STOP_LOST, gate=False, only=pos)
         return True
 
     async def _stop_dead(self, cfg: BotConfig, pos: OpenPosition, symbol: str, status: str) -> None:
@@ -6477,7 +6496,7 @@ class StrategyEngine:
                 f"{symbol}: Groww shows the position closed, but not by the bot's stop (stop {status}). "
                 f"Booked at Groww's price {price:.2f}."
             )
-            await self._exit_now(cfg, price, STOP_SOLD_OUTSIDE)
+            await self._exit_now(cfg, price, STOP_SOLD_OUTSIDE, only=pos)
             return
         now = self._now()
         if pos.stop_dead_at is None:
@@ -6504,7 +6523,7 @@ class StrategyEngine:
         pos.stop_cancelled = True
         self._save_stop_id(pos)
         self._signals[symbol] = f"{symbol} closed at the market: its Groww stop was {status.lower()}"
-        await self._exit_now(cfg, self.ltp, STOP_LOST)
+        await self._exit_now(cfg, self.ltp, STOP_LOST, only=pos)
 
     async def _watch_bollinger(self, cfg: BotConfig) -> None:
         """Once per closed candle: exit on the Bollinger band (bb_exit)."""
@@ -7573,10 +7592,18 @@ class StrategyEngine:
         self._signals[symbol] = f"{symbol} Supertrend exit — {note}"
         await self._exit_now(cfg, self.ltp, "SUPERTREND")
 
-    async def _exit_now(self, cfg: BotConfig, fill_price: float, reason: str, gate: bool = True) -> None:
+    async def _exit_now(
+        self, cfg: BotConfig, fill_price: float, reason: str, gate: bool = True, only: "OpenPosition | None" = None
+    ) -> None:
         """Close the focused position for a stop, target or Bollinger exit.
 
-        With exits set to AND (exit_join.py) a grouped exit only votes until enough of the group agree."""
+        With exits set to AND (exit_join.py) a grouped exit only votes until enough of the group agree.
+
+        `only`: the trade the caller judged. The stop watch reads Groww between judging a trade and closing it, and
+        a Close / Reverse / hand-off order can close that trade and open another on the stock meanwhile; the new
+        one must not be booked closed for the old one's stop."""
+        if only is not None and self.position is not only:
+            return
         if gate and self.position is not None and exit_join.in_group(cfg, reason):
             symbol = (cfg.symbol or self._focus or "").upper()
             done, text = exit_join.vote(
@@ -7597,6 +7624,8 @@ class StrategyEngine:
                 return
         async with self.lock:
             if self.position is None or self.inflight:
+                return
+            if only is not None and self.position is not only:
                 return
             self.inflight = "TRANSIT"
             try:

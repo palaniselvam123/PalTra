@@ -357,3 +357,94 @@ async def test_news_and_force_orders_wait_for_the_0920_buffer(engine, monkeypatc
         await engine.direct_order("SBIN", "BULLISH", why="NEWS")
     with pytest.raises(ForceRefused, match="09:20"):
         await engine.force_order("SBIN")
+
+
+# Found by the broker fault simulator (tests/groww_chaos.py) and fixed.
+
+
+@pytest.mark.asyncio
+async def test_the_stop_watch_closes_only_the_trade_it_judged(engine):  # noqa: F811
+    """While the watch waits on Groww, a Close / Reverse can close that trade and open another on the stock."""
+    import copy
+
+    cfg = _live(engine, net=0, sl_status="EXECUTED", sl_fill=1619.4)
+    b = engine.broker
+    old = engine.position
+    new = copy.copy(old)
+    new.sl_order_id, new.trade_id = "SL-NEW", old.trade_id + 1000
+    read = b.read_order
+
+    async def read_order(order_id):
+        engine.position = new  # the stock holds another trade by the time Groww answers
+        return await read(order_id)
+
+    b.read_order = read_order
+    await engine._watch_stop(cfg)
+    assert engine.position is new  # not booked closed for the old trade's stop
+    assert not any(e.startswith("EXIT") for e in b.events)
+    b.read_order = read
+    engine.position = old
+    await engine._watch_stop(cfg)  # the trade it judged is still closed as before
+    assert engine.position is None and _row(old.trade_id)[:2] == ("TSL_HIT", 1619.4)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_stop_cancel_is_a_plain_refusal_and_sends_no_exit(engine):  # noqa: F811
+    from strategy_engine import ForceRefused
+
+    cfg = _live(engine, net=1, sl_status="TRIGGER_PENDING")
+    b = engine.broker
+    symbol = (cfg.symbol or "").upper()
+    engine._focus = symbol
+    engine.position = engine.position  # held under the stock's own name, as on a running bot
+
+    async def cancel_order(order_id):
+        raise RuntimeError("connection timed out")
+
+    b.cancel_order = cancel_order
+    with pytest.raises(ForceRefused, match="connection timed out"):
+        await engine.close_symbol(symbol)
+    pos = engine.positions[symbol]
+    assert pos.sl_order_id == "SL-LIVE"  # the stop stays in charge
+    assert not any(e.startswith("EXIT") for e in b.events)
+
+
+@pytest.mark.asyncio
+async def test_a_stop_cancel_whose_answer_was_lost_still_closes_when_groww_cancelled_it(engine):  # noqa: F811
+    cfg = _live(engine, net=1, sl_status="TRIGGER_PENDING")
+    b = engine.broker
+    symbol = (cfg.symbol or "").upper()
+    engine._focus = symbol
+    engine.position = engine.position  # held under the stock's own name, as on a running bot
+
+    async def cancel_order(order_id):
+        b.events.append(f"CANCEL {order_id}")
+        b.sl_status = "CANCELLED"
+        raise RuntimeError("read timed out")  # Groww cancelled it; only the answer was lost
+
+    b.cancel_order = cancel_order
+    await engine.close_symbol(symbol)
+    assert symbol not in engine.positions
+    assert [e for e in b.events if e.startswith(("CANCEL", "EXIT"))][:2] == ["CANCEL SL-LIVE", "EXIT SELL"]
+
+
+@pytest.mark.asyncio
+async def test_a_refused_stop_whose_exit_fails_too_is_kept_watched(engine):  # noqa: F811
+    cfg = _live(engine, net=1, sl_status="TRIGGER_PENDING")
+    b = engine.broker
+    pos = engine.position
+    pos.sl_order_id = ""  # the entry filled, Groww refused its stop
+
+    async def place_exit(symbol, side, qty, ltp):
+        raise RuntimeError("connection reset")
+
+    good_exit, b.place_exit = b.place_exit, place_exit
+    await engine._exit_unprotected(cfg, T0, "Groww refused the stop")
+    assert engine.position is pos and pos.naked_since is not None
+    assert any(critical and call for _, critical, call in b.alerts)
+    # Groww answers again: the watch places the stop at the trade's own level.
+    b.place_exit = good_exit
+    pos.protect_at = 0.0
+    await engine._watch_stop(cfg)
+    assert pos.sl_order_id and pos.naked_since is None
+    assert b.events[-1].startswith("SL SELL")

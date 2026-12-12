@@ -3729,6 +3729,13 @@ price from the positions book, read-only), never at the stop trigger unless Grow
   fills, `SOLD_ON_GROWW` and `STOP_LOST`). `_cancel_sl_verified` raises `SlAlreadyFilled` when the stop filled (booked
   at Groww's price as the stop, `_stop_reason`); a cancel not confirmed sends no exit, keeps the stop and sets
   `pending_exit`, and the exit goes when Groww reports the stop cancelled.
+  A cancel call that itself fails (Groww's error, a lost answer) is read the same way: the stop's status decides, and
+  not confirmed is the plain `SlCancelFailed` refusal (Close / Reverse / square-off used to pass Groww's raw error on).
+- **The stop watch closes only the trade it judged** (`_exit_now(..., only=pos)` from `_watch_stop`, `_stop_dead`,
+  `_stop_slipped`, `_mind_naked`): it reads Groww between judging a trade and closing it, and a Close / Reverse /
+  hand-off order can open another trade on the stock meanwhile; that one is left alone.
+- **Stop refused at entry and the exit at once fails too** (`_exit_unprotected`): the position is marked
+  (`_mark_naked`), so `_mind_naked` keeps trying to protect or close it (it used to alert once and stop).
 - **A failed exit after the stop was cancelled** (`_close_position` wrapper): `_reprotect` places the stop again at
   `sl_trigger` for the shares Groww holds (only a stop the bot itself took away, `stop_cancelled`; never next to a
   restored stop of unknown id). If that fails, `_mark_naked` (critical alert with a call) and `_mind_naked` every
@@ -3758,7 +3765,8 @@ Groww app, restart, crash) while random entries, closes, reverses, panics and pa
 a simulated clock (`run_seed(seed, profile)`; same seed = same run). Then every fault is off for `SETTLE_SEC` and `Monitor`
 compares the truth with the bot: DOUBLE_EXIT, SILENT_NAKED, UNTRACKED, PHANTOM, QTY_MISMATCH, UNPROTECTED, WRONG_STOP,
 ORPHAN_ORDER, OPEN_ROWS, PNL_MISMATCH, ENGINE_ERROR. `test_safeguards_that_hold` pins the faults the engine rides out;
-`FOUND` pins one seed per known finding as a strict expected failure (take the marker off with the fix). A soak:
+`FOUND` pins one seed per known finding as a strict expected failure (take the marker off with the fix), `FIXED` the
+seeds of the ones fixed since. A soak:
 `CHAOS_SEEDS=2000 CHAOS_PROFILE=default python -m pytest tests/test_live_chaos.py -k soak -s` (profiles in `PROFILES`).
 
 The US practice desk (`app/services/us_desk.py`), the MCX practice desk (`app/services/mcx_desk.py`) and the MCX
