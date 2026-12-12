@@ -81,6 +81,7 @@ import stock_leaders
 import exit_join as exit_join_mod
 import strategy_presets
 import fast_move
+import portfolio_risk
 import fresh_entry
 import sideways_check
 import whipsaw_guard
@@ -533,6 +534,7 @@ def boot_engine() -> asyncio.Task | None:
         fast_move.watcher.start(_fast_move_prices, _fast_move_send, _fast_move_call)
         # Fast-mover hand-off (fast_bot.py): a held stock running its trade's way moves to Bot 5.
         fast_bot.watcher.start(_bots_by_number)
+    _start_portfolio_risk()
     # Auto-start (auto_start.py): presses Start for a STOPPED PAPER bot with it on while NSE is open.
     global _auto_start_task, _handoff_return_task
     if not server_role.no_orders():
@@ -745,6 +747,7 @@ async def _start_backtest_bots() -> None:
     for eng in bot_engines.values():
         _bot_tasks.append(asyncio.create_task(eng.run()))
     fast_bot.watcher.start(_bots_by_number)
+    _start_portfolio_risk()
     backtest_server.add_busy_check(_bot_running_here)
 
 
@@ -761,6 +764,14 @@ def _auto_scans_due(now: dt.datetime | None = None) -> bool:
 def _bots_by_number() -> dict[int, StrategyEngine]:
     """Every SMA bot by its number (1 = the main desk)."""
     return {1: engine, **bot_engines}
+
+
+def _start_portfolio_risk() -> None:
+    """Portfolio risk (portfolio_risk.py): one gate before every entry of Bots 1-5, on what they all hold together.
+    Off until switched on in Settings; entries only."""
+    portfolio_risk.guard.start(_bots_by_number)
+    for eng in _bots_by_number().values():
+        eng.risk_gate = portfolio_risk.guard.gate
 
 
 def _all_bots() -> list[StrategyEngine]:
@@ -6382,6 +6393,30 @@ async def fast_moves_put(body: FastMoveUpdate):
     """Save the fast-move alerts: armed / held stocks moving `pct` % within `minutes`, and fast movers in the scans."""
     await asyncio.to_thread(fast_move.save, body.model_dump(exclude_none=True))
     return await asyncio.to_thread(_fast_moves)
+
+
+class PortfolioRiskUpdate(BaseModel):
+    on: bool | None = None
+    max_gross_rs: float | None = Field(default=None, ge=0, le=1e11)
+    max_net_rs: float | None = Field(default=None, ge=0, le=1e11)
+    max_positions: int | None = Field(default=None, ge=0, le=500)
+    max_stock_rs: float | None = Field(default=None, ge=0, le=1e11)
+    max_together: int | None = Field(default=None, ge=0, le=100)
+    together_corr: float | None = Field(default=None, ge=0.3, le=0.99)
+
+
+@app.get("/api/portfolio-risk")
+async def portfolio_risk_get():
+    """Portfolio risk (portfolio_risk.py): the limits, what Bots 1-5 hold together now (per PAPER / LIVE book), the
+    open trades that move together and the entries it refused. Read-only."""
+    return await asyncio.to_thread(portfolio_risk.guard.snapshot)
+
+
+@app.put("/api/portfolio-risk")
+async def portfolio_risk_put(body: PortfolioRiskUpdate):
+    """Save the portfolio limits. They only ever refuse a new entry: no trade is closed, changed or ordered."""
+    await asyncio.to_thread(portfolio_risk.save, body.model_dump(exclude_none=True))
+    return await asyncio.to_thread(portfolio_risk.guard.snapshot)
 
 
 class MorningScanStart(BaseModel):

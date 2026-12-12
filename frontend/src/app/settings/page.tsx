@@ -14,6 +14,7 @@ import { DayTrailingStop } from "@/components/Settings/DayTrailingStop";
 import { StockSafetyNet } from "@/components/Settings/StockSafetyNet";
 import { StockOwnExit } from "@/components/Settings/StockOwnExit";
 import { FillModel } from "@/components/Settings/FillModel";
+import { PortfolioRisk } from "@/components/Settings/PortfolioRisk";
 import { PnlAlerts } from "@/components/Settings/PnlAlerts";
 import { FastMoveAlerts } from "@/components/Settings/FastMoveAlerts";
 import { FastMoverBot } from "@/components/Settings/FastMoverBot";
@@ -243,6 +244,7 @@ export default function SettingsPage() {
           <AllBotsGuard />
           <ProfitSafetyNet />
           <DayTrailingStop />
+          <PortfolioRisk />
           <StockSafetyNet />
           <StockOwnExit />
           <FillModel />

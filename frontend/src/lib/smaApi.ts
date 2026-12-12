@@ -4429,6 +4429,10 @@ export const smaApi = {
   fastBot: () => request<FastBotSettings>("/api/bots/fast-mover"),
   saveFastBot: (body: Partial<Omit<FastBotSettings, "recent" | "moved_today" | "day">> & { confirm_live?: boolean }) =>
     request<FastBotSettings>("/api/bots/fast-mover", { method: "PUT", body: JSON.stringify(body) }),
+  /** Portfolio risk (portfolio_risk.py): limits on what all the bots hold together; entries only. */
+  portfolioRisk: () => request<PortfolioRiskView>("/api/portfolio-risk"),
+  portfolioRiskSave: (body: PortfolioRiskLimits) =>
+    request<PortfolioRiskView>("/api/portfolio-risk", { method: "PUT", body: JSON.stringify(body) }),
   fastMoves: () => request<FastMoveSettings>("/api/fast-moves"),
   saveFastMoves: (body: Omit<FastMoveSettings, "recent" | "watches_armed" | "scans_enabled">) =>
     request<FastMoveSettings>("/api/fast-moves", { method: "PUT", body: JSON.stringify(body) }),
@@ -5217,6 +5221,32 @@ export type StrategyLabRecommend = {
   };
   /** Groww's chart indicators tried alone and together as entry checks. */
   indicators?: LabIndicators;
+};
+
+export type PortfolioRiskLimits = {
+  on: boolean;
+  /** 0 = that limit is not checked. */
+  max_gross_rs: number;
+  max_net_rs: number;
+  max_positions: number;
+  max_stock_rs: number;
+  max_together: number;
+  together_corr: number;
+};
+export type PortfolioRiskView = PortfolioRiskLimits & {
+  books: {
+    mode: "PAPER" | "LIVE";
+    positions: number;
+    long: number;
+    short: number;
+    gross: number;
+    net: number;
+    largest: { symbol: string; value: number }[];
+    together: { a: string; b: string; corr: number }[];
+    positions_list: { bot: number; symbol: string; side: string; qty: number; price: number; value: number }[];
+  }[];
+  recent: { at: number; bot: number; mode: string; symbol: string; side: string; value: number; why: string }[];
+  refused_today: number;
 };
 
 export type RegimeReport = {
