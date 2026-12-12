@@ -2937,6 +2937,30 @@ export type TslBasketResult = {
   failed: Record<string, string>;
 };
 
+/** Realistic fills for backtests (fill_model.py). Costs are in bps of the price (1 bps = ₹10 on ₹1 lakh). */
+export type FillModelStock = {
+  spread: number | null;
+  ticks: number;
+  entry: number | null;
+  entry_n: number;
+  exit: number | null;
+  exit_n: number;
+  stop: number | null;
+  stop_n: number;
+  wait_buy: number | null;
+  wait_sell: number | null;
+};
+export type FillModelView = {
+  on: boolean;
+  learned_at: string | null;
+  defaults: { spread?: number | null; entry?: number | null; exit?: number | null; stop?: number | null };
+  stocks: Record<string, FillModelStock>;
+  summary: Record<string, number>;
+  answer: string[];
+  running: boolean;
+  error: string;
+};
+
 export type HandoffReturn = {
   on: boolean;
   at: string;
@@ -3151,6 +3175,14 @@ export type ReplayRun = {
   handoffs?: { bot: number; trades: number; stocks: number; gross: number; net: number; wins: number }[] | null;
   /** The fast-mover hand-off's part (fast_bot.py): trades cut on this bot, and the ones played on with Bot 5's settings. */
   fast_move?: { cut: number; cut_gross: number; trades: number; gross: number; net: number; wins: number } | null;
+  /** Realistic fills (fill_model.py): set when the run paid the learned costs; `cost` = ₹ against the plain fills. */
+  fills?: {
+    learned_at: string | null;
+    stocks: number;
+    fills: number;
+    cost: number;
+    by: Record<string, { fills: number; cost: number }>;
+  } | null;
   days?: ReplayDayRow[];
   /** Per-stock split, on the run detail only. */
   stocks?: ReplayStockRow[];
@@ -4317,6 +4349,10 @@ export const smaApi = {
   pnlAlerts: () => request<PnlAlertSettings>("/api/bots/pnl-alerts"),
   /** Fast-move alerts (fast_move.py): armed / held stocks moving fast, and fast movers in the Trend quality scans. */
   /** Send handed-off stocks back to the bot they came from at the end of the day (handoff_chain.py). */
+  /** Realistic fills for backtests (fill_model.py): the learned costs, learn again, and the on / off switch. */
+  fillModel: () => request<FillModelView>("/api/fill-model"),
+  fillModelLearn: () => request<FillModelView>("/api/fill-model/learn", { method: "POST" }),
+  fillModelSet: (on: boolean) => request<FillModelView>("/api/fill-model", { method: "PUT", body: JSON.stringify({ on }) }),
   handoffReturn: () => request<HandoffReturn>("/api/bots/handoff-return"),
   handoffReturnSave: (on: boolean, at?: string, mode?: "UNARM" | "BACK") =>
     request<HandoffReturn>("/api/bots/handoff-return", { method: "PUT", body: JSON.stringify({ on, at, mode }) }),

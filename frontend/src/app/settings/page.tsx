@@ -13,6 +13,7 @@ import { ProfitSafetyNet } from "@/components/Settings/ProfitSafetyNet";
 import { DayTrailingStop } from "@/components/Settings/DayTrailingStop";
 import { StockSafetyNet } from "@/components/Settings/StockSafetyNet";
 import { StockOwnExit } from "@/components/Settings/StockOwnExit";
+import { FillModel } from "@/components/Settings/FillModel";
 import { PnlAlerts } from "@/components/Settings/PnlAlerts";
 import { FastMoveAlerts } from "@/components/Settings/FastMoveAlerts";
 import { FastMoverBot } from "@/components/Settings/FastMoverBot";
@@ -53,6 +54,7 @@ const GROUPS: SettingsGroup[] = [
       ["all-bots-day-tsl", "Day trailing stop"],
       ["stock-safety-net", "Stock-wise safety net"],
       ["stock-own-exit", "Each stock's own exit"],
+      ["fill-model", "Backtests: realistic fills"],
       ["fast-mover-bot", "Fast movers → Bot 5"],
       ["handoff-return", "Hand-offs back"],
       ["news-entries", "News entries"],
@@ -242,6 +244,7 @@ export default function SettingsPage() {
           <DayTrailingStop />
           <StockSafetyNet />
           <StockOwnExit />
+          <FillModel />
           <FastMoverBot />
           <HandoffReturn />
           <NewsEntries />

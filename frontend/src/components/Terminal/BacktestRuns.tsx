@@ -2176,6 +2176,19 @@ function RunDetailBody({
           before charges. Both are part of the totals; the blotter shows them as &quot;TO BOT 5&quot; and &quot;Fast mover&quot;.
         </p>
       ) : null}
+      {run.fills ? (
+        <p className="mb-2 rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+          <span className="font-semibold">Realistic fills:</span> this run paid the learned spread, size and stop costs on{" "}
+          {run.fills.fills} order{run.fills.fills === 1 ? "" : "s"}:{" "}
+          <span className="font-mono font-semibold">{signed(-run.fills.cost)}</span> against plain fills
+          {(["entry", "exit", "stop"] as const)
+            .filter((k) => run.fills?.by?.[k])
+            .map((k) => ` · ${k === "entry" ? "entries" : k === "exit" ? "exits" : "stops"} ${signed(-(run.fills?.by?.[k]?.cost ?? 0))}`)
+            .join("")}
+          . It is already in the P&amp;L. A plus on stops means they filled nearer their trigger than the plain price.{" "}
+          <NewTag id="fill-model" />
+        </p>
+      ) : null}
       {run.handoffs?.length ? (
         <p className="mb-2 rounded-lg border border-sky-400/30 bg-sky-500/10 px-3 py-2 text-xs text-sky-100">
           <span className="font-semibold">Hand-offs played:</span>{" "}

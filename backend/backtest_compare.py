@@ -41,7 +41,7 @@ MAX_SUGGESTIONS = 12
 SUGGEST_MIN_TRADES = 5  # a per-stock setting is only suggested from at least this many trades on that stock
 MAX_STOCK_FIELDS = 300
 # Settings that are not strategy choices, or are compared in their own way.
-SKIP_KEYS = {"stock_settings", "scalp_pick", "fast_bot", "chain", "bot_name"}
+SKIP_KEYS = {"stock_settings", "scalp_pick", "fast_bot", "chain", "bot_name", "fill_model", "fill_cost"}
 PICK_SKIP = {"picks", "universe", "universe_symbols", "active_hits", "resumable", "active_days"}
 EXTRA_KEYS = ("bot", "as_armed", "play_handoffs")
 
@@ -442,6 +442,10 @@ def setting_differences(runs: list[dict]) -> tuple[list[dict], list[dict]]:
     fast = {run["id"]: bool(run["settings"].get("fast_bot")) for run in runs}
     if len(set(fast.values())) > 1:
         fields.append({"key": "fast_bot", "values": fast})
+    # Realistic fills (fill_model.py): a run that paid the learned costs against one that filled at the plain price.
+    fills = {run["id"]: bool(run["settings"].get("fill_model")) for run in runs}
+    if len(set(fills.values())) > 1:
+        fields.append({"key": "fill_model", "values": fills})
     # Each stock's own settings ("Settings for: stock"), where the runs differ.
     stock_fields = []
     own = {run["id"]: run["settings"].get("stock_settings") if isinstance(run["settings"].get("stock_settings"), dict) else {} for run in runs}

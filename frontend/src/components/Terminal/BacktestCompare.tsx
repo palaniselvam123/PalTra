@@ -50,6 +50,7 @@ const EXTRA_LABELS: Record<string, string> = {
   as_armed: "replayed as armed live",
   play_handoffs: "hand-offs played (Bot 2 / Bot 3)",
   fast_bot: "fast-mover hand-off to Bot 5",
+  fill_model: "realistic fills (learned spread, size and stop costs)",
 };
 const PICK_LABELS: Record<string, string> = {
   kind: "which Scalp backtest picked",

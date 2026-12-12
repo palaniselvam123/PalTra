@@ -7952,6 +7952,10 @@ class StrategyEngine:
             if ack is not None and ack.fill_price:
                 px = round_price(cfg.symbol, ack.fill_price)
         elif send_exit:
+            # A replay with realistic fills prices a stop as a stop (fill_model.py); no other broker listens.
+            note = getattr(self.broker, "note_exit", None)
+            if note is not None:
+                note(cfg.symbol, reason, pos.sl_trigger if pos.stop_active else None)
             ack = await self.broker.place_exit(cfg.symbol, exit_side, pos.qty, px)
             if ack.fill_price:
                 px = round_price(cfg.symbol, ack.fill_price)

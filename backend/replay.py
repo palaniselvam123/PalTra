@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import json
+import logging
 import time
 from dataclasses import dataclass, field
 from types import SimpleNamespace
@@ -50,6 +51,7 @@ from strategy_engine import (
 from tick_sizes import round_price
 import all_bots_guard
 import fast_bot
+import fill_model
 import handoff_chain
 import paper_wallet
 import handoff_log
@@ -64,6 +66,8 @@ import auto_arm
 import saved_picks
 import run_source
 from scalp_picks import PickRule, picks_for_day, resumable as pick_resumable, rule_from_dict
+
+logger = logging.getLogger(__name__)
 
 SPEEDS = (1, 10, 60, 300)
 # Longest range one run may cover, in calendar days (about 22 trading days).
@@ -251,6 +255,63 @@ class ReplayFeed:
         return float(price), pd.DataFrame(arrays, copy=False)
 
 
+    def fill_context(self, symbol: str, trigger: float | None = None, back: int = 20) -> dict:
+        """What the fill model reads at the replay clock (fill_model.Model.fill): the usual high-low range of the
+        last `back` closed minutes in bps, the shares traded a minute over them, and, for a stop with its
+        `trigger`, whether the price traded through the trigger in the last step (`through`; False = the stock
+        gapped: the minute opened beyond it, or no step before this one is known)."""
+        data = self._arrays.get((symbol or "").upper())
+        if data is None:
+            return {}
+        now = self.clock.astimezone(IST)
+        minute = now.replace(second=0, microsecond=0)
+        minute_ts = float(minute.timestamp())
+        ts = data["ts"]
+        end = int(np.searchsorted(ts, minute_ts, side="left"))
+        start = max(0, end - back - 1)
+        out: dict = {}
+        if end - start >= 2:
+            high, low, close = (data[k][start + 1:end] for k in ("high", "low", "close"))
+            ok = close > 0
+            if ok.any():
+                out["range_bps"] = float(np.median((high[ok] - low[ok]) / close[ok]) * 1e4)
+            # Groww's volume is the session's running total: a minute's own volume is the step from the minute
+            # before on the same day, and the day's first minute its own print.
+            cum = data["volume"][start:end]
+            day = ((ts[start:end] + 19_800) // 86_400).astype("int64")
+            own = np.where(day[1:] == day[:-1], cum[1:] - cum[:-1], cum[1:])
+            own = own[own > 0]
+            if len(own):
+                out["vol"] = float(own.mean())
+        if trigger is not None:
+            out["through"] = self._traded_through(data, now, float(trigger))
+        return out
+
+    def _traded_through(self, data: dict, now: dt.datetime, trigger: float) -> bool:
+        """Whether the walked price was on one side of `trigger` a step ago and is at or past it now, inside minutes
+        that follow one another without the later one opening beyond it (that is a gap, not a touch)."""
+
+        def at(when: dt.datetime) -> tuple[float, float, float] | None:
+            minute = when.replace(second=0, microsecond=0)
+            idx = int(np.searchsorted(data["ts"], float(minute.timestamp()), side="left"))
+            if idx >= len(data["ts"]) or data["ts"][idx] != float(minute.timestamp()):
+                return None
+            o, h, low, c = (float(data[k][idx]) for k in ("open", "high", "low", "close"))
+            price, _, _ = _path_price(o, h, low, c, (when - minute).total_seconds() / 60.0)
+            return price, o, float(minute.timestamp())
+
+        here, before = at(now), at(now - dt.timedelta(seconds=STEP_SECONDS))
+        if here is None or before is None:
+            return False
+        price, opened, minute_now = here
+        prev, _, minute_prev = before
+        if (prev > trigger) == (price > trigger) and price != trigger:
+            return False  # it did not cross in this step
+        if minute_now != minute_prev and (prev > trigger) != (opened > trigger) and opened != trigger:
+            return False  # the new minute opened beyond the trigger
+        return True
+
+
 def _as_int64(values: np.ndarray) -> np.ndarray:
     """float64 → int64 the way pandas' astype("int64") does it: refused on NaN / inf, else truncated."""
     if not np.isfinite(values).all():
@@ -321,6 +382,45 @@ class ReplayBroker(LocalFills):
         super().__init__()
         self.feed = feed
         self.data_source = "REPLAY"
+        # Realistic fills (fill_model.py): set by ReplaySession for a run that keeps a model; None = the plain fill
+        # at the walked price, as always.
+        self.fills: fill_model.Model | None = None
+        self.fill_tally = fill_model.Tally()
+        self._exit_hint: tuple[str, str, float | None] | None = None
+
+    def note_exit(self, symbol: str, reason: str, trigger: float | None) -> None:
+        """Told by the engine just before an exit order: why it closes and where its stop stood, so a stop fills
+        as a stop (fill_model)."""
+        self._exit_hint = ((symbol or "").upper(), reason or "", trigger)
+
+    def _model_fill(self, symbol: str, side: str, qty: int, ltp: float, kind: str, trigger: float | None) -> OrderAck:
+        model = self.fills
+        plain = round_price(symbol, ltp)
+        px = plain
+        if model is not None:
+            try:
+                ctx = self.feed.fill_context(symbol, trigger if kind == "stop" else None)
+                px, _ = model.fill(symbol, side, qty, float(ltp), kind, ctx, trigger)
+                px = round_price(symbol, px)
+                self.fill_tally.add(kind, side, qty, plain, px)
+            except Exception:  # noqa: BLE001 - a fill must never fail on the model
+                logger.exception("fill model failed for %s; plain fill used", symbol)
+                px = plain
+        oid = self._id(self.ORDER_PREFIX)
+        self._orders[oid] = ("FILLED", px)
+        return OrderAck(oid, "FILLED", px)
+
+    async def place_entry(self, symbol: str, side: str, qty: int, ltp: float) -> OrderAck:
+        if self.fills is None:
+            return await super().place_entry(symbol, side, qty, ltp)
+        return self._model_fill(symbol, side, qty, ltp, "entry", None)
+
+    async def place_exit(self, symbol: str, side: str, qty: int, ltp: float) -> OrderAck:
+        hint, self._exit_hint = self._exit_hint, None
+        if self.fills is None:
+            return await super().place_exit(symbol, side, qty, ltp)
+        stop = hint is not None and hint[0] == (symbol or "").upper() and hint[1] in fill_model.STOP_REASONS
+        return self._model_fill(symbol, side, qty, ltp, "stop" if stop else "exit", hint[2] if stop else None)
 
     async def refresh(self, symbol: str) -> tuple[float, pd.DataFrame, str]:
         ltp, frame = self.feed.quote(symbol)
@@ -1033,6 +1133,8 @@ def _settings_for_page(raw: str | None) -> dict:
         pick = {k: v for k, v in pick.items() if k not in ("universe_symbols", "active_hits")}
         pick["resumable"] = True
         data = {**data, "scalp_pick": pick}
+    if isinstance(data.get("fill_model"), dict):
+        data = {**data, "fill_model": fill_model.for_page(data["fill_model"])}
     return data
 
 
@@ -1239,6 +1341,17 @@ def _fast_move_part(trades: list[TradeLog]) -> dict | None:
     }
 
 
+def _fills_part(run: ReplayRun) -> dict | None:
+    """Realistic fills on this run (fill_model.py): when the model was learned and what it cost against the plain
+    fills, in ₹ (entries, exits and stops; a stop can come out better than the plain fill). None = plain fills."""
+    data = _run_settings(run)
+    snap = data.get("fill_model")
+    if not isinstance(snap, dict):
+        return None
+    cost = fill_model.run_cost(data.get("fill_cost")) or {"fills": 0, "cost": 0.0, "by": {}}
+    return {"learned_at": snap.get("learned_at"), "stocks": len(snap.get("stocks") or {}), **cost}
+
+
 def _handoff_part(trades: list[TradeLog]) -> list[dict] | None:
     """Played hand-offs (handoff_chain.py): closed trades per bot they were played as (Bot 2, Bot 3). None when none."""
     groups: dict[int, list[TradeLog]] = {}
@@ -1285,6 +1398,7 @@ def _run_dict(run: ReplayRun, trades: list[TradeLog], with_days: bool) -> dict:
         "capital": _capital(trades),
         "fast_move": _fast_move_part(trades),
         "handoffs": _handoff_part(trades),
+        "fills": _fills_part(run),
     }
     if with_days:
         out["days"] = day_rows
@@ -1846,6 +1960,19 @@ class ReplaySession:
             # What a stock that ends a day handed off does the next day (UNARM / BACK); runs saved before: carried on.
             settings = {**settings, "handoff_eod": settings.get("handoff_eod") if settings.get("tuned") and settings.get(
                 "handoff_eod") else handoff_chain.backtest_eod()}
+            # Realistic fills (fill_model.py): the model as learned now, kept on the run so Resume fills the same.
+            # A "best settings" test keeps the source run's own (or none), so only the changes differ.
+            if not settings.get("tuned"):
+                settings = {k: v for k, v in settings.items() if k not in ("fill_model", "fill_cost")}
+                try:
+                    model = fill_model.snapshot(None if self.rule is not None else list(self.symbols))
+                except Exception:  # noqa: BLE001 - never stops a replay
+                    logger.exception("fill model snapshot failed; plain fills")
+                    model = None
+                if model:
+                    settings = {**settings, "fill_model": model}
+            else:
+                settings = {k: v for k, v in settings.items() if k != "fill_cost"}
             # Shown on the run: a locked practice wallet refuses entries it cannot pay for, so the trades depend on
             # the balance the run started with.
             try:
@@ -2005,6 +2132,10 @@ class ReplaySession:
                         day, name, at, engine.ready_info.get(name))
                 engine.handoff = engine._hand_off
                 engine.on_handoff = lambda name: self.handed_off.append(name)
+                fills = self._settings.get("fill_model") if self.market is None else None
+                if isinstance(fills, dict) and hasattr(engine.broker, "fill_tally"):
+                    # Realistic fills: every entry, exit and stop of the day is priced by the run's saved model.
+                    engine.broker.fills = fill_model.Model(fills)
                 engine.guard_usual = all_bots_guard.usual_day(b for _, b in self.day_bests)
                 # A 1-minute review pauses the replay so it can be answered as it
                 # would have been live. Play again without answering = no answer.
@@ -2039,6 +2170,7 @@ class ReplaySession:
                 break
             if ready_gate is not None:
                 self._ready_day_end(day, engine)
+            self._save_fill_cost(day, engine)
             recorder = getattr(self, "_pnl_log", None)
             if recorder is not None and recorder.active:
                 self.day_bests = [*self.day_bests, (day.isoformat(), round(max(0.0, recorder.best), 2))][-60:]
@@ -2092,6 +2224,28 @@ class ReplaySession:
             if total > len(dropped):
                 self._settings["scalp_pick"].setdefault("not_ready_more", {})[key] = total - len(dropped)
         self._save_picks()
+
+    def _save_fill_cost(self, day: dt.date, engine) -> None:
+        """What the fill model cost this replayed day (against the plain fills), kept on the run per day, so a day
+        played again after a rewind or a resume replaces its own figure."""
+        tally = getattr(engine.broker, "fill_tally", None)
+        if self.run_id is None or getattr(engine.broker, "fills", None) is None or tally is None:
+            return
+        costs = dict(self._settings.get("fill_cost") or {})
+        costs[day.isoformat()] = tally.as_dict()
+        self._settings["fill_cost"] = costs
+        try:
+            with session_factory()() as db:
+                run = db.get(ReplayRun, self.run_id)
+                if run is None:
+                    return
+                data = _run_settings(run)
+                data["fill_cost"] = costs
+                run.settings = json.dumps(data, default=str)
+                db.commit()
+            _RUN_CACHE.pop(self.run_id, None)
+        except Exception:  # noqa: BLE001 - a display figure only
+            logger.exception("saving the fill cost of run %s failed", self.run_id)
 
     def _save_picks(self) -> None:
         """Keep the picks on the run: its settings name them per day, and its
