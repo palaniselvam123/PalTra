@@ -253,6 +253,9 @@ def cut_for(seed: int, until: dt.time = CLOSE) -> dt.datetime:
 
 SWEEP_UNTIL = dt.time(13, 30)
 
+# Settings that are meant to act in backtests only (each says so on its Settings card): LIVE is not asked of them.
+BACKTEST_ONLY = {"og_entry_wait_missing_pass"}
+
 
 async def audit(name: str, settings: dict, seed: int, checks=("FUTURE", "LIVE", "REPEAT"),
                 until: dt.time = CLOSE) -> list[Finding]:
@@ -272,7 +275,7 @@ async def audit(name: str, settings: dict, seed: int, checks=("FUTURE", "LIVE", 
             out.append(Finding("FUTURE", name, seed, f"an open trade's stop or target at {cut:%H:%M} changed with the "
                                "candles after it — " + _first_difference(replay.snaps.get(last) or [], other.snaps.get(last) or [],
                                                                          ("as played", "other future"))))
-    if "LIVE" in checks:
+    if "LIVE" in checks and not any(settings.get(key) for key in BACKTEST_ONLY):
         live = await play("live", frames, settings, until)
         if replay.trades != live.trades:
             out.append(Finding("LIVE", name, seed, f"backtest {len(replay.trades)} trade(s), live engine {len(live.trades)} — "
