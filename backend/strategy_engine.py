@@ -390,6 +390,10 @@ class OpenPosition:
     # still have a stop working on Groww, and a second one could sell twice.
     stop_cancelled: bool = False
     naked_alerted: bool = False
+    # LIVE: shares of this trade a part-filled exit already closed, and what they sold / bought back for (qty × price).
+    # `qty` is what Groww still holds; the trade is booked on all of them when the rest closes.
+    part_qty: int = 0
+    part_value: float = 0.0
     protect_at: float = 0.0  # time.monotonic() of the last try
     flat_check_at: float = 0.0  # time.monotonic() of the last "is Groww flat?" read for an unanswered stop status
     # LIVE: since when the price has been past the stop's limit with the stop not filled (`_stop_slipped`).
@@ -1844,6 +1848,8 @@ class StrategyEngine:
                     getattr(row, "recovery_bar", None),
                     getattr(row, "entry_reason", None) or "",
                     (getattr(row, "sl_order_id", None) or "") if (row.mode or "").upper() == "LIVE" else "",
+                    int(getattr(row, "exit_part_qty", None) or 0),
+                    float(getattr(row, "exit_part_value", None) or 0.0),
                 )
                 for row in rows
             ]
@@ -1851,9 +1857,13 @@ class StrategyEngine:
             cfg = self.load_config()
         except Exception:  # noqa: BLE001
             cfg = None
-        for symbol, direction, qty, entry, cross, atr, sl, when, trade_id, mode, stop_active, flipped, at_entry, rec_loss, rec_bar, why, sl_id in pending:
+        for symbol, direction, qty, entry, cross, atr, sl, when, trade_id, mode, stop_active, flipped, at_entry, rec_loss, rec_bar, why, sl_id, part_qty, part_value in pending:
             if not symbol or symbol in self.positions:
                 continue
+            if 0 < part_qty < qty:
+                qty -= part_qty  # a part-filled exit already closed these
+            else:
+                part_qty, part_value = 0, 0.0
             # The stop the trade was opened with: this stock's own settings,
             # then the copy saved with the trade at entry (never the shared ones).
             own = None if cfg is None else _cfg_for(cfg, symbol)
@@ -1898,6 +1908,8 @@ class StrategyEngine:
                 stop_active=stop_active,
                 trailing=trailing,
                 target=target,
+                part_qty=part_qty,
+                part_value=part_value,
                 tsl_step=tsl_step,
                 tsl_points=tsl_points,
                 tsl_best=entry if tsl_step else None,
@@ -5504,9 +5516,59 @@ class StrategyEngine:
 
         It was never a fill, so it gives its slot back to the daily cap.
         """
+        if pos.part_qty:
+            # A part-filled exit closed some of it for real: those shares are booked, the rest at no P&L.
+            px, costs = self._exit_costs(pos, pos.entry_price)
+            self._finalize_trade(pos.trade_id, px, "NOT_ON_GROWW", now, costs)
+            return
         costs = {"gross_pnl": 0.0, "total_charges": 0.0, "net_pnl": 0.0}
         self._finalize_trade(pos.trade_id, pos.entry_price, "NOT_ON_GROWW", now, costs)
         self._uncount_trade(pos.trade_id)
+
+    def _exit_costs(self, pos: OpenPosition, px: float) -> tuple[float, dict]:
+        """The exit price and costs to book when a trade closes at `px`. Shares an earlier part-filled exit closed
+        (`pos.part_qty`) are counted at their own price: the booked price is the average over all the trade's shares."""
+        qty = int(pos.qty)
+        if pos.part_qty > 0:
+            qty += int(pos.part_qty)
+            px = (float(pos.part_value) + float(px) * int(pos.qty)) / qty
+        buy, sell = legs_for(pos.direction, pos.entry_price, px)
+        return round(px, 2), self._charges(buy, sell, qty)
+
+    async def _note_part_exit(self, pos: OpenPosition, cfg: BotConfig, ack, sent: int, net_after: int | None, ask: float) -> int:
+        """LIVE: an exit for `sent` shares did not fill whole and is no longer working. Groww's book says how many
+        shares are left; the ones that did fill leave the position now (quantity, trade row), so the stop placed
+        again, the next exit and every stop move are for the shares Groww really holds. Returns the shares left."""
+        if net_after is None:
+            return sent
+        left = abs(int(net_after))
+        same_side = (pos.direction == "LONG" and net_after > 0) or (pos.direction == "SHORT" and net_after < 0)
+        if not same_side or left >= int(pos.qty):
+            return min(sent, left) if same_side else sent
+        done = int(pos.qty) - left
+        _status, seen = await self._read_order(str(getattr(ack, "order_id", "") or ""))
+        price = float(seen or getattr(ack, "fill_price", None) or ask)
+        pos.part_qty += done
+        pos.part_value += done * price
+        pos.qty = left
+        try:
+            with session_factory()() as db:
+                row = db.get(TradeLog, pos.trade_id)
+                if row is not None and row.exit_time is None:
+                    row.exit_part_qty = int(pos.part_qty)
+                    row.exit_part_value = float(pos.part_value)
+                    db.commit()
+        except Exception:  # noqa: BLE001 - the position in memory is already right
+            logger.exception("could not save the part exit of trade %s", pos.trade_id)
+        symbol = (cfg.symbol or "").upper()
+        text = (
+            f"{symbol}: the exit filled only {done} of {done + left} share(s) at {price:.2f}; "
+            f"the rest of the order was cancelled. {left} share(s) still held."
+        )
+        self._signals[symbol] = text
+        self.last_signal = text
+        self._alert(text)
+        return left
 
     def _uncount_trade(self, trade_id: int) -> None:
         with session_factory()() as db:
@@ -7835,8 +7897,7 @@ class StrategyEngine:
                     # Groww closed it in the moment between the dead stop and this exit
                     # (its own square-off): book Groww's real price, send nothing.
                     px = round_price(cfg.symbol, await self._real_exit_price(pos, cfg.symbol))
-                    buy, sell = legs_for(pos.direction, pos.entry_price, px)
-                    costs = self._charges(buy, sell, pos.qty)
+                    px, costs = self._exit_costs(pos, px)
                     self._finalize_trade(pos.trade_id, px, STOP_SOLD_OUTSIDE, now, costs, extremes=(pos.high, pos.low))
                     return
                 if net == 0:
@@ -7867,6 +7928,8 @@ class StrategyEngine:
                     if net_after == 0:
                         ack = None
                         break
+                    # Part-filled before the cancel: those shares are out of the position from here on.
+                    qty = await self._note_part_exit(pos, cfg, ack, qty, net_after, ask)
                     if attempt + 1 < len(tries):
                         logger.warning("%s square-off exit unfilled at %s; sending again %.1f%% further through", cfg.symbol, ask, SQUARE_OFF_RETRY_PCT)
                         continue
@@ -7875,6 +7938,7 @@ class StrategyEngine:
                     # The exit may have filled while it was being cancelled.
                     net_after = await self._groww_net(cfg.symbol)
                     if net_after != 0:
+                        await self._note_part_exit(pos, cfg, ack, qty, net_after, ask)
                         raise
                     ack = None
                     break
@@ -7884,8 +7948,7 @@ class StrategyEngine:
             ack = await self.broker.place_exit(cfg.symbol, exit_side, pos.qty, px)
             if ack.fill_price:
                 px = round_price(cfg.symbol, ack.fill_price)
-        buy, sell = legs_for(pos.direction, pos.entry_price, px)
-        costs = self._charges(buy, sell, pos.qty)
+        px, costs = self._exit_costs(pos, px)
         self._finalize_trade(pos.trade_id, px, reason, now, costs, extremes=(pos.high, pos.low))
 
     def _insert_open_trade(

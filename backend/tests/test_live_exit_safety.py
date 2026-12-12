@@ -448,3 +448,106 @@ async def test_a_refused_stop_whose_exit_fails_too_is_kept_watched(engine):  # n
     await engine._watch_stop(cfg)
     assert pos.sl_order_id and pos.naked_since is None
     assert b.events[-1].startswith("SL SELL")
+
+
+def _part_fill(engine, qty, fills):  # noqa: F811
+    """A LIVE long of `qty`; each exit order fills `fills.pop(0)` shares at 1650.0 and its rest ends cancelled."""
+    cfg = _live(engine, net=qty, sl_status="TRIGGER_PENDING")
+    b = engine.broker
+    pos = engine.position
+    pos.qty = qty
+    pos.entry_price = 1640.0
+    b.exits, b.cancelled = [], set()
+    import database
+    from models import TradeLog
+
+    with database.session_factory()() as db:
+        row = db.get(TradeLog, pos.trade_id)
+        row.qty, row.entry_price, row.mode = qty, 1640.0, "LIVE"
+        db.commit()
+
+    async def place_exit(symbol, side, q, ltp):
+        b.events.append(f"EXIT {side} {q}")
+        done = min(q, fills.pop(0)) if fills else q
+        b.net -= done
+        b.exits.append((q, done))
+        if done == q:
+            return OrderAck(f"X{len(b.exits)}", "EXECUTED", 1650.0)
+        return OrderAck(f"X{len(b.exits)}", "OPEN", None)
+
+    async def read_order(order_id):
+        if order_id.startswith("X"):
+            return ("CANCELLED" if order_id in b.cancelled else "OPEN"), 1650.0
+        return b.sl_status, None
+
+    async def place_sl(symbol, side, q, trigger):
+        b.events.append(f"SL {side} {q} {trigger}")
+        b.sl_status = "TRIGGER_PENDING"
+        return OrderAck("SL2", "TRIGGER_PENDING", None)
+
+    async def cancel_order(order_id):
+        b.events.append(f"CANCEL {order_id}")
+        b.cancelled.add(order_id)
+        if order_id.startswith("SL"):
+            b.sl_status = "CANCELLED"
+
+    b.place_exit, b.read_order, b.place_sl, b.cancel_order = place_exit, read_order, place_sl, cancel_order
+    return cfg, b, pos
+
+
+@pytest.mark.asyncio
+async def test_a_part_filled_exit_takes_the_filled_shares_out_of_the_position(engine):  # noqa: F811
+    cfg, b, pos = _part_fill(engine, 10, [4])
+    with pytest.raises(Exception):
+        await engine._close_position(pos, 1650.0, "EXIT_CANDLE_CROSS", engine._now(), cfg)
+    assert pos.qty == 6 and pos.part_qty == 4 and pos.part_value == pytest.approx(4 * 1650.0)
+    import database
+    from models import TradeLog
+
+    with database.session_factory()() as db:
+        row = db.get(TradeLog, pos.trade_id)
+        assert row.exit_time is None and (row.exit_part_qty, row.exit_part_value) == (4, 4 * 1650.0)
+    assert any("4 of 10" in text for text, _, _ in b.alerts)
+    # The rest closes later at another price: the trade is booked on all ten shares.
+    b.exits.clear()
+    await engine._close_position(pos, 1660.0, "EXIT_CANDLE_CROSS", engine._now(), cfg)
+    assert b.exits == [(6, 6)]
+
+    reason, price, gross, _ = _row(pos.trade_id)
+    assert reason == "EXIT_CANDLE_CROSS"
+    assert gross == pytest.approx(4 * 10.0 + 6 * 10.0)  # both legs filled at 1650.0 on this stub: 10 a share
+    assert price == pytest.approx(1650.0)
+
+
+@pytest.mark.asyncio
+async def test_the_stop_placed_again_after_a_part_filled_exit_is_for_the_shares_left(engine):  # noqa: F811
+    cfg, b, pos = _part_fill(engine, 10, [4])
+    engine.position.target = 1645.0
+    engine.ltp = 1650.0
+    engine._ltps["SBIN"] = 1650.0
+    with pytest.raises(Exception):
+        await engine._watch_stop(cfg)  # target hit; the exit fills 4 and the rest is cancelled
+    assert pos.qty == 6
+    assert [e for e in b.events if e.startswith("SL ")] == ["SL SELL 6 1621.0"]
+    assert pos.sl_order_id == "SL2"
+
+
+@pytest.mark.asyncio
+async def test_a_part_filled_square_off_sends_only_the_rest_again(engine):  # noqa: F811
+    cfg, b, pos = _part_fill(engine, 10, [4])
+    await engine._close_position(pos, 1650.0, "KILL_SWITCH", engine._now(), cfg)
+    assert b.exits == [(10, 4), (6, 6)]  # never ten again: that would open a short of four
+    assert b.net == 0
+    reason, _price, gross, _ = _row(pos.trade_id)
+    assert reason == "KILL_SWITCH" and gross == pytest.approx(100.0)
+
+
+@pytest.mark.asyncio
+async def test_a_restart_keeps_the_shares_a_part_filled_exit_closed(engine):  # noqa: F811
+    cfg, b, pos = _part_fill(engine, 10, [4])
+    with pytest.raises(Exception):
+        await engine._close_position(pos, 1650.0, "EXIT_CANDLE_CROSS", engine._now(), cfg)
+    engine.positions.clear()
+    engine.restore_open_books()
+    again = next(iter(engine.positions.values()))
+    assert (again.qty, again.part_qty, again.part_value) == (6, 4, 4 * 1650.0)
