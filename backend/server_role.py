@@ -101,6 +101,9 @@ def refuse_orders(what: str = "order") -> None:
     """Raise on the scanner or the backtest server before any Groww order, modify, cancel or square-off call."""
     if no_orders():
         raise ScannerNoOrders(f"{no_orders_text()} ({what} refused)")
+    if os.environ.get("PALTRA_REPLAY_WORKER", "") == "1":
+        # The replay worker (replay_worker.py) plays backtests only.
+        raise ScannerNoOrders(f"This is the backtest process: it never sends orders. ({what} refused)")
 
 
 def describe() -> dict:

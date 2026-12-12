@@ -111,6 +111,8 @@ import scan_sync
 import scan_worker
 import backtest_server
 import server_role
+import replay_worker
+import tick_sizes
 import counter_candles
 import ema_filter
 import heikin_ashi
@@ -378,7 +380,7 @@ def _bot5_follows() -> ReplaySession | None:
         five_live = five is not None and (five.load_config().trading_mode or "PAPER").upper() == "LIVE"
     except Exception:  # noqa: BLE001 - no settings row to read: follow as before
         five_live = False
-    if five is not None and (five.positions or five_live):
+    if five is not None and (five.positions or five_live or (replay_worker.is_worker() and _bot_holds_in_book(fast_bot.TARGET_BOT))):
         # A LIVE Bot 5 (or one holding positions) keeps its own page: following a replay re-routes its Panic, Close
         # and Start buttons to a replay it does not have, so they answered 409 while real positions were open.
         return None
@@ -393,6 +395,19 @@ def _bot5_follows() -> ReplaySession | None:
         if best is None or rank > best[0]:
             best = (rank, session)
     return best[1] if best else None
+
+
+def _bot_holds_in_book(bot: int) -> bool:
+    """The replay worker has no live bots in memory: whether a bot holds a trade is read from the trade book."""
+    try:
+        with session_factory()() as db:
+            from models import TradeLog
+
+            return db.query(TradeLog.id).filter(
+                TradeLog.bot == int(bot), TradeLog.exit_time.is_(None), TradeLog.mode.in_(("PAPER", "LIVE"))
+            ).first() is not None
+    except Exception:  # noqa: BLE001 - cannot tell: do not follow a replay (the bot keeps its own page)
+        return True
 
 
 def _replay_view(bot: int) -> tuple[ReplaySession, bool]:
@@ -437,7 +452,7 @@ def _start_trend_picks_loop() -> None:
     """The daily strong-trend pick backtest (trend_picks.run, off until switched on); one loop per process."""
     global _trend_picks_task
     if _trend_picks_task is None or _trend_picks_task.done():
-        _trend_picks_task = asyncio.create_task(trend_picks.run(_trend_picks_daily))
+        _trend_picks_task = asyncio.create_task(trend_picks.run(_trend_picks_daily, hold=_backtests_elsewhere))
 
 
 def boot_engine() -> asyncio.Task | None:
@@ -453,8 +468,17 @@ def boot_engine() -> asyncio.Task | None:
     close_orphan_replay_rows(interrupted=True)
     trend_compare.interrupt_running()
     stock_rank.interrupt_running()
+    if replay_worker.is_worker():
+        return _boot_replay_worker()
     if server_role.is_backtest():
         return _boot_backtest_server()
+    if replay_worker.wanted():
+        # Backtests in their own process (replay_worker.py): started now, ready a few seconds later.
+        replay_worker.manager.on_give_up = _take_backtests_back
+        try:
+            asyncio.get_running_loop().create_task(replay_worker.manager.start())
+        except Exception:  # noqa: BLE001
+            logging.getLogger("sma.replay_worker").exception("the replay worker could not be started")
     cfg = engine.load_config()
     tick_store.set_enabled(getattr(cfg, "second_ticks", None) is not False)
     engine.restore_open_books()
@@ -516,6 +540,85 @@ def boot_engine() -> asyncio.Task | None:
         # Send handed-off stocks back to the bot they came from after the close (handoff_chain.py); off by default.
         _handoff_return_task = asyncio.create_task(handoff_chain.run(bots_mod.engines, engine._now))
     return _task
+
+
+_worker_parent_task: asyncio.Task | None = None
+
+
+def _boot_replay_worker() -> asyncio.Task:
+    """The replay worker (replay_worker.py): the backtest half only. No bot loop, scan, guard or alert runs here,
+    it never orders (server_role.refuse_orders), and it answers only the backtest routes, only to the desk."""
+    global _task, _worker_parent_task
+    engine.load_config()
+    bots_mod.register(engine)
+    for eng in bot_engines.values():
+        ensure_bot_config(eng.bot_id)
+        bots_mod.register(eng)
+    engine.broker.set_mode("PAPER")
+    _start_trend_picks_loop()
+    _start_backtest_queue()
+    _worker_parent_task = asyncio.create_task(replay_worker.watch_parent())
+    global _worker_ticks_task
+    _worker_ticks_task = asyncio.create_task(_worker_tick_sizes())
+    _task = asyncio.create_task(asyncio.Event().wait())  # nothing to run: the routes and the two loops do the work
+    return _task
+
+
+_worker_ticks_task: asyncio.Task | None = None
+_worker_booted_at = time.monotonic()
+
+
+async def _worker_tick_sizes(poll: float = 600.0) -> None:
+    """Worker: Groww's per-stock tick sizes, as the desk's live engine loads them (a replay rounds its fills with
+    them, so without this the worker's fills would use the wider price-band step and differ by a few paise)."""
+    while True:
+        if os.environ.get("SMA_TICK_SIZES", "").lower() != "off" and tick_sizes.is_stale():
+            try:
+                await asyncio.to_thread(tick_sizes.load_from_groww)
+            except Exception:  # noqa: BLE001
+                logging.getLogger("sma.replay_worker").warning("tick sizes not loaded; trying again later")
+        await asyncio.sleep(poll)
+
+
+def _take_backtests_back() -> None:
+    """The worker was given up: runs it left playing can be resumed, like after a restart."""
+    try:
+        close_orphan_replay_rows(interrupted=True)
+        trend_compare.interrupt_running()
+        stock_rank.interrupt_running()
+    except Exception:  # noqa: BLE001
+        logging.getLogger("sma.replay_worker").exception("marking the worker's runs interrupted failed")
+
+
+def _backtests_elsewhere() -> bool:
+    """The desk's own backtest loops (queue, daily pick run) stand still while the worker runs them."""
+    return replay_worker.active()
+
+
+async def _replay_status_of(bot: int) -> str:
+    """A bot's replay status, wherever backtests play (here, or in the replay worker)."""
+    if replay_worker.active():
+        try:
+            status, info = await replay_worker.manager.json("GET", "/api/replay", params={"bot": int(bot)}, timeout=10.0)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(503, replay_worker.DOWN_TEXT) from exc
+        if status != 200 or not isinstance(info, dict):
+            raise HTTPException(503, replay_worker.DOWN_TEXT)
+        return str(info.get("status") or "IDLE")
+    session = replays.get(int(bot))
+    return session.status if session is not None else "IDLE"
+
+
+async def _replay_stop_of(bot: int) -> None:
+    if replay_worker.active():
+        try:
+            await replay_worker.manager.json("POST", "/api/replay/control", params={"bot": int(bot)}, body={"action": "stop"}, timeout=30.0)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(503, replay_worker.DOWN_TEXT) from exc
+        return
+    session = replays.get(int(bot))
+    if session is not None:
+        await session.stop()
 
 
 def _boot_backtest_server() -> asyncio.Task:
@@ -671,6 +774,8 @@ async def announce_shutdown_all() -> None:
 
 def stop_engine() -> None:
     stall_tracer.stop()
+    replay_worker.manager.on = False
+    replay_worker.manager.stop_now()
     chop_autos.stop()
     fast_move.watcher.stop()
     fast_bot.watcher.stop()
@@ -711,6 +816,117 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="SMA ATR Intraday Terminal", lifespan=lifespan)
+
+
+class _ReplayWorkerGate:
+    """Backtests in their own process (replay_worker.py). On the desk: pass the backtest routes on while the worker
+    is on. In the worker: answer only those routes, only to the desk. Off (the default): every request goes
+    straight through, untouched."""
+
+    def __init__(self, app):
+        self.inner = app
+
+    async def __call__(self, scope, receive, send):
+        worker = replay_worker.is_worker()
+        if scope["type"] != "http" or (not worker and not replay_worker.manager.on):
+            if worker and scope["type"] == "websocket":
+                return  # the worker serves no socket
+            await self.inner(scope, receive, send)
+            return
+        from starlette._utils import get_route_path
+        from starlette.requests import Request
+
+        path = get_route_path(scope)
+        if worker:
+            import hmac
+
+            given = dict(scope.get("headers") or []).get(replay_worker.HEADER.encode(), b"").decode("latin-1")
+            if not hmac.compare_digest(given, replay_worker.secret() or "-"):
+                await JSONResponse({"detail": "Forbidden"}, status_code=403)(scope, receive, send)
+            elif not replay_worker.allowed_in_worker(path):
+                await JSONResponse({"detail": "Not found"}, status_code=404)(scope, receive, send)
+            else:
+                await self.inner(scope, receive, send)
+            return
+        if replay_worker.proxied(path):
+            response = await replay_worker.manager.forward(Request(scope, receive), path)
+            await response(scope, receive, send)
+            return
+        await self.inner(scope, receive, send)
+
+
+app.add_middleware(_ReplayWorkerGate)
+
+
+class ReplayWorkerSwitch(BaseModel):
+    on: bool
+
+
+async def _backtests_busy_here() -> str | None:
+    """What is playing in this process (a reason the switch cannot change now), or None."""
+    for n, session in replays.items():
+        if session.status in ("LOADING", "PLAYING", "PAUSED"):
+            return f"Bot {n}'s backtest is playing"
+    if trend_compare.comparer().running:
+        return "a pick-time comparison is playing"
+    if stock_rank.jobs().running:
+        return "a stock ranking is playing"
+    return None
+
+
+@app.get("/api/replay-worker/ping")
+async def replay_worker_ping():
+    if replay_worker.is_worker() and os.environ.get("SMA_TICK_SIZES", "").lower() != "off" and tick_sizes.is_stale():
+        # Not ready until the tick sizes are in (or 20 s passed: Groww's list may be unreachable), so the first
+        # backtest rounds its fills as the desk does.
+        if time.monotonic() - _worker_booted_at < 20.0:
+            return JSONResponse({"ok": False, "why": "loading tick sizes"}, status_code=503)
+    return {"ok": True, "worker": replay_worker.is_worker()}
+
+
+@app.get("/api/replay-worker")
+async def replay_worker_status():
+    """Backtests in their own process: the switch and how the worker is doing. No secrets."""
+    return {**replay_worker.manager.snapshot(), "available": server_role.is_desk()}
+
+
+@app.put("/api/replay-worker")
+async def replay_worker_switch(body: ReplayWorkerSwitch):
+    """Turn "backtests in their own process" on or off. Only while no backtest plays on either side. Practice
+    money only either way: the worker never orders."""
+    if not server_role.is_desk():
+        raise HTTPException(409, "Backtests in their own process are for the main desk only.")
+    force = replay_worker.forced()
+    if force is not None and force != body.on:
+        raise HTTPException(409, f"The REPLAY_WORKER secret is set to {'on' if force else 'off'} on this server; it wins over this switch.")
+    mgr = replay_worker.manager
+    if body.on and not mgr.on:
+        busy = await _backtests_busy_here()
+        if busy:
+            raise HTTPException(409, f"Stop it or let it finish first: {busy}.")
+        await asyncio.to_thread(replay_worker.save, True)
+        mgr.on_give_up = _take_backtests_back
+        await mgr.start()
+    elif not body.on and mgr.on:
+        if mgr.state == "ready":
+            try:
+                status, busy = await mgr.json("GET", "/api/replay-worker/busy", timeout=10.0)
+            except Exception:  # noqa: BLE001
+                status, busy = 0, None
+            if status == 200 and isinstance(busy, dict) and busy.get("busy"):
+                raise HTTPException(409, f"Stop it or let it finish first: {busy['busy']}.")
+        await asyncio.to_thread(replay_worker.save, False)
+        await mgr.stop()
+        _take_backtests_back()
+    else:
+        await asyncio.to_thread(replay_worker.save, body.on)
+    return {**mgr.snapshot(), "available": True}
+
+
+@app.get("/api/replay-worker/busy")
+async def replay_worker_busy():
+    """Worker: what is playing here (asked by the desk before the switch goes off)."""
+    return {"busy": await _backtests_busy_here()}
 # A full trade book is a few MB of repetitive JSON; gzip cuts it ~10x.
 app.add_middleware(GZipMiddleware, minimum_size=16384)
 app.add_middleware(
@@ -3875,7 +4091,7 @@ def _start_backtest_queue() -> None:
     global _backtest_queue_task, _backtest_wake_task
     if _backtest_queue_task is None or _backtest_queue_task.done():
         _backtest_queue_task = asyncio.create_task(
-            backtest_queue.runner.run(_queue_start, lambda b: replays[b], _queue_run_status)
+            backtest_queue.runner.run(_queue_start, lambda b: replays[b], _queue_run_status, hold=_backtests_elsewhere)
         )
     if server_role.is_desk() and server_role.backtest_url() and server_role.backtest_link_token():
         if _backtest_wake_task is None or _backtest_wake_task.done():
@@ -5209,8 +5425,7 @@ async def replay_run_apply(run_id: int, body: RunApply):
     if not any(k in saved for k in ConfigUpdate.model_fields):
         raise HTTPException(400, f"Run #{run_id} did not save its strategy settings")
     if body.to_desk != "research":
-        session = replays.get(int(body.to_desk))
-        if session is not None and session.status in ("LOADING", "PLAYING", "PAUSED"):
+        if await _replay_status_of(int(body.to_desk)) in ("LOADING", "PLAYING", "PAUSED"):
             # A fresh multi-day run reads the bot's settings row each day: changing it now would change that run.
             raise HTTPException(409, f"Bot {body.to_desk}'s backtest is playing: stop it or let it finish first")
     eng = _desk_engine(body.to_desk)
@@ -5329,10 +5544,22 @@ def _history_broker():
     past days): the scans' own key when one is logged in, so a long backtest never uses up the live bots' and price
     feed's Groww limit on the main key (owner's case: "too many requests" while backtests downloaded). Candles only:
     replays fill locally and never order. Falls back to the main login like the scans."""
+    if replay_worker.is_worker():
+        # The worker never logs in: it re-reads the session the desk saved (the 06:05 login lands in the desk).
+        global _worker_session_read
+        if time.monotonic() - _worker_session_read > 60.0:
+            _worker_session_read = time.monotonic()
+            try:
+                engine.broker.adopt_saved_session(force=True)
+            except Exception:  # noqa: BLE001
+                logging.getLogger("sma.replay_worker").warning("could not re-read the saved Groww session")
     broker = _scan_broker()
     if broker is not engine.broker and not getattr(broker, "token", ""):
         return engine.broker
     return broker
+
+
+_worker_session_read = 0.0
 
 
 def _scan_job(fn, sma_fast: int, sma_slow: int, minutes: int, extra: tuple = (), cached: bool = False):
@@ -7780,11 +8007,10 @@ async def strategy_lab_apply(job_id: str, body: StrategyLabApply):
     eng = _desk_engine(desk)
     if (eng.load_config().trading_mode or "PAPER").upper() == "LIVE" and not body.confirm_live:
         raise HTTPException(409, f"{_desk_label(desk)} is LIVE: confirm before changing its settings")
-    session = replays.get(bot)
-    if session is not None and session.status in ("LOADING", "PLAYING", "PAUSED"):
+    if await _replay_status_of(bot) in ("LOADING", "PLAYING", "PAUSED"):
         if not body.stop_replay:
             raise HTTPException(409, f"Bot {bot}'s backtest is playing: stop it or let it finish first")
-        await session.stop()
+        await _replay_stop_of(bot)
     choice = strategy_lab.clean_choice(body.model_dump())
     settings = dict(job.get("settings") or {})
     if job.get("fields"):  # the bot's numbers as read (with the panel's changes), not the first stock's own

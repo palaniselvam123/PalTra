@@ -18,6 +18,7 @@ import { PnlAlerts } from "@/components/Settings/PnlAlerts";
 import { FastMoveAlerts } from "@/components/Settings/FastMoveAlerts";
 import { FastMoverBot } from "@/components/Settings/FastMoverBot";
 import { HandoffReturn } from "@/components/Settings/HandoffReturn";
+import { BacktestProcess } from "@/components/Settings/BacktestProcess";
 import { NewsEntries } from "@/components/Settings/NewsEntries";
 import { NewsAlerts } from "@/components/Settings/NewsAlerts";
 import { NewsByDay } from "@/components/Settings/NewsByDay";
@@ -247,6 +248,7 @@ export default function SettingsPage() {
           <FillModel />
           <FastMoverBot />
           <HandoffReturn />
+          <BacktestProcess />
           <NewsEntries />
         </>
       );

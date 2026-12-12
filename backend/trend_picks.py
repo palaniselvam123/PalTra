@@ -306,7 +306,7 @@ def due(now: dt.datetime, s: AutoSettings) -> bool:
     return local.time() >= dt.time(int(h), int(m))
 
 
-async def run(start_fn, now_fn=lambda: dt.datetime.now(IST), poll: float = CHECK_SEC) -> None:
+async def run(start_fn, now_fn=lambda: dt.datetime.now(IST), poll: float = CHECK_SEC, hold=None) -> None:
     """Loop: once a weekday after `run_at`, start that day's strong-trend pick backtest. Never raises.
 
     `start_fn(settings, day)` starts it and returns (run_id or None, note)."""
@@ -314,7 +314,7 @@ async def run(start_fn, now_fn=lambda: dt.datetime.now(IST), poll: float = CHECK
         try:
             s = load()
             now = now_fn()
-            if due(now, s):
+            if due(now, s) and not (hold is not None and hold()):
                 day = now.astimezone(IST).date()
                 run_id, note = await start_fn(s, day)
                 if run_id is not None or note:
