@@ -112,6 +112,7 @@ class Played:
     status: str
     signals: dict[str, str]
     snaps: dict = dataclasses.field(default_factory=dict)  # time → the open trades then
+    error: str = ""  # the engine's last error, if a pass failed (a failed pass trades nothing, which hides bugs)
 
     def before(self, cut: dt.datetime) -> list[tuple]:
         """What had happened before the cut: every entry, and every exit made by then."""
@@ -203,10 +204,12 @@ async def play(kind: str, frames: dict[str, pd.DataFrame], settings: dict, until
     engine.status = "RUNNING"
     end = dt.datetime.combine(day, until, tzinfo=ist)
     step = dt.timedelta(seconds=GRID_SEC)
-    snaps = {}
+    snaps, error = {}, ""
     while feed.clock + step <= end:
         feed.clock += step
         await engine.tick(feed.clock)
+        if not error and getattr(engine, "last_error", ""):
+            error = f"{feed.clock:%H:%M:%S} {engine.last_error}"
         if snap is not None and feed.clock.time() == snap:
             snaps[snap] = _held(engine)
     with database.session_factory()() as db:
@@ -217,7 +220,7 @@ async def play(kind: str, frames: dict[str, pd.DataFrame], settings: dict, until
              round(float(r.exit_price), 2) if r.exit_price is not None else None, r.exit_reason or "")
             for r in rows
         ]
-    return Played(kind, trades, _held(engine), engine.status, dict(engine._signals), snaps)
+    return Played(kind, trades, _held(engine), engine.status, dict(engine._signals), snaps, error)
 
 
 # ------------------------------------------------------------------------------------------------------- the audits
@@ -265,6 +268,8 @@ async def audit(name: str, settings: dict, seed: int, checks=("FUTURE", "LIVE", 
     last = (cut - dt.timedelta(seconds=GRID_SEC)).time()
     out: list[Finding] = []
     replay = await play("replay", frames, settings, until, snap=last)
+    if replay.error:
+        out.append(Finding("ERROR", name, seed, f"a pass of the backtest failed: {replay.error}"))
     if "FUTURE" in checks:
         other = await play("replay", other_future(frames, cut, seed), settings, last, snap=last)
         a, b = replay.before(cut), other.before(cut)
@@ -344,6 +349,14 @@ NEEDS: dict[str, dict] = {
     "live_sma_check": {}, "macd_shrink_exit": {}, "use_macd_grow": {},
     "level_line": {"use_level": True}, "candle_dir_rule": {"use_candle_dir": True}, "index_rule": {},
     "room_levels": {"use_room": True}, "high52_side": {}, "fade_unarm_rule": {},
+    "pc_minutes": {"pc_entry": True, "pc_exit": True, "pc_set": "ALL", "pc_within": 3},
+    "ha_colours": {"use_candle_dir": True, "counter_exit_count": 2}, "ha_scope": {"ha_colours": True, "use_candle_dir": True, "counter_exit_count": 2},
+    "pattern_tf": {"entry_mode": "COLOUR"}, "nth_candle_minutes": {"entry_mode": "NTH_CANDLE"},
+    "slope_minutes": {"slope_exit": True, "vturn_exit": True, "candle_minutes": 15},
+    "colour_inside_minutes": {"entry_mode": "COLOUR", "pattern_tf": 30, "colour_count": 3},
+    "exit_candle_minutes": {"candle_minutes": 5}, "ema_exit": {"ema_slow": 30},
+    "flow_trigger": {"flow_trigger_book": 0, "candle_minutes": 5}, "setup_side": {"setup_entry": "ORB,BREAKOUT", "setup_vol_mult": 0},
+    "arm_entry": {}, "use_adx_filter": {"adx_threshold": 30},
     "pressure_entry": {}, "review_default_answer": {}, "review_check_mode": {}, "review_join": {},
 }
 

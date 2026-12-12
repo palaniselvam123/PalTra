@@ -65,22 +65,26 @@ def test_every_switch_of_the_settings_model_gets_a_case():
     assert not stale, f"NEEDS names settings that no longer exist: {stale}"
 
 
+@pytest.mark.asyncio
 async def test_the_auditor_catches_a_rule_that_reads_the_future(monkeypatch):
-    """A planted bug: the entry price peeks at the day's last candle. FUTURE must see it."""
-    from replay import ReplayFeed
+    """A planted bug: a signal is taken only when the day will end its way. FUTURE must see it."""
+    from replay import ReplayEngine
 
-    real = ReplayFeed.quote
+    real = ReplayEngine.apply_signal
 
-    def peeking(self, symbol):
-        ltp, frame = real(self, symbol)
-        last = float(self.frames[symbol]["close"].iloc[-1])
-        return round(ltp + (0.05 if last > ltp else -0.05), 2), frame
+    async def knows_the_close(self, signal, frame, *a, **k):
+        last = float(self.feed._arrays[self._focus]["close"][-1])
+        now = float(frame["close"].iloc[-1])
+        if (signal == "BULLISH") != (last > now):
+            return "ignored — planted"
+        return await real(self, signal, frame, *a, **k)
 
-    monkeypatch.setattr(ReplayFeed, "quote", peeking)
+    monkeypatch.setattr(ReplayEngine, "apply_signal", knows_the_close)
     findings = await ra.audit("planted", {}, 1, checks=("FUTURE",), until=dt.time(11, 30))
     assert any(f.check == "FUTURE" for f in findings), "the planted look-ahead was not caught"
 
 
+@pytest.mark.asyncio
 async def test_the_auditor_catches_a_backtest_only_rule(monkeypatch):
     """A planted bug: backtests skip every short. LIVE must see it."""
     from replay import ReplayEngine
@@ -88,7 +92,7 @@ async def test_the_auditor_catches_a_backtest_only_rule(monkeypatch):
     real = ReplayEngine.apply_signal
 
     async def no_shorts(self, signal, *a, **k):
-        if str(signal).upper() in ("SELL", "SHORT"):
+        if str(signal).upper() in ("SELL", "SHORT", "BEARISH"):
             return "ignored — planted"
         return await real(self, signal, *a, **k)
 
@@ -109,6 +113,7 @@ EVERYDAY = [
 
 
 @pytest.mark.parametrize("name,seed", EVERYDAY, ids=[n for n, _ in EVERYDAY])
+@pytest.mark.asyncio
 async def test_a_backtest_can_be_trusted(name, seed):
     findings = await ra.audit(name, ra.RECIPES[name], seed, until=dt.time(11, 45))
     assert not findings, _say(findings)
@@ -121,6 +126,7 @@ FOUND: list[tuple[str, int, str]] = [
 
 @pytest.mark.parametrize("name,seed,check", FOUND, ids=[f"{c}: {n}" for n, _, c in FOUND])
 @pytest.mark.xfail(strict=True, reason="found by the backtest auditor; not fixed yet")
+@pytest.mark.asyncio
 async def test_found_by_the_auditor(name, seed, check):
     settings = ra.mixed(int(name.split()[1].rstrip(":")))[1] if name.startswith("mix ") else ra.cases()[name]
     findings = await ra.audit(name, settings, seed, checks=(check,), until=ra.SWEEP_UNTIL)
@@ -142,6 +148,7 @@ def _sweep_cases():
 
 @pytest.mark.skipif(not _SEEDS, reason="set AUDIT_SEEDS=1 (or more) to run the whole sweep")
 @pytest.mark.parametrize("name,seed", _sweep_cases())
+@pytest.mark.asyncio
 async def test_sweep(name, seed):
     if name.startswith("mix "):
         name, settings = ra.mixed(int(name.split()[1]))
