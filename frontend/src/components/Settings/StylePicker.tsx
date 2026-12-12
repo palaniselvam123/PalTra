@@ -86,10 +86,10 @@ export const STYLES: TradeStyle[] = [
     title: "Indicator checks",
     what: "Extra yes / no checks before a trade: VWAP, RSI, MACD, Bollinger, volume, cumulative delta.",
     best: "Filtering bad entries of any strategy above. Start with one or two; each one skips trades.",
-    shows: "VWAP, volume, RSI, Bollinger, MACD, CVD, EMA, Supertrend checks and their exits",
+    shows: "VWAP, volume, RSI, Bollinger, MACD, CVD, EMA, Supertrend checks and their exits, and Groww's chart indicators",
     on: (f) =>
       yes(f.use_vwap) || yes(f.use_volume) || yes(f.use_density) || yes(f.use_rsi) || yes(f.use_bollinger) || yes(f.use_macd) ||
-      yes(f.use_cvd) || yes(f.use_adx_filter) || picked(f.bb_exit) || yes(f.macd_exit) || yes(f.use_macd_grow) || yes(f.macd_shrink_exit) || yes(f.cvd_div_exit),
+      yes(f.use_cvd) || yes(f.use_adx_filter) || picked(f.bb_exit) || yes(f.macd_exit) || yes(f.use_macd_grow) || yes(f.macd_shrink_exit) || yes(f.cvd_div_exit) || txt(f.ind_entry) !== "" || txt(f.ind_exit) !== "",
   },
   {
     id: "bots",

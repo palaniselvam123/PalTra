@@ -25,6 +25,7 @@ import { lastClosedWeekdays } from "@/lib/tradingDays";
 import { NewTag } from "@/components/ui/NewTag";
 import { settingLabel } from "@/lib/settingLabels";
 import { GuideBar } from "./GuideBar";
+import { LabIndicators, isIndicatorRule } from "./LabIndicators";
 import { LabNumbers } from "./LabNumbers";
 import { DEFAULT_LAB_ARM, LabArmedList, LabAutoArmPick } from "./LabAutoArmPick";
 
@@ -562,9 +563,24 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
             select={select}
             onChange={change}
           />
+          <LabIndicators
+            catalog={rules.indicators ?? []}
+            entries={choice.entries}
+            exits={choice.exits}
+            missing={missingRules}
+            onToggle={toggle}
+            onUse={(entries) => change({ ...choice, entries })}
+            onClear={() => change({ ...choice, entries: choice.entries.filter((n) => !isIndicatorRule(n)), exits: choice.exits.filter((n) => !isIndicatorRule(n)) })}
+            rec={rec?.indicators ?? null}
+            stale={Boolean(recStale)}
+            busy={recBusy}
+            onFind={recommend}
+          />
           <div className="grid gap-3 lg:grid-cols-[1fr_1fr_auto]">
-            <RuleBox title="Checks before entering" hint="A trade is taken only when every ticked check agrees at the signal candle." kind="entry" missing={missingRules} rules={rules.entries} picked={choice.entries} onToggle={(n) => toggle("entries", n)} onAll={() => setAll("entries", rules.entries.map((r) => r.name))} onNone={() => setAll("entries", [])} />
-            <RuleBox title="Exits" hint="The trade ends at the earliest ticked exit, the stop, a target or the square-off." kind="exit" missing={missingRules} rules={rules.exits} picked={choice.exits} onToggle={(n) => toggle("exits", n)} onAll={() => setAll("exits", rules.exits.map((r) => r.name))} onNone={() => setAll("exits", [])} />
+            {/* The chart indicators have their own card above: these two boxes list the bot's own rules, and their
+                Select all / Clear leave the indicator ticks alone. */}
+            <RuleBox title="Checks before entering" hint="A trade is taken only when every ticked check agrees at the signal candle." kind="entry" missing={missingRules} rules={rules.entries.filter((r) => !isIndicatorRule(r.name))} picked={choice.entries.filter((n) => !isIndicatorRule(n))} onToggle={(n) => toggle("entries", n)} onAll={() => setAll("entries", [...rules.entries.map((r) => r.name).filter((n) => !isIndicatorRule(n)), ...choice.entries.filter(isIndicatorRule)])} onNone={() => setAll("entries", choice.entries.filter(isIndicatorRule))} />
+            <RuleBox title="Exits" hint="The trade ends at the earliest ticked exit, the stop, a target or the square-off." kind="exit" missing={missingRules} rules={rules.exits.filter((r) => !isIndicatorRule(r.name))} picked={choice.exits.filter((n) => !isIndicatorRule(n))} onToggle={(n) => toggle("exits", n)} onAll={() => setAll("exits", [...rules.exits.map((r) => r.name).filter((n) => !isIndicatorRule(n)), ...choice.exits.filter(isIndicatorRule)])} onNone={() => setAll("exits", choice.exits.filter(isIndicatorRule))} />
             <div className="space-y-3 rounded-lg border border-slate-800 bg-base/60 p-3 text-xs">
               <div>
                 <div className="mb-1 font-semibold text-slate-200">Stop</div>
@@ -912,6 +928,11 @@ function BestFound({
           {better ? (
             <span className="text-slate-500">
               (now {money(now.net, true)}, {now.roc == null ? "—" : pct(now.roc)} on {money(now.peak_margin ?? 0)} margin)
+            </span>
+          ) : null}
+          {better && best.holds != null ? (
+            <span className={best.holds ? "text-emerald-300" : "text-amber-300"} title="The run's days are split in two. A set that is better in both halves is less likely to be luck.">
+              {best.holds ? "Better in both halves of the days." : "Not better in both halves of the days: may be luck."}
             </span>
           ) : null}
           {stale || rec.judge !== judge ? <span className="text-amber-300">The ticks or Judge by changed: find it again.</span> : null}

@@ -63,6 +63,7 @@ import day_target
 import ema_filter
 import exit_candle
 import fibonacci
+import indicator_lib
 import flow_exit
 import fresh_entry
 import indicators
@@ -159,6 +160,11 @@ TARGETS: dict[str, str] = {
     "net": "Profit safety net",
     "fib": "Fibonacci extension",
 }
+#: Groww's chart indicators (indicator_lib.py): each one is an entry check ("it agrees with the trade's side") and,
+#: when it has a direction, an exit ("it turned against the trade"). Their rule names start with IND.
+IND = indicator_lib.PREFIX
+ENTRY_CHECKS.update({f"{IND}{i.key}": i.label for i in indicator_lib.CATALOG})
+EXIT_RULES.update({f"{IND}{i.key}": f"{i.label}: turns against" for i in indicator_lib.CATALOG if i.exits})
 #: Entry waits the lab answers (key → label): the order waits for a level instead of going at the next open.
 PULLS: dict[str, str] = {
     "fib": "Wait for a Fibonacci pullback",
@@ -327,6 +333,7 @@ EXIT_REASONS = {
     "target:pivot_r2": "PIVOT_TARGET",
     "square": "EOD_SQUARE_OFF",
 }
+EXIT_REASONS.update({name: indicator_lib.REASON for name in EXIT_RULES if name.startswith(IND)})
 
 
 # ----------------------------------------------------------------------------------------------------------------
@@ -550,8 +557,11 @@ def _decel_settings(cfg) -> dict:
 def choice_from_cfg(cfg) -> dict:
     """The bot's own switches as a lab choice: what it would trade with today."""
     entries: list[str] = []
+    ind_entries = set(indicator_lib.entry_keys(cfg))
     for name in ENTRY_CHECKS:
-        if name == "gap":
+        if name.startswith(IND):
+            on = name[len(IND):] in ind_entries
+        elif name == "gap":
             on = bool(getattr(cfg, "use_gap_long", False)) or bool(getattr(cfg, "use_gap_short", False))
         elif name == "flow":
             on = bool(getattr(cfg, "flow_entry", False))
@@ -597,6 +607,7 @@ def choice_from_cfg(cfg) -> dict:
         exits.append("flow_exit")
     if triple_exit.on(cfg):
         exits.append("triple")
+    exits.extend(f"{IND}{key}" for key in indicator_lib.exit_keys(cfg))
     stop = "NONE"
     use_stop = getattr(cfg, "use_stop", None)
     if use_stop is None or bool(use_stop):
@@ -633,7 +644,12 @@ def settings_for_choice(choice: dict, base: dict | None = None) -> dict:
     entries = set(choice.get("entries") or [])
     exits = set(choice.get("exits") or [])
     out: dict = {}
+    # Groww's chart indicators (indicator_lib.py): the ticked ones as the bot's two lists.
+    out["ind_entry"] = ",".join(k for k in indicator_lib.KEYS if f"{IND}{k}" in entries)
+    out["ind_exit"] = ",".join(k for k in indicator_lib.EXIT_KEYS if f"{IND}{k}" in exits)
     for name in ENTRY_CHECKS:
+        if name.startswith(IND):
+            continue
         if name == "gap":
             out["use_gap_long"] = out["use_gap_short"] = "gap" in entries
         elif name == "flow":
@@ -1066,6 +1082,10 @@ class _Series:
     counter_short: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=bool))
     cvd_div_long: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=bool))
     cvd_div_short: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=bool))
+    #: Groww's chart indicators (indicator_lib.read): key → (bullish per candle, bearish per candle)
+    ind: dict = field(default_factory=dict)
+    #: the same, only on the candle a reading turns that way (it was not that way on the candle before)
+    ind_turn: dict = field(default_factory=dict)
 
 
 def _build_series(rich: pd.DataFrame, s: dict) -> _Series:
@@ -1108,6 +1128,8 @@ def _build_series(rich: pd.DataFrame, s: dict) -> _Series:
     )
     out.counter_long, out.counter_short = _counter_flags(out, rich, s)
     out.cvd_div_long, out.cvd_div_short = _cvd_divergence_flags(out, s["cvd_div_lookback"])
+    out.ind = indicator_lib.read(rich)
+    out.ind_turn = {k: tuple(v & ~np.r_[False, v[:-1]] for v in pair) for k, pair in out.ind.items()}
     return out
 
 
@@ -1210,6 +1232,8 @@ def _entry_checks(x: _Series, rich: pd.DataFrame, i: int, side: str, s: dict, lv
     out["level"] = _level_ok(x, i, side, s, lv)
     a = x.adx[i]
     out["adx"] = bool(np.isfinite(a) and a >= s["adx_threshold"])
+    for key, sides in x.ind.items():
+        out[f"{IND}{key}"] = bool(sides[0 if long else 1][i])
     return out
 
 
@@ -1304,6 +1328,14 @@ def _exit_candidates(x: _Series, e: int, side: str, s: dict, square_ts: int, ric
                 pending.discard(name)
     out["decel"] = _decel_candidate(x, rich, e, last, side, s, square_ts)
     out["triple"] = _triple_candidate(rich, e, last, side, s, square_ts, x)
+    # Groww's chart indicators: the first candle on which one turns against the trade (not against it the candle before).
+    for key in indicator_lib.EXIT_KEYS:
+        sides = x.ind_turn.get(key)
+        if sides is None:
+            continue
+        hits = np.flatnonzero(sides[1 if long else 0][e : last + 1])
+        fill = _fill_after(x, e + int(hits[0]), square_ts) if len(hits) else None
+        out[f"{IND}{key}"] = list(fill) if fill else None
     return out
 
 
@@ -2399,12 +2431,104 @@ def recommend(trades: list[dict], choice: dict, settings: dict | None = None, ju
         steps.append({"kind": kind, "name": name, "net_before": best["net"], "net_after": got["net"], "trades": got["trades"],
                       "roc_before": best["roc"], "roc_after": got["roc"]})
         best_choice, best = changed, got
+    split = _split_day(trades)
+    best_halves = _halves(evaluate(trades, best_choice, settings, with_trades=False), split)
+    now_halves = _halves(evaluate(trades, choice, settings, with_trades=False), split)
     return {
         "judge": judge,
         "now": now,
         "rows": rows,
-        "best": {"choice": best_choice, "totals": best, "steps": steps, "settings": settings_for_choice(best_choice, settings)},
+        "best": {"choice": best_choice, "totals": best, "steps": steps, "settings": settings_for_choice(best_choice, settings),
+                 # better than the choice now in the first half of the days and in the second: less likely luck
+                 "holds": bool(steps) and best_halves[0] > now_halves[0] and best_halves[1] > now_halves[1],
+                 "halves": [best_halves, now_halves], "split": split},
+        "indicators": indicator_combos(trades, choice, settings, judge, skip),
         "missing": sorted(skip),
+    }
+
+
+#: Indicator combinations (owner's request: try Groww's indicators together and show the expected P&L): the best
+#: COMBO_TOP single indicators are tried in every pair and every set of three.
+COMBO_TOP = 8
+COMBO_SIZE = 3
+COMBO_ROWS = 15
+
+
+def _split_day(trades: list[dict]) -> str | None:
+    """The day the second half of the run's days starts on (None with fewer than two days)."""
+    days = sorted({t["day"] for t in trades})
+    return days[len(days) // 2] if len(days) >= 2 else None
+
+
+def _halves(out: dict, split: str | None) -> list[float]:
+    """Net P&L of the days before `split` and from it on."""
+    first = second = 0.0
+    for d in out.get("per_day") or []:
+        if split is not None and d["day"] >= split:
+            second += d["net"]
+        else:
+            first += d["net"]
+    return [round(first, 2), round(second, 2)]
+
+
+def indicator_combos(trades: list[dict], choice: dict, settings: dict | None = None, judge: str = "NET",
+                     skip: set[str] | frozenset = frozenset()) -> dict:
+    """Groww's chart indicators as entry checks on top of `choice` (its own indicator checks taken off first): each
+    one alone, then every pair and set of three of the best COMBO_TOP, with the P&L each would have made.
+
+    `holds` = better than the choice without indicators in both halves of the days (a set that only wins in one
+    half is more likely luck). Arithmetic on the base trades, like every lab number: an estimate the replay proves."""
+    from itertools import combinations
+
+    judge = judge if judge in JUDGES else "NET"
+    choice = clean_choice(choice)
+    plain = [e for e in choice["entries"] if not e.startswith(IND)]
+    keys = [k for k in indicator_lib.KEYS if f"entry:{IND}{k}" not in skip]
+    split = _split_day(trades)
+
+    def run(picked: tuple[str, ...]) -> tuple[dict, list[float]]:
+        out = evaluate(trades, {**choice, "entries": sorted(plain + [f"{IND}{k}" for k in picked])}, settings, with_trades=False)
+        return _brief(out), _halves(out, split)
+
+    base, base_halves = run(())
+
+    def row(picked: tuple[str, ...]) -> dict:
+        got, halves = run(picked)
+        return {
+            "keys": list(picked),
+            "labels": [indicator_lib.BY_KEY[k].label for k in picked],
+            "entries": sorted(plain + [f"{IND}{k}" for k in picked]),
+            "trades": got["trades"], "net": got["net"], "gross": got["gross"], "win_pct": got["win_pct"],
+            "profit_factor": got["profit_factor"], "green_pct": got["green_pct"], "per_trade": got["per_trade"],
+            "drawdown": got["drawdown"], "peak_margin": got["peak_margin"], "roc": got["roc"],
+            "delta_net": round(got["net"] - base["net"], 2),
+            "halves": halves,
+            "holds": halves[0] > base_halves[0] and halves[1] > base_halves[1],
+            "few": got["trades"] < SEARCH_MIN_TRADES,
+            "score": _score(got, judge),
+        }
+
+    def rank(rows: list[dict]) -> list[dict]:
+        return sorted(rows, key=lambda r: (r["few"], -r["score"]))
+
+    singles = rank([row((k,)) for k in keys])
+    top = [r["keys"][0] for r in singles if not r["few"]][:COMBO_TOP]
+    combos = rank([row(c) for n in range(2, COMBO_SIZE + 1) for c in combinations(top, n)])[:COMBO_ROWS]
+    usable = [r for r in singles + combos if not r["few"] and r["score"] > _score(base, judge) + 1e-9]
+    steady = [r for r in usable if r["holds"]]
+    best = rank(steady or usable)[0] if usable else None
+    for r in singles + combos:
+        r.pop("score", None)
+    return {
+        "judge": judge,
+        "base": {**base, "halves": base_halves, "entries": sorted(plain)},
+        "singles": singles,
+        "combos": combos,
+        "best": best,
+        "best_holds": bool(steady),
+        "split": split,
+        "tried": len(singles) + sum(1 for n in range(2, COMBO_SIZE + 1) for _ in combinations(top, n)),
+        "catalog": indicator_lib.catalog(),
     }
 
 
