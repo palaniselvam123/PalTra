@@ -2372,6 +2372,8 @@ def _score(brief: dict, judge: str) -> float:
 def recommend(trades: list[dict], choice: dict, settings: dict | None = None, judge: str = "NET") -> dict:
     """What each rule adds on top of the current choice, and the best combination a greedy search finds.
 
+    Heavy (hundreds of `evaluate` calls): the API runs it in lab_worker.py's process, never on the bots' one.
+
     `judge` NET ranks by P&L after charges; ROC by return on capital (net ÷ the most margin in use at once), so a set
     that makes a little less with far less money can win."""
     judge = judge if judge in JUDGES else "NET"
@@ -2577,6 +2579,11 @@ def _meta_path() -> Path:
 
 def _trades_path(job_id: str) -> Path:
     return _data_dir() / f"{job_id}.json.gz"
+
+
+def trades_path(job_id: str) -> Path:
+    """The file a finished run's base trades are saved in (lab_worker.py reads it in its own process)."""
+    return _trades_path(job_id)
 
 
 def _part_path(job_id: str) -> Path:

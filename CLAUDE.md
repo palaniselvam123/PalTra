@@ -2841,6 +2841,13 @@ spinning top), body and range) / Matched / Call columns
   (`active_scanner.paused`) stops the monitor's scoring and Groww history fill, Scalp alerts
   and the most-active scan (background and manual). The page stops its 10 s monitor poll,
   the Scan buttons and the 30-minute auto-rescan while paused.
+- `backend/lab_worker.py` – Strategy lab search process: "Find the best" / "Try every indicator" (`strategy_lab.recommend`,
+  hundreds of `evaluate` calls in pure Python) used to run in a thread of the server's own process and froze the bots and
+  every page for minutes (owner's case of 13 Dec). `POST /api/strategy-lab/{id}/recommend` now runs it in one `spawn` worker
+  at `nice` 10 that reads the run's saved trades file itself (`strategy_lab.trades_path`); one search at a time, the same
+  search asked again joins the running one (`_tasks`), the last `KEEP` (6) answers are kept, a page that goes away does not
+  end it, and the process ends once no search waits (memory back). A process that dies answers 503 "Press it again".
+  `LAB_WORKER=off` (or no saved file) searches in a thread as before. No order path, no Groww call.
 - `backend/groww_pressure.py` – bots first on Groww (one account, one rate limit). Every
   blocking Groww SDK call in `groww_client.GrowwClient` (bots 1-4: quotes, candles, orders,
   stops) runs on `BOT_POOL`, a thread pool only the bots use (`run_bot_call`,
