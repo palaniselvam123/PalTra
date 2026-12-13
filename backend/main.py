@@ -111,6 +111,7 @@ import handoff_chain
 import scan_accuracy
 import scan_history
 import scan_sync
+import lab_worker
 import scan_worker
 import backtest_server
 import server_role
@@ -806,6 +807,7 @@ def stop_engine() -> None:
         _skip_save_task.cancel()
     scan_checker.stop("Stopped: the app is shutting down.")
     scan_worker.shutdown()
+    lab_worker.shutdown()
     walk_forward.runner().shutdown()
     engine.stop()
     research_engine.stop()
@@ -8090,7 +8092,14 @@ class StrategyLabRecommend(StrategyLabChoice):
 @app.post("/api/strategy-lab/{job_id}/recommend")
 async def strategy_lab_recommend(job_id: str, body: StrategyLabRecommend):
     """What each rule adds on top of this choice, and the best combination a greedy search finds (judged by net P&L
-    or by return on capital)."""
+    or by return on capital). Searched in its own process (lab_worker.py), so the bots and the pages keep answering."""
+    job = strategy_lab.lab().job(job_id)
+    path = strategy_lab.trades_path(job_id) if job is not None else None
+    if path is not None and lab_worker.enabled() and path.is_file():
+        try:
+            return await lab_worker.recommend(path, body.model_dump(), job.get("settings"), body.judge)
+        except lab_worker.SearchStopped as exc:
+            raise HTTPException(503, str(exc)) from None
     job, rows = _lab_job_or_404(job_id)
     return await asyncio.to_thread(strategy_lab.recommend, rows, body.model_dump(), job.get("settings"), body.judge)
 
