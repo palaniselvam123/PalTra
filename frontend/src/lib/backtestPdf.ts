@@ -4,6 +4,7 @@
  */
 import { GAP_GROUP_WORDS, TREND_GROUP_WORDS, gapGroup, gapShort, trendGroup, trendShort, trendText, type GapGroup, type TrendGroup } from "./trendAtEntry";
 import { istStamp } from "@/lib/format";
+import { daySplit, pctOf, pctText, peakMargin, tradePct, tradeValue } from "@/lib/runMoney";
 import { pnlAtPrice, type MarketRead, type ReplayRun, type TradeRow } from "@/lib/smaApi";
 
 /** The PDF's built-in font has no ₹, ≥ or arrows; spell them out. */
@@ -90,47 +91,6 @@ export function marketReadText(read: MarketRead | null | undefined): string {
   return parts.join("\n");
 }
 
-/** The full amount a trade would have cost bought outright: qty x entry price. */
-export function tradeValue(trade: Pick<TradeRow, "qty" | "entry_price">): number | null {
-  const entry = trade.entry_price;
-  if (entry == null || !Number.isFinite(entry) || !trade.qty) return null;
-  return Math.abs(Number(trade.qty) * entry);
-}
-
-/**
- * The most margin blocked at the same moment across the trades: each trade blocks `marginPct` % of its value from
- * its entry to its exit, and the trades that overlap in time add up (an open trade counts to the end).
- */
-export function peakMargin(trades: TradeRow[], marginPct: number): { peak: number; count: number; at: string | null } {
-  const events: { at: number; delta: number; open: boolean; stamp: string }[] = [];
-  for (const r of trades) {
-    const value = tradeValue(r);
-    const start = r.entry_time ? Date.parse(r.entry_time) : NaN;
-    if (value == null || !Number.isFinite(start)) continue;
-    const end = r.exit_time ? Date.parse(r.exit_time) : Number.POSITIVE_INFINITY;
-    const margin = (value * marginPct) / 100;
-    events.push({ at: start, delta: margin, open: true, stamp: r.entry_time ?? "" });
-    events.push({ at: end, delta: -margin, open: false, stamp: r.exit_time || "" });
-  }
-  // Exits before entries at the same instant, so a reverse does not double count.
-  events.sort((a, b) => a.at - b.at || Number(a.open) - Number(b.open));
-  let now = 0;
-  let count = 0;
-  let peak = 0;
-  let peakCount = 0;
-  let at: string | null = null;
-  for (const e of events) {
-    now += e.delta;
-    count += e.open ? 1 : -1;
-    if (now > peak + 1e-9) {
-      peak = now;
-      peakCount = count;
-      at = e.stamp;
-    }
-  }
-  return { peak, count: peakCount, at };
-}
-
 export async function downloadBacktestPdf({
   run,
   trades,
@@ -201,6 +161,18 @@ export async function downloadBacktestPdf({
       ]
     : [];
 
+  // Profit days and loss days apart, and the P&L as % of the money blocked (a day or the run: the most at one moment).
+  const split = daySplit((run.days ?? []).map((d) => d.net));
+  const ofRun = (v: number) => (peak.peak > 0 ? ` (${pctText(pctOf(v, peak.peak))} of capital)` : "");
+  const dayWords = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
+  const splitRows: [string, string][] = run.days?.length
+    ? [
+        ["Profit days, added up", `${pdfMoney(split.profit)} from ${dayWords(split.profitDays)}${ofRun(split.profit)}`],
+        ["Loss days, added up", `${pdfMoney(split.loss)} from ${dayWords(split.lossDays)}${ofRun(split.loss)}`],
+      ]
+    : [];
+  const marginByDay = new Map((run.days ?? []).map((d) => [d.date, peakMargin(trades.filter((r) => r.date === d.date), pct).peak]));
+
   doc.setFont("helvetica", "bold");
   doc.setFontSize(18);
   doc.setTextColor(...INK);
@@ -248,9 +220,10 @@ export async function downloadBacktestPdf({
     body: [
       ["Trades", `${t.trades} (${t.wins} won, ${t.losses} lost)`],
       ["Win rate", `${t.win_rate.toFixed(1)}%`],
-      ["Total profit", pdfMoney(t.profit)],
-      ["Total loss", pdfMoney(t.loss)],
-      [pnlHead, pdfMoney(t.net)],
+      ["Total profit (winning trades)", pdfMoney(t.profit)],
+      ["Total loss (losing trades)", pdfMoney(t.loss)],
+      ...splitRows,
+      [pnlHead, pdfMoney(t.net) + ofRun(t.net)],
       ["Max drawdown", pdfMoney(t.max_drawdown)],
       ["Green / red days", `${t.green_days} / ${t.red_days}`],
       ...rangeRows,
@@ -263,8 +236,8 @@ export async function downloadBacktestPdf({
       if (cell.section !== "body" || cell.column.index !== 1) return;
       const label = String(cell.row.raw instanceof Array ? cell.row.raw[0] : "");
       if (label.startsWith("P&L")) cell.cell.styles.textColor = tone(t.net);
-      if (label === "Total profit") cell.cell.styles.textColor = GREEN;
-      if (label === "Total loss" || label === "Max drawdown") cell.cell.styles.textColor = RED;
+      if (label.startsWith("Total profit") || label.startsWith("Profit days")) cell.cell.styles.textColor = GREEN;
+      if (label.startsWith("Total loss") || label.startsWith("Loss days") || label === "Max drawdown") cell.cell.styles.textColor = RED;
       if (label in rangeTone) cell.cell.styles.textColor = tone(rangeTone[label]);
     },
   });
@@ -425,7 +398,7 @@ export async function downloadBacktestPdf({
     startY: y + 6,
     margin: { left: margin, right: margin },
     theme: "striped",
-    head: [["Date", "Trades", "Won", "Lost", "Profit", "Loss", "Gross", "Charges", "P&L", "Cumulative"]],
+    head: [["Date", "Trades", "Won", "Lost", "Profit", "Loss", "Gross", "Charges", "P&L", "Cumulative", `Capital (${pct}% margin)`, "% of capital"]],
     body: days.length
       ? days.map((d) => [
           day(d.date),
@@ -438,16 +411,18 @@ export async function downloadBacktestPdf({
           pdfMoney(d.charges).replace("+", ""),
           pdfMoney(d.net),
           pdfMoney(d.cumulative),
+          marginByDay.get(d.date) ? pdfMoney(marginByDay.get(d.date)).replace("+", "") : "-",
+          pctText(pctOf(d.net, marginByDay.get(d.date)), 2, "-"),
         ])
-      : [[{ content: "No closed trades yet.", colSpan: 10 }]],
+      : [[{ content: "No closed trades yet.", colSpan: 12 }]],
     styles: { fontSize: 8.5, cellPadding: 3.5 },
     headStyles: { fillColor: [30, 41, 59] },
-    columnStyles: Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => [i, { halign: "right" as const }])),
+    columnStyles: Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((i) => [i, { halign: "right" as const }])),
     didParseCell: (cell) => {
       if (cell.section === "head" && cell.column.index > 0) cell.cell.styles.halign = "right";
       if (cell.section !== "body" || !days.length) return;
       const d = days[cell.row.index];
-      if (cell.column.index === 8) cell.cell.styles.textColor = tone(d.net);
+      if (cell.column.index === 8 || cell.column.index === 11) cell.cell.styles.textColor = tone(d.net);
       if (cell.column.index === 9) cell.cell.styles.textColor = tone(d.cumulative);
       if (cell.column.index === 4) cell.cell.styles.textColor = GREEN;
       if (cell.column.index === 5) cell.cell.styles.textColor = RED;
@@ -467,7 +442,7 @@ export async function downloadBacktestPdf({
     startY: y + 6,
     margin: { left: margin, right: margin },
     theme: "striped",
-    head: [["Trade ID", "Stock", "Side", "Qty", "Entry time", "Entry", "Full value", `Margin ${pct}%`, "Exit time", "Exit", "Max high (P&L there)", "Max low (P&L there)", "Points", "Exit reason", "Trend at entry", "Vol vs usual / money at entry", "Charges", pnlHead]],
+    head: [["Trade ID", "Stock", "Side", "Qty", "Entry time", "Entry", "Full value", `Margin ${pct}%`, "Exit time", "Exit", "Max high (P&L there)", "Max low (P&L there)", "Points", "Exit reason", "Trend at entry", "Vol vs usual / money at entry", "Charges", `${pnlHead}\n% of its margin`]],
     body: rows.length
       ? rows.map((r) => [
           r.trade_ref || `#${r.id}`,
@@ -489,7 +464,7 @@ export async function downloadBacktestPdf({
             .join("\n"),
           marketReadText(marketReads?.[String(r.id)]),
           r.brokerage_and_taxes == null ? "-" : pdfMoney(r.brokerage_and_taxes).replace("+", ""),
-          pdfMoney(r.net_pnl),
+          `${pdfMoney(r.net_pnl)}\n${pctText(tradePct(r, r.net_pnl, pct), 2, "-")}`,
         ])
       : [[{ content: "No closed trades.", colSpan: 18 }]],
     styles: { fontSize: 7.5, cellPadding: 3 },

@@ -94,6 +94,8 @@ function totalsFrom(base: ReplayRunTotals, days: ReplayDayRow[]): ReplayRunTotal
     max_drawdown: round2(worst),
     green_days: days.filter((d) => d.net > 0).length,
     red_days: days.filter((d) => d.net < 0).length,
+    day_profit: base.day_profit_gross,
+    day_loss: base.day_loss_gross,
   };
 }
 
@@ -103,7 +105,14 @@ export function runBeforeCharges(run: ReplayRun): ReplayRun {
   return {
     ...run,
     days,
-    totals: days ? totalsFrom(run.totals, days) : { ...run.totals, net: run.totals.gross },
+    totals: days ? totalsFrom(run.totals, days) : {
+          ...run.totals,
+          net: run.totals.gross,
+          day_profit: run.totals.day_profit_gross,
+          day_loss: run.totals.day_loss_gross,
+          green_days: run.totals.green_days_gross ?? run.totals.green_days,
+          red_days: run.totals.red_days_gross ?? run.totals.red_days,
+        },
     stocks: run.stocks?.map((s) => {
       const sd = daysBeforeCharges(s.days);
       return { ...s, days: sd, totals: totalsFrom(s.totals, sd) };

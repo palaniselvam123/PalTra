@@ -17,7 +17,8 @@ import { Bars, C, DayRanges, DivergingBars, Legend, TimeChart, money, short, tic
 import { saveFile } from "@/lib/chartTable";
 import { useArming } from "@/components/Scalp/useArming";
 import { MissedEntries } from "@/components/Terminal/MissedEntries";
-import { smaApi, type RunAnalysis as Analysis, type RunSquareOff, type SquareOffBest, type SquareOffPick } from "@/lib/smaApi";
+import { daySplit, pctOf, pctText, useMarginPct } from "@/lib/runMoney";
+import { smaApi, type ReplayRun, type RunAnalysis as Analysis, type RunSquareOff, type SquareOffBest, type SquareOffPick } from "@/lib/smaApi";
 
 const LINE_COLOURS = ["rgb(var(--c-sky))", "rgb(var(--c-violet))", "rgb(var(--c-amber))", "rgb(var(--c-profit))", "rgb(var(--c-loss))", "rgb(148 163 184)", "#ec4899", "#14b8a6"];
 const MAX_LINES = 8;
@@ -179,17 +180,42 @@ export function RunAnalysis() {
 function Body({ data, runId }: { data: Analysis; runId: number }) {
   const s = data.summary;
   const days = data.days;
+  // The most money blocked at one moment, per day and over the run (the Backtests tab's Capital).
+  const [capital, setCapital] = useState<ReplayRun["capital"] | null>(null);
+  const marginPct = useMarginPct();
+  useEffect(() => {
+    let live = true;
+    smaApi
+      .replayRun(runId)
+      .then((r) => live && setCapital(r.capital ?? null))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [runId]);
+  const runCap = ((capital?.peak_value ?? 0) * marginPct) / 100;
+  const capByDay = useMemo(() => new Map((capital?.days ?? []).map((d) => [d.date, (d.peak_value * marginPct) / 100])), [capital, marginPct]);
+  const split = daySplit(days.map((d) => d.pnl));
+  const of = (v: number) => (runCap > 0 ? ` · ${pctText(pctOf(v, runCap))} of capital` : "");
+  const count = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
   return (
     <>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-        <Tile label="P&L" value={money(s.total)} cls={tone(s.total)} sub={data.basis === "net" ? "after charges" : "before charges"} />
-        <Tile label="Trades" value={s.trades} />
-        <Tile label="Days" value={s.days} sub={`${s.green} green · ${s.red} red`} />
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+        <Tile label="Profit days, added up" value={money(split.profit)} cls="text-profit" sub={`${count(split.profitDays)}${of(split.profit)}`} />
+        <Tile label="Loss days, added up" value={money(split.loss)} cls="text-loss" sub={`${count(split.lossDays)}${of(split.loss)}`} />
+        <Tile label="Total P&L" value={money(s.total)} cls={tone(s.total)} sub={`profit days + loss days, ${data.basis === "net" ? "after charges" : "before charges"}`} />
+        <Tile
+          label="Return on capital"
+          value={runCap > 0 ? pctText(pctOf(s.total, runCap)) : "—"}
+          cls={runCap > 0 ? tone(s.total) : "text-slate-400"}
+          sub={runCap > 0 ? `of ₹${Math.round(runCap).toLocaleString("en-IN")}, the most blocked at once (${marginPct}% margin)` : undefined}
+        />
+        <Tile label="Trades" value={s.trades} sub={`over ${count(s.days)}`} />
         <Tile label="Best day" value={s.best_day ? money(days.find((d) => d.day === s.best_day)?.pnl) : "—"} sub={s.best_day ?? ""} cls="text-profit" />
         <Tile label="Worst day" value={s.worst_day ? money(days.find((d) => d.day === s.worst_day)?.pnl) : "—"} sub={s.worst_day ?? ""} cls="text-loss" />
         <Tile label="Stocks" value={data.stocks.length} sub={`${data.stocks.filter((x) => x.pnl > 0).length} up · ${data.stocks.filter((x) => x.pnl < 0).length} down`} />
       </div>
-      <DayCharts data={data} />
+      <DayCharts data={data} capByDay={capByDay} />
       <StockCharts data={data} />
       <MissedEntries runId={runId} />
       <SquareOffCalc runId={runId} basis={data.basis} />
@@ -199,7 +225,7 @@ function Body({ data, runId }: { data: Analysis; runId: number }) {
   );
 }
 
-function DayCharts({ data }: { data: Analysis }) {
+function DayCharts({ data, capByDay }: { data: Analysis; capByDay: Map<string, number> }) {
   const days = data.days;
   const x = days.map((d) => day5(d.day));
   return (
@@ -218,7 +244,7 @@ function DayCharts({ data }: { data: Analysis }) {
         </div>
         <div className="space-y-1">
           <Legend items={[{ name: "Day P&L (green profit, red loss)", color: C.profit, box: true }]} />
-          <SignedBars items={days.map((d) => ({ key: day5(d.day), value: d.pnl, note: `${d.trades} trades · ${d.wins} won` }))} height={260} />
+          <SignedBars items={days.map((d) => ({ key: day5(d.day), value: d.pnl, note: `${d.trades} trades · ${d.wins} won${capByDay.get(d.day) ? ` · ${pctText(pctOf(d.pnl, capByDay.get(d.day)))} of ₹${Math.round(capByDay.get(d.day) ?? 0).toLocaleString("en-IN")}` : ""}` }))} height={260} />
         </div>
       </div>
     </Card>

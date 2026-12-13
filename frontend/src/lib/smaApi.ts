@@ -3207,6 +3207,13 @@ export type ReplayRunTotals = {
   max_drawdown: number;
   green_days: number;
   red_days: number;
+  /** The profit days and the loss days each added up on its own (after charges; `_gross` before them). */
+  day_profit?: number;
+  day_loss?: number;
+  day_profit_gross?: number;
+  day_loss_gross?: number;
+  green_days_gross?: number;
+  red_days_gross?: number;
 };
 
 /** One stock's share of a run: its totals and its own day-wise P&L. */

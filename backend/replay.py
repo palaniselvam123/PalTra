@@ -1262,6 +1262,13 @@ def _totals(day_rows: list[dict]) -> dict:
     total["max_drawdown"] = round(worst, 2)
     total["green_days"] = sum(1 for d in day_rows if d["net"] > 0)
     total["red_days"] = sum(1 for d in day_rows if d["net"] < 0)
+    # The days that ended in profit and the days that ended in a loss, each added up on its own (owner's request),
+    # after charges and, with "_gross", before them (the runs list has no day rows to work it out from).
+    for tail, key in (("", "net"), ("_gross", "gross")):
+        total[f"day_profit{tail}"] = float(sum(d[key] for d in day_rows if d[key] > 0))
+        total[f"day_loss{tail}"] = float(sum(d[key] for d in day_rows if d[key] < 0))
+    total["green_days_gross"] = sum(1 for d in day_rows if d["gross"] > 0)
+    total["red_days_gross"] = sum(1 for d in day_rows if d["gross"] < 0)
     return {k: round(v, 2) if isinstance(v, float) else v for k, v in total.items()}
 
 
