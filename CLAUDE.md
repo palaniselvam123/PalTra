@@ -656,6 +656,14 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   `keepBest`, runs without trades never count). The P&L dashboard's run picker shows each run's ★ (click to star there too;
   `/api/pnl-dashboard/options` runs carry `favorite` from `replay.favorite_ids`), "★ Favourites only" (per browser,
   `pnlDash.favOnly`) and "Pick the favourites".
+  **Profit days, loss days and % of capital** (display only; owner's request: +10,000 / −5,000 / +4,000 reads as +14,000
+  made, −5,000 lost, +9,000 in total; `frontend/src/lib/runMoney.ts`): the run detail's boxes
+  (`BacktestRuns.MoneyStrip`: profit days added up, loss days added up, total, return on capital, average day), the runs
+  list's "days +…" lines under Profit / Loss (those two columns add up winning / losing trades; `_totals` `day_profit` /
+  `day_loss` and their `_gross`), the Analysis page's tiles and the PDF, on the before / after charges switch. **Capital**
+  = money blocked: a trade's value × the wallet's margin % (`tradePct`, `useMarginPct`), a day's or a run's the most at
+  one moment (`run.capital`, `peakMargin`). The day table has a sortable "% of capital" column, and every book's trades one
+  too (`TradeHistoryTable.PctCell`; day subtotals, phone cards, CSV; no day % when a day mixes backtest runs).
   **Run analysis page** (`backend/run_analysis.py`, read-only; owner's request): each run's Analysis button (and "Open
   analysis" in its day-wise P&L) opens `/terminal/run/?id=N` (`components/Terminal/RunAnalysis.tsx`) in a new tab:
   day-wise P&L (running total line + signed bars), stock-wise P&L (each stock's running total line, best 3 + worst 3 by

@@ -11,6 +11,7 @@ import { Badge, Skeleton, pnlTone } from "./ui";
 import { chartHref } from "./StockTabs";
 import { BacktestRuns, RunDetail, filtersShort, stopShort, strategyLabel, type Settings } from "./BacktestRuns";
 import { strategiesUsed, summarizeBook } from "@/lib/bookSummary";
+import { pctOf, pctText, peakMargin, tradePct, tradeValue, useMarginPct } from "@/lib/runMoney";
 import { entryPlayedAs, entryReasonLong, entryReasonShort } from "@/lib/entryReason";
 import { NewTag } from "@/components/ui/NewTag";
 import {
@@ -163,13 +164,15 @@ type SortKey =
   | "reason"
   | "strategy"
   | "charges"
-  | "net";
+  | "net"
+  | "pct";
 type Sort = { key: SortKey; dir: "asc" | "desc" } | null;
 
 const SORT_CHOICES: { key: SortKey; label: string }[] = [
   { key: "entry_time", label: "Entry time" },
   { key: "exit_time", label: "Exit time" },
   { key: "net", label: "P&L" },
+  { key: "pct", label: "% of capital" },
   { key: "points", label: "Points" },
   { key: "charges", label: "Charges" },
   { key: "stock", label: "Stock" },
@@ -272,6 +275,8 @@ function sortValue(trade: TradeRow, key: SortKey, state: SmaState | null, runs: 
       return trade.brokerage_and_taxes;
     case "net":
       return rowFigures(trade, state).net;
+    case "pct":
+      return tradePct(trade, rowFigures(trade, state).net, 100); // the margin % is the same for every row
   }
 }
 
@@ -728,6 +733,7 @@ export function TradeHistoryTable({
     }
   };
 
+  const marginPct = useMarginPct();
   const downloadFiltered = () => {
     const fields = [
       "id",
@@ -749,7 +755,7 @@ export function TradeHistoryTable({
       "net_pnl",
       "mode",
     ] as const;
-    const lines = [[...fields, "pnl_at_max_high", "pnl_at_max_low", "strategy", "trend_at_entry", "trending_or_fading_at_entry"].join(",")];
+    const lines = [[...fields, "pnl_at_max_high", "pnl_at_max_low", "strategy", "trend_at_entry", "trending_or_fading_at_entry", "capital_margin", "pnl_pct_of_capital"].join(",")];
     const amount = (trade: TradeRow, price: number | null | undefined) => {
       const value = pnlAtPrice(trade, price);
       return value == null ? "" : value.toFixed(2);
@@ -763,6 +769,8 @@ export function TradeHistoryTable({
           csvCell(strategyOf(trade, runs)),
           csvCell(trendText(trade.entry_regime, trade.direction)),
           csvCell(gapText(trade.entry_regime, trade.direction, trade.entry_time)),
+          tradeValue(trade) == null ? "" : (((tradeValue(trade) ?? 0) * marginPct) / 100).toFixed(2),
+          tradePct(trade, rowFigures(trade, state).net, marginPct)?.toFixed(3) ?? "",
         ].join(",")
       );
     }
@@ -1206,7 +1214,7 @@ export function TradeHistoryTable({
 
 type Col = { key: SortKey | "action" | "curve"; label: string; num?: boolean };
 type ColKey = Col["key"];
-const COLUMN_KEYS: ColKey[] = ["id", "stock", "side", "entry_time", "entry", "entry_reason", "trend", "bot", "exit_time", "exit", "high", "low", "points", "reason", "strategy", "charges", "net", "curve", "action"];
+const COLUMN_KEYS: ColKey[] = ["id", "stock", "side", "entry_time", "entry", "entry_reason", "trend", "bot", "exit_time", "exit", "high", "low", "points", "reason", "strategy", "charges", "net", "pct", "curve", "action"];
 const COLUMNS: Col[] = [
   { key: "id", label: "Trade ID" },
   { key: "stock", label: "Stock" },
@@ -1225,6 +1233,7 @@ const COLUMNS: Col[] = [
   { key: "strategy", label: "Strategy" },
   { key: "charges", label: "Charges", num: true },
   { key: "net", label: "P&L", num: true },
+  { key: "pct", label: "% of capital", num: true },
   { key: "curve", label: "P&L path" },
   { key: "action", label: "" },
 ];
@@ -1619,6 +1628,18 @@ function rowFigures(t: TradeRow, state: SmaState | null) {
 /** `count`, `charges` and `net` cover the whole day, even when a page shows part of it. */
 type DayGroup = { day: string; rows: TradeRow[]; count: number; charges: number; net: number };
 
+/** Each day's P&L as % of the most margin its trades had blocked at one moment. None for a day that mixes backtest
+ * runs: their trades never shared one account. */
+function dayPcts(groups: DayGroup[], marginPct: number): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const g of groups) {
+    if (new Set(g.rows.map((r) => r.run_id ?? null)).size > 1) continue;
+    const pct = pctOf(g.net, peakMargin(g.rows, marginPct).peak);
+    if (pct != null) out.set(g.day, pct);
+  }
+  return out;
+}
+
 function byDay(rows: TradeRow[]): DayGroup[] {
   const groups: DayGroup[] = [];
   for (const row of rows) {
@@ -1695,6 +1716,8 @@ function OrderTable({
       })
     : [{ day: "all", rows: pageRows, count: pageRows.length, charges: 0, net: 0 }];
   const showSubtotals = Boolean(subtotals) && byTime && allDays.length > 1;
+  const marginPct = useMarginPct();
+  const pcts = useMemo(() => (showSubtotals ? dayPcts(allDays, marginPct) : new Map<string, number>()), [showSubtotals, allDays, marginPct]);
   const pager =
     rows.length > PAGE_SIZES[0] ? (
       <Pager
@@ -1726,11 +1749,12 @@ function OrderTable({
                 trade={trade}
                 runs={runs}
                 state={state}
+                marginPct={marginPct}
                 closing={closingSymbol === trade.symbol.toUpperCase()}
                 onClose={onClose}
               />
             ))}
-            {showSubtotals && <DaySubtotal group={group} as="card" />}
+            {showSubtotals && <DaySubtotal group={group} as="card" pct={pcts.get(group.day) ?? null} />}
           </li>
         ))}
       </ul>
@@ -1807,13 +1831,14 @@ function OrderTable({
                     trade={trade}
                     runs={runs}
                     state={state}
+                    marginPct={marginPct}
                     closing={closingSymbol === trade.symbol.toUpperCase()}
                     onClose={onClose}
                     order={cols.order}
                     pinned={cols.order[0] === "id" && cols.order[1] === "stock"}
                   />
                 ))}
-                {showSubtotals && <DaySubtotal group={group} as="row" />}
+                {showSubtotals && <DaySubtotal group={group} as="row" pct={pcts.get(group.day) ?? null} />}
               </Fragment>
             ))}
           </tbody>
@@ -1883,7 +1908,7 @@ function Pager({
   );
 }
 
-function DaySubtotal({ group, as }: { group: DayGroup; as: "row" | "card" }) {
+function DaySubtotal({ group, as, pct }: { group: DayGroup; as: "row" | "card"; pct: number | null }) {
   const n = group.count;
   const label = `${dayLabel(group.day)} · ${n} trade${n === 1 ? "" : "s"}`;
   if (as === "card") {
@@ -1893,6 +1918,7 @@ function DaySubtotal({ group, as }: { group: DayGroup; as: "row" | "card" }) {
         <span className="font-mono">
           <span className="text-amber-300">{inr(group.charges)}</span>
           <span className={clsx("ml-3 font-semibold", pnlTone(group.net))}>{signedInr(group.net)}</span>
+          {pct != null ? <span className="ml-2 text-xs text-slate-400">{pctText(pct)} of capital</span> : null}
         </span>
       </div>
     );
@@ -1907,6 +1933,11 @@ function DaySubtotal({ group, as }: { group: DayGroup; as: "row" | "card" }) {
             <span className="text-amber-300">{inr(group.charges)}</span>
             <span className="ml-3 text-slate-400">P&amp;L </span>
             <span className={pnlTone(group.net)}>{signedInr(group.net)}</span>
+            {pct != null ? (
+              <span className="ml-3 font-normal text-slate-300" title={`The day's P&L ÷ the most money these trades had blocked at one moment`}>
+                {pctText(pct)} of capital
+              </span>
+            ) : null}
           </span>
         </span>
       </td>
@@ -1944,6 +1975,7 @@ type RowProps = {
   trade: TradeRow;
   runs: RunSettings;
   state: SmaState | null;
+  marginPct: number;
   closing: boolean;
   onClose: (trade: TradeRow) => void;
 
@@ -1953,13 +1985,14 @@ type RowProps = {
 
 /** A closed row only changes with its own data; the page passes it no live state. */
 function sameRow(a: RowProps, b: RowProps): boolean {
-  return a.trade === b.trade && a.runs === b.runs && a.state === b.state && a.closing === b.closing && a.order === b.order && a.pinned === b.pinned;
+  return a.trade === b.trade && a.runs === b.runs && a.state === b.state && a.closing === b.closing && a.marginPct === b.marginPct && a.order === b.order && a.pinned === b.pinned;
 }
 
 function OrderRowView({
   trade: t,
   runs,
   state,
+  marginPct,
   closing,
   onClose,
   order,
@@ -1968,6 +2001,7 @@ function OrderRowView({
   trade: TradeRow;
   runs: RunSettings;
   state: SmaState | null;
+  marginPct: number;
   closing: boolean;
   onClose: (trade: TradeRow) => void;
   /** The column order the table shows (columnOrder.tsx). */
@@ -2032,6 +2066,7 @@ charges: <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-am
 net: <td className={clsx("whitespace-nowrap px-3 py-2 text-right font-mono font-semibold", pnlTone(net))} title={open ? "Open: marked at the live price, before charges" : undefined}>
         {signedInr(net)}
       </td>,
+pct: <PctCell trade={t} net={net} marginPct={marginPct} />,
 curve: <td className="px-3 py-1.5">
         <TradeSpark id={t.id} open={open} live={open ? net : null} />
       </td>,
@@ -2041,16 +2076,32 @@ action: <td className="px-3 py-1.5 text-right">{open ? <CloseButton trade={t} cl
   );
 }
 
+/** The trade's P&L as % of the money it blocked (its value × the wallet's margin %). */
+function PctCell({ trade, net, marginPct }: { trade: TradeRow; net: number | null; marginPct: number }) {
+  const pct = tradePct(trade, net, marginPct);
+  const value = tradeValue(trade);
+  return (
+    <td
+      className={clsx("whitespace-nowrap px-3 py-2 text-right font-mono", pct == null ? "text-slate-500" : pnlTone(net))}
+      title={pct == null || value == null ? undefined : `${signedInr(net)} ÷ ${inr((value * marginPct) / 100)} blocked (${marginPct} % margin of ${inr(value)} of shares). Of the full value it is ${pctText(pctOf(net, value))}.`}
+    >
+      {pctText(pct)}
+    </td>
+  );
+}
+
 function TradeCardView({
   trade: t,
   runs,
   state,
+  marginPct,
   closing,
   onClose,
 }: {
   trade: TradeRow;
   runs: RunSettings;
   state: SmaState | null;
+  marginPct: number;
   closing: boolean;
   onClose: (trade: TradeRow) => void;
 }) {
@@ -2063,7 +2114,10 @@ function TradeCardView({
           <ResultSideBadge trade={t} net={net} />
           <span className="font-mono text-xs text-slate-400">{t.qty}</span>
         </div>
-        <span className={clsx("shrink-0 font-mono text-base font-semibold", pnlTone(net))}>{signedInr(net)}</span>
+        <span className={clsx("shrink-0 text-right font-mono text-base font-semibold", pnlTone(net))}>
+          {signedInr(net)}
+          <span className="block text-xs font-normal">{pctText(tradePct(t, net, marginPct))} of capital</span>
+        </span>
       </div>
       <div className="mt-1 flex items-center gap-2 text-xs text-slate-400">
         <span className="uppercase tracking-wider">P&amp;L path</span>

@@ -19,6 +19,7 @@ import { NewTag } from "@/components/ui/NewTag";
 import { BacktestBasisSwitch, useBacktestBasis } from "@/components/ui/BacktestBasisSwitch";
 import { backtestBasis as backtestBasisNow, basisWords, tradesOnBasis } from "@/lib/pnlBasis";
 import { ApplyRunStrategy } from "./ApplyRunStrategy";
+import { daySplit, pctOf, pctText, useMarginPct } from "@/lib/runMoney";
 
 // The runs list and the open run's detail are re-read this often (they were every 5 s; owner's case: replays slowed).
 const RUNS_REFRESH_MS = 15_000;
@@ -838,25 +839,87 @@ export function filtersShort(s: Settings): string {
 // Column keys of the three Backtests tables; their order is dragged and kept per browser (columnOrder.tsx).
 type RunColKey = "run" | "days" | "strategy" | "trades" | "win" | "profit" | "loss" | "net" | "dd" | "actions";
 const RUN_COLS: RunColKey[] = ["run", "days", "strategy", "trades", "win", "profit", "loss", "net", "dd", "actions"];
-type DayColKey = "date" | "trades" | "wl" | "profit" | "loss" | "gross" | "charges" | "net" | "cumulative" | "swing" | "capital";
-const DAY_COLS: DayColKey[] = ["date", "trades", "wl", "profit", "loss", "gross", "charges", "net", "cumulative", "swing", "capital"];
+type DayColKey = "date" | "trades" | "wl" | "profit" | "loss" | "gross" | "charges" | "net" | "roc" | "cumulative" | "swing" | "capital";
+const DAY_COLS: DayColKey[] = ["date", "trades", "wl", "profit", "loss", "gross", "charges", "net", "roc", "cumulative", "swing", "capital"];
 
-/** One day's capital: the most it had blocked at one moment (open trades' value × the wallet's margin %), when, how many
- * positions, and the day's P&L as % of it. */
-function DayCapital({ peak, marginPct, pnl }: { peak?: ReplayCapitalPeak; marginPct: number; pnl: number }) {
+/** One day's capital: the most it had blocked at one moment (open trades' value × the wallet's margin %), when and how
+ * many positions. The day's P&L as % of it has its own column. */
+function DayCapital({ peak, marginPct }: { peak?: ReplayCapitalPeak; marginPct: number }) {
   if (!peak || !(peak.peak_value > 0)) return <span className="text-slate-500">—</span>;
   const cap = (peak.peak_value * marginPct) / 100;
   const at = peak.peak_at ? peak.peak_at.slice(11, 16) : null;
   return (
     <span
       className="whitespace-nowrap"
-      title={`Most in open trades at once: ${inr(peak.peak_value)} of shares (${peak.peak_positions} position${peak.peak_positions === 1 ? "" : "s"}${at ? ` at ${at}` : ""}) × ${marginPct} % margin = ${inr(cap)}. The day's P&L is ${((pnl / cap) * 100).toFixed(2)} % of it.`}
+      title={`Most in open trades at once: ${inr(peak.peak_value)} of shares (${peak.peak_positions} position${peak.peak_positions === 1 ? "" : "s"}${at ? ` at ${at}` : ""}) × ${marginPct} % margin = ${inr(cap)}.`}
     >
       {inr(cap)}
       <span className="text-slate-500">
-        {at ? ` @${at}` : ""} · {peak.peak_positions} pos · <span className={pnlTone(pnl)}>{((pnl / cap) * 100).toFixed(1)}%</span>
+        {at ? ` @${at}` : ""} · {peak.peak_positions} pos
       </span>
     </span>
+  );
+}
+
+/** A day's or the run's P&L as % of its capital (the most blocked at one moment). */
+function RocCell({ pnl, capital, what, bold = false }: { pnl: number; capital: number; what: string; bold?: boolean }) {
+  const pct = pctOf(pnl, capital);
+  return (
+    <td
+      className={clsx("px-2 text-right", bold ? "py-2 font-semibold" : "py-1.5", pct == null ? "text-slate-500" : pnlTone(pnl))}
+      title={pct == null ? "No capital figure for these trades" : `${signed(pnl)} ÷ ${inr(capital)}, the most ${what} had blocked at one moment`}
+    >
+      {pctText(pct)}
+    </td>
+  );
+}
+
+/** Profit days and loss days each added up on its own, the total, and what they are of the capital used. */
+function MoneyStrip({ days, net, capital, marginPct, basis }: { days: ReplayDayRow[]; net: number; capital: number; marginPct: number; basis: "gross" | "net" }) {
+  const s = daySplit(days.map((d) => d.net));
+  const flat = days.length - s.profitDays - s.lossDays;
+  const tile = "rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2";
+  const label = "text-[11px] uppercase tracking-wider text-slate-400";
+  const big = "font-mono text-base font-semibold tabular-nums";
+  const of = (v: number) => (capital > 0 ? `${pctText(pctOf(v, capital))} of capital` : null);
+  const count = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
+  const items: { label: string; value: string; cls: string; subs: (string | null)[]; title?: string }[] = [
+    { label: "Profit days, added up", value: signed(s.profit), cls: "text-emerald-300", subs: [count(s.profitDays), of(s.profit)] },
+    { label: "Loss days, added up", value: signed(s.loss), cls: "text-rose-300", subs: [count(s.lossDays), of(s.loss)] },
+    { label: "Total P&L", value: signed(net), cls: pnlTone(net), subs: [`profit days + loss days, ${basisWords(basis)}`, flat ? `${count(flat)} at ₹0` : null] },
+    {
+      label: "Return on capital",
+      value: capital > 0 ? pctText(pctOf(net, capital)) : "—",
+      cls: capital > 0 ? pnlTone(net) : "text-slate-500",
+      subs: [capital > 0 ? `of ${inr(capital)}, the whole run` : "no capital figure"],
+      title: `Capital = the most money the run had blocked at one moment: open trades' value × ${marginPct} % margin (the wallet's setting)`,
+    },
+    {
+      label: "Average day",
+      value: days.length ? signed(net / days.length) : "—",
+      cls: days.length ? pnlTone(net) : "text-slate-500",
+      subs: [days.length ? of(net / days.length) : null, `over ${count(days.length)}`],
+    },
+  ];
+  return (
+    <div className="mb-3 px-2">
+      <div className="mb-1 text-xs text-slate-400">
+        Money made, money lost and what it is of the capital used <NewTag id="bt-day-split" />
+      </div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+        {items.map((i) => (
+          <div key={i.label} className={tile} title={i.title}>
+            <div className={label}>{i.label}</div>
+            <div className={clsx(big, i.cls)}>{i.value}</div>
+            {i.subs.filter(Boolean).map((x) => (
+              <div key={x} className="text-xs text-slate-400">
+                {x}
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -1655,8 +1718,14 @@ strategy: <td className="max-w-[22rem] px-2 py-2 align-top text-slate-300">
                       </td>,
 trades: <td className="px-2 py-2 text-right align-top font-mono text-slate-200">{t.trades}</td>,
 win: <td className="px-2 py-2 text-right align-top font-mono text-slate-200">{t.win_rate.toFixed(1)}%</td>,
-profit: <td className="px-2 py-2 text-right align-top font-mono text-emerald-300">{signed(t.profit)}</td>,
-loss: <td className="px-2 py-2 text-right align-top font-mono text-rose-300">{signed(t.loss)}</td>,
+profit: <td className="px-2 py-2 text-right align-top font-mono text-emerald-300" title="Top: the winning trades added up. Below: the days that ended in profit added up.">
+                        {signed(t.profit)}
+                        {t.day_profit != null ? <div className="whitespace-nowrap text-[11px] text-slate-400">days {signed(t.day_profit)}</div> : null}
+                      </td>,
+loss: <td className="px-2 py-2 text-right align-top font-mono text-rose-300" title="Top: the losing trades added up. Below: the days that ended in a loss added up.">
+                        {signed(t.loss)}
+                        {t.day_loss != null ? <div className="whitespace-nowrap text-[11px] text-slate-400">days {signed(t.day_loss)}</div> : null}
+                      </td>,
 net: <td className={clsx("px-2 py-2 text-right align-top font-mono font-semibold", pnlTone(t.net))}>
                         {signed(t.net)}
                       </td>,
@@ -2124,18 +2193,14 @@ function RunDetailBody({
   const [openDay, setOpenDay] = useState<string | null>(null);
   const basis = useBacktestBasis();
   const stocks = run.stocks ?? [];
-  type DayKey = "date" | "trades" | "wins" | "profit" | "loss" | "gross" | "charges" | "net" | "cumulative";
+  type DayKey = "date" | "trades" | "wins" | "profit" | "loss" | "gross" | "charges" | "net" | "roc" | "cumulative";
   const dayCols = useColumnOrder<DayColKey>("backtests.cols.days", DAY_COLS);
   // The practice wallet's margin share (20 % = 5x), for each day's capital.
-  const [marginPct, setMarginPct] = useState(20);
-  useEffect(() => {
-    smaApi
-      .wallet()
-      .then((w) => setMarginPct(w?.margin_pct || 20))
-      .catch(() => undefined);
-  }, []);
+  const marginPct = useMarginPct();
   const capByDay = useMemo(() => new Map((run.capital?.days ?? []).map((c) => [c.date, c])), [run.capital]);
-  const { sorted: sortedDays, sort: daySort, onSort: onDaySort } = useSort<ReplayDayRow, DayKey>(days, (d, k) => d[k]);
+  const capOf = (date: string) => ((capByDay.get(date)?.peak_value ?? 0) * marginPct) / 100;
+  const runCap = ((run.capital?.peak_value ?? 0) * marginPct) / 100;
+  const { sorted: sortedDays, sort: daySort, onSort: onDaySort } = useSort<ReplayDayRow, DayKey>(days, (d, k) => (k === "roc" ? pctOf(d.net, capOf(d.date)) : d[k]));
   return (
     <section aria-label={heading ?? `Run ${run.id} day-wise P&L`} className="border-t border-white/10 px-2 py-3 sm:px-4">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2 px-2">
@@ -2166,6 +2231,7 @@ function RunDetailBody({
         </span>
       </div>
       {run.id > 0 ? <RunNotes run={run} /> : null}
+      {days.length ? <MoneyStrip days={days} net={t.net} capital={runCap} marginPct={marginPct} basis={basis} /> : null}
       {scalpPickOf(run.settings) ? <PickList pick={scalpPickOf(run.settings)!} stocks={stocks} swings={run.day_swings} /> : null}
       {run.fast_move ? (
         <p className="mb-2 rounded-lg border border-violet-400/30 bg-violet-500/10 px-3 py-2 text-xs text-violet-100">
@@ -2223,6 +2289,7 @@ function RunDetailBody({
                 gross: <SortTh label="Gross" k="gross" num sort={daySort} onSort={onDaySort} drag={dayCols.dragProps("gross")} />,
                 charges: <SortTh label="Charges" k="charges" num sort={daySort} onSort={onDaySort} drag={dayCols.dragProps("charges")} />,
                 net: <SortTh label="P&L" k="net" num title={`Profit + loss, ${basisWords(basis)}`} sort={daySort} onSort={onDaySort} drag={dayCols.dragProps("net")} />,
+                roc: <SortTh label="% of capital" k="roc" num title="The day's P&L ÷ its capital: the most money it had blocked at one moment (the Capital column)" sort={daySort} onSort={onDaySort} drag={dayCols.dragProps("roc")} />,
                 cumulative: <SortTh label="Running total" k="cumulative" num sort={daySort} onSort={onDaySort} drag={dayCols.dragProps("cumulative")} />,
                 swing: (
                   <th {...dayCols.dragProps("swing")} className="px-2 py-1.5 text-left font-medium" title={`The day's highest and lowest P&L (closed + open, ${basisWords(basis)}), when, and which came first`}>
@@ -2230,7 +2297,7 @@ function RunDetailBody({
                   </th>
                 ),
                 capital: (
-                  <th {...dayCols.dragProps("capital")} className="px-2 py-1.5 text-left font-medium" title={`Wallet money the day used: the most it had blocked at one moment (open trades' value × ${marginPct} % margin), when, how many positions, and the day's P&L as % of it`}>
+                  <th {...dayCols.dragProps("capital")} className="px-2 py-1.5 text-left font-medium" title={`Wallet money the day used: the most it had blocked at one moment (open trades' value × ${marginPct} % margin), when and how many positions. The day's P&L as % of it is in the % of capital column`}>
                     Capital <NewTag id="bt-day-capital" />
                   </th>
                 ),
@@ -2240,7 +2307,7 @@ function RunDetailBody({
           <tbody className="divide-y divide-white/5 font-mono">
             {days.length === 0 ? (
               <tr>
-                <td colSpan={9} className="px-2 py-4 font-sans text-slate-400">
+                <td colSpan={dayCols.order.length} className="px-2 py-4 font-sans text-slate-400">
                   {heading ? "No closed trades match these filters." : "No closed trades in this run yet."}
                 </td>
               </tr>
@@ -2281,9 +2348,10 @@ loss: <td className="px-2 py-1.5 text-right text-rose-300">{signed(d.loss)}</td>
 gross: <td className={clsx("px-2 py-1.5 text-right", pnlTone(d.gross))}>{signed(d.gross)}</td>,
 charges: <td className="px-2 py-1.5 text-right text-amber-300">{inr(d.charges)}</td>,
 net: <td className={clsx("px-2 py-1.5 text-right font-semibold", pnlTone(d.net))}>{signed(d.net)}</td>,
+roc: <RocCell pnl={d.net} capital={capOf(d.date)} what="the day" />,
 cumulative: <td className={clsx("px-2 py-1.5 text-right", pnlTone(d.cumulative))}>{signed(d.cumulative)}</td>,
 swing: <td className="px-2 py-1.5 text-xs">{heading ? <span className="text-slate-500">—</span> : <SwingText s={run.day_swings?.[d.date]} compact />}</td>,
-capital: <td className="px-2 py-1.5 text-xs"><DayCapital peak={capByDay.get(d.date)} marginPct={marginPct} pnl={d.net} /></td>
+capital: <td className="px-2 py-1.5 text-xs"><DayCapital peak={capByDay.get(d.date)} marginPct={marginPct} /></td>
 })}
 </tr>
                 {isOpen
@@ -2303,6 +2371,7 @@ loss: <td className="px-2 py-1 text-right text-rose-300">{signed(sd.loss)}</td>,
 gross: <td className={clsx("px-2 py-1 text-right", pnlTone(sd.gross))}>{signed(sd.gross)}</td>,
 charges: <td className="px-2 py-1 text-right text-amber-300">{inr(sd.charges)}</td>,
 net: <td className={clsx("px-2 py-1 text-right", pnlTone(sd.net))}>{signed(sd.net)}</td>,
+roc: <td className="px-2 py-1" />,
 cumulative: <td className="px-2 py-1 text-right text-slate-500" title="Share of the day's P&L">
                           {d.net !== 0 ? `${Math.round((sd.net / Math.abs(d.net)) * 100)}% of day` : "—"}
                         </td>,
@@ -2331,9 +2400,10 @@ loss: <td className="px-2 py-2 text-right text-rose-300">{signed(t.loss)}</td>,
 gross: <td className={clsx("px-2 py-2 text-right", pnlTone(t.gross))}>{signed(t.gross)}</td>,
 charges: <td className="px-2 py-2 text-right text-amber-300">{inr(t.charges)}</td>,
 net: <td className={clsx("px-2 py-2 text-right font-semibold", pnlTone(t.net))}>{signed(t.net)}</td>,
+roc: <RocCell pnl={t.net} capital={runCap} what="the run" bold />,
 cumulative: <td className="px-2 py-2 text-right text-slate-400">max DD {signed(t.max_drawdown)}</td>,
 swing: <td className="px-2 py-2" />,
-capital: <td className="px-2 py-2 text-xs">{run.capital?.peak_value ? <DayCapital peak={run.capital} marginPct={marginPct} pnl={t.net} /> : null}</td>
+capital: <td className="px-2 py-2 text-xs">{run.capital?.peak_value ? <DayCapital peak={run.capital} marginPct={marginPct} /> : null}</td>
 })}
 </tr>
             </tfoot>
