@@ -8462,13 +8462,14 @@ class WalkForwardStart(BaseModel):
     symbols: list[str] = Field(default_factory=list, max_length=walk_forward.MAX_STOCKS)  # [] = the bot's armed stocks
     date: str
     end_date: str
-    params: list[WalkForwardParam] = Field(default_factory=list, max_length=walk_forward.MAX_PARAMS)
+    params: list[WalkForwardParam] = Field(default_factory=list, max_length=walk_forward.MAX_CLIMB_PARAMS)
     sets: list[WalkForwardSet] = Field(default_factory=list, max_length=walk_forward.MAX_CANDIDATES)
     train: int = Field(default=20, ge=3, le=100)
     test: int = Field(default=5, ge=1, le=60)
     mode: Literal["ROLLING", "ANCHORED"] = "ROLLING"
     judge: Literal["SHARPE", "NET"] = "SHARPE"
     step: Literal["EXACT", "FAST"] = "EXACT"
+    search: Literal["GRID", "CLIMB"] = "GRID"  # CLIMB = "Find the best": each value alone, then combine the winners
     max_candidates: int = Field(default=walk_forward.DEFAULT_CANDIDATES, ge=2, le=walk_forward.MAX_CANDIDATES)
     workers: int = Field(default=0, ge=0, le=64)
     label: str = Field(default="", max_length=80)
@@ -8569,9 +8570,10 @@ async def walk_forward_start(body: WalkForwardStart):
             params=[p.model_dump() for p in body.params], sets=[s.model_dump() for s in body.sets],
             train=body.train, test=body.test, mode=body.mode, judge=body.judge, step=body.step,
             max_candidates=body.max_candidates, workers=body.workers, label=body.label, labels=labels, check=check,
+            search=body.search,
         )
         job["bot_name"] = base.get("bot_name") or f"Bot {body.bot}"
-        walk_forward.runner().start(job, _wf_fetch())
+        walk_forward.runner().start(job, _wf_fetch(), check)
     except walk_forward.Refused as exc:
         raise HTTPException(409 if "already running" in str(exc) else 400, str(exc)) from exc
     return walk_forward.runner().brief(job)
@@ -8588,7 +8590,9 @@ async def walk_forward_stop():
 async def walk_forward_resume(job_id: int):
     _wf_hours()
     try:
-        job = walk_forward.runner().resume(job_id, _wf_fetch())
+        saved = walk_forward.runner().find(job_id)
+        check = _wf_check(saved["base"]) if saved and saved.get("base") else None
+        job = walk_forward.runner().resume(job_id, _wf_fetch(), check)
     except walk_forward.Refused as exc:
         raise HTTPException(409, str(exc)) from exc
     return walk_forward.runner().brief(job)

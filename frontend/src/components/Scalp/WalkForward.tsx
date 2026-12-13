@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { Loader2, Play, RotateCcw, ShieldCheck, Square, Trash2 } from "lucide-react";
+import { Loader2, Play, RotateCcw, ShieldCheck, Square, Trash2, Trophy } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { NewTag } from "@/components/ui/NewTag";
 import { settingLabel } from "@/lib/settingLabels";
@@ -150,6 +150,93 @@ function UnseenChart({ job }: { job: WfJob }) {
   );
 }
 
+/**
+ * Best picks (like the Strategy lab's best found): the settings that did best on all the days, by money, by
+ * steadiness, by the smallest drop and by green days, plus the "Find the best" climb step by step. These totals
+ * include the days each was chosen on, so the verdict above says whether to trust them.
+ */
+function BestPicks({ job, mode, busy, onUse }: {
+  job: WfJob; mode: "PAPER" | "LIVE" | null; busy: number | null; onUse: (c: WfCandidate, index: number) => void;
+}) {
+  const list = job.candidates.map((c, i) => ({ ...c, index: c.index ?? i }));
+  const base = list[0];
+  if (!base || list.length < 2) return null;
+  const top = (score: (c: WfCandidate) => number, keep: (c: WfCandidate) => boolean = () => true) =>
+    list.filter(keep).reduce<(typeof list)[number] | null>((best, c) => (best == null || score(c) > score(best) ? c : best), null);
+  const picks = [
+    { title: "Most profit", why: "the most P&L after charges on all the days", c: top((c) => c.total ?? -Infinity) },
+    { title: "Steadiest profit", why: "the best average day for how much the days swing (Sharpe)", c: top((c) => c.sharpe ?? -Infinity) },
+    { title: "Smallest drop in profit", why: "of the ones that made money, the smallest fall from a high", c: top((c) => -(c.drawdown ?? Infinity), (c) => (c.total ?? 0) > 0) },
+    { title: "Most green days", why: "the most days that ended in profit", c: top((c) => (c.green_pct ?? -1) * 1e9 + (c.total ?? 0)) },
+  ].filter((p): p is { title: string; why: string; c: (typeof list)[number] } => p.c != null);
+  const path = job.climb?.path ?? [];
+  return (
+    <div className="rounded-xl border border-violet-500/40 bg-violet-500/5 p-4">
+      <h4 className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-100">
+        <Trophy size={16} className="text-amber-300" aria-hidden /> Best picks <NewTag id="walk-forward-best" />
+        <span className="font-normal text-xs text-slate-400">of the {list.length} settings tried, on all {job.days.length} days, against the bot as it is ({rs(base.total)})</span>
+      </h4>
+      {job.search === "CLIMB" && path.length ? (
+        <div className="mt-3 rounded-lg border border-slate-800 bg-base/60 p-3 text-xs">
+          <p className="font-semibold text-slate-200">Find the best: how it climbed</p>
+          <ol className="mt-1.5 space-y-1">
+            {path.map((i, n) => {
+              const c = list[i];
+              const prev = n ? list[path[n - 1]] : null;
+              const added = prev ? Object.entries(c.changes).filter(([k]) => !(k in prev.changes)) : [];
+              return (
+                <li key={i} className="flex flex-wrap items-center gap-2 text-slate-300">
+                  <span className="tabular-nums text-slate-500">{n === 0 ? "Start" : `Step ${n}`}</span>
+                  <span className="text-slate-100">{n === 0 ? "the bot as it is" : `+ ${added.map(([k, v]) => `${settingLabel(k)} ${show(v)}`).join(", ") || c.label}`}</span>
+                  <span className={clsx("tabular-nums", tone(c.total))}>{rs(c.total)}</span>
+                  {prev ? <span className={clsx("tabular-nums", tone((c.total ?? 0) - (prev.total ?? 0)))}>({(c.total ?? 0) >= (prev.total ?? 0) ? "+" : ""}{rs((c.total ?? 0) - (prev.total ?? 0))})</span> : null}
+                  <span className="text-slate-500">Sharpe {c.sharpe?.toFixed(2) ?? "—"}</span>
+                </li>
+              );
+            })}
+          </ol>
+          <p className="mt-1.5 text-slate-400">
+            Each value was tried on its own first; the ones that helped (or did nothing alone) were then added one at a time on top of the best so far.
+            {job.climb?.stopped ? ` It stopped: ${job.climb.stopped}.` : ""}
+          </p>
+          {path.length > 1 && mode !== "LIVE" ? (
+            <button type="button" disabled={busy != null} onClick={() => onUse(list[path[path.length - 1]], path[path.length - 1])}
+              className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 font-semibold text-white hover:bg-violet-500 disabled:opacity-50">
+              {busy === path[path.length - 1] ? <Loader2 size={14} className="animate-spin" /> : null} Use the best found on Bot {job.bot}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {picks.map((p) => (
+          <div key={p.title} className="flex flex-col rounded-lg border border-slate-800 bg-base/60 p-3 text-xs">
+            <p className="text-[11px] uppercase tracking-wide text-slate-400" title={p.why}>{p.title}</p>
+            <p className="mt-1 font-medium text-slate-100">{p.c.index === 0 ? "The bot as it is now" : p.c.label}</p>
+            <p className="mt-1 tabular-nums text-slate-300">
+              <span className={tone(p.c.total)}>{rs(p.c.total)}</span>
+              {p.c.index !== 0 ? <span className={tone((p.c.total ?? 0) - (base.total ?? 0))}> ({(p.c.total ?? 0) >= (base.total ?? 0) ? "+" : ""}{rs((p.c.total ?? 0) - (base.total ?? 0))} vs now)</span> : null}
+            </p>
+            <p className="text-slate-400">Sharpe {p.c.sharpe?.toFixed(2) ?? "—"} · drop {rs(p.c.drawdown)} · {p.c.green_pct?.toFixed(0) ?? "—"}% green · {p.c.trades ?? "—"} trades</p>
+            <div className="mt-auto pt-2">
+              {p.c.index === 0 ? (
+                <span className="text-slate-400">Nothing tried beat the bot as it is.</span>
+              ) : mode !== "LIVE" ? (
+                <button type="button" disabled={busy != null} onClick={() => onUse(p.c, p.c.index)}
+                  className="rounded border border-slate-600 px-2 py-0.5 text-[11px] text-slate-200 hover:border-violet-400 disabled:opacity-50">
+                  {busy === p.c.index ? "Saving…" : `Use on Bot ${job.bot}`}
+                </button>
+              ) : null}
+            </div>
+          </div>
+        ))}
+      </div>
+      <p className="mt-2 text-[11px] leading-snug text-slate-400">
+        These are judged on every day, including the days they were picked on, so they always look good. The verdict above (unseen days, chance of luck) says how far to trust them.
+      </p>
+    </div>
+  );
+}
+
 type SortKey = "index" | "total" | "per_day" | "sharpe" | "drawdown" | "green_pct" | "trades" | "picked";
 
 function Result({ job, mode, onUsed }: { job: WfJob; mode: "PAPER" | "LIVE" | null; onUsed: (text: string) => void }) {
@@ -210,6 +297,8 @@ function Result({ job, mode, onUsed }: { job: WfJob; mode: "PAPER" | "LIVE" | nu
           </div>
         ) : null}
       </div>
+
+      <BestPicks job={job} mode={mode} busy={busy} onUse={(c, i) => void use(c, i)} />
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Tile label="Unseen days, tuned" value={rs(walk.total)} className={tone(walk.total)}
@@ -337,6 +426,7 @@ export function WalkForward() {
   const [workers, setWorkers] = useState(0);
   const [label, setLabel] = useState("");
   const [picked, setPicked] = useState<Record<string, string>>({});
+  const [search, setSearch] = useState<"GRID" | "CLIMB">("GRID");
 
   const load = useCallback(async () => {
     try {
@@ -416,7 +506,18 @@ export function WalkForward() {
 
   const days = countWeekdays(range[0], range[1]);
   const grid = params.reduce((n, p) => n * p.values.length, 1);
-  const tries = Math.min(maxCands, (params.length ? grid : 1) + (hand?.sets.length ?? 0));
+  const climbing = search === "CLIMB";
+  // "Find the best", round 1: the bot as it is, the handed-over sets and every value that differs from now, alone.
+  const alone = 1 + (hand?.sets.length ?? 0) + params.reduce((n, p) => n + p.values.filter((v) => show(v) !== show(view?.now[p.field])).length, 0);
+  const tries = climbing ? maxCands : Math.min(maxCands, (params.length ? grid : 1) + (hand?.sets.length ?? 0));
+  const tickAll = () => {
+    const next: Record<string, string> = {};
+    for (const k of knobs) next[k.field] = k.values.map(show).join(", ");
+    setPicked(next);
+    setSearch("CLIMB");
+    const need = 1 + (hand?.sets.length ?? 0) + knobs.reduce((n, k) => n + k.values.filter((v) => show(v) !== show(view?.now[k.field])).length, 0);
+    setMaxCands(Math.min(view?.limits.candidates ?? 200, Math.max(maxCands, need + 30)));
+  };
   const symbols = stocksOwn ? stocksText.split(/[\s,;]+/).map((s) => s.trim().toUpperCase()).filter(Boolean) : view?.armed ?? [];
   const replays = tries * days;
   const pace = view?.jobs.find((j) => j.per_replay_sec && j.symbols.length)?.per_replay_sec ?? null;
@@ -427,8 +528,9 @@ export function WalkForward() {
   const problems: string[] = [];
   if (!symbols.length) problems.push(stocksOwn ? "Type at least one stock." : `Bot ${bot} has no armed stocks: type the stocks instead.`);
   if (symbols.length > (view?.limits.stocks ?? TRADE_LIST_MAX)) problems.push(`At most ${view?.limits.stocks ?? TRADE_LIST_MAX} stocks.`);
-  if (tries < 2) problems.push("Tick at least one setting with a value the bot does not have now.");
-  if (params.length > (view?.limits.params ?? 6)) problems.push(`At most ${view?.limits.params ?? 6} settings in one search.`);
+  if ((climbing ? alone : tries) < 2) problems.push("Tick at least one setting with a value the bot does not have now.");
+  if (!climbing && params.length > (view?.limits.params ?? 6)) problems.push(`At most ${view?.limits.params ?? 6} settings when every combination is tried: pick "Find the best" to search them all.`);
+  if (climbing && alone > maxCands) problems.push(`Trying each value on its own takes ${alone} settings: raise "Most settings to try" to at least ${alone + 1} (about ${Math.min(view?.limits.candidates ?? 200, alone + 30)} leaves room to combine the winners).`);
   if (days < train + test) problems.push(`${days} trading days is fewer than ${train} to tune on + ${test} to test on.`);
   if (view && replays > view.limits.replays) problems.push(`${replays.toLocaleString("en-IN")} replays is more than the ${view.limits.replays.toLocaleString("en-IN")} one search may run: fewer values or days.`);
 
@@ -437,7 +539,7 @@ export function WalkForward() {
     setNote(null);
     const body: WfStart = {
       bot, symbols: stocksOwn ? symbols : [], date: range[0], end_date: range[1], params, sets: hand?.sets ?? [],
-      train, test, mode: anchored ? "ANCHORED" : "ROLLING", judge, step, max_candidates: maxCands, workers, label,
+      train, test, mode: anchored ? "ANCHORED" : "ROLLING", judge, step, max_candidates: maxCands, workers, label, search,
     };
     try {
       const got = await smaApi.walkForwardStart(body);
@@ -569,7 +671,35 @@ export function WalkForward() {
       </div>
 
       <div className="mt-4 rounded-lg border border-slate-800 p-3">
-        <p className="text-xs font-semibold text-slate-200">3. Settings to search <span className="font-normal text-slate-400">(tick up to {view?.limits.params ?? 6}; every combination of the values is tried, a random sample when there are too many)</span></p>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <p className="text-xs font-semibold text-slate-200">3. Settings to search</p>
+          <fieldset className="flex flex-wrap items-center gap-3 text-xs text-slate-300" disabled={running}>
+            <legend className="sr-only">How to search</legend>
+            <label className="inline-flex items-center gap-1.5">
+              <input type="radio" name="wf-search" checked={!climbing} onChange={() => setSearch("GRID")} />
+              Every combination (up to {view?.limits.params ?? 6} settings)
+            </label>
+            <label className="inline-flex items-center gap-1.5" title="Like the Strategy lab's best found: each value is tried on its own, then the ones that helped are added one at a time on top of the best so far, until nothing adds more.">
+              <input type="radio" name="wf-search" checked={climbing} onChange={() => setSearch("CLIMB")} />
+              Find the best (any number of settings) <NewTag id="walk-forward-best" />
+            </label>
+          </fieldset>
+          <span className="inline-flex gap-1">
+            <button type="button" disabled={running} onClick={tickAll}
+              className="rounded border border-violet-500/50 px-2 py-1 text-[11px] text-violet-200 hover:bg-violet-500/10 disabled:opacity-50">
+              Tick all and find the best
+            </button>
+            <button type="button" disabled={running} onClick={() => setPicked({})}
+              className="rounded border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:border-slate-500 disabled:opacity-50">
+              Untick all
+            </button>
+          </span>
+        </div>
+        <p className="mt-1 text-[11px] leading-snug text-slate-400">
+          {climbing
+            ? `Find the best: each value ticked is backtested on its own first (${alone} settings), then the ones that helped are combined one at a time on top of the best so far (up to ${view?.limits.climb_steps ?? 8} steps), until nothing adds more or "Most settings to try" is used up.`
+            : "Every combination of the values ticked is tried, a random sample when there are too many."}
+        </p>
         {hand ? (
           <p className="mt-2 flex flex-wrap items-center gap-2 rounded border border-sky-500/30 bg-sky-500/10 p-2 text-xs text-sky-100">
             {hand.sets.length} set(s) handed over from {hand.from}: {hand.sets.map((s) => s.label).join("; ")}. They are tried whole, next to the bot as it is now.
@@ -620,10 +750,11 @@ export function WalkForward() {
           </button>
         )}
         <p className="text-xs text-slate-300">
-          {tries} setting(s) × {days} trading days = <span className="font-semibold text-slate-100">{replays.toLocaleString("en-IN")} backtest days</span> of {symbols.length} stock(s) on {useWorkers} CPU(s)
+          {climbing ? <>up to </> : null}{tries} setting(s) × {days} trading days = <span className="font-semibold text-slate-100">{replays.toLocaleString("en-IN")} backtest days</span> of {symbols.length} stock(s) on {useWorkers} CPU(s)
           {eta ? <> · about <span className="font-semibold text-slate-100">{dur(eta)}</span> (from the last search&apos;s pace)</> : null}
           {folds ? <> · {folds} step(s), {Math.max(0, days - train)} unseen days</> : null}
-          {params.length && grid > maxCands ? <> · the {grid.toLocaleString("en-IN")} combinations are sampled down to {maxCands}</> : null}
+          {climbing ? <> · {alone} on their own first, the rest for combining</> : null}
+          {!climbing && params.length && grid > maxCands ? <> · the {grid.toLocaleString("en-IN")} combinations are sampled down to {maxCands}</> : null}
         </p>
       </div>
       {!running && problems.length ? <p className="mt-2 text-xs text-amber-300">{problems[0]}</p> : null}
@@ -654,7 +785,7 @@ export function WalkForward() {
                       </button>
                       <p className="text-[11px] text-slate-500">{j.created.slice(0, 16).replace("T", " ")}</p>
                     </td>
-                    <td className="px-2 py-1.5 text-slate-300">Bot {j.bot} · {j.symbols.length} stock(s) · {j.days.length || "?"} days · {j.candidates} settings · tune {j.train} / test {j.test}</td>
+                    <td className="px-2 py-1.5 text-slate-300">Bot {j.bot} · {j.symbols.length} stock(s) · {j.days.length || "?"} days · {j.candidates} settings{j.search === "CLIMB" ? " (find the best)" : ""} · tune {j.train} / test {j.test}</td>
                     <td className="px-2 py-1.5 text-slate-300">
                       {j.status === "RUNNING" ? (
                         <>

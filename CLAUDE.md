@@ -2557,6 +2557,16 @@ spinning top), body and range) / Matched / Call columns
   `MAX_CANDIDATES` 200; one-at-a-time changes first) and whole `sets` handed over by another tool; each set is checked like
   Save (`main._wf_check`: `ConfigUpdate` minus `COPY_SKIP`, fast SMA under slow; a refused set is dropped and counted) and a
   changed field is taken off every stock's own settings (`settings_of`). `KNOBS` is the page's list with default values.
+  **Find the best** (`search = "CLIMB"`, the page's "Find the best" / "Tick all and find the best"; owner's request: every
+  setting at once, like the Strategy lab's best found): up to `MAX_CLIMB_PARAMS` 40 settings; round 1 = candidate 0, the
+  sets and each value on its own (`climb_candidates`, kind "single"; refused when they alone pass "most settings to try"),
+  then `climb(job, check)`, worked out again from the table each time (so Resume climbs the same way): from the best single,
+  each step adds every value that helped alone or changed nothing alone (e.g. the ADX level with the check off) on top of
+  the best so far, the combinations are replayed (`_run`'s `next_round`, kind "climb") and the best is kept while the job's
+  judge (all days) improves, at most `MAX_CLIMB_STEPS` 8, within the budget (`limit`); `job["climb"]` = {path, stopped}.
+  The route passes `_wf_check` to start / resume so combinations are checked like Save. The result's **Best picks**
+  (`WalkForward.BestPicks`): the climb step by step and the most profit / steadiest / smallest drop / most green days on all
+  days, each with Use on the bot; the answer warns that a climbed search's unseen-day numbers are a little kind.
   **Replays**: each (candidate, day) is one day of the real `ReplayEngine` (`play_day`, `DayEngine`: fixed settings, never a
   bot's row; fresh engine, tape read at 09:15, a cross already on it not traded, to 15:30 and the square-off, all the picked
   stocks together, at most `MAX_STOCKS` 50; `uses_wallet` / `day_guard` off, no hand-offs, no 52-week levels), `step` `EXACT`
