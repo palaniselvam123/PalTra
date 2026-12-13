@@ -35,6 +35,7 @@ import random
 import shutil
 import tempfile
 import time
+from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from pathlib import Path
 from types import SimpleNamespace
@@ -42,6 +43,7 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 
+import memory_guard
 import wf_stats
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
@@ -291,6 +293,17 @@ def _worker_task(candidate: int, day_index: int, day_iso: str, settings: dict, s
     return candidate, day_index, out
 
 
+#: Memory of one worker process (MB): Python with the engine, plus the candles (several times their file's size).
+WORKER_MB, TAPE_FACTOR = 260, 4
+#: Once it has made way for another job it stays aside at least this long (s): that job takes its memory bit by bit.
+PAUSE_SEC = 20.0
+
+
+def max_workers() -> int:
+    """One CPU always stays free for the bots and the pages (two workers on pritra's two CPUs left them none)."""
+    return max(1, (os.cpu_count() or 2) - 1)
+
+
 def default_workers() -> int:
     """Worker processes when none is asked for: every CPU but one outside market hours, half of them inside."""
     cpus = os.cpu_count() or 2
@@ -300,7 +313,7 @@ def default_workers() -> int:
         busy = bool(market_is_open())
     except Exception:  # noqa: BLE001
         busy = False
-    return max(1, cpus // 2 if busy else cpus - 1 if cpus > 2 else cpus)
+    return max(1, min(cpus // 2 if busy else cpus, max_workers()))
 
 
 # ── candidates ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -650,6 +663,7 @@ class WalkForward:
         self.note = ""
         self._stop = False
         self._task: asyncio.Task | None = None
+        self._pool: ProcessPoolExecutor | None = None
         self.jobs: list[dict] = self._load()
         for job in self.jobs:
             if job.get("status") == "RUNNING":
@@ -697,7 +711,7 @@ class WalkForward:
                            "range_days": MAX_RANGE_DAYS, "min_days": MIN_DAYS, "params": MAX_PARAMS,
                            "values": MAX_VALUES, "default_candidates": DEFAULT_CANDIDATES,
                            "climb_params": MAX_CLIMB_PARAMS, "climb_steps": MAX_CLIMB_STEPS},
-                "workers": default_workers(), "cpus": os.cpu_count() or 1}
+                "workers": default_workers(), "cpus": max_workers()}
 
     def detail(self, job_id: int) -> dict | None:
         job = self.find(job_id)
@@ -733,7 +747,7 @@ class WalkForward:
         """The server is stopping: the search is marked interrupted (Resume carries on) and its workers end."""
         if self._task is not None and not self._task.done():
             self._task.cancel()
-        pool = getattr(self, "_pool", None)
+        pool = self._pool
         if pool is not None:
             for proc in list(getattr(pool, "_processes", {}).values()):
                 try:
@@ -854,16 +868,58 @@ class WalkForward:
                 scan_file = str(scan_history.path())
             except Exception:  # noqa: BLE001
                 scan_file = ""
-            workers = max(1, min(int(job.get("workers") or default_workers()), os.cpu_count() or 1,
-                                 max(1, len(todo)) if not climbing else 64))
-            job["workers"] = workers
-            pool = ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn"),
-                                       initializer=_worker_init, initargs=(str(tape_file), str(folder), scan_file))
-            self._pool = pool
+            wanted = max(1, min(int(job.get("workers") or default_workers()), max_workers(),
+                                max(1, len(todo)) if not climbing else 64))
+            each_mb = WORKER_MB + TAPE_FACTOR * tape_file.stat().st_size / (1 << 20)
+            workers = 0
+
+            def low() -> bool:
+                """Too little memory left, or another job waits for some: this search makes way."""
+                free = memory_guard.available_mb()
+                return free is not None and free < memory_guard.floor_mb() + memory_guard.asked_mb()
+
+            async def open_pool() -> bool:
+                """The worker processes, as many as fit in the memory. False when stopped while waiting."""
+                nonlocal pool, workers
+
+                def waiting(text: str) -> None:
+                    job["note"] = f"Paused, {text}. It carries on by itself; nothing is lost."
+
+                if not await memory_guard.wait_for_room(each_mb, "this search", float("inf"), on_wait=waiting,
+                                                        stopped=lambda: self._stop):
+                    return False
+                free = memory_guard.available_mb()
+                fits = wanted if free is None else int((free - memory_guard.floor_mb()) // each_mb)
+                workers = job["workers"] = max(1, min(wanted, fits))
+                pool = self._pool = ProcessPoolExecutor(
+                    max_workers=workers, mp_context=multiprocessing.get_context("spawn"),
+                    initializer=_worker_init, initargs=(str(tape_file), str(folder), scan_file))
+                return True
+
+            async def make_way() -> bool:
+                """End the worker processes (their memory goes back), wait, then open them again."""
+                nonlocal pool, began
+                job["eta_sec"] = None
+                job["note"] = "Paused to leave memory for another job. It carries on by itself; nothing is lost."
+                old, pool, self._pool = pool, None, None
+                since = time.monotonic()
+                await asyncio.to_thread(old.shutdown, True)
+                await asyncio.to_thread(self._save)
+                while time.monotonic() - since < PAUSE_SEC and not self._stop:
+                    await asyncio.sleep(0.5)
+                opened = await open_pool()
+                began += time.monotonic() - since  # the time aside is not its pace
+                return opened
+
+            began = time.monotonic()
+            if not await open_pool():
+                job["status"], job["note"] = "STOPPED", "Stopped before any replay."
+                return
             settings = [settings_of(job["base"], c["changes"]) for c in job["candidates"]]
             job["note"] = f"Replaying on {workers} worker(s)…"
             pending: set = set()
-            queue = iter(todo)
+            queue = deque(todo)
+            holding = False
             began = time.monotonic()
             finished = 0
             saved = time.monotonic()
@@ -872,7 +928,6 @@ class WalkForward:
 
             def next_round() -> bool:
                 """"Find the best": once a round is in, the next step's combinations go on the table."""
-                nonlocal queue
                 path, adds, why = climb(job, check)
                 job["climb"] = {"path": path, "stopped": why}
                 if not adds:
@@ -884,22 +939,28 @@ class WalkForward:
                         job[table].append([None] * len(days))
                 first = len(job["candidates"]) - len(adds)
                 new = [(c, d) for d in range(len(days)) for c in range(first, len(job["candidates"]))]
-                queue = iter(new)
+                queue.extend(new)
                 job["note"] = f"Combining the winners: step {len(path)}, {len(adds)} combination(s) to replay"
                 return True
 
             def feed_pool():
-                while len(pending) < workers * 2:
-                    item = next(queue, None)
-                    if item is None:
-                        return
-                    c, d = item
+                nonlocal holding
+                holding = bool(queue) and low()
+                while queue and not holding and len(pending) < workers * 2:
+                    c, d = queue.popleft()
                     pending.add(pool.submit(_worker_task, c, d, days[d].isoformat(), settings[c], job.get("step") or "EXACT"))
 
             feed_pool()
-            if not pending and climbing and next_round():
+            if not pending and not holding and climbing and next_round():
                 feed_pool()
-            while pending:
+            while pending or holding:
+                if not pending:  # made way: its last replays are in
+                    if not await make_way():
+                        break
+                    feed_pool()
+                    if not pending and not holding and climbing and next_round():
+                        feed_pool()
+                    continue
                 done, _ = await asyncio.to_thread(wait, pending, 1.0, FIRST_COMPLETED)
                 for fut in done:
                     pending.discard(fut)
@@ -921,7 +982,7 @@ class WalkForward:
                         fut.cancel()
                     break
                 feed_pool()
-                if not pending and climbing and next_round():
+                if not pending and not holding and climbing and next_round():
                     feed_pool()
                 if time.monotonic() - saved > SAVE_EVERY_SEC:
                     saved = time.monotonic()

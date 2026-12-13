@@ -14,7 +14,6 @@ Read-only: arithmetic on saved trades, no Groww call, no order path. `LAB_WORKER
 from __future__ import annotations
 
 import asyncio
-import gzip
 import json
 import logging
 import multiprocessing
@@ -23,10 +22,15 @@ from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
+import lab_rows
+import memory_guard
+
 log = logging.getLogger("sma.labworker")
 
 NICE = 10  # the search yields the CPU to the bots and the pages
 KEEP = 6  # finished answers kept in memory
+PROCESS_MB = 250  # the search process itself, before it reads the trades
+ROOM_WAIT_SEC = 120.0  # how long a search waits for other heavy jobs to make way (memory_guard.py)
 
 
 class SearchStopped(Exception):
@@ -50,8 +54,9 @@ def _init() -> None:
 def _search(path: str, choice: dict, settings: dict | None, judge: str) -> dict:
     import strategy_lab
 
-    with gzip.open(path, "rt") as fh:
-        rows = json.load(fh)
+    rows = lab_rows.load(path)
+    if rows is None:
+        raise ValueError("That run has no trades.")
     return strategy_lab.recommend(rows, choice, settings, judge)
 
 
@@ -69,6 +74,11 @@ def _key(path: Path, choice: dict, settings: dict | None, judge: str) -> str:
 
 async def _run(key: str, path: Path, choice: dict, settings: dict | None, judge: str) -> dict:
     global _pool
+    try:
+        await memory_guard.wait_for_room(PROCESS_MB + lab_rows.need_mb(path), "this search", ROOM_WAIT_SEC)
+    except memory_guard.NoRoom as exc:
+        _tasks.pop(key, None)
+        raise SearchStopped(str(exc)) from None
     if _pool is None:
         _pool = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"), initializer=_init)
     pool = _pool

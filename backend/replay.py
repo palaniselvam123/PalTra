@@ -61,6 +61,7 @@ import trend_log
 import candle_why
 import recovery
 import server_role
+import memory_guard
 import replay_worker
 import strategy_lab
 import auto_arm
@@ -142,6 +143,8 @@ def frame_bars(cfg) -> int:
 # Only the replays' own ticks count against it: the page's requests and the
 # bots run in the gaps between ticks.
 CPU_SHARE = 0.4
+#: Memory a backtest asks for before it loads (memory_guard.py), and how long it waits for other heavy jobs (s).
+BACKTEST_MB, BACKTEST_STOCK_MB, MEMORY_WAIT_SEC = 250, 2, 600.0
 # The backtest server is a machine for replays, so there they may take most of
 # each second; while its practice bots run (same event loop) they get the
 # desk's share back.
@@ -1687,6 +1690,7 @@ class ReplaySession:
     universe: list[str] = field(default_factory=list)
     #: Auto-arm replay: how far the reads that find each stock's arm minute have got (None when not reading).
     finding: str | None = None
+    waiting: str | None = None  # what a backtest waits for before it loads (memory_guard.py)
     #: Stocks a "Recovered" exit moved to Bot 2 during this run (recovery.py); not traded after it.
     handed_off: list[str] = field(default_factory=list)
     #: "Play hand-offs" (handoff_chain.py): which bot each handed-off stock plays as, carried from day to day
@@ -1749,6 +1753,7 @@ class ReplaySession:
             "picks": self.picks,
             # Auto-arm replay: where the reads that find each stock's arm minute have got ("day 1 of 5 (…): reading 10:35").
             "finding": self.finding,
+            "waiting": self.waiting,
             # Where a seek is heading (fast-forward or, after a rewind, the restarted day catching up), else None.
             "seeking": (self._rewind or self._seek).isoformat() if (self._rewind or self._seek) else None,
         }
@@ -1863,6 +1868,16 @@ class ReplaySession:
         range_end = int(dt.datetime.combine(last_day, dt.time(0, 0), tzinfo=IST).timestamp()) + 86_400
         traded_days: set[dt.date] = set()
         try:
+            # A walk-forward search makes way for a backtest (memory_guard.py); the bots never wait for either.
+            try:
+                await memory_guard.wait_for_room(
+                    BACKTEST_MB + BACKTEST_STOCK_MB * len(symbols), "this backtest", MEMORY_WAIT_SEC,
+                    on_wait=lambda text: setattr(self, "waiting", text), stopped=lambda: self._stop,
+                )
+            except memory_guard.NoRoom as exc:
+                raise HistoryError(str(exc)) from None
+            finally:
+                self.waiting = None
             if self.market is not None:
                 # Groww's candles or simulated ones for the whole run; a resumed run keeps the kind it started on.
                 self.market.begin(settings.get("feed") if resume is not None else None)

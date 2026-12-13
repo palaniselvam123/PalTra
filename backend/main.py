@@ -111,7 +111,9 @@ import handoff_chain
 import scan_accuracy
 import scan_history
 import scan_sync
+import lab_rows
 import lab_worker
+import memory_guard
 import scan_worker
 import backtest_server
 import server_role
@@ -7865,11 +7867,30 @@ class StrategyLabChoice(BaseModel):
     fib_pull: bool = False
 
 
-def _lab_job_or_404(job_id: str) -> tuple[dict, list[dict]]:
-    job = strategy_lab.lab().job(job_id)
+def _lab_saved_or_404(job_id: str) -> dict:
+    """The run, once it has trades (in memory or in its file); nothing is loaded."""
+    lab = strategy_lab.lab()
+    job = lab.job(job_id)
     if job is None:
         raise HTTPException(404, "No such Strategy lab run.")
-    rows = strategy_lab.lab().trades_of(job_id)
+    if not lab.loaded(job_id) and not strategy_lab.trades_path(job_id).is_file():
+        raise HTTPException(409, "That run has no trades yet (still running, or its file is gone).")
+    return job
+
+
+async def _lab_job_or_404(job_id: str) -> tuple[dict, list[dict]]:
+    """The run and its trades, read off the loop; a big run waits a little for memory (memory_guard.py), else 503."""
+    job = _lab_saved_or_404(job_id)
+    lab = strategy_lab.lab()
+    if not lab.loaded(job_id):
+        need = lab_rows.need_mb(strategy_lab.trades_path(job_id))
+        if not memory_guard.has_room(need):
+            lab.drop_trades(budget=0)
+        try:
+            await memory_guard.wait_for_room(need, "this Strategy lab run", 40.0)
+        except memory_guard.NoRoom as exc:
+            raise HTTPException(503, str(exc)) from None
+    rows = await asyncio.to_thread(lab.trades_of, job_id)
     if rows is None:
         raise HTTPException(409, "That run has no trades yet (still running, or its file is gone).")
     return job, rows
@@ -8060,7 +8081,7 @@ def _lab_not_played_now(job: dict) -> list[dict] | None:
 async def strategy_lab_job(job_id: str):
     """One run: its settings, the bot's own switches as the starting choice, and that choice evaluated. `not_played`
     is worked out from the bot's settings now, not when the days were read."""
-    job, rows = _lab_job_or_404(job_id)
+    job, rows = await _lab_job_or_404(job_id)
     choice = job.get("choice") or {}
     result = await asyncio.to_thread(strategy_lab.evaluate, rows, choice, job.get("settings"))
     now = await asyncio.to_thread(_lab_not_played_now, job)
@@ -8072,7 +8093,7 @@ async def strategy_lab_job(job_id: str):
 @app.get("/api/strategy-lab/{job_id}/not-played")
 async def strategy_lab_not_played(job_id: str):
     """The bot's settings in use now that the lab does not play (after "Backtest this" or a reset). Read-only."""
-    job, _rows = _lab_job_or_404(job_id)
+    job = _lab_saved_or_404(job_id)
     now = await asyncio.to_thread(_lab_not_played_now, job)
     return {"not_played": now if now is not None else list(job.get("not_played") or [])}
 
@@ -8080,7 +8101,7 @@ async def strategy_lab_not_played(job_id: str):
 @app.post("/api/strategy-lab/{job_id}/evaluate")
 async def strategy_lab_evaluate(job_id: str, body: StrategyLabChoice):
     """Apply a choice of checks / exits / stop to the run's base trades: P&L, per stock, per day, by reason, trades."""
-    job, rows = _lab_job_or_404(job_id)
+    job, rows = await _lab_job_or_404(job_id)
     return await asyncio.to_thread(strategy_lab.evaluate, rows, body.model_dump(), job.get("settings"))
 
 
@@ -8100,7 +8121,7 @@ async def strategy_lab_recommend(job_id: str, body: StrategyLabRecommend):
             return await lab_worker.recommend(path, body.model_dump(), job.get("settings"), body.judge)
         except lab_worker.SearchStopped as exc:
             raise HTTPException(503, str(exc)) from None
-    job, rows = _lab_job_or_404(job_id)
+    job, rows = await _lab_job_or_404(job_id)
     return await asyncio.to_thread(strategy_lab.recommend, rows, body.model_dump(), job.get("settings"), body.judge)
 
 
@@ -8124,7 +8145,7 @@ async def strategy_lab_apply(job_id: str, body: StrategyLabApply):
     """Put the lab's choice on a bot (the run's own, or `to_bot`; "Backtest this in the replay" and "Apply to bot"): the switches of `settings_for_choice`
     and, with `reset`, every other strategy field back at its default with the lab's numbers on top. One write, checked
     like Save (dry run first). The Trade list, PAPER/LIVE, name and per-stock settings stay. No order is placed."""
-    job, _rows = _lab_job_or_404(job_id)
+    job = _lab_saved_or_404(job_id)
     bot = int(body.to_bot or job.get("bot") or 1)
     desk = str(bot)
     eng = _desk_engine(desk)
