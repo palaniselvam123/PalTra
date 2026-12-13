@@ -2572,7 +2572,7 @@ spinning top), body and range) / Matched / Call columns
   stocks together, at most `MAX_STOCKS` 50; `uses_wallet` / `day_guard` off, no hand-offs, no 52-week levels), `step` `EXACT`
   = the backtest's 10-second grid (`tests/test_walk_forward.py` checks the same P&L as a plain ReplayEngine day) or `FAST` =
   20-second steps while a trade is open or an order waits (each minute's open and both extremes still walked) and whole
-  minutes while flat. **Parallel**: a spawn `ProcessPoolExecutor` (`default_workers`: every CPU but one, half in market
+  minutes while flat. **Parallel**: a spawn `ProcessPoolExecutor` (`default_workers` / `max_workers`: every CPU but one, half in market
   hours; `os.nice`), each worker with its own throw-away SQLite book (`SMA_DATABASE_URL` per pid in a temp folder, removed
   after), the tapes (day cache, `strategy_lab.load_tape` on `_history_broker()`; Nifty when a candidate reads it) handed over
   in one temp file, Groww's tick sizes and the real `SCAN_HISTORY_FILE` passed on. The table `net[candidate][day]` (P&L
@@ -2851,6 +2851,21 @@ spinning top), body and range) / Matched / Call columns
   (`active_scanner.paused`) stops the monitor's scoring and Groww history fill, Scalp alerts
   and the most-active scan (background and manual). The page stops its 10 s monitor poll,
   the Scan buttons and the 30-minute auto-rescan while paused.
+- `backend/memory_guard.py` – **Memory guard** (bookkeeping only, no order path; the bots never ask here; owner's case of
+  13 Dec: pritra was killed at its 4 GB by a big Strategy lab run, a walk-forward search and a backtest together). Reads
+  Linux's `MemAvailable` (unknown on a Mac or with `MEMORY_GUARD=off` = nothing waits) and always leaves `FLOOR_MB` 600 (15 %
+  of a small machine). `wait_for_room(need_mb, what, timeout, on_wait, stopped)`: a heavy step waits until it fits, else
+  `NoRoom` in plain words; what it asks (`asked_mb`) is what the walk-forward search reads to **make way** (`low` →
+  `feed_pool` holds, the replays on the way finish, `make_way` ends the worker processes, stays aside `PAUSE_SEC` 20 s and
+  opens as many as fit again; the note says "Paused…"). Who asks: a walk-forward search (`WORKER_MB` + the candles per
+  worker, waits as long as needed), a backtest before it loads (`replay.BACKTEST_MB` 250 + 2 a stock, `MEMORY_WAIT_SEC` 10
+  min; `ReplayInfo.waiting` on the replay bar), opening a Strategy lab run (40 s, then 503) and its search process (120 s).
+  Walk-forward leaves one CPU free (`max_workers` = CPUs − 1; two workers took both of pritra's).
+- `backend/lab_rows.py` – Strategy lab trades in little memory: `load` reads the saved file a row at a time and keeps one copy
+  of each number, name and [minute, price] pair (`Sharer`, also used while a run reads): the owner's 86,166-trade run takes
+  0.6 GB instead of 2.1, the rows equal. Kept trades are read-only, so never change one in place. `StrategyLab.drop_trades`
+  keeps the `KEEP_LOADED_RUNS` 3 runs used last, `KEEP_LOADED_ROWS` 60,000 trades in all (the open one always stays); runs
+  opened used to stay in memory until a restart. `trades_of` is called in a thread (`main._lab_job_or_404`).
 - `backend/lab_worker.py` – Strategy lab search process: "Find the best" / "Try every indicator" (`strategy_lab.recommend`,
   hundreds of `evaluate` calls in pure Python) used to run in a thread of the server's own process and froze the bots and
   every page for minutes (owner's case of 13 Dec). `POST /api/strategy-lab/{id}/recommend` now runs it in one `spawn` worker

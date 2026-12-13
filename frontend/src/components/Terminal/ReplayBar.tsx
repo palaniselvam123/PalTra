@@ -683,7 +683,9 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
         {info?.status === "LOADING" ? (
           <span className="flex items-center gap-2 text-sm text-violet-100">
             <Loader2 size={14} aria-hidden className="animate-spin" />
-            {info.pick_rule?.kind !== "AUTOARM"
+            {info.waiting
+              ? `Starts by itself soon — ${info.waiting}`
+              : info.pick_rule?.kind !== "AUTOARM"
               ? `Loading Groww candles… ${info.loaded}/${info.total} stocks`
               : info.finding
                 ? `Finding the minute each stock would have been armed — ${info.finding} (stops once the day's picks are full). Trading starts once every arm minute is found; each stock then trades from its own minute`

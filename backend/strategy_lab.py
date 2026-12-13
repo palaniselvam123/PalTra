@@ -48,6 +48,7 @@ import json
 import logging
 import math
 import os
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -68,6 +69,7 @@ import indicator_lib
 import flow_exit
 import fresh_entry
 import indicators
+import lab_rows
 import level_check
 import macd
 import opening_range
@@ -99,6 +101,9 @@ TAPE_DAYS = max(WARMUP_DAYS, sessions_need(opening_range.LOOKBACK + 1)[0])
 MAX_STOCKS = 250
 MAX_RANGE_DAYS = 45
 KEEP_JOBS = 20
+#: Opened runs kept in memory (the last used; StrategyLab.drop_trades). They used to stay until a restart.
+KEEP_LOADED_RUNS = 3
+KEEP_LOADED_ROWS = 60_000
 FIRST_ENTRY = dt.time(9, 20)
 SESSION_END = dt.time(15, 30)
 #: Trades the evaluate answer carries (the newest first beyond this are left out; the totals count every one).
@@ -2645,7 +2650,8 @@ class StrategyLab:
     def __init__(self) -> None:
         self.jobs: list[dict] = []
         self.current: dict | None = None
-        self._trades: dict[str, list[dict]] = {}
+        self._trades: dict[str, list[dict]] = {}  # last used last
+        self._loading = threading.Lock()
         self._task: asyncio.Task | None = None
         self._stop = False
         self._load()
@@ -2672,29 +2678,44 @@ class StrategyLab:
             log.warning("strategy lab: could not save the jobs: %s", exc)
 
     def trades_of(self, job_id: str) -> list[dict] | None:
-        if job_id in self._trades:
-            return self._trades[job_id]
-        try:
-            with gzip.open(_trades_path(job_id), "rt") as fh:
-                rows = json.load(fh)
-        except (OSError, ValueError):
-            return None
-        if isinstance(rows, list):
-            self._trades[job_id] = rows
+        """The run's trades, from memory or its file (call it in a thread: a big run takes seconds to read)."""
+        with self._loading:  # two requests at once read the file once
+            rows = self._trades.pop(job_id, None)
+            if rows is not None:
+                self._trades[job_id] = rows
+                return rows
+            self.drop_trades()  # make room first, so two big runs are never in memory together
+            try:
+                rows = lab_rows.load(_trades_path(job_id))
+            except (OSError, ValueError):
+                return None
+            if rows is not None:
+                self._trades[job_id] = rows
+                self.drop_trades(keep=job_id)
             return rows
-        return None
+
+    def loaded(self, job_id: str) -> bool:
+        return job_id in self._trades
+
+    def drop_trades(self, keep: str | None = None, budget: int = KEEP_LOADED_ROWS) -> None:
+        """Runs kept in memory: the few used last, KEEP_LOADED_ROWS trades in all. The one named always stays. They are
+        read from their files again when opened."""
+        left, count = budget, 0
+        for job_id in reversed(list(self._trades)):
+            rows = self._trades.get(job_id) or []
+            left, count = left - len(rows), count + 1
+            if job_id != keep and (left < 0 or count > KEEP_LOADED_RUNS):
+                self._trades.pop(job_id, None)
 
     def _keep_trades(self, job_id: str, rows: list[dict]) -> None:
         self._trades[job_id] = rows
+        self.drop_trades(keep=job_id)
         try:
             _data_dir().mkdir(parents=True, exist_ok=True)
             with gzip.open(_trades_path(job_id), "wt") as fh:
                 json.dump(rows, fh)
         except OSError as exc:
             log.warning("strategy lab: could not save the trades: %s", exc)
-        # keep memory small: only the newest few jobs stay loaded
-        for old in list(self._trades)[:-3]:
-            self._trades.pop(old, None)
 
     # -- views
     @property
@@ -2718,11 +2739,10 @@ class StrategyLab:
         """The trades a cut-short run had kept: the part file while it read, else the table a Stop saved."""
         for path in (_part_path(job_id), _trades_path(job_id)):
             try:
-                with gzip.open(path, "rt") as fh:
-                    rows = json.load(fh)
+                rows = lab_rows.load(path)
             except (OSError, ValueError):
                 continue
-            if isinstance(rows, list):
+            if rows is not None:
                 return rows
         return []
 
@@ -2756,7 +2776,7 @@ class StrategyLab:
         days = [dt.date.fromisoformat(d) for d in job.get("days") or []]
         if not days:
             raise ValueError("This run has no days saved.")
-        rows = self._part_rows(job_id) if job.get("read") else []
+        part = bool(job.get("read"))
         if not job.get("read"):
             job["read"] = []  # saved before progress was kept: read every stock again
         job.update(status="RUNNING", finished_at=None, why=None, errors=[], app_version=_version(),
@@ -2766,7 +2786,7 @@ class StrategyLab:
         self._stop = False
         self._save()
         names = list(job.get("symbols") or [])
-        self._task = asyncio.create_task(self._run(job, names, days, cfg_for, fetch, wait, pick_rule, rows=rows))
+        self._task = asyncio.create_task(self._run(job, names, days, cfg_for, fetch, wait, pick_rule, part=part))
         return job
 
     def delete(self, job_id: str) -> bool:
@@ -2893,11 +2913,14 @@ class StrategyLab:
         return tapes, picks
 
     async def _run(
-        self, job: dict, names: list[str], days: list[dt.date], cfg_for, fetch, wait, rule=None, rows: list[dict] | None = None,
+        self, job: dict, names: list[str], days: list[dt.date], cfg_for, fetch, wait, rule=None, part: bool = False,
     ) -> None:
         first = days[0] - dt.timedelta(days=TAPE_DAYS)
         last = days[-1]
-        rows = list(rows or [])
+        rows: list[dict] = []
+        share = lab_rows.Sharer()  # a big run's trades in a quarter of the memory
+        if part:  # resumed: the trades of the stocks already read
+            rows = await asyncio.to_thread(self._part_rows, job["id"])
         job.setdefault("read", [])
         saved_at = time.monotonic()
         settings: dict | None = None
@@ -2936,7 +2959,7 @@ class StrategyLab:
                     else:
                         tape = await load_tape(name, first, last, fetch)
                         got, s = await asyncio.to_thread(analyze_stock, name, tape, cfg, days)
-                    rows.extend(got)
+                    rows.extend(await asyncio.to_thread(share.rows, got))
                     if settings is None:
                         settings = s
                         choice = choice_from_cfg(cfg)
