@@ -42,3 +42,32 @@ def test_missing_fields_are_zero():
         "cnc_balance_available": 0.0,
         "net_margin_used": 0.0,
     }
+
+
+def test_desk_shows_growws_own_balance(monkeypatch):
+    """Groww's app shows "Stocks, F&O balance" = cash less the margin open trades block (15 Dec: 19,026.52 cash,
+    1,194.19 blocked, 17,832.33 shown). The desk passes that figure on, to the paisa."""
+    import asyncio
+
+    from app.services import groww_funds, manual_desk
+
+    raw = {
+        "clear_cash": 19026.52,
+        "net_margin_used": 1194.19,
+        "equity_margin_details": {"cnc_balance_available": 17832.33, "mis_balance_available": 17832.33},
+    }
+
+    async def funds():
+        return {"connected": True, "funds": parse_margin_payload(raw), "error": None}
+
+    async def summary(_account):
+        return {"balance": 100000.0, "open_exposure": 0.0, "unrealised": 0.0}
+
+    from app.services import trade_ledger
+
+    monkeypatch.setattr(groww_funds, "groww_desk_funds", funds)
+    monkeypatch.setattr(trade_ledger, "get_account_summary", summary)
+    snap = asyncio.run(manual_desk.margin_snapshot())
+    assert snap["groww_balance"] == 17832.33
+    assert snap["clear_cash"] == 19026.52
+    assert snap["net_margin_used"] == 1194.19
