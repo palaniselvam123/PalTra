@@ -122,7 +122,9 @@ export function WalletChip({ className }: { className?: string }) {
 
   const active = w?.active ?? false;
   // Real money read from Groww this session (a failed read is never shown as zero).
-  const growwCash = groww?.account.funds_source === "groww" ? groww.account.clear_cash ?? null : null;
+  // Groww's own "Stocks, F&O balance" to the paisa (cash less the margin open trades block), as its app shows it.
+  const growwCash =
+    groww?.account.funds_source === "groww" ? groww.account.groww_balance ?? groww.account.clear_cash ?? null : null;
   return (
     <>
       <button
@@ -130,7 +132,7 @@ export function WalletChip({ className }: { className?: string }) {
         onClick={() => setOpen(true)}
         title={
           (active ? "Practice wallet of the PAPER bots: free balance and loan" : "Load practice money for the PAPER bots") +
-          (growwCash != null ? `. Groww: real cash balance, read at ${groww?.at}` : "")
+          (growwCash != null ? `. Groww: Stocks, F&O balance, read at ${groww?.at}` : "")
         }
         className={clsx(
           "inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 text-left leading-tight ring-1 ring-inset hover:bg-white/5",
@@ -151,13 +153,13 @@ export function WalletChip({ className }: { className?: string }) {
             <span className="block font-mono text-xs font-semibold tabular-nums text-slate-100">
               {short(w.available)}
               {w.loan > 0 ? <span className="ml-1 text-amber-300">· loan {short(w.loan)}</span> : null}
-              {growwCash != null ? <span className="ml-1 text-emerald-300">· {short(growwCash)}</span> : null}
+              {growwCash != null ? <span className="ml-1 text-emerald-300">· {inr(growwCash)}</span> : null}
             </span>
           </span>
         ) : growwCash != null ? (
           <span>
             <span className="block text-[9px] uppercase tracking-[0.08em] text-slate-500">Groww</span>
-            <span className="block font-mono text-xs font-semibold tabular-nums text-emerald-300">{short(growwCash)}</span>
+            <span className="block font-mono text-xs font-semibold tabular-nums text-emerald-300">{inr(growwCash)}</span>
           </span>
         ) : (
           <span className="text-xs font-semibold text-sky-300">Add money</span>
@@ -277,8 +279,12 @@ function GrowwAccount({ groww }: { groww: GrowwFunds | null }) {
         <span className="text-slate-400">read {groww?.at}</span>
       </div>
       <dl className="grid grid-cols-2 gap-x-4 gap-y-1">
-        <dt className="text-slate-400">Cash balance</dt>
-        <dd className="text-right font-mono font-semibold text-slate-100">{inr(a.clear_cash)}</dd>
+        <dt className="text-slate-400">Stocks, F&amp;O balance</dt>
+        <dd className="text-right font-mono font-semibold text-slate-100">{inr(a.groww_balance ?? a.clear_cash)}</dd>
+        <dt className="text-slate-400">Cash</dt>
+        <dd className="text-right font-mono text-slate-200">{inr(a.clear_cash)}</dd>
+        <dt className="text-slate-400">Margin blocked by open trades</dt>
+        <dd className="text-right font-mono text-slate-200">{a.net_margin_used == null ? "—" : inr(a.net_margin_used)}</dd>
         <dt className="text-slate-400">Intraday (MIS) margin available</dt>
         <dd className="text-right font-mono text-slate-200">{a.mis_balance_available == null ? "—" : inr(a.mis_balance_available)}</dd>
       </dl>

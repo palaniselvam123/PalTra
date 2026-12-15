@@ -441,6 +441,9 @@ export type DeskAccount = AccountSummary & {
   funds_error?: string | null;
   clear_cash?: number | null;
   mis_balance_available?: number | null;
+  /** Groww's own "Stocks, F&O balance": cash less the margin open trades block. */
+  groww_balance?: number | null;
+  net_margin_used?: number | null;
 };
 
 export type DeskPosition = {

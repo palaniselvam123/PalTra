@@ -171,6 +171,8 @@ async def margin_snapshot() -> dict:
         "funds_error": None,
         "clear_cash": None,
         "mis_balance_available": None,
+        "groww_balance": None,
+        "net_margin_used": None,
     }
     info = await groww_desk_funds()
     snapshot["groww_connected"] = info["connected"]
@@ -186,6 +188,9 @@ async def margin_snapshot() -> dict:
             "funds_source": "groww",
             "clear_cash": cash,
             "mis_balance_available": mis,
+            # Groww's own "Stocks, F&O balance" (its app's figure): cash less the margin open trades block.
+            "groww_balance": float(funds.get("cnc_balance_available", cash)),
+            "net_margin_used": float(funds.get("net_margin_used", 0.0)),
             "balance": cash,
             "equity": round(cash + summary["unrealised"], 2),
             "max_leverage": 1,
