@@ -74,7 +74,7 @@ export function StockSafetyNet() {
   const live = data?.mode === "LIVE";
 
   /** A row whose numbers can be put on the stock: a net that beat holding, on a practice bot, not saved yet. */
-  const usable = (r: StockNetRow) => Boolean(r.pick && !live && r.pick.diff > 0 && saved[r.symbol] !== "Saved");
+  const usable = (r: StockNetRow) => Boolean(r.pick && !live && r.pick.diff > 0 && !saved[r.symbol]?.startsWith("Saved"));
   const ruleText = (rule: NonNullable<StockNetRow["pick"]>["rule"]) =>
     `net from +${inr(rule.start, 0)}, keep ${rule.keep} %` +
     (rule.start2 > 0 ? `, then ${rule.keep2} % from +${inr(rule.start2, 0)}` : "") +
@@ -114,20 +114,42 @@ export function StockSafetyNet() {
   const saveOne = async (r: StockNetRow) => {
     if (!data || !r.pick) return;
     const rule = r.pick.rule;
+    const values = {
+      stock_day_net: true,
+      stock_day_net_start: rule.start,
+      stock_day_net_keep: rule.keep,
+      stock_day_net_start2: rule.start2 > 0 ? rule.start2 : 0,
+      stock_day_net_keep2: rule.start2 > 0 ? rule.keep2 : 75,
+      stock_day_loss: rule.stop,
+    };
     try {
       await smaApi.saveStockConfigOn(data.bot as ArmTarget, r.symbol, {
         // The stock's whole day, as this card measures it (backend stock_day_net.py): closed and done for the day.
-        stock_day_net: true,
-        stock_day_net_start: rule.start,
-        stock_day_net_keep: rule.keep,
-        stock_day_net_start2: rule.start2 > 0 ? rule.start2 : 0,
-        stock_day_net_keep2: rule.start2 > 0 ? rule.keep2 : 75,
-        stock_day_loss: rule.stop,
+        ...values,
         // The per-trade net and loss limit this card used to save measured one trade only: switched off.
         target_net: false,
         trade_loss_rs: 0,
       });
-      setSaved((s) => ({ ...s, [r.symbol]: "Saved" }));
+      // Note the days these numbers were learned from (stock_net_learned.py), shown next to the stock in Settings.
+      const days = (r.day_rows ?? []).map((d) => d.day).sort();
+      let note = "";
+      if (days.length) {
+        try {
+          await smaApi.noteStockNetLearned({
+            bot: data.bot,
+            symbol: r.symbol,
+            first: days[0],
+            last: days[days.length - 1],
+            days: r.days,
+            source: data.source,
+            runs: data.runs,
+            values,
+          });
+        } catch {
+          note = " (the learned-from days were not noted)";
+        }
+      }
+      setSaved((s) => ({ ...s, [r.symbol]: "Saved" + note }));
     } catch (e: unknown) {
       setSaved((s) => ({ ...s, [r.symbol]: e instanceof Error ? e.message : "Could not save" }));
     }
@@ -397,7 +419,7 @@ export function StockSafetyNet() {
                       </td>
                       <td className="whitespace-nowrap">
                         {saved[r.symbol] ? (
-                          <span className={saved[r.symbol] === "Saved" ? "text-profit" : "text-loss"}>{saved[r.symbol]}</span>
+                          <span className={saved[r.symbol].startsWith("Saved") ? "text-profit" : "text-loss"}>{saved[r.symbol]}</span>
                         ) : (
                           <button
                             type="button"
