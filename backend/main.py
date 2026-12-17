@@ -142,6 +142,7 @@ import stop_handoff as stop_handoff_mod
 import stop_plan as stop_plan_mod
 import decel_guard as decel_mod
 import open_lock
+import open_lock_best
 import recovery as recovery_mod
 import fade_unarm
 import trend_trade
@@ -6971,6 +6972,41 @@ async def handoffs(
 async def open_pnl_replays(bot: int = Query(1, ge=1, le=6)):
     """A bot's replay runs that have an open P&L log (newest first). Read-only."""
     return {"bot": bot, "runs": await asyncio.to_thread(open_pnl_log.replay_runs, bot)}
+
+
+def _open_lock_days(desk: str, source: str, run: int | None, days: int) -> list[dict]:
+    """Past days of one desk's open trades, minute by minute, for the open-profit lock's search
+    (open_lock_best.day_from_points): its market days (the newest `days`), or one backtest run's days. A DB read."""
+    out = []
+    if source == "replay":
+        for d in open_pnl_log.replay_days(int(run)):
+            got = open_lock_best.day_from_points(d["day"], open_pnl_log.replay_points(int(run), d["day"]))
+            if got:
+                out.append(got)
+        return out
+    for d in reversed(open_pnl_log.days(desk, limit=days)):
+        got = open_lock_best.day_from_points(d["day"], open_pnl_log.points(d["day"], desk))
+        if got:
+            out.append(got)
+    return out
+
+
+@app.get("/api/open-lock/best")
+async def open_lock_find_best(
+    desk: str = Query("1", pattern=r"^([1-5]|research)$"),
+    source: Literal["market", "replay"] = "market",
+    run: int | None = Query(None, ge=1, description="Backtest run id (source=replay)"),
+    days: int = Query(30, ge=5, le=120, description="Market days to read (source=market)"),
+    judge: Literal["MOST", "SAFEST", "BALANCED"] = "BALANCED",
+):
+    """Find the best numbers for a bot's open-profit lock (open_lock_best.best): many sets of the start, keep % and a
+    second step played minute by minute on the bot's open trades of past days (its market days or one backtest run),
+    against the days as they were played. Read-only: nothing is saved or ordered."""
+    if source == "replay" and run is None:
+        raise HTTPException(400, "Pick a backtest run.")
+    got = await asyncio.to_thread(_open_lock_days, desk, source, run, days)
+    out = await asyncio.to_thread(open_lock_best.best, got, judge)
+    return {"source": source, "run": run, "desk": desk, **out}
 
 
 @app.get("/api/open-pnl/replay/{run_id}")

@@ -19,6 +19,7 @@ import { ChevronDown, Search } from "lucide-react";
 import { SETTING_LABELS } from "@/lib/settingLabels";
 import { TslCalculator } from "@/components/Settings/TslCalculator";
 import { BasketStopCalculator } from "@/components/Settings/BasketStopCalculator";
+import { OpenLockBest } from "@/components/Settings/OpenLockBest";
 import { BB_EXITS, CANDLE_MINUTES, EXIT_CANDLE_MINUTES, SLOPE_MINUTES, currentDesk, smaApi, type BbExit, type CandleMinutes, type SmaConfig } from "@/lib/smaApi";
 import { crossExitOn, exitOrder, noExitOn, strategyNotes, type StrategyNote } from "@/lib/strategyChecks";
 
@@ -3766,6 +3767,18 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                     ).toLocaleString("en-IN")}
                     ; falling back to it closes the open trades.
                   </p>
+                ) : null}
+                {currentDesk() !== "mcx" ? (
+                  <OpenLockBest
+                    desk={currentDesk()}
+                    onUse={(r) => {
+                      set("open_lock", true);
+                      set("open_lock_start", String(r.start));
+                      set("open_lock_keep", String(r.keep));
+                      set("open_lock_start2", String(r.start2));
+                      set("open_lock_keep2", String(r.keep2));
+                    }}
+                  />
                 ) : null}
               </div>
               {currentDesk() !== "research" && currentDesk() !== "mcx" && (

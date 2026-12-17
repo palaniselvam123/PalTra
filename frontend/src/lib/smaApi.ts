@@ -2629,6 +2629,9 @@ export type StockNetBest = {
 };
 export type SafetyNetSet = BestSet<SafetyNetRule>;
 export type SafetyNetBest = BestNumbers<SafetyNetRule>;
+/** The open-profit lock's numbers (open_lock_best.py): start ₹, keep %, second step ₹ (0 = none), keep %. */
+export type OpenLockRule = { start: number; keep: number; start2: number; keep2: number };
+export type OpenLockBest = BestNumbers<OpenLockRule> & { desk: string };
 export type DayTslBest = BestNumbers<DayTslRuleSet>;
 
 export interface SafetyNetTry {
@@ -4574,6 +4577,12 @@ export const smaApi = {
     const params = new URLSearchParams();
     for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null) params.set(k, String(v));
     return request<SafetyNetBest>(`/api/bots/guard/try-best?${params}`, undefined, 60000);
+  },
+  /** Many sets of a bot's open-profit lock numbers played on its past open trades, best first by `judge` (read-only). */
+  findOpenLock: (q: { desk: string; source: "market" | "replay"; run?: number; days?: number; judge: SafetyNetJudge }) => {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null) params.set(k, String(v));
+    return request<OpenLockBest>(`/api/open-lock/best?${params}`, undefined, 120000, false);
   },
   /** Many sets of the day trailing stop's numbers (₹) played on the same past days, best first by `judge` (read-only). */
   findDayTsl: (q: { source: "market" | "replay"; run?: number; days?: number; judge: SafetyNetJudge }) => {

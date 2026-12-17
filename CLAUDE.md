@@ -359,6 +359,16 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   halt; the lock starts again on new trades). A trade closing on its own takes its part out of the best (`Tracker`), so one
   trade booking its profit never closes the rest. The best is memory only. `books`-level note in the state's
   `open_lock_note`. Not the all-bots profit safety net (closed + open of every bot, halts them).
+  **Find the best numbers** (`backend/open_lock_best.py`, read-only; owner's request: the Bots page's safety-net search for
+  this lock): the bot's own open trades per minute from the open P&L log (a backtest run's `replay_pnl`, or the desk's
+  market days' `open_pnl`; `day_from_points`, a trade = symbol, side and entry) are played as `_watch_open_lock` plays them
+  (`_Day.series`: a trade closing by itself takes its part out of the best, flat = the lock starts again); the first minute
+  at or under the kept % closes the trades then open at that minute's P&L (their own result = the last P&L the log saw),
+  they leave the day, and the lock starts again on later trades (at most `MAX_FIRES` 8 a day). `best` tries starts from
+  the days' best open profit (`all_bots_guard._levels`), `BEST_KEEPS`, a second step at `BEST_STEP2_X` × the start with
+  a higher keep, ranked and picked by `all_bots_guard._best_out` against the days as played. `GET /api/open-lock/best?desk=
+  1-5|research&source=replay|market&run=&days=&judge=`. UI: `components/Settings/OpenLockBest.tsx` under the lock's boxes
+  (the shared `SafetyNetBest.BestNumbersPanel`; "Use these" fills the boxes and ticks the lock on, Save applies).
 - `backend/order_gate.py` – **Simple order-flow check** (owner's request: the waiting / executed settings were hard to set
   up together; a separate plain card, the old settings untouched; `og_entry_exec` / `og_entry_exec_pct` 60, `og_entry_wait` /
   `og_entry_wait_pct` 60, `og_exit_exec` / `og_exit_exec_pct` 45, `og_exit_wait` / `og_exit_wait_pct` 45, all off, % 1-99;

@@ -88,9 +88,12 @@ export function DayTslBest({ source, run, days, onUse }: { source: "market" | "r
 }
 
 /** The shared panel: Best by, Work it out, the three picks and the best sets, with "Use these" on each. */
-function BestNumbersPanel<R>({
+export function BestNumbersPanel<R>({
   tag,
   what,
+  on = "the same days as above",
+  against = "holding every trade to the close",
+  useNote = " and shows that set day by day below, next to holding every trade to the close",
   ready,
   load,
   describe,
@@ -100,6 +103,12 @@ function BestNumbersPanel<R>({
 }: {
   tag: string;
   what: string;
+  /** What the sets are played on, in words (default: "the same days as above"). */
+  on?: string;
+  /** What is compared with, in words (default: "holding every trade to the close"). */
+  against?: string;
+  /** What "Use these" does besides filling the form. */
+  useNote?: string;
   ready: boolean;
   load: (judge: SafetyNetJudge) => Promise<BestNumbers<R>>;
   describe: (rule: R) => string;
@@ -161,22 +170,22 @@ function BestNumbersPanel<R>({
         </button>
       </div>
       <p className="mt-1 text-xs text-slate-400">
-        Tries many sets of the numbers ({what}) on the same days as above,
-        minute by minute, and shows the best. Sets that would never have switched on are left out: they are the same as holding. &quot;Use these&quot; fills the form and shows that set day by day below,
-        next to holding every trade to the close; press Save to apply.
+        Tries many sets of the numbers ({what}) on {on},
+        minute by minute, and shows the best. Sets that would never have switched on are left out: they are the same as holding. &quot;Use these&quot; fills the form{useNote};
+        press Save to apply.
       </p>
       {error ? <p className="mt-2 text-xs text-rose-300">{error}</p> : null}
       {best?.note ? <p className="mt-2 text-xs text-amber-200">{best.note}</p> : null}
       {best && hold && !best.note ? (
         <>
           <p className="mt-2 text-sm text-slate-200">
-            Tried {best.tried.toLocaleString("en-IN")} sets on {best.days} days. Holding every trade to the close made{" "}
+            Tried {best.tried.toLocaleString("en-IN")} sets on {best.days} days. {against.charAt(0).toUpperCase() + against.slice(1)} made{" "}
             <b className="font-mono">{inr(hold.total)}</b> (worst day <span className="font-mono">{inr(hold.worst)}</span>, {hold.losing_days} losing day
             {hold.losing_days === 1 ? "" : "s"}).
           </p>
           {!best.beats_hold ? (
             <p className="mt-1 rounded-md border border-amber-400/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-100">
-              On these days no set of numbers made more than holding every trade to the close: every set that closed a day early gave
+              On these days no set of numbers made more than {against}: every set that closed a day early gave
               money back. The picks below still show which numbers cost the least, and &quot;Smallest loss&quot; how much would have been
               saved on the worst day.
             </p>
