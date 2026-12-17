@@ -12,12 +12,14 @@ orders) and a resting exchange SL for the ATR stop.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import datetime as dt
 import math
 import os
 import random
 import sqlite3
 import time
+import uuid
 import zlib
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo
@@ -88,6 +90,58 @@ def _intraday_row(row: dict) -> bool:
 
 class GrowwOrderRejected(RuntimeError):
     """Groww did not accept the order. Nothing should be booked locally."""
+
+
+class OrderUnknown(RuntimeError):
+    """place_order raised without a clear answer from Groww (a timeout, a lost connection, a server error): the order
+    may or may not be working on Groww. It carries the order's own reference id (`ref`), so it can be looked up
+    (`GrowwClient.find_order`). Callers must treat it as "unknown", never as "not placed"."""
+
+    def __init__(self, message: str, ref: str) -> None:
+        super().__init__(message)
+        self.ref = ref
+
+
+#: The reference id the caller already wrote down for the order it is sending now (StrategyEngine._place_live keeps it
+#: in its unknown-orders file first, so a crash while sending can still find the order). Empty = make a new one.
+ORDER_REF: contextvars.ContextVar[str] = contextvars.ContextVar("groww_order_ref", default="")
+
+
+def new_order_ref() -> str:
+    """Our own reference id for one Groww order (growwapi 1.5.0 `place_order(order_reference_id=...)`, looked up again
+    with `get_order_status_by_reference`). 16 letters / digits; the SDK's own default is a random 8-digit number."""
+    return "PT" + uuid.uuid4().hex[:14].upper()
+
+
+def _answered_refusal(exc: BaseException) -> bool:
+    """True when Groww itself answered "no" to a place_order (bad request, login expired, rate limit, a refusal body):
+    the order was not placed. A timeout, a 5xx or anything that is not Groww's own answer is not a refusal: the order
+    may have gone in."""
+    try:
+        from growwapi.groww.exceptions import GrowwAPIException, GrowwAPITimeoutException
+    except Exception:  # noqa: BLE001 - no SDK installed: nothing can be called a clear refusal
+        return False
+    if not isinstance(exc, GrowwAPIException) or isinstance(exc, GrowwAPITimeoutException):
+        return False
+    code = str(getattr(exc, "code", "") or "")
+    return not code.startswith("5")
+
+
+def _not_found(exc: BaseException) -> bool:
+    """Groww answered that no order has this reference id (a read that worked, with the answer "none")."""
+    try:
+        from growwapi.groww.exceptions import GrowwAPINotFoundException
+        if isinstance(exc, GrowwAPINotFoundException):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    code = str(getattr(exc, "code", "") or "")
+    text = str(exc).lower()
+    if code == "404":
+        return True
+    return type(exc).__name__.startswith("GrowwAPI") and any(
+        word in text for word in ("not found", "no such order", "does not exist", "no order found")
+    )
 
 
 def _status_and_price(data: dict) -> tuple[str, float | None]:
@@ -237,6 +291,7 @@ class OrderAck:
     status: str
     fill_price: float | None = None
     message: str = ""
+    ref: str = ""  # our order_reference_id (StrategyEngine._place_live)
 
 
 @dataclass
@@ -1066,16 +1121,11 @@ class GrowwClient:
                 return None
         return total
 
-    async def closed_price(self, symbol: str, direction: str) -> float | None:
-        """Groww's average closing price today for a `direction` MIS position (read-only).
-
-        A long is closed by sells, a short by buys. In Groww's positions book `debit_*` is the sold side and
-        `credit_*` the bought side (shares debited from / credited to the account; owner's ADANIENSOL case of 8 Dec:
-        `debit_price` 1,324.90 was the short's own sell while the price stood at 1,331-1,339, so the stop's buy
-        was booked at the entry's price and a loss showed as +0.10). The plain buy / sell names are read first.
-        Used to book an exit someone else made (Groww's own square-off, a sell in the app)
-        at its real price. None when the book cannot be read or has no such leg.
-        """
+    async def closed_leg(self, symbol: str, direction: str) -> tuple[int, float] | None:
+        """Groww's MIS closing side for a `direction` position today, all trades together: (shares, their average
+        price). A long is closed by sells, a short by buys. In Groww's positions book `debit_*` is the sold side and
+        `credit_*` the bought side (owner's ADANIENSOL case of 8 Dec); the plain buy / sell names are read first.
+        None when the book cannot be read or has no such leg. Read-only."""
         if self.mode != "LIVE":
             return None
         try:
@@ -1084,8 +1134,10 @@ class GrowwClient:
             self.last_error = str(exc)[:200]
             return None
         want = (symbol or "").upper()
-        keys = ("sell_price", "sell_average_price", "debit_price") if direction == "LONG" else (
-            "buy_price", "buy_average_price", "credit_price")
+        if direction == "LONG":
+            pairs = (("sell_price", "sell_quantity"), ("sell_average_price", "sell_quantity"), ("debit_price", "debit_quantity"))
+        else:
+            pairs = (("buy_price", "buy_quantity"), ("buy_average_price", "buy_quantity"), ("credit_price", "credit_quantity"))
         for row in rows if isinstance(rows, list) else []:
             if not isinstance(row, dict):
                 continue
@@ -1094,11 +1146,23 @@ class GrowwClient:
                 continue
             if not _intraday_row(row):
                 continue
-            for key in keys:
-                price = _as_price(row.get(key))
-                if price is not None:
-                    return price
+            for pkey, qkey in pairs:
+                price = _as_price(row.get(pkey))
+                if price is None:
+                    continue
+                try:
+                    qty = int(float(row.get(qkey) or 0))
+                except (TypeError, ValueError):
+                    qty = 0
+                return qty, price
         return None
+
+    async def closed_price(self, symbol: str, direction: str) -> float | None:
+        """Groww's average closing price today for a `direction` MIS position (read-only): every closing leg of the
+        day together, so with more than one trade on the stock it is not one trade's price (see `closed_leg`).
+        Used to book an exit someone else made (Groww's own square-off, a sell in the app)."""
+        leg = await self.closed_leg(symbol, direction)
+        return leg[1] if leg else None
 
     async def _live_limit(self, symbol: str, side: str, qty: int, ltp: float, kind: str) -> OrderAck:
         buffer = get_settings().market_protection_pct / 100.0
@@ -1121,6 +1185,7 @@ class GrowwClient:
     ) -> OrderAck:
         server_role.refuse_orders("Groww order")
         sdk = self._require_sdk()
+        ref = ORDER_REF.get() or new_order_ref()
 
         def _place():
             kwargs = dict(
@@ -1133,17 +1198,56 @@ class GrowwClient:
                 order_type=order_type,
                 product="MIS",
                 price=float(price),
+                order_reference_id=ref,
             )
             if trigger is not None:
                 kwargs["trigger_price"] = float(trigger)
             return sdk.place_order(**kwargs, timeout=_ORDER_TIMEOUT_SEC)
 
-        raw = await run_bot_call(_place)
+        try:
+            raw = await run_bot_call(_place)
+        except Exception as exc:  # noqa: BLE001
+            if _answered_refusal(exc):
+                raise GrowwOrderRejected(str(exc) or "Groww refused the order") from exc
+            # No clear answer: the order may be working on Groww. Never "not placed".
+            raise OrderUnknown(str(exc) or type(exc).__name__, ref) from exc
         ack = _order_ack_from_response(raw)
         self._orders[ack.order_id] = _SimOrder(
             ack.order_id, side, qty, order_type, ack.status, ack.fill_price, trigger
         )
         return ack
+
+    async def find_order(self, ref: str) -> dict | None:
+        """The order placed with our reference id `ref` (read-only, `get_order_status_by_reference`).
+
+        A dict {order_id, status, price, filled} when Groww has it; None when Groww answered that no order has that
+        reference. Raises when the read itself failed (the state is still unknown)."""
+        sdk = self._require_sdk()
+
+        def _read():
+            raw = sdk.get_order_status_by_reference(segment="CASH", order_reference_id=ref, timeout=_ORDER_TIMEOUT_SEC)
+            return raw.get("payload", raw) if isinstance(raw, dict) else raw
+
+        try:
+            data = await run_bot_call(_read)
+        except Exception as exc:  # noqa: BLE001
+            if _not_found(exc):
+                return None
+            raise
+        if not isinstance(data, dict):
+            raise RuntimeError("Groww gave no order status for the reference")
+        order_id = str(data.get("groww_order_id") or data.get("order_id") or "").strip()
+        if not order_id:
+            # An answer without the order's id cannot be cancelled or followed: still unknown.
+            raise RuntimeError("Groww's answer for the reference carried no order id")
+        status, price = _status_and_price(data)
+        try:
+            filled = int(float(data.get("filled_quantity") or 0))
+        except (TypeError, ValueError):
+            filled = 0
+        if _remark(data):
+            self.order_remarks[order_id] = _remark(data)
+        return {"order_id": order_id, "status": status.upper(), "price": price, "filled": filled}
 
     def _apply_paper_position(self, symbol: str, side: str, qty: int, price: float) -> None:
         self._positions = [

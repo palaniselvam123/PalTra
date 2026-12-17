@@ -144,6 +144,7 @@ class Order:
     cancel_at: float | None = None
     dead_at: float | None = None
     triggered: bool = False
+    ref: str = ""  # order_reference_id sent with it
 
     @property
     def working(self) -> bool:
@@ -294,7 +295,8 @@ class FakeSdk:
         if self.clock.t < self.outage_until:
             raise ChaosError(f"{what}: Groww is not reachable")
 
-    def place_order(self, *, trading_symbol, transaction_type, quantity, order_type, price, trigger_price=None, **_kw):
+    def place_order(self, *, trading_symbol, transaction_type, quantity, order_type, price, trigger_price=None,
+                    order_reference_id=None, **_kw):
         self._enter("place_order")
         tag = TAG.get()
         symbol, side, qty = str(trading_symbol), str(transaction_type), int(quantity)
@@ -316,7 +318,7 @@ class FakeSdk:
             id=f"GW{self.ex.seq:05d}", symbol=symbol, side=side, qty=qty, kind="SL" if order_type == "SL" else "LIMIT",
             price=float(price), trigger=float(trigger_price) if trigger_price is not None else None,
             status="TRIGGER_PENDING" if order_type == "SL" else "NEW", tag=tag, placed_at=self.clock.t,
-            delay=self.rng.uniform(0.0, 0.4),
+            delay=self.rng.uniform(0.0, 0.4), ref=str(order_reference_id or ""),
         )
         self.ex.orders[o.id] = o
         note = ""
@@ -407,6 +409,20 @@ class FakeSdk:
         if o is None:
             raise ChaosError("get_order_status: no such order")
         return {"groww_order_id": o.id, "order_status": o.status, "filled_quantity": o.filled, "remark": o.remark}
+
+    def get_order_status_by_reference(self, *, order_reference_id, **_kw):
+        """growwapi 1.5.0's lookup by our own reference id. An unknown reference is Groww's 404 (the SDK's
+        GrowwAPINotFoundException); a failed read is a plain error."""
+        from growwapi.groww.exceptions import GrowwAPINotFoundException
+
+        self._enter("get_order_status_by_reference")
+        if self._roll("read_fail"):
+            raise ChaosError("get_order_status_by_reference: read timed out")
+        for o in self.ex.orders.values():
+            if o.ref and o.ref == str(order_reference_id):
+                return {"groww_order_id": o.id, "order_status": o.status, "filled_quantity": o.filled,
+                        "average_fill_price": o.average, "remark": o.remark, "order_reference_id": o.ref}
+        raise GrowwAPINotFoundException()
 
     def get_order_detail(self, *, groww_order_id, **_kw):
         self._enter("get_order_detail")
@@ -614,6 +630,9 @@ def _wipe_db() -> None:
         db.query(BotConfig).delete()
         db.commit()
     database.init_db()
+    from strategy_engine import lost_orders_path
+
+    lost_orders_path().unlink(missing_ok=True)  # a seed starts with no unknown orders from the one before
 
 
 def _new_engine(client, clock: Clock, alerts: list, status: str, log):

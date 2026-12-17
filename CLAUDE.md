@@ -3977,6 +3977,22 @@ price from the positions book, read-only), never at the stop trigger unless Grow
 - No new entry before `OPENING_BUFFER_END` (09:20) by any path (cross, Force, news / hand-off orders, Reverse).
 - Order-side Groww SDK calls carry `timeout=_ORDER_TIMEOUT_SEC` (8 s; positions 4 s); net quantity and closing price
   read only MIS rows (`_intraday_row`).
+- **A lost answer is "unknown", never "not placed"** (Dec 2026, the six simulator findings): every LIVE order carries
+  our own reference id (`groww_client.new_order_ref`, growwapi 1.5.0 `place_order(order_reference_id=)`; `ORDER_REF`).
+  `_live_order` raises `OrderUnknown(ref)` for anything but Groww's own clear refusal (`_answered_refusal`: a
+  `GrowwAPIException` that is not a timeout or 5xx). `StrategyEngine._place_live` writes the ref down first
+  (`_sending`, `lost_orders.json` next to the SMA DB, `LOST_ORDERS_FILE`), looks a lost answer up
+  (`GrowwClient.find_order` → `get_order_status_by_reference`; None = Groww's "not found"), and else records a
+  `LostOrder` (`_lost`, alert with a call: at once for a stop, after `LOST_ALERT_SEC` otherwise). While a stock has one,
+  `_lost_block` stops every new entry, stop cancel / exit and new stop on it; `_resolve_lost` (each pass, under the order
+  lock) settles it: found working → cancelled and confirmed; a filled entry is booked with its stop (`_book_entry`, the
+  booking half of `_open`); a filled exit closes (part of) its trade; a found stop becomes the trade's stop; "not found"
+  for `LOST_ABSENT_SEC` = never placed. After a restart the file's entries (unknown and in-flight) are loaded
+  (`restore_open_books` → `_lost_load`). An unfilled order is called cancelled only once Groww shows it finished
+  (`_cancel_confirmed`: CANCELLATION_REQUESTED is not finished); else `OrderStillWorking` → a `LostOrder`.
+  An exit made outside the bot is booked at that trade's own price (`_own_close_price`: Groww's day closing leg,
+  `GrowwClient.closed_leg`, minus today's earlier LIVE trades on the stock; else the stop trigger), never the day's
+  average. Tests: `tests/test_live_lost_orders.py`.
 
 **Broker fault simulator** (`backend/tests/groww_chaos.py`, `tests/test_live_chaos.py`; tests only, no network, no real
 order): a fake Groww (`Exchange` keeps the truth: orders, fills, the MIS position; `FakeSdk` is the SDK object under the
