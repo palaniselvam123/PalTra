@@ -26,10 +26,13 @@ import pyotp
 
 import server_role
 
+from order_refs import answered_refusal, new_order_ref, not_found, refusal_body
+
 from app.brokers.base import (
     BrokerAuthError,
     BrokerClient,
     BrokerOrderError,
+    BrokerOrderUnknown,
     OrderRequest,
     OrderResult,
     Quote,
@@ -514,9 +517,13 @@ class GrowwClient(BrokerClient):
     # ---- orders -------------------------------------------------------
 
     async def place_order(self, order: OrderRequest) -> OrderResult:
+        """Place one MIS order with our own reference id (`order.ref`, made here when blank). A lost or unclear answer
+        raises BrokerOrderUnknown (look it up with `find_order`); only Groww's clear refusal raises BrokerOrderError."""
         if server_role.no_orders():
             raise BrokerOrderError(server_role.no_orders_text())
         sdk = self._require_session()
+        ref = order.ref or new_order_ref()
+        order.ref = ref
         try:
             resp = await asyncio.wait_for(
                 asyncio.to_thread(
@@ -531,12 +538,18 @@ class GrowwClient(BrokerClient):
                     product="MIS",
                     price=order.price or 0.0,
                     trigger_price=order.trigger_price,
+                    order_reference_id=ref,
                     timeout=6,
                 ),
                 timeout=8,
             )
         except Exception as exc:  # noqa: BLE001
-            raise BrokerOrderError(f"Order placement failed for {order.symbol}: {exc}") from exc
+            if answered_refusal(exc):
+                raise BrokerOrderError(f"Order placement failed for {order.symbol}: {exc}") from exc
+            # A timeout, a server error code, a lost connection: the order may be working on Groww.
+            raise BrokerOrderUnknown(
+                f"Groww's answer to the {order.symbol} order was lost or unclear ({exc or type(exc).__name__})", ref
+            ) from exc
 
         data = resp.get("payload", resp) if isinstance(resp, dict) and "payload" in resp else resp
         if not isinstance(data, dict):
@@ -545,20 +558,48 @@ class GrowwClient(BrokerClient):
         # booked a desk fill for a request Groww refused.
         top_status = str(resp.get("status") or "") if isinstance(resp, dict) else ""
         if top_status.upper() == "FAILURE":
-            err = resp.get("error") if isinstance(resp, dict) else None
-            message = ""
-            if isinstance(err, dict):
-                message = str(err.get("message") or err.get("code") or "")
-            elif err:
-                message = str(err)
-            raise BrokerOrderError(message or "Groww refused the order.")
+            refused, message = refusal_body(resp)
+            if refused:
+                raise BrokerOrderError(message or "Groww refused the order.")
+            raise BrokerOrderUnknown(f"Groww answered {message or 'an error'} for {order.symbol}", ref)
         remark = str(_pick(data, "remark", "message", default="") or "")
+        order_id = str(_pick(data, "groww_order_id", "order_id", "orderId", default="") or "").strip()
+        status = str(_pick(data, "order_status", "status", default="") or "")
+        if not order_id and status.upper() not in ("REJECTED", "FAILED", "FAILURE", "CANCELLED"):
+            # A reply without an order id is not a refusal: the order may be working on Groww.
+            raise BrokerOrderUnknown(remark or f"Groww's reply for {order.symbol} carried no order id", ref)
         return OrderResult(
-            broker_order_id=str(_pick(data, "groww_order_id", "order_id", "orderId", default="") or ""),
-            status=str(_pick(data, "order_status", "status", default="") or ""),
+            broker_order_id=order_id,
+            status=status,
             filled_price=_pick(data, "average_fill_price", "filled_price"),
             message=remark,
         )
+
+    async def find_order(self, ref: str) -> dict | None:
+        """The order placed with our reference id (read-only). {order_id, status, price}; None when Groww answered
+        that no order has that reference. Raises when the read itself failed."""
+        sdk = self._require_session()
+        try:
+            raw = await asyncio.wait_for(
+                asyncio.to_thread(sdk.get_order_status_by_reference, segment=self.SEGMENT,
+                                  order_reference_id=ref, timeout=6),
+                timeout=8,
+            )
+        except Exception as exc:  # noqa: BLE001
+            if not_found(exc):
+                return None
+            raise BrokerOrderError(f"Could not look up order {ref}: {exc}") from exc
+        data = raw.get("payload", raw) if isinstance(raw, dict) and "payload" in raw else raw
+        order_id = str(_pick(data, "groww_order_id", "order_id", default="") or "").strip() if isinstance(data, dict) else ""
+        if not order_id:
+            raise BrokerOrderError(f"Groww's answer for reference {ref} carried no order id")
+        price = _pick(data, "average_fill_price", "filled_price")
+        try:
+            price = float(price) if price not in (None, "", 0, 0.0) else None
+        except (TypeError, ValueError):
+            price = None
+        return {"order_id": order_id, "status": str(_pick(data, "order_status", "status", default="") or "").upper(),
+                "price": price}
 
     async def cancel_order(self, broker_order_id: str) -> None:
         if server_role.no_orders():

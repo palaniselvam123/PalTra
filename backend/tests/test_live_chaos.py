@@ -114,6 +114,9 @@ HOLDS = {
     "stops the exchange drops": _only(stop_killed=0.06),
     "gaps through the stop": _only(gap=0.15),
     "outages": _only(outage=0.08),
+    # Groww's error replies: a server-error code after the order went in or when it did not, and a success reply
+    # without an order id. None of them is "not placed" (order_refs.REFUSAL_CODES).
+    "error replies": _only(error_in=0.15, error_out=0.15, no_id=0.1),
 }
 
 
@@ -127,16 +130,8 @@ async def test_safeguards_that_hold(chaos_db, name):
 
 # What the simulator found (Dec 2026). Each is pinned to one seed and marked as an expected failure; `strict` makes the
 # test fail the day a fix lands, so the marker is taken off with the fix. (name, faults or profile, seed, violation)
-FOUND = [
-    # A place_order whose answer is lost is treated as "not placed": the order can be live on Groww.
-    ("entry answer lost: the fill is never booked", _only(place_lost=0.12), 2, "UNTRACKED"),
-    ("stop / exit answer lost: a second closing order goes out", _only(place_lost=0.12), 3, "DOUBLE_EXIT"),
-    ("order whose answer was lost is left working", _only(place_lost=0.12), 3, "ORPHAN_ORDER"),
-    # An unfilled order is called cancelled after one status read, while Groww still shows CANCELLATION_REQUESTED.
-    ("unfilled exit not confirmed cancelled before the stop is placed again", _only(cancel_lag=0.5, no_fill=0.15, slow_fill=0.15), 3, "DOUBLE_EXIT"),
-    ("unfilled entry not confirmed cancelled: it fills later", _only(cancel_lag=0.5, no_fill=0.15, slow_fill=0.15), 7, "UNTRACKED"),
-    # An exit Groww made is booked at the stock's average closing price of the whole day.
-    ("second trade of the day booked at the day's average price", "default", 16, "PNL_MISMATCH"),
+FOUND: list = [
+    # Nothing open (Dec 2026): the six found first are fixed and listed in FIXED. Add a new finding here with its seed.
 ]
 
 # Found by the simulator and fixed (Dec 2026): the seeds that showed each one, kept as ordinary tests.
@@ -151,6 +146,19 @@ FIXED = [
     # A part-filled exit left the bot's quantity unchanged; the next stop move set the stop to the old quantity.
     ("part-filled exit: the bot keeps the old quantity", _only(partial=0.3), 6, "QTY_MISMATCH"),
     ("part-filled exit: the stop is moved with the old quantity", _only(partial=0.3), 5, "DOUBLE_EXIT"),
+    # A place_order whose answer was lost was treated as "not placed" while the order could be live on Groww. Every
+    # order now carries our own reference id and a lost answer is looked up by it (tests/test_live_lost_orders.py).
+    ("entry answer lost: the fill is never booked", _only(place_lost=0.12), 2, "UNTRACKED"),
+    ("stop / exit answer lost: a second closing order goes out", _only(place_lost=0.12), 3, "DOUBLE_EXIT"),
+    ("order whose answer was lost is left working", _only(place_lost=0.12), 3, "ORPHAN_ORDER"),
+    # An unfilled order was called cancelled after one status read, while Groww still showed CANCELLATION_REQUESTED.
+    ("unfilled exit not confirmed cancelled before the stop is placed again", _only(cancel_lag=0.5, no_fill=0.15, slow_fill=0.15), 3, "DOUBLE_EXIT"),
+    ("unfilled entry not confirmed cancelled: it fills later", _only(cancel_lag=0.5, no_fill=0.15, slow_fill=0.15), 7, "UNTRACKED"),
+    # An exit Groww made was booked at the stock's average closing price of the whole day.
+    ("second trade of the day booked at the day's average price", "default", 16, "PNL_MISMATCH"),
+    # Found while fixing those: the no-stop watch placed the stop again without the order lock, next to the exit a
+    # Close action was sending at that moment.
+    ("no-stop watch re-places the stop next to a Close's exit", "default", 1137, "DOUBLE_EXIT"),
 ]
 
 

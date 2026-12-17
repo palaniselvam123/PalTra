@@ -164,7 +164,12 @@ export default function TradePage() {
   const squareOffAll = async () => {
     setBusy(true);
     try {
-      await api.deskSquareOffAll();
+      const r = await api.deskSquareOffAll();
+      const left: { symbol: string; why: string }[] = r?.not_closed ?? [];
+      if (left.length) {
+        // A stock the desk could not close (e.g. an earlier real order whose answer was lost): say so, name it.
+        setWalletError(`Not closed: ${left.map((x) => `${x.symbol}: ${x.why}`).join(" · ")}`);
+      }
       refresh();
     } finally {
       setBusy(false);
