@@ -106,7 +106,14 @@ async def close(symbol: str):
 
 @router.post("/square-off-all")
 async def square_off_all():
-    return {"closed": await manual_desk.square_off_all()}
+    closed = await manual_desk.square_off_all()
+    return {"closed": closed, "not_closed": list(manual_desk.last_not_closed)}
+
+
+@router.get("/unknown-orders")
+async def unknown_orders():
+    """Real desk orders whose answer from Groww was lost and is not known yet (the stock takes no new order)."""
+    return {"orders": manual_desk.unknown_orders()}
 
 
 @router.post("/execution")

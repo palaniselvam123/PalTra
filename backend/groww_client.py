@@ -19,7 +19,6 @@ import os
 import random
 import sqlite3
 import time
-import uuid
 import zlib
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo
@@ -30,6 +29,10 @@ import candles
 import server_role
 from config import get_settings
 from groww_pressure import run_bot_call
+from order_refs import answered_refusal as _answered_refusal
+from order_refs import new_order_ref  # noqa: F401 - re-exported for the engine
+from order_refs import not_found as _not_found
+from order_refs import refusal_body as _refusal_body
 from tick_sizes import round_price
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -107,43 +110,6 @@ class OrderUnknown(RuntimeError):
 ORDER_REF: contextvars.ContextVar[str] = contextvars.ContextVar("groww_order_ref", default="")
 
 
-def new_order_ref() -> str:
-    """Our own reference id for one Groww order (growwapi 1.5.0 `place_order(order_reference_id=...)`, looked up again
-    with `get_order_status_by_reference`). 16 letters / digits; the SDK's own default is a random 8-digit number."""
-    return "PT" + uuid.uuid4().hex[:14].upper()
-
-
-def _answered_refusal(exc: BaseException) -> bool:
-    """True when Groww itself answered "no" to a place_order (bad request, login expired, rate limit, a refusal body):
-    the order was not placed. A timeout, a 5xx or anything that is not Groww's own answer is not a refusal: the order
-    may have gone in."""
-    try:
-        from growwapi.groww.exceptions import GrowwAPIException, GrowwAPITimeoutException
-    except Exception:  # noqa: BLE001 - no SDK installed: nothing can be called a clear refusal
-        return False
-    if not isinstance(exc, GrowwAPIException) or isinstance(exc, GrowwAPITimeoutException):
-        return False
-    code = str(getattr(exc, "code", "") or "")
-    return not code.startswith("5")
-
-
-def _not_found(exc: BaseException) -> bool:
-    """Groww answered that no order has this reference id (a read that worked, with the answer "none")."""
-    try:
-        from growwapi.groww.exceptions import GrowwAPINotFoundException
-        if isinstance(exc, GrowwAPINotFoundException):
-            return True
-    except Exception:  # noqa: BLE001
-        pass
-    code = str(getattr(exc, "code", "") or "")
-    text = str(exc).lower()
-    if code == "404":
-        return True
-    return type(exc).__name__.startswith("GrowwAPI") and any(
-        word in text for word in ("not found", "no such order", "does not exist", "no order found")
-    )
-
-
 def _status_and_price(data: dict) -> tuple[str, float | None]:
     status = str(data.get("order_status") or data.get("status") or "")
     raw_price = data.get("average_fill_price") or data.get("filled_price")
@@ -165,22 +131,23 @@ def _remark(data) -> str:
     return ""
 
 
-def _order_ack_from_response(raw) -> OrderAck:
-    """A Groww place_order body. A refusal or a missing id is not an order.
+def _order_ack_from_response(raw, ref: str = "") -> OrderAck:
+    """A Groww place_order body. Never invents an order id.
 
     Inventing a local id and calling it PENDING booked a position the exchange
-    never had. That resting DAY order could then fill hours later.
+    never had. That resting DAY order could then fill hours later. A refusal
+    (`order_refs.refusal_body`) raises GrowwOrderRejected; a reply that is not
+    clearly a refusal and carries no order id (no body, a FAILURE with a server
+    error code, a success without an id) raises OrderUnknown: the order may be
+    working on Groww and is looked up by its reference id `ref`.
     """
     if not isinstance(raw, dict):
-        raise GrowwOrderRejected("Groww returned no order")
+        raise OrderUnknown("Groww returned no order body", ref)
     if str(raw.get("status") or "").upper() == "FAILURE":
-        err = raw.get("error")
-        message = ""
-        if isinstance(err, dict):
-            message = str(err.get("message") or err.get("code") or "")
-        elif err:
-            message = str(err)
-        raise GrowwOrderRejected(message or "Groww refused the order")
+        refused, message = _refusal_body(raw)
+        if refused:
+            raise GrowwOrderRejected(message or "Groww refused the order")
+        raise OrderUnknown(f"Groww answered {message or 'an error'}; the order may have gone in", ref)
     data = raw.get("payload", raw) if "payload" in raw else raw
     if not isinstance(data, dict):
         data = {}
@@ -188,7 +155,9 @@ def _order_ack_from_response(raw) -> OrderAck:
     order_id = str(data.get("groww_order_id") or data.get("order_id") or "").strip()
     status = str(data.get("order_status") or data.get("status") or "").upper()
     if not order_id:
-        raise GrowwOrderRejected(remark or "Groww did not accept the order")
+        if status in _DEAD_ORDER:
+            raise GrowwOrderRejected(remark or f"Groww {status} the order")
+        raise OrderUnknown(remark or "Groww's reply carried no order id; the order may have gone in", ref)
     if status in _DEAD_ORDER:
         raise GrowwOrderRejected(remark or f"Groww {status} the order")
     _status, price = _status_and_price(data)
@@ -1067,6 +1036,28 @@ class GrowwClient:
             self.last_error = str(exc)
             return "UNKNOWN", None
 
+    async def order_fill(self, order_id: str) -> float | None:
+        """The average price an order filled at, from Groww's order detail: also for an order Groww cancelled after a
+        part fill (its status answer carries no price). None when unknown. Read-only."""
+        if not order_id:
+            return None
+        local = self._orders.get(order_id)
+        if local is not None and (self.mode == "PAPER" or order_id.startswith("PAPER")):
+            return local.fill_price
+
+        def _read():
+            sdk = self._require_sdk()
+            detail = sdk.get_order_detail(groww_order_id=order_id, segment="CASH", timeout=_ORDER_TIMEOUT_SEC)
+            body = detail.get("payload", detail) if isinstance(detail, dict) else detail
+            return _status_and_price(body)[1] if isinstance(body, dict) else None
+
+        for _ in range(2):
+            try:
+                return await run_bot_call(_read)
+            except Exception as exc:  # noqa: BLE001
+                self.last_error = str(exc)[:200]
+        return None
+
     async def get_positions(self) -> list[dict]:
         if self.mode == "PAPER":
             return list(self._positions)
@@ -1211,7 +1202,7 @@ class GrowwClient:
                 raise GrowwOrderRejected(str(exc) or "Groww refused the order") from exc
             # No clear answer: the order may be working on Groww. Never "not placed".
             raise OrderUnknown(str(exc) or type(exc).__name__, ref) from exc
-        ack = _order_ack_from_response(raw)
+        ack = _order_ack_from_response(raw, ref)
         self._orders[ack.order_id] = _SimOrder(
             ack.order_id, side, qty, order_type, ack.status, ack.fill_price, trigger
         )

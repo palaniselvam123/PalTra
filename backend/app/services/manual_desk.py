@@ -19,8 +19,12 @@ strategy account's are.
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
+import os
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 from app import state
 from app.brokers.base import OrderRequest
@@ -33,6 +37,7 @@ from app.services.trade_ledger import close_and_settle, record_open_trade
 from app.strategies.scanner import NIFTY50_UNIVERSE
 
 ACCOUNT = state.ACCOUNT_MANUAL
+logger = logging.getLogger(__name__)
 
 
 class ManualOrderRejected(Exception):
@@ -51,32 +56,153 @@ def is_practice_order(order_id: str | None) -> bool:
     return (not oid) or oid == "GROWW" or oid.startswith("PAPER-") or oid.startswith("RESTORED-")
 
 
-async def _send_groww_order(order: OrderRequest) -> tuple[str, float, str]:
-    """Place one MIS order. Returns (broker_order_id, price, status).
+# ---- Real Groww orders whose state is unknown -------------------------------------------------------------------------
+# Every real desk order carries our own reference id (order_refs). A place whose answer was lost or unclear is looked up
+# by it; still unknown = the stock is blocked (no new order, no second exit), a critical alert with a call goes out, and
+# `resolve_unknown` reads Groww until it knows: filled = booked, cancelled / rejected = cleared, "no such order" for
+# UNKNOWN_ABSENT_SEC = never placed. Kept in `manual_unknown.json` next to the desk DB, with the orders being sent
+# (`_sending`), so a restart in the middle of an order still knows.
+UNKNOWN_LOOKUPS = 3
+UNKNOWN_ABSENT_SEC = 60.0
+UNKNOWN_RECHECK_SEC = 5.0
+_FILLED = {"EXECUTED", "COMPLETE", "COMPLETED", "FILLED", "DELIVERY_AWAITED"}
+_unknown: dict[str, dict] = {}  # symbol -> the order
+_sending: dict[str, dict] = {}  # ref -> the order being sent now
+_loaded = False
+_resolving: asyncio.Task | None = None
 
-    A missing Groww order id is a refusal. The desk must not book a fill for
-    an order Groww never accepted. Price falls back to the last quote only
-    after that id exists, for the moment before an average fill is published.
+
+def unknown_path() -> Path:
+    explicit = os.environ.get("MANUAL_UNKNOWN_FILE", "").strip()
+    if explicit:
+        return Path(explicit)
+    url = os.environ.get("DATABASE_URL", "")
+    if "sqlite" in url and ":///" in url:
+        return Path(url.split(":///", 1)[1]).with_name("manual_unknown.json")
+    return Path("manual_unknown.json")
+
+
+def _load() -> None:
+    global _loaded
+    if _loaded:
+        return
+    _loaded = True
+    try:
+        path = unknown_path()
+        data = json.loads(path.read_text() or "{}") if path.exists() else {}
+    except Exception:  # noqa: BLE001
+        logger.exception("could not read the manual desk's unknown orders")
+        _schedule_alert("PalTra ALERT\nManual desk: the list of real orders in an unknown state could not be read after a "
+                        "restart. Check your Groww orders and positions.", critical=True)
+        return
+    today = time.strftime("%Y-%m-%d")
+    for rec in list(data.get("unknown", [])) + list(data.get("sending", [])):
+        if isinstance(rec, dict) and rec.get("symbol") and rec.get("day", today) == today:
+            rec["checked"], rec["absent_since"] = 0.0, None
+            rec.setdefault("why", "the app stopped while the order was being sent")
+            _unknown.setdefault(rec["symbol"], rec)
+
+
+def _save() -> None:
+    try:
+        path = unknown_path()
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps({"unknown": list(_unknown.values()), "sending": list(_sending.values())}))
+        os.replace(tmp, path)
+    except Exception:  # noqa: BLE001 - the lists in memory still guard this process
+        logger.exception("could not save the manual desk's unknown orders")
+
+
+def blocked(symbol: str) -> str:
+    """Why the desk sends no order on `symbol` now (an earlier real order's state is unknown), else ''."""
+    _load()
+    rec = _unknown.get(symbol)
+    if not rec:
+        return ""
+    return (f"Groww's answer to your {rec['side']} {rec['qty']} {symbol} order was lost or unclear ({rec.get('why') or 'no answer'}). "
+            f"It may be working on Groww: check {symbol} on Groww. The desk sends no new order on {symbol} until Groww shows it.")
+
+
+def unknown_orders() -> list[dict]:
+    _load()
+    return [{"symbol": r["symbol"], "side": r["side"], "qty": r["qty"], "kind": r["kind"], "order_id": r.get("order_id") or "",
+             "ref": r["ref"], "why": blocked(r["symbol"])} for r in _unknown.values()]
+
+
+def _sent_done(ref: str) -> None:
+    if ref and _sending.pop(ref, None) is not None:
+        _save()
+
+
+def _to_unknown(rec: dict, why: str) -> str:
+    _sending.pop(rec["ref"], None)
+    rec["why"], rec["checked"], rec["absent_since"] = why, time.monotonic(), None
+    _unknown[rec["symbol"]] = rec
+    _save()
+    text = blocked(rec["symbol"])
+    _schedule_alert(f"PalTra ALERT\nManual desk: {text}", critical=True)
+    return text
+
+
+async def _find(client, ref: str) -> dict | None:
+    """The order by our reference id: a few reads. None when still not found or the reads failed."""
+    find = getattr(client, "find_order", None)
+    for attempt in range(UNKNOWN_LOOKUPS if find is not None else 0):
+        if attempt:
+            await asyncio.sleep(0.5)
+        try:
+            got = await find(ref)
+        except Exception:  # noqa: BLE001
+            continue
+        if got:
+            return got
+    return None
+
+
+async def _send_groww_order(order: OrderRequest, kind: str = "ENTRY", bracket: tuple = (0.0, 0.0)) -> tuple[str, float, str]:
+    """Place one MIS order. Returns (broker_order_id, price, status); the caller calls `_sent_done(order.ref)` once it
+    has booked it.
+
+    Only Groww's clear refusal is "not placed" (502). A lost or unclear answer is looked up by our reference id; still
+    unknown, the stock is blocked and you are alerted (502, and the reason says to check Groww). Price falls back to
+    the last quote only after an order id exists, for the moment before an average fill is published.
     """
-    from app.brokers.base import BrokerAuthError, BrokerOrderError
+    from app.brokers.base import BrokerAuthError, BrokerOrderError, BrokerOrderUnknown, OrderResult
     from app.services.groww_funds import groww_client
+    from order_refs import new_order_ref
 
+    why = blocked(order.symbol)
+    if why:
+        raise ManualOrderRejected(why, 409)
     client = groww_client()
     if client is None or not await client.is_token_valid():
         raise ManualOrderRejected("Groww is not connected. Log in from Settings, then turn real orders on again.", 409)
     quote = state.latest_quotes.get(order.symbol)
     fallback = float(quote["ltp"]) if quote else 0.0
+    order.ref = order.ref or new_order_ref()
+    rec = {"ref": order.ref, "symbol": order.symbol, "side": order.side, "qty": int(order.quantity), "kind": kind,
+           "order_id": "", "stop_loss": float(bracket[0] or 0.0), "target": float(bracket[1] or 0.0),
+           "day": time.strftime("%Y-%m-%d"), "why": ""}
+    _sending[order.ref] = rec
+    _save()
     try:
         placed = await client.place_order(order)
+    except BrokerOrderUnknown as exc:
+        got = await _find(client, exc.ref or order.ref)
+        if got is None:
+            raise ManualOrderRejected(_to_unknown(rec, str(exc)), 502) from exc
+        placed = OrderResult(broker_order_id=got["order_id"], status=got.get("status") or "", filled_price=got.get("price"))
     except (BrokerAuthError, BrokerOrderError) as exc:
+        _sent_done(order.ref)  # Groww answered "no": nothing was placed
         raise ManualOrderRejected(str(exc), 502) from exc
+    except Exception as exc:  # noqa: BLE001 - anything else after the send: it may have gone in
+        raise ManualOrderRejected(_to_unknown(rec, str(exc) or type(exc).__name__), 502) from exc
     order_id = (placed.broker_order_id or "").strip()
     if is_practice_order(order_id):
-        detail = (placed.message or "").strip()
-        raise ManualOrderRejected(
-            detail or "Groww did not accept the order. Nothing was booked on the desk.",
-            502,
-        )
+        # A reply without an order id is not a refusal: the order may be working on Groww.
+        detail = (placed.message or "").strip() or "Groww's reply carried no order id"
+        raise ManualOrderRejected(_to_unknown(rec, detail), 502)
+    rec["order_id"] = order_id
     try:
         status, price = await client.get_order_fill(order_id)
     except (BrokerAuthError, BrokerOrderError):
@@ -86,17 +212,103 @@ async def _send_groww_order(order: OrderRequest) -> tuple[str, float, str]:
     if not status:
         status = placed.status or "OPEN"
     if status.upper() in _DEAD_ORDER:
+        _sent_done(order.ref)
         raise ManualOrderRejected(
             f"Groww rejected the order ({status}). Check order {order_id} on Groww. Nothing was booked on the desk.",
             502,
         )
     filled = price or placed.filled_price or fallback
     if not filled:
-        raise ManualOrderRejected(
-            f"Groww accepted order {order_id} but did not return a price.",
-            502,
-        )
+        # Groww has the order (it may fill): unknown until it shows a price.
+        raise ManualOrderRejected(_to_unknown(rec, f"Groww accepted order {order_id} but did not return a price"), 502)
     return order_id, float(filled), status
+
+
+def _kick_resolve() -> None:
+    """Settle the unknown orders in the background (never inside the tick loop)."""
+    global _resolving
+    if not _unknown or (_resolving is not None and not _resolving.done()):
+        return
+    try:
+        _resolving = asyncio.get_running_loop().create_task(resolve_unknown())
+    except RuntimeError:
+        return
+
+
+async def resolve_unknown(symbol: str | None = None, force: bool = False) -> None:
+    """Read Groww for each unknown desk order (at most every UNKNOWN_RECHECK_SEC unless `force`) and settle it."""
+    from app.brokers.base import BrokerAuthError, BrokerOrderError
+    from app.services.groww_funds import groww_client
+
+    _load()
+    for name, rec in list(_unknown.items()):
+        if symbol is not None and name != symbol:
+            continue
+        now = time.monotonic()
+        if not force and now - float(rec.get("checked") or 0.0) < UNKNOWN_RECHECK_SEC:
+            continue
+        rec["checked"] = now
+        client = groww_client()
+        if client is None:
+            continue
+        try:
+            if rec.get("order_id"):
+                status, price = await client.get_order_fill(rec["order_id"])
+            else:
+                find = getattr(client, "find_order", None)
+                if find is None:
+                    continue
+                got = await find(rec["ref"])
+                if got is None:
+                    rec["absent_since"] = rec.get("absent_since") or now
+                    if now - rec["absent_since"] >= UNKNOWN_ABSENT_SEC:
+                        _settled(rec, f"Groww has no such order after {int(UNKNOWN_ABSENT_SEC)} s: it was never placed. "
+                                      f"{name} can be traded again.")
+                    continue
+                rec["order_id"] = got["order_id"]
+                _save()
+                status, price = got.get("status") or "", got.get("price")
+        except (BrokerAuthError, BrokerOrderError, Exception):  # noqa: BLE001 - still unknown: read again later
+            continue
+        status = (status or "").upper()
+        if status in _DEAD_ORDER or status == "CANCELED":
+            _settled(rec, f"Groww shows order {rec['order_id']} {status}: nothing was booked. {name} can be traded again.")
+        elif status in _FILLED:
+            await _book_found(rec, price)
+
+
+def _settled(rec: dict, text: str) -> None:
+    _unknown.pop(rec["symbol"], None)
+    _save()
+    _schedule_alert(f"PalTra manual desk: {rec['side']} {rec['qty']} {rec['symbol']}: {text}")
+
+
+async def _book_found(rec: dict, price: float | None) -> None:
+    """An unknown order Groww shows filled: book it on the desk as if its answer had come back."""
+    symbol = rec["symbol"]
+    quote = state.latest_quotes.get(symbol)
+    px = float(price or (quote or {}).get("ltp") or 0.0)
+    if px <= 0:
+        return  # no price to book it at yet: read again later
+    position = state.manual_engine.positions.get(symbol)
+    if rec["kind"] == "EXIT":
+        _unknown.pop(symbol, None)
+        _save()
+        if position is not None:
+            await close_and_settle(symbol, "DESK EXIT (its answer was lost)", account=ACCOUNT, exit_price=px)
+        _schedule_alert(f"PalTra manual desk: the exit of {symbol} whose answer was lost filled at {px:,.2f}; booked.")
+        return
+    _unknown.pop(symbol, None)
+    _save()
+    if position is not None:
+        return  # already on the desk (booked before a restart)
+    order = OrderRequest(symbol=symbol, side=rec["side"], quantity=int(rec["qty"]), stop_loss=rec.get("stop_loss") or 0.0,
+                         target=rec.get("target") or 0.0, order_type="MARKET")
+    fill = state.manual_engine.open_at_price(order, px, rec["order_id"])
+    await _book_open(order, fill, rec["order_id"], True, px * int(rec["qty"]), rec.get("stop_loss") or None,
+                     rec.get("target") or None)
+    _schedule_alert(f"PalTra manual desk: the {rec['side']} {rec['qty']} {symbol} order whose answer was lost filled at "
+                    f"{px:,.2f}; booked on the desk with its bracket.")
 
 
 @dataclass
@@ -251,6 +463,10 @@ async def place(
         raise ManualOrderRejected("side must be BUY or SELL")
     if quantity <= 0:
         raise ManualOrderRejected("Quantity must be at least 1")
+    if blocked(symbol):
+        await resolve_unknown(symbol, force=True)
+        if blocked(symbol):
+            raise ManualOrderRejected(blocked(symbol), 409)
     if symbol in state.manual_engine.positions:
         raise ManualOrderRejected(f"Already holding {symbol} on the manual desk. Close it first.", 409)
 
@@ -334,7 +550,7 @@ async def place(
     sent_to_groww = False
     broker_status = "FILLED"
     if state.manual_live:
-        result_id, filled_price, broker_status = await _send_groww_order(order)
+        result_id, filled_price, broker_status = await _send_groww_order(order, "ENTRY", (stop_loss, target))
         fill = state.manual_engine.open_at_price(order, filled_price, result_id)
         from app.services.groww_funds import clear_funds_cache
         clear_funds_cache()
@@ -344,6 +560,24 @@ async def place(
         result, fill = state.manual_engine.fill_market_order(order, quote["ltp"])
         broker_order_id = result.broker_order_id
 
+    trade_id = await _book_open(order, fill, broker_order_id, sent_to_groww, order_value, stop_loss, target)
+    return ManualFill(
+        order_id=broker_order_id,
+        symbol=symbol,
+        side=side,
+        quantity=quantity,
+        filled_price=fill.filled_price,
+        charges=fill.charges,
+        trade_id=trade_id,
+        sent_to_groww=sent_to_groww,
+        status=broker_status,
+    )
+
+
+async def _book_open(order: OrderRequest, fill, broker_order_id: str, sent_to_groww: bool, order_value: float,
+                     stop_loss: float | None, target: float | None) -> int:
+    """Book an opened desk position: the ledger row, the alert, the log and the notification."""
+    symbol, side, quantity = order.symbol, order.side, order.quantity
     trade_id = await record_open_trade(
         symbol=symbol,
         side=side,
@@ -361,6 +595,7 @@ async def place(
     position = state.manual_engine.positions.get(symbol)
     if position:
         position.trade_id = trade_id
+    _sent_done(order.ref)  # in the ledger now: a restart restores it from there
 
     _schedule_alert(
         f"PalTra {'LIVE' if sent_to_groww else 'PRACTICE'} {side} {symbol}\n"
@@ -395,18 +630,7 @@ async def place(
         reason="Manual order you placed on the trading desk"
         + (" · " + ", ".join(bracket) + " enforced on every tick" if bracket else " · no bracket set"),
     )
-
-    return ManualFill(
-        order_id=broker_order_id,
-        symbol=symbol,
-        side=side,
-        quantity=quantity,
-        filled_price=fill.filled_price,
-        charges=fill.charges,
-        trade_id=trade_id,
-        sent_to_groww=sent_to_groww,
-        status=broker_status,
-    )
+    return trade_id
 
 
 async def close(symbol: str, reason: str = "MANUAL CLOSE") -> dict:
@@ -419,17 +643,27 @@ async def close(symbol: str, reason: str = "MANUAL CLOSE") -> dict:
     left open.
     """
     exit_price = None
+    exit_ref = ""
     position = state.manual_engine.positions.get(symbol)
     if position is not None and not is_practice_order(position.order_id):
+        if blocked(symbol):
+            await resolve_unknown(symbol, force=True)
+            position = state.manual_engine.positions.get(symbol)
+            if blocked(symbol):
+                # An earlier order (maybe an exit) may still be working: a second exit could sell twice.
+                raise ManualOrderRejected(blocked(symbol), 409)
+            if position is None:
+                return {"symbol": symbol, "pnl": 0.0, "exit_price": None, "note": "already closed on Groww"}
         exit_side = "SELL" if position.side == "BUY" else "BUY"
-        _order_id, exit_price, status = await _send_groww_order(
-            OrderRequest(symbol=symbol, side=exit_side, quantity=position.quantity, order_type="MARKET")
-        )
+        exit_order = OrderRequest(symbol=symbol, side=exit_side, quantity=position.quantity, order_type="MARKET")
+        _order_id, exit_price, status = await _send_groww_order(exit_order, "EXIT")
+        exit_ref = exit_order.ref
         if status.upper() in _DEAD_ORDER:
             raise ManualOrderRejected(f"Groww rejected the exit ({status}). The position is still open.", 502)
         from app.services.groww_funds import clear_funds_cache
         clear_funds_cache()
     result, _ = await close_and_settle(symbol, reason, account=ACCOUNT, exit_price=exit_price)
+    _sent_done(exit_ref)
     if result is None:
         raise ManualOrderRejected(f"No open manual position in {symbol} (or no live quote yet).", 404)
     _schedule_alert(
@@ -441,8 +675,8 @@ async def close(symbol: str, reason: str = "MANUAL CLOSE") -> dict:
     return {"symbol": symbol, "pnl": result.pnl, "exit_price": result.exit_price}
 
 
-def _schedule_alert(message: str) -> None:
-    """A failed Telegram or WhatsApp send must not change the fill."""
+def _schedule_alert(message: str, critical: bool = False) -> None:
+    """A failed Telegram or WhatsApp send must not change the fill. `critical`: the critical channel, with a call."""
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
@@ -452,19 +686,28 @@ def _schedule_alert(message: str) -> None:
         try:
             from app.services.alert_notifier import alert_notifier
 
-            await alert_notifier.send(message)
+            if critical:
+                await alert_notifier.send_critical(message, call=True)
+            else:
+                await alert_notifier.send(message)
         except Exception:  # noqa: BLE001
             return
 
     loop.create_task(_send())
 
 
+#: The stocks the last "square off all" could not close, with why (an unknown order, a refusal): shown on screen.
+last_not_closed: list[dict] = []
+
+
 async def square_off_all() -> list[dict]:
     out = []
+    last_not_closed.clear()
     for symbol in list(state.manual_engine.positions.keys()):
         try:
             closed = await close(symbol, "DESK SQUARE-OFF ALL")
-        except ManualOrderRejected:
+        except ManualOrderRejected as exc:
+            last_not_closed.append({"symbol": symbol, "why": exc.reason})
             continue
         out.append({"symbol": symbol, "pnl": closed["pnl"]})
     return out
@@ -477,6 +720,8 @@ async def monitor_tick(symbol: str, ltp: float) -> None:
     something checks it on every tick — so this runs regardless of whether the
     bot is on, exactly like `strategy_runner.monitor_tick`.
     """
+    if _unknown:
+        _kick_resolve()
     if time.monotonic() < _exit_blocked_until.get(symbol, 0.0):
         return
     position = state.manual_engine.positions.get(symbol)

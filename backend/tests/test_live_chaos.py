@@ -114,6 +114,9 @@ HOLDS = {
     "stops the exchange drops": _only(stop_killed=0.06),
     "gaps through the stop": _only(gap=0.15),
     "outages": _only(outage=0.08),
+    # Groww's error replies: a server-error code after the order went in or when it did not, and a success reply
+    # without an order id. None of them is "not placed" (order_refs.REFUSAL_CODES).
+    "error replies": _only(error_in=0.15, error_out=0.15, no_id=0.1),
 }
 
 

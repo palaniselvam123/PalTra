@@ -71,6 +71,10 @@ class Faults:
     stop_killed: float = 0.015  # per step and working stop: the exchange cancels it
     manual_sell: float = 0.008  # per step and held stock: sold in the Groww app, its stop left working
     gap: float = 0.03  # per step and stock: a jump of 0.5-2 %
+    # Groww's error replies, raised by the SDK as GrowwAPIException with Groww's code (`ERROR_CODES`):
+    error_in: float = 0.0  # the order went in, then Groww answered with a server-error code
+    error_out: float = 0.0  # the order did not go in, and Groww answered with the same kind of code
+    no_id: float = 0.0  # the order went in, the success reply carries no order id
     restart: float = 0.0  # per step: the process restarts between passes
     crash: float = 0.0  # per step: the process is killed in the middle of whatever it was doing
 
@@ -79,6 +83,9 @@ class Faults:
 
 
 CALM = Faults(**{name: 0.0 for name in Faults.__dataclass_fields__})
+#: Codes a server-side failure can carry (GA000 internal error, GA003 unable to serve, GA006 cannot process, GA007
+#: duplicate reference) and one Groww never documented: none of them says the order was not placed.
+ERROR_CODES = ("GA000", "GA003", "GA006", "GA007", "GA099")
 PROFILES = {
     "none": CALM,  # no fault at all: the plain happy path must be clean
     "network": replace(CALM, place_fail=0.05, place_lost=0.04, cancel_fail=0.06, cancel_lost=0.04, modify_fail=0.08,
@@ -87,6 +94,8 @@ PROFILES = {
                         stop_killed=0.03, gap=0.05),
     "default": Faults(),
     "heavy": Faults().scaled(2.0),
+    "app": replace(CALM, manual_sell=0.03, gap=0.05, slow_fill=0.05),  # trades made in the Groww app
+    "replies": replace(CALM, error_in=0.08, error_out=0.08, no_id=0.06, place_lost=0.03, read_fail=0.05),
     "restart": replace(Faults(), restart=0.03),
     "crash": replace(Faults(), crash=0.03),
 }
@@ -300,19 +309,26 @@ class FakeSdk:
         self._enter("place_order")
         tag = TAG.get()
         symbol, side, qty = str(trading_symbol), str(transaction_type), int(quantity)
+        from growwapi.groww.exceptions import GrowwAPIException
+
         if self._roll("place_fail"):
             self.log(f"FAULT place {tag} {symbol} {side} {qty}: never reached Groww")
             raise ChaosError("place_order: connection timed out")
+        if self._roll("error_out"):
+            code = self.rng.choice(ERROR_CODES)
+            self.log(f"FAULT place {tag} {symbol} {side} {qty}: not placed, Groww answered {code}")
+            raise GrowwAPIException("Unable to serve request currently", code)
         px = self.ex.price.get(symbol, 0.0)
         if order_type == "SL" and px > 0 and (
             (side == "SELL" and float(trigger_price) >= px) or (side == "BUY" and float(trigger_price) <= px)
         ):
+            # The real SDK raises a FAILURE reply as GrowwAPIException with Groww's code.
             self.log(f"place {tag} {symbol} {side}: refused, trigger {trigger_price} is through the price {px:.2f}")
-            return {"status": "FAILURE", "error": {"message": "Trigger price is not valid against the last price"}}
+            raise GrowwAPIException("Trigger price is not valid against the last price", "GA001")
         reject = self._roll("place_reject")
         if reject and self.rng.random() < 0.5:
             self.log(f"FAULT place {tag} {symbol} {side} {qty}: refused by Groww")
-            return {"status": "FAILURE", "error": {"message": "RMS: order refused"}}
+            raise GrowwAPIException("RMS: order refused", "GA001")
         self.ex.seq += 1
         o = Order(
             id=f"GW{self.ex.seq:05d}", symbol=symbol, side=side, qty=qty, kind="SL" if order_type == "SL" else "LIMIT",
@@ -345,6 +361,13 @@ class FakeSdk:
         if self._roll("place_lost"):
             self.log(f"FAULT place {o.id}: the answer was lost")
             raise ChaosError("place_order: read timed out")
+        if self._roll("error_in"):
+            code = self.rng.choice(ERROR_CODES)
+            self.log(f"FAULT place {o.id}: the order went in, Groww answered {code}")
+            raise GrowwAPIException("Internal error occurred", code)
+        if self._roll("no_id"):
+            self.log(f"FAULT place {o.id}: the order went in, the reply carried no order id")
+            return {"order_status": "NEW", "remark": ""}
         body = {"groww_order_id": o.id, "order_status": "NEW" if o.kind == "LIMIT" else "TRIGGER_PENDING", "remark": ""}
         if self.rng.random() < 0.3:
             body["order_status"] = o.status
