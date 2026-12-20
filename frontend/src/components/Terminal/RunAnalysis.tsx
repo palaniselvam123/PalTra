@@ -18,7 +18,7 @@ import { saveFile } from "@/lib/chartTable";
 import { useArming } from "@/components/Scalp/useArming";
 import { MissedEntries } from "@/components/Terminal/MissedEntries";
 import { daySplit, pctOf, pctText, useMarginPct } from "@/lib/runMoney";
-import { smaApi, type ReplayRun, type RunAnalysis as Analysis, type RunSquareOff, type SquareOffBest, type SquareOffPick } from "@/lib/smaApi";
+import { smaApi, type ReplayRun, type RunAnalysis as Analysis, type RunSquareOff, type SquareOffBest, type SquareOffPick, type SquareOffGrid, type GridCell } from "@/lib/smaApi";
 
 const LINE_COLOURS = ["rgb(var(--c-sky))", "rgb(var(--c-violet))", "rgb(var(--c-amber))", "rgb(var(--c-profit))", "rgb(var(--c-loss))", "rgb(148 163 184)", "#ec4899", "#14b8a6"];
 const MAX_LINES = 8;
@@ -218,8 +218,14 @@ function Body({ data, runId }: { data: Analysis; runId: number }) {
       <DayCharts data={data} capByDay={capByDay} />
       <StockCharts data={data} />
       <MissedEntries runId={runId} />
-      <SquareOffCalc runId={runId} basis={data.basis} />
+      <nav aria-label="Day high, low, stop loss and target" className="flex flex-wrap gap-2 text-xs">
+        <a href="#highlow" className="rounded-full border border-white/15 px-3 py-1 text-accentSky hover:bg-white/5">Day high and low</a>
+        <a href="#grid" className="rounded-full border border-white/15 px-3 py-1 text-accentSky hover:bg-white/5">Daily stop loss &amp; target</a>
+        <a href="#calc" className="rounded-full border border-white/15 px-3 py-1 text-accentSky hover:bg-white/5">Auto square-off calculator</a>
+      </nav>
       <HighLow data={data} />
+      <StopTargetGrid runId={runId} basis={data.basis} />
+      <SquareOffCalc runId={runId} basis={data.basis} />
       <EveryDay data={data} />
     </>
   );
@@ -457,7 +463,7 @@ function SquareOffCalc({ runId, basis }: { runId: number; basis: "gross" | "net"
       .finally(() => setBusy(false));
   };
   /** "Use it" on an auto-calculated pick: fill the form with its numbers and work it out. */
-  const usePick = (p: SquareOffPick) => {
+  const applyPick = (p: SquareOffPick) => {
     const v: Vals = {
       target: p.target ? String(p.target) : "",
       loss: p.loss ? String(p.loss) : "",
@@ -477,6 +483,16 @@ function SquareOffCalc({ runId, basis }: { runId: number; basis: "gross" | "net"
     calc(v);
     document.getElementById("calc")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
+  // A cell of the stop loss & target grid: just those two, every other rule off.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ target: number; loss: number }>).detail;
+      if (!d) return;
+      applyPick({ target: d.target, loss: d.loss, net_start: 0, net_keep: 0, at: null } as SquareOffPick);
+    };
+    window.addEventListener("paltra:calc-use", on);
+    return () => window.removeEventListener("paltra:calc-use", on);
+  });
   // A changed basis works it out again on the same numbers.
   useEffect(() => {
     if (out) calc();
@@ -547,7 +563,7 @@ function SquareOffCalc({ runId, basis }: { runId: number; basis: "gross" | "net"
         </button>
       </form>
       {error ? <p className="text-sm text-loss">{error}</p> : null}
-      <BestPicks runId={runId} basis={basis} onUse={usePick} />
+      <BestPicks runId={runId} basis={basis} onUse={applyPick} />
       {out ? (
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -618,6 +634,7 @@ function HighLow({ data }: { data: Analysis }) {
   };
   return (
     <Card
+      id="highlow"
       title="Day high and low"
       right={
         <button type="button" onClick={csv} className="inline-flex items-center gap-1 text-xs text-accentSky">
@@ -914,5 +931,287 @@ function BestPicks({ runId, basis, onUse }: { runId: number; basis: "gross" | "n
         </>
       ) : null}
     </div>
+  );
+}
+
+/** Ask the square-off calculator to try a pair (the grid's cells and picks). */
+function sendToCalculator(target: number, loss: number) {
+  window.dispatchEvent(new CustomEvent("paltra:calc-use", { detail: { target, loss } }));
+}
+
+/**
+ * Daily stop loss and target worked out from the day highs and lows: every pair of a day target and a day stop loss
+ * (levels from the run's own day highs / lows, or typed), each tried on the run's minute P&L log
+ * (run_analysis.grid). Read-only; a cell or a pick fills the calculator above.
+ */
+function StopTargetGrid({ runId, basis }: { runId: number; basis: "gross" | "net" }) {
+  const [targets, setTargets] = useState("");
+  const [losses, setLosses] = useState("");
+  const [out, setOut] = useState<SquareOffGrid | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<"total" | "gain" | "worst" | "green">("total");
+  const load = (t = targets, l = losses) => {
+    setBusy(true);
+    smaApi
+      .replayRunSquareOffGrid(runId, basis, t, l)
+      .then((r) => {
+        setOut(r);
+        setError(null);
+      })
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not work it out"))
+      .finally(() => setBusy(false));
+  };
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runId, basis]);
+  const cell = (t: number, l: number) => out?.cells.find((c) => c.target === t && c.loss === l);
+  const value = (c: GridCell) => (view === "total" ? c.total : view === "gain" ? c.gain : view === "worst" ? c.worst : c.green);
+  const shown = out ? out.cells.map(value) : [];
+  const top = Math.max(1, ...shown.map((v) => Math.abs(v)));
+  const shade = (c: GridCell) => {
+    const v = view === "total" || view === "worst" ? value(c) - (view === "total" ? out!.baseline.total : out!.baseline.worst) : view === "gain" ? c.gain : c.green - out!.baseline.green;
+    const span = view === "green" ? Math.max(1, out!.logged_days) : top;
+    const a = Math.min(0.55, (Math.abs(v) / span) * 0.55 + (v ? 0.06 : 0));
+    return v > 0 ? `rgba(38,166,154,${a})` : v < 0 ? `rgba(239,83,80,${a})` : undefined;
+  };
+  const show = (c: GridCell) => (view === "green" ? `${c.green} / ${c.red}` : money(value(c)));
+  const isBest = (c: GridCell) => out?.best && c.target === out.best.target && c.loss === out.best.loss;
+  const rs = (v: number) => `₹${Math.round(Math.abs(v)).toLocaleString("en-IN")}`;
+  const label = (v: number, kind: "t" | "l") => (v ? (kind === "l" ? `−${rs(v)}` : rs(v)) : "None");
+  const csv = () => {
+    if (!out) return;
+    const rows = [["target", "stop_loss", "total", "against_as_run", "green", "red", "worst_day", "target_days", "stop_days", "trades", "first_half", "second_half", "holds"]];
+    for (const c of out.cells)
+      rows.push([c.target, c.loss, c.total, c.gain, c.green, c.red, c.worst, c.target_days, c.stop_days, c.trades, c.first_half, c.second_half, c.holds ? "yes" : "no"].map(String));
+    saveFile(`run-${runId}-stop-target-grid.csv`, rows.map((r) => r.join(",")).join("\n"), "text/csv");
+  };
+  const box = "min-h-9 rounded-md border border-white/15 bg-black/30 px-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none";
+  const rowTotals = out ? [0, ...out.targets].map((t) => ({ key: label(t, "t"), value: cell(t, 0)?.total ?? 0 })) : [];
+  const colTotals = out ? [0, ...out.losses].map((l) => ({ key: label(l, "l"), value: cell(0, l)?.total ?? 0 })) : [];
+  return (
+    <Card
+      id="grid"
+      title={
+        <span className="flex items-center gap-2">
+          Daily stop loss &amp; target from the highs and lows <NewTag id="bt-stop-target-grid" />
+        </span>
+      }
+      right={
+        out ? (
+          <button type="button" onClick={csv} className="inline-flex items-center gap-1 text-xs text-accentSky">
+            <Download className="h-3.5 w-3.5" /> CSV
+          </button>
+        ) : null
+      }
+    >
+      <p className="text-xs text-slate-400">
+        Each day closes everything at the first minute its P&amp;L (closed + open trades) reaches <b>+target</b> or falls to <b>−stop loss</b>,
+        keeping that minute&apos;s P&amp;L; trades the bot would have opened later are not taken. The levels come from this run&apos;s own day
+        highs and lows (10th to 90th percentile), or type your own. When both are reached in the same minute the stop counts. An estimate on
+        the minute log, not a new replay. Click a cell to put it in the calculator above.
+      </p>
+      <form
+        className="flex flex-wrap items-end gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          load();
+        }}
+      >
+        <label className="flex flex-col gap-1 text-xs text-slate-400">
+          Targets to try ₹ (comma separated)
+          <input value={targets} onChange={(e) => setTargets(e.target.value)} placeholder="from the day highs" className={clsx(box, "w-56")} />
+        </label>
+        <label className="flex flex-col gap-1 text-xs text-slate-400">
+          Stop losses to try ₹
+          <input value={losses} onChange={(e) => setLosses(e.target.value)} placeholder="from the day lows" className={clsx(box, "w-56")} />
+        </label>
+        <button type="submit" disabled={busy} className="min-h-9 rounded-md bg-accentSky px-4 text-sm font-semibold text-on-accent disabled:opacity-60">
+          {busy ? "Working it out…" : "Work it out"}
+        </button>
+        {targets || losses ? (
+          <button
+            type="button"
+            onClick={() => {
+              setTargets("");
+              setLosses("");
+              load("", "");
+            }}
+            className="min-h-9 rounded-md border border-white/15 px-3 text-sm text-slate-300"
+          >
+            Back to the highs and lows
+          </button>
+        ) : null}
+      </form>
+      {error ? <p className="text-sm text-loss">{error}</p> : null}
+      {busy && !out ? (
+        <p className="flex items-center gap-2 text-sm text-slate-400">
+          <Loader2 className="h-4 w-4 animate-spin" /> Trying every pair…
+        </p>
+      ) : null}
+      {out && !out.logged_days ? <p className="text-sm text-slate-500">{out.answer[0]}</p> : null}
+      {out && out.logged_days ? (
+        <div className="space-y-4">
+          <ul className="list-disc space-y-1 pl-5 text-sm text-slate-200">
+            {out.answer.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <Tile label="As run" value={money(out.baseline.total)} cls={tone(out.baseline.total)} sub={`worst day ${money(out.baseline.worst)}`} />
+            {out.best ? (
+              <Tile
+                label="Best pair"
+                value={money(out.best.total)}
+                cls={tone(out.best.total)}
+                sub={
+                  <>
+                    target {label(out.best.target, "t")} · stop {label(out.best.loss, "l")}{" "}
+                    <button type="button" className="text-accentSky underline" onClick={() => sendToCalculator(out.best!.target, out.best!.loss)}>
+                      Use it
+                    </button>
+                  </>
+                }
+              />
+            ) : null}
+            {out.safest ? (
+              <Tile
+                label="Smallest worst day"
+                value={money(out.safest.worst)}
+                cls={tone(out.safest.worst)}
+                sub={
+                  <>
+                    target {label(out.safest.target, "t")} · stop {label(out.safest.loss, "l")} · total {money(out.safest.total)}{" "}
+                    <button type="button" className="text-accentSky underline" onClick={() => sendToCalculator(out.safest!.target, out.safest!.loss)}>
+                      Use it
+                    </button>
+                  </>
+                }
+              />
+            ) : null}
+            <Tile label="Days with a minute log" value={`${out.logged_days} of ${out.days}`} sub={out.typed ? "your own levels" : "levels from the highs and lows"} />
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div>
+              <h3 className="mb-1 text-xs font-semibold text-slate-300">How high and low the days went</h3>
+              <table className="w-full text-left text-xs">
+                <thead className="text-slate-400">
+                  <tr>
+                    <th className="px-2 py-1 font-normal">Days</th>
+                    <th className="px-2 py-1 text-right font-normal">Best P&amp;L reached at least</th>
+                    <th className="px-2 py-1 text-right font-normal">Worst P&amp;L fell to at least</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[...out.spread].reverse().map((s) => (
+                    <tr key={s.pct} className="border-t border-white/5">
+                      <td className="px-2 py-1">{100 - s.pct}% of days</td>
+                      <td className="px-2 py-1 text-right font-mono text-profit">{money(s.high)}</td>
+                      <td className="px-2 py-1 text-right font-mono text-loss">{money(s.low)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="mt-1 text-[11px] text-slate-500">Read: on that share of days the P&amp;L got at least this high (or this low) at some minute.</p>
+            </div>
+            <div>
+              <h3 className="mb-1 text-xs font-semibold text-slate-300">How often each level was reached</h3>
+              <table className="w-full text-left text-xs">
+                <thead className="text-slate-400">
+                  <tr>
+                    <th className="px-2 py-1 text-right font-normal">Target</th>
+                    <th className="px-2 py-1 text-right font-normal">Reached on</th>
+                    <th className="px-2 py-1 text-right font-normal">Stop loss</th>
+                    <th className="px-2 py-1 text-right font-normal">Reached on</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {Array.from({ length: Math.max(out.reach.targets.length, out.reach.losses.length) }, (_, i) => {
+                    const t = out.reach.targets[i];
+                    const l = out.reach.losses[i];
+                    return (
+                      <tr key={i} className="border-t border-white/5">
+                        <td className="px-2 py-1 text-right font-mono text-profit">{t ? label(t.level, "t") : ""}</td>
+                        <td className="px-2 py-1 text-right font-mono">{t ? `${t.days} days (${t.pct}%)` : ""}</td>
+                        <td className="px-2 py-1 text-right font-mono text-loss">{l ? label(l.level, "l") : ""}</td>
+                        <td className="px-2 py-1 text-right font-mono">{l ? `${l.days} days (${l.pct}%)` : ""}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div>
+            <div className="mb-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+              <span className="font-semibold text-slate-300">Every pair</span>
+              <span>Show</span>
+              <select value={view} onChange={(e) => setView(e.target.value as typeof view)} className={clsx(box, "min-h-8 text-xs")} aria-label="What each cell shows">
+                <option value="total">Total P&amp;L</option>
+                <option value="gain">Against as run</option>
+                <option value="worst">Worst day</option>
+                <option value="green">Green / red days</option>
+              </select>
+              <span>Green = better than as run, red = worse. Boxed = best pair.</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="text-xs" data-no-resize>
+                <thead>
+                  <tr>
+                    <th className="sticky left-0 bg-surface px-2 py-1 text-left font-normal text-slate-400">Stop loss ↓ · Target →</th>
+                    {[0, ...out.targets].map((t) => (
+                      <th key={t} className="px-2 py-1 text-right font-mono font-normal text-profit">
+                        {label(t, "t")}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {[0, ...out.losses].map((l) => (
+                    <tr key={l}>
+                      <th className="sticky left-0 bg-surface px-2 py-1 text-left font-mono font-normal text-loss">{label(l, "l")}</th>
+                      {[0, ...out.targets].map((t) => {
+                        const c = cell(t, l);
+                        if (!c) return <td key={t} />;
+                        return (
+                          <td key={t} className="p-0.5">
+                            <button
+                              type="button"
+                              onClick={() => sendToCalculator(c.target, c.loss)}
+                              style={{ background: shade(c) }}
+                              className={clsx(
+                                "w-full min-w-[5.5rem] rounded px-2 py-1 text-right font-mono text-slate-100 hover:ring-1 hover:ring-sky-400",
+                                isBest(c) && "ring-2 ring-amber-300"
+                              )}
+                              title={`Target ${label(c.target, "t")}, stop ${label(c.loss, "l")}: total ${money(c.total)} (${money(c.gain)} against as run), ${c.green} green / ${c.red} red, worst day ${money(c.worst)}, target hit ${c.target_days} days, stop hit ${c.stop_days} days, first half ${money(c.first_half)}, second half ${money(c.second_half)}${c.holds ? " — better in both halves" : ""}. Click to put it in the calculator.`}
+                            >
+                              {show(c)}
+                            </button>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div>
+              <p className="mb-1 text-xs text-slate-400">Target only (no stop loss): total P&amp;L per target</p>
+              <SignedBars items={rowTotals} height={180} />
+            </div>
+            <div>
+              <p className="mb-1 text-xs text-slate-400">Stop loss only (no target): total P&amp;L per stop loss</p>
+              <SignedBars items={colTotals} height={180} />
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </Card>
   );
 }
