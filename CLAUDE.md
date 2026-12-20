@@ -3363,6 +3363,15 @@ spinning top), body and range) / Matched / Call columns
   `EARLY_REVERSAL`, `COUNTER_REENTRY`, `CANDLE_PATTERN`, `BREAKOUT_ARRIVAL`, `FORCE_ORDER`, `NEWS`, `HANDOFF`, `SMA9_TURN`); a fill from a waiting
   `PullbackOrder` adds `:PULLBACK`, `:EXTREME_LIMIT` or `:CANDLE_CONFIRM`. NULL on older rows. Shown in the blotter's Entry reason column, the chart trade
   card and the CSVs (`frontend/src/lib/entryReason.ts`). Nothing in the strategy reads it.
+- `backend/candle_why.py` – **the bot's own note per closed candle** (display only; the chart's "At HH:MM (the bot's note
+  …)" line, `components/Terminal/CandleWhy.tsx`): what the entry signal read, the order or the refusal, and every ticked
+  entry check ✓ / ✗ (`entry_checks` + `_entry_checks`); in a trade, each exit's reading. **Candle-colour mode**
+  (`colour_read`; owner's FORCEMOT case: after switching from the SMA cross the ✓ / ✗ list was gone): the bot's candle is
+  1 minute, so on the minute that closes a `pattern_tf` colour candle the note reads the colour with the bot's own rule
+  (`colour_force.side`: candles in a row, body, Heikin Ashi for entries) as the signal's side and lists the checks for it;
+  on the minutes in between it says when the colour candle closes and shows the checks for the last colour's side
+  (`colour_lean`, "If a … signal came now"). Pattern / second-candle / executed-volume modes still only quote their
+  signal line.
 - `backend/arm_log.py` – arm log (bookkeeping only): a SQLAlchemy `before_flush` hook writes an `ArmLog` row
   (`config_id` 1 / 2 research / 3-5, symbol, `ARM` / `UNARM`, source chip, PAPER/LIVE) for every change of a
   `BotConfig.trade_symbols` saved through the ORM (Settings, Arm switch, scanner link, copy settings, handoffs, chat /
