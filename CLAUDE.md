@@ -796,6 +796,13 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   days by the trade's desk and mode, matched on symbol, side and fill), else the 1-minute candles (the replay / Strategy
   lab day cache, never downloaded; today the bots' `_tapes`), the entry at 0 and the exit at `gross_pnl`, thinned to
   `2 × BUCKETS` points keeping each bucket's low and high; `src` log / candles / ends (only entry and exit known).
+  **A trade's strategy** (display only; owner's request: see the strategy a live trade used and put it on the settings):
+  the blotter's Strategy cell (every book, phone cards too) opens `components/Terminal/TradeStrategy.tsx`: every setting
+  the trade entered with (`TradeLog.strategy`, `SNAPSHOT_FIELDS` with the stock's own settings merged; a replay row
+  without one reads its run's snapshot), the rules that were on (`activeRules`), and the settings that differ from a
+  picked bot (1-5) now. "Open in Settings to use it on Bot N" hands the values over (`lib/tradeStrategyHandover.ts`,
+  localStorage, 10 minutes) and opens `/settings/?desk=…#sma-strategy` in a new tab, where `StrategyConfigPanel` puts
+  them in the shared form like Load; nothing is saved until Save (with its usual checks and LIVE question).
   **Run # filter** (Replay blotter, display only): `GET /api/trades/book?mode=REPLAY&run=N` (`StrategyEngine.book(..., run_id=)`) gives one backtest run's trades however old the run; the blotter's Run # box (`TradeHistoryTable` `useRunChoices`, a datalist of `replayRuns(500)`) loads them and every other filter, the Summary and the PDF apply on top.
   Every bar that sticks to the top (desk menu bar, terminal header, blotter bar, Settings section links, Settings bot tabs
   (`settings-bot-tabs`, under the section links) and Save bar, chart page header) has a freeze / unfreeze pin (`components/ui/PinToggle.tsx`, `lib/usePinned.ts`, kept per browser).
