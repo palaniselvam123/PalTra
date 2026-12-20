@@ -21,6 +21,7 @@ import { TslCalculator } from "@/components/Settings/TslCalculator";
 import { BasketStopCalculator } from "@/components/Settings/BasketStopCalculator";
 import { OpenLockBest } from "@/components/Settings/OpenLockBest";
 import { BB_EXITS, CANDLE_MINUTES, EXIT_CANDLE_MINUTES, SLOPE_MINUTES, currentDesk, smaApi, type BbExit, type CandleMinutes, type SmaConfig } from "@/lib/smaApi";
+import { takeTradeStrategy } from "@/lib/tradeStrategyHandover";
 import { crossExitOn, exitOrder, noExitOn, strategyNotes, type StrategyNote } from "@/lib/strategyChecks";
 
 type Props = {
@@ -279,6 +280,21 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
       live = false;
     };
   }, [scope, stockScope]);
+
+  // "Use this strategy" on a trade in the blotter (TradeStrategy.tsx): its settings go into this bot's form, like
+  // Load in Saved strategies & history; nothing is saved until Save.
+  const tookTrade = useRef(false);
+  useEffect(() => {
+    if (!form || stockScope || tookTrade.current) return;
+    tookTrade.current = true;
+    const got = takeTradeStrategy(currentDesk());
+    if (!got) return;
+    const known = Object.fromEntries(Object.entries(got.settings).filter(([key]) => key in form)) as Partial<SmaConfig>;
+    markDirty(true);
+    setForm((prev) => (prev ? { ...prev, ...known } : prev));
+    setMsg(`Loaded the strategy of ${got.note} — check it and press Save to keep it.`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form, stockScope]);
 
   if (!form) return null;
 

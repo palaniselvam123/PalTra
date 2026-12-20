@@ -5,6 +5,7 @@ import { PinToggle } from "@/components/ui/PinToggle";
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, FileDown, LineChart, Loader2, Sigma } from "lucide-react";
 import clsx from "clsx";
+import dynamic from "next/dynamic";
 import { istStamp, parseClock } from "@/lib/format";
 import { inr, pnlAtPrice, px, smaApi, type SmaState, type TradeBook, type TradeRow } from "@/lib/smaApi";
 import { Badge, Skeleton, pnlTone } from "./ui";
@@ -1597,7 +1598,11 @@ function Extreme({ trade, which, left }: { trade: TradeRow; which: "high" | "low
   );
 }
 
-function StrategyCell({ settings }: { settings: Settings | null }) {
+const TradeStrategy = dynamic(() => import("./TradeStrategy").then((m) => m.TradeStrategy), { ssr: false });
+
+/** The short strategy line; a click opens every setting the trade entered with and "Use it on a bot" (TradeStrategy). */
+function StrategyCell({ settings, trade }: { settings: Settings | null; trade: TradeRow }) {
+  const [open, setOpen] = useState(false);
   if (!settings) {
     return (
       <span className="text-slate-500" title="This trade was booked before the strategy was recorded on each trade.">
@@ -1606,12 +1611,21 @@ function StrategyCell({ settings }: { settings: Settings | null }) {
     );
   }
   return (
-    <div className="min-w-0 leading-tight" title={strategyLabel(settings)}>
-      <div className="truncate text-xs text-slate-200">
-        SMA {settings.sma_fast ?? 9}/{settings.sma_slow ?? 21} · {stopShort(settings)}
-      </div>
-      <div className="truncate text-xs text-slate-400">{filtersShort(settings)}</div>
-    </div>
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-label={`Strategy: ${strategyLabel(settings)}. Show every setting and use it on a bot`}
+        title={`${strategyLabel(settings)} — click to see every setting and use it on a bot`}
+        className="block min-w-0 max-w-full rounded text-left leading-tight hover:bg-white/5"
+      >
+        <span className="block truncate text-xs text-sky-300 underline decoration-dotted underline-offset-2">
+          SMA {settings.sma_fast ?? 9}/{settings.sma_slow ?? 21} · {stopShort(settings)}
+        </span>
+        <span className="block truncate text-xs text-slate-400">{filtersShort(settings)}</span>
+      </button>
+      {open ? <TradeStrategy trade={trade} settings={settings as Record<string, unknown>} onClose={() => setOpen(false)} /> : null}
+    </>
   );
 }
 
@@ -2058,7 +2072,7 @@ reason: <td className="px-3 py-2">
         ) : null}
       </td>,
 strategy: <td className="max-w-[13rem] px-3 py-2">
-        <StrategyCell settings={settingsOf(t, runs)} />
+        <StrategyCell settings={settingsOf(t, runs)} trade={t} />
       </td>,
 charges: <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-amber-300">
         {t.brokerage_and_taxes == null ? "—" : inr(t.brokerage_and_taxes)}
@@ -2143,7 +2157,7 @@ function TradeCardView({
       </dl>
       <div className="mt-2 text-xs">
         <div className="text-xs uppercase tracking-wider text-slate-400">Strategy</div>
-        <StrategyCell settings={settingsOf(t, runs)} />
+        <StrategyCell settings={settingsOf(t, runs)} trade={t} />
       </div>
       <div className="mt-2 flex items-center justify-between gap-2">
         <span className="flex items-center gap-2 text-xs text-slate-400">
