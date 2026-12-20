@@ -44,7 +44,7 @@ const TERM = "/terminal/";
 const S = (anchor: string) => `/settings/#${anchor}`;
 
 export const FEATURES: Feature[] = [
-  { id: "trade-strategy", area: "terminal", added: "2026-12-20", href: TERM, where: "Terminal → blotter → any trade's Strategy column (click it); also on the phone cards", title: "See a trade's strategy and use it on a bot",
+  { id: "trade-strategy", area: "terminal", added: "2026-12-20", pr: 704, href: TERM, where: "Terminal → blotter → any trade's Strategy column (click it); also on the phone cards", title: "See a trade's strategy and use it on a bot",
     purpose: "Click a trade's Strategy to see every setting it entered with, every rule that was switched on in plain words, and which settings differ from a bot's settings now. \"Open in Settings to use it\" puts those values into that bot's Settings form in a new tab; check them and press Save to keep them. Nothing is saved or ordered from the blotter." },
   { id: "bt-day-split", area: "terminal", added: "2026-12-13", pr: 699, href: TERM, where: "Terminal → Blotter → Backtests → open a run (top row of boxes and the % of capital column); also the runs list, the run's Analysis page and PDF, and the % of capital column on every trade", title: "Backtests: profit days, loss days and % of capital",
     purpose: "A run now shows the days that made money added up and the days that lost money added up, each on its own: +₹10,000, −₹5,000 and +₹4,000 read as +₹14,000 made, −₹5,000 lost, +₹9,000 in total. Each trade, day and the whole run also show the P&L as % of the capital used: the money a trade blocked (its value × the wallet's margin %), or for a day or a run the most it had blocked at one moment." },
