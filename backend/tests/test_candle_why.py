@@ -176,3 +176,22 @@ def test_the_live_chart_reads_the_saved_notes_after_a_restart(monkeypatch, tmp_p
     other_bot = chart([])
     main._with_saved_notes(types.SimpleNamespace(is_backtest=False, bot_id=2), other_bot)
     assert other_bot["candle_notes"] == []
+
+
+@pytest.mark.asyncio
+async def test_candle_colour_mode_lists_the_entry_checks(tmp_path, monkeypatch):
+    # Owner's FORCEMOT case: after switching from the SMA cross to candle-colour (Heikin Ashi) entries the note said
+    # only "refused — …" and the ✓ / ✗ entry checks were gone. Density 100 % refuses every colour signal.
+    engine = await _replay(tmp_path, monkeypatch, entry_mode="COLOUR", pattern_tf=5, ha_colours=True,
+                           use_density=True, density_min_pct=100.0)
+    notes = engine._why_log["TCS"]
+    closes = [n for n in notes if n.get("side") and "colour candle" in (n.get("read") or "")]
+    assert closes, [n.get("read") for n in notes][:10]
+    for n in closes:
+        assert "Heikin Ashi colour candle" in n["read"] and "asks for a" in n["read"]
+        assert any(c["ok"] is False and "ensity" in c["text"] for c in n["checks"]), n["checks"]
+    refused = [n for n in notes if n.get("refused")]
+    assert refused and all(n["checks"] for n in refused if n["state"] == "FLAT")
+    between = [n for n in notes if n["state"] == "FLAT" and "closes at" in (n.get("read") or "")]
+    missing = [n["head"] for n in between if n.get("checks_side") not in ("LONG", "SHORT") and " Also, " not in n["head"]]
+    assert between and not missing, missing[:5]

@@ -577,6 +577,8 @@ def signal_read(engine, symbol: str, cfg, raw: pd.DataFrame, enriched: pd.DataFr
         return None, "SMA gap mode: a cross only arms the trade; the order waits for the gap entry level", False
     if per_candle(cfg) or flow_exit.only_mode(cfg):
         mode = (getattr(cfg, "entry_mode", None) or "SMA").upper()
+        if mode == "COLOUR" and not flow_exit.only_mode(cfg):
+            return colour_read(cfg, raw, enriched)
         words = {"COLOUR": "Candle colour", "PATTERN": "Candle pattern", "NTH_CANDLE": "Second candle", "FLOW": "Executed volume only"}
         return None, f"Entry mode: {words.get(mode, mode)} (its own signal line below says what it read)", False
     texts: list[str] = []
@@ -608,6 +610,47 @@ def signal_read(engine, symbol: str, cfg, raw: pd.DataFrame, enriched: pd.DataFr
         where = "" if f is None or s is None else f" (SMA {int(cfg.sma_fast or 9)} {'above' if f > s else 'below'} SMA {int(cfg.sma_slow or 21)})"
         texts.append(f"No {names} cross on this candle{where}")
     return side, " ".join(texts), True
+
+
+def _colour_call(cfg, enriched: pd.DataFrame) -> tuple[str | None, str]:
+    """("LONG" | "SHORT" | None, the colour rule's note) on the last closed colour candle (`colour_force.side`: the
+    bot's own colour rule, candles in a row, body, Heikin Ashi colours for entries)."""
+    import colour_force
+
+    got, why = colour_force.side(enriched, cfg)
+    return ("LONG" if got == "BULLISH" else "SHORT" if got == "BEARISH" else None), why
+
+
+def colour_read(cfg, raw: pd.DataFrame, enriched: pd.DataFrame) -> tuple[str | None, str, bool]:
+    """Candle-colour mode: the bot's own candle is 1 minute, the colour candle `pattern_tf` minutes. On the minute
+    that closes a colour candle, the side its colour asks for (so the note lists the entry checks for it, as for a
+    cross); on the minutes in between, no signal yet (the checks then show for the last colour's side)."""
+    from candle_patterns import SESSION_OPEN_MIN, _minute_of_day, closes_bucket, setting
+
+    tf = int(setting(cfg, "pattern_tf") or 1)
+    ha = " Heikin Ashi" if getattr(cfg, "ha_colours", False) else ""
+    side, why = _colour_call(cfg, enriched)
+    last = int(raw.iloc[-2]["ts"])
+    if tf <= 1 or closes_bucket(last, tf):
+        start = last - (tf - 1) * 60
+        span = f"{_clock(start)}–{_clock(last + 60)}"
+        if side:
+            return side, f"The {tf}-min{ha} colour candle {span} closed {'green' if side == 'LONG' else 'red'} ({why}) → asks for a {_side_word(side)}", True
+        return None, f"The {tf}-min{ha} colour candle {span} closed with no colour to trade ({why})", True
+    k = (_minute_of_day(last) - SESSION_OPEN_MIN) % tf   # this minute's place in its colour candle, from 09:15
+    closes = last + (tf - k) * 60
+    seen = f"; the last closed one: {why}" if why else ""
+    return None, f"No colour signal on this minute: the {tf}-min{ha} colour candle closes at {_clock(closes)}{seen}", True
+
+
+def colour_lean(cfg, enriched: pd.DataFrame) -> str | None:
+    """The side the last closed colour candle points to in candle-colour mode, else None."""
+    if (getattr(cfg, "entry_mode", None) or "SMA").upper() != "COLOUR":
+        return None
+    try:
+        return _colour_call(cfg, enriched)[0]
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _rich(engine, symbol: str, cfg, raw: pd.DataFrame) -> pd.DataFrame:
@@ -779,8 +822,10 @@ def _build(engine, symbol: str, cfg, raw: pd.DataFrame, now_ts: float) -> dict |
     if side is None and own and not timing:
         # What the entry checks would say if a signal came now on the side the SMAs lean (information).
         try:
-            f, s = _num(enriched.iloc[-2].get("sma_9")), _num(enriched.iloc[-2].get("sma_21"))
-            lean = "LONG" if (f or 0) > (s or 0) else "SHORT"
+            lean = colour_lean(cfg, enriched)
+            if lean is None:
+                f, s = _num(enriched.iloc[-2].get("sma_9")), _num(enriched.iloc[-2].get("sma_21"))
+                lean = "LONG" if (f or 0) > (s or 0) else "SHORT"
             note["checks_side"] = lean
             note["checks"] = check_lines(entry_checks(enriched, lean, cfg))
         except Exception:  # noqa: BLE001
