@@ -5752,25 +5752,34 @@ class StrategyEngine:
             tp_atr = atr_target.level(cfg, direction, fill, atr)
             target = round_price(cfg.symbol, tp_atr) if tp_atr is not None else None
         st_stop = supertrend.stop_on(cfg)
-        st_bar = None
-        if st_stop:
-            frame = self._frames.get((cfg.symbol or "").upper())
-            closed = frame.iloc[:-1] if frame is not None and len(frame) > 1 else None
-            line = supertrend.stop_level(closed, direction, cfg)
-            # The line only when it is on the safe side of the fill; else the ATR stop until it is.
-            if line is not None and ((direction == "LONG" and line < fill) or (direction == "SHORT" and line > fill)):
-                sl = round_price(cfg.symbol, line)
-            st_bar = _closed_bar_ts(frame)
         vw_stop = vwap_stop.stop_on(cfg)
-        vw_bar = None
-        if vw_stop:
-            frame = self._frames.get((cfg.symbol or "").upper())
+        st_bar = vw_bar = None
+        if st_stop or vw_stop:
+            # The Supertrend and VWAP stops are placed on the same candles they trail on (`_exit_frame`): in candle
+            # colour / pattern mode the colour candles, not the bot's own 1-minute ones (owner's R2122-392 case: a
+            # 15-minute colour buy got a 1-minute Supertrend / ATR stop 105 points away and was stopped in 40 s).
+            sym = (cfg.symbol or "").upper()
+            own = self._frames.get(sym)
+            frame = self._exit_frame(sym, cfg)
             closed = frame.iloc[:-1] if frame is not None and len(frame) > 1 else None
-            # VWAP ∓ buffer × ATR, only when it is on the safe side of the fill; else the ATR stop until it is.
-            line = vwap_stop.stop_level(closed, direction, cfg, price=fill, atr=atr)
-            if line is not None:
-                sl = round_price(cfg.symbol, line)
-            vw_bar = _closed_bar_ts(frame)
+            line_atr = atr
+            if frame is not own and closed is not None:
+                line_atr = vwap_stop._atr(closed) or atr
+            if line_atr != atr:
+                # The fallback until the line guards the trade: the ATR stop on those candles.
+                sl = round_price(cfg.symbol, self._sl_price(direction, fill, line_atr, float(cfg.atr_multiplier), cfg.symbol))
+            if st_stop:
+                line = supertrend.stop_level(closed, direction, cfg)
+                # The line only when it is on the safe side of the fill; else the ATR stop until it is.
+                if line is not None and ((direction == "LONG" and line < fill) or (direction == "SHORT" and line > fill)):
+                    sl = round_price(cfg.symbol, line)
+                st_bar = _closed_bar_ts(frame)
+            if vw_stop:
+                # VWAP ∓ buffer × ATR, only when it is on the safe side of the fill; else the ATR stop until it is.
+                line = vwap_stop.stop_level(closed, direction, cfg, price=fill, atr=line_atr)
+                if line is not None:
+                    sl = round_price(cfg.symbol, line)
+                vw_bar = _closed_bar_ts(frame)
         sm_stop = smart_stop.stop_on(cfg) and not trailing and not tsl_step
         sm_info: dict = {}
         sm_room = None

@@ -958,7 +958,7 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   Supertrend exit, SMA 9 slope / V-turn / deceleration (when `slope_minutes` is 0), slow SMA exit, the exit-candle and
   smaller-candle exits' "own size" (so a 5-minute smaller-candle exit works under 15-minute colour candles), colours on
   smaller candles (entry check and turn confirm), the turn / reversed trades' colour exit, recovery hold, and the
-  Supertrend, VWAP and stop-plan trailing stops. The ATR stop at entry, the TSL and the per-tick price watch are unchanged.
+  Supertrend, VWAP and stop-plan trailing stops. The Supertrend and VWAP stops are also placed at entry on those candles (their line, and until it guards the trade the ATR stop on those candles' ATR; owner's R2122-392 case: a 15-minute colour buy got a 1-minute stop and was stopped out in 40 s). The plain ATR stop at entry, the TSL and the per-tick price watch are unchanged.
 - `backend/nth_candle.py` – **Second candle entries** (`entry_mode = "NTH_CANDLE"`, per bot and per stock, PAPER and LIVE,
   replays too): the owner's Most active routine as a bot entry, the rule the Scalp page's Second candle test measures.
   Once per stock per day, when the day's Nth candle (`nth_candle_no` 1-6, default 2) of `nth_candle_minutes` (1/3/5/10/15,
