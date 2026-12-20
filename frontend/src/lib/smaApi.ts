@@ -1626,6 +1626,16 @@ export type SquareOffBest = {
   baseline: SquareOffPick | null; best: SquareOffPick[]; safest: SquareOffPick[];
   singles: Record<"target" | "loss" | "net" | "time", SquareOffPick | null>; answer: string[];
 };
+export type GridCell = {
+  target: number; loss: number; total: number; gain: number; trades: number; green: number; red: number; worst: number;
+  first_half: number; second_half: number; target_days: number; stop_days: number; holds: boolean;
+};
+export type SquareOffGrid = {
+  basis: "gross" | "net"; days: number; logged_days: number; targets: number[]; losses: number[]; typed: boolean;
+  baseline: Omit<GridCell, "gain" | "holds">; cells: GridCell[]; best: GridCell | null; safest: GridCell | null;
+  reach: { targets: { level: number; days: number; pct: number }[]; losses: { level: number; days: number; pct: number }[] };
+  spread: { pct: number; high: number | null; low: number | null }[]; answer: string[];
+};
 export type PnlDashOptions = { runs: PnlDashRun[]; market_days: string[]; desks: string[]; steps: number[]; keep_days: number };
 export type PnlDashDay = {
   key: string;
@@ -4920,6 +4930,15 @@ export const smaApi = {
   /** Auto calculate: the best square-off rules for a run, tried on its own minute log (read-only). */
   replayRunSquareOffBest: (id: number, basis: "gross" | "net") =>
     request<SquareOffBest>(`/api/replay/runs/${id}/square-off/best?basis=${basis}`, undefined, 60000),
+  /** Every day target × day stop loss pair, levels from the run's day highs / lows (or typed), on its minute log. */
+  replayRunSquareOffGrid: (id: number, basis: "gross" | "net", targets = "", losses = "") =>
+    request<SquareOffGrid>(
+      `/api/replay/runs/${id}/square-off/grid?basis=${basis}` +
+        (targets.trim() ? `&targets=${encodeURIComponent(targets)}` : "") +
+        (losses.trim() ? `&losses=${encodeURIComponent(losses)}` : ""),
+      undefined,
+      60000
+    ),
   /** Star or un-star a backtest run (display only). */
   replayRunFavorite: (id: number, favorite: boolean) =>
     request<{ id: number; favorite: boolean }>(`/api/replay/runs/${id}/favorite`, { method: "PUT", body: JSON.stringify({ favorite }) }),

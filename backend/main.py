@@ -5241,6 +5241,37 @@ async def replay_run_square_off_best(run_id: int, basis: Literal["gross", "net"]
     return out
 
 
+@app.get("/api/replay/runs/{run_id}/square-off/grid")
+async def replay_run_square_off_grid(
+    run_id: int,
+    basis: Literal["gross", "net"] = "gross",
+    targets: str | None = Query(None, max_length=200),
+    losses: str | None = Query(None, max_length=200),
+):
+    """Every pair of day target and day stop loss, the levels taken from the run's own day highs and lows (or typed,
+    comma separated), each tried on the minute P&L log. Read-only; nothing is replayed or ordered."""
+    import run_analysis
+
+    def nums(text: str | None) -> list[float] | None:
+        if not text:
+            return None
+        out = []
+        for part in text.replace("₹", "").split(","):
+            part = part.strip().replace(" ", "")
+            if not part:
+                continue
+            try:
+                out.append(float(part))
+            except ValueError:
+                raise HTTPException(400, f"'{part}' is not a number") from None
+        return out or None
+
+    out = await asyncio.to_thread(run_analysis.grid, run_id, basis, nums(targets), nums(losses))
+    if out is None:
+        raise HTTPException(404, "No such replay run")
+    return out
+
+
 @app.get("/api/replay/runs/{run_id}/square-off")
 async def replay_run_square_off(
     run_id: int,

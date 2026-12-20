@@ -158,3 +158,36 @@ def test_nice_levels_are_round_amounts():
 
     assert run_analysis._nice(68_955) == 69_000 and run_analysis._nice(12_340) == 12_500 and run_analysis._nice(730) == 700
     assert run_analysis._nice(0.2) == 0.0
+
+
+def test_stop_and_target_grid(db, monkeypatch):
+    import run_analysis
+
+    rid = _run(db, monkeypatch)
+    out = run_analysis.grid(rid, targets=[800], losses=[500])
+    assert out["targets"] == [800] and out["losses"] == [500] and out["typed"]
+    assert out["baseline"]["total"] == -100
+    cell = next(c for c in out["cells"] if c["target"] == 800 and c["loss"] == 500)
+    # day 1 reaches +900 at 10:30 (target), day 2 falls to −800 at 10:00 (stop)
+    assert (cell["total"], cell["target_days"], cell["stop_days"], cell["trades"]) == (100, 1, 1, 4)
+    assert cell["gain"] == 200
+    assert len(out["cells"]) == 4      # (none, 800) × (none, 500)
+    reach = out["reach"]
+    assert reach["targets"][0] == {"level": 800, "days": 1, "pct": 50.0}
+    assert reach["losses"][0] == {"level": 500, "days": 1, "pct": 50.0}
+    # Levels from the day highs / lows when none are typed
+    auto = run_analysis.grid(rid)
+    assert auto["targets"] and auto["losses"] and not auto["typed"]
+    assert out["best"]["total"] >= out["baseline"]["total"]
+
+
+def test_grid_route(db, monkeypatch):
+    from fastapi.testclient import TestClient
+    import main
+
+    rid = _run(db, monkeypatch)
+    client = TestClient(main.app)
+    r = client.get(f"/api/replay/runs/{rid}/square-off/grid?targets=800&losses=500")
+    assert r.status_code == 200 and r.json()["baseline"]["total"] == -100
+    assert client.get(f"/api/replay/runs/{rid}/square-off/grid?targets=abc").status_code == 400
+    assert client.get("/api/replay/runs/99999/square-off/grid").status_code == 404

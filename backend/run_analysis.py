@@ -438,3 +438,137 @@ def _best_answer(base, best, singles, days, logged, high_first, highs, lows) -> 
     if days < 15:
         out.append(f"Only {days} days: run more days before trusting these numbers.")
     return out
+
+
+# ---- Stop loss × target grid from the day highs and lows (read-only) ---------------------------------------------
+
+GRID_PCTS = (10, 20, 30, 40, 50, 60, 70, 80, 90)   # day highs / lows percentiles tried as targets / stop losses
+GRID_MAX = 12                                      # typed levels kept per side
+SPREAD_PCTS = (10, 25, 50, 75, 90)
+
+
+def _typed(levels: list[float] | None) -> list[float] | None:
+    if not levels:
+        return None
+    clean = sorted({round(abs(float(x)), 2) for x in levels if x and abs(float(x)) >= 1})
+    return clean[:GRID_MAX] or None
+
+
+def grid(run_id: int, basis: str = "gross", targets: list[float] | None = None,
+         losses: list[float] | None = None) -> dict | None:
+    """Every pair of day target and day stop loss (each day closed at the first logged minute whose P&L, closed +
+    open, reaches +target or −stop), the levels taken from the run's own day highs and lows (`GRID_PCTS`) unless typed.
+    Per pair: total, green / red days, worst day, trades and each half of the days. Also how often each level was
+    reached and the spread of the day highs / lows. An estimate on the minute log, like the calculator. Blocking."""
+    import numpy as np
+
+    data = load(run_id)
+    if data is None:
+        return None
+    k = _key(basis)
+    idx = 1 if k == "gross" else 2
+    by_day: dict[str, list[dict]] = defaultdict(list)
+    for t in data["trades"]:
+        by_day[t["day"]].append(t)
+    days = sorted(set(by_day) | set(data["curves"]))
+    half = len(days) // 2
+    rows = []
+    for i, day in enumerate(days):
+        ts = by_day.get(day, [])
+        curve = data["curves"].get(day) or []
+        rows.append({"day": day, "v": np.array([p[idx] for p in curve], dtype=float), "m": [p[0] for p in curve],
+                     "entries": sorted((t["entry_at"] or "") for t in ts), "actual": round(sum(t[k] for t in ts), 2),
+                     "n": len(ts), "second": i >= half, "logged": bool(curve)})
+    logged = [r for r in rows if r["logged"]]
+    highs = [float(r["v"].max()) for r in logged]
+    lows = [-float(r["v"].min()) for r in logged]
+    tl = _typed(targets) or _levels(highs, GRID_PCTS)
+    ll = _typed(losses) or _levels(lows, GRID_PCTS)
+    big = 10 ** 9
+
+    def first(mask) -> int:
+        hit = np.flatnonzero(mask)
+        return int(hit[0]) if hit.size else big
+
+    for r in logged:
+        peak = np.maximum.accumulate(r["v"])
+        trough = np.minimum.accumulate(r["v"])
+        r["t"] = {T: first(peak >= T) for T in tl}
+        r["l"] = {L: first(trough <= -L) for L in ll}
+
+    def play(T: float, L: float) -> dict:
+        total = fh = sh = 0.0
+        trades = green = red = tgt = stp = 0
+        worst = None
+        for r in rows:
+            pnl, count = r["actual"], r["n"]
+            if r["logged"]:
+                jt = r["t"][T] if T else big
+                jl = r["l"][L] if L else big
+                j = min(jt, jl)
+                if j < big:
+                    pnl = float(r["v"][j])
+                    count = bisect.bisect_right(r["entries"], r["m"][j])
+                    if jl <= jt:   # the same minute counts as the stop: the cautious order
+                        stp += 1
+                    else:
+                        tgt += 1
+            total += pnl
+            trades += count
+            green += pnl > 0
+            red += pnl < 0
+            worst = pnl if worst is None else min(worst, pnl)
+            if r["second"]:
+                sh += pnl
+            else:
+                fh += pnl
+        return {"target": T, "loss": L, "total": round(total, 2), "trades": trades, "green": green, "red": red,
+                "worst": round(worst or 0.0, 2), "first_half": round(fh, 2), "second_half": round(sh, 2),
+                "target_days": tgt, "stop_days": stp}
+
+    base = play(0.0, 0.0)
+    cells = []
+    for L in [0.0, *ll]:
+        for T in [0.0, *tl]:
+            c = play(T, L)
+            c["gain"] = round(c["total"] - base["total"], 2)
+            c["holds"] = c["first_half"] > base["first_half"] and c["second_half"] > base["second_half"]
+            cells.append(c)
+    tried = [c for c in cells if c["target"] or c["loss"]]
+    best = max(tried, key=lambda c: (c["holds"], c["total"]), default=None)
+    safest = max((c for c in tried if c["total"] >= base["total"]), key=lambda c: (c["worst"], c["total"]), default=None)
+    n = len(logged)
+    reach = {
+        "targets": [{"level": T, "days": sum(1 for h in highs if h >= T), "pct": round(100 * sum(1 for h in highs if h >= T) / n, 1) if n else 0}
+                    for T in tl],
+        "losses": [{"level": L, "days": sum(1 for x in lows if x >= L), "pct": round(100 * sum(1 for x in lows if x >= L) / n, 1) if n else 0}
+                   for L in ll],
+    }
+    spread = [{"pct": p, "high": round(float(np.percentile(highs, p)), 2) if highs else None,
+               "low": round(-float(np.percentile(lows, p)), 2) if lows else None} for p in SPREAD_PCTS]
+    answer = _grid_answer(base, best, safest, len(rows), n, highs, lows)
+    return {"basis": k, "days": len(rows), "logged_days": n, "targets": tl, "losses": ll, "typed": bool(_typed(targets) or _typed(losses)),
+            "baseline": base, "cells": cells, "best": best, "safest": safest, "reach": reach, "spread": spread,
+            "answer": answer}
+
+
+def _grid_answer(base, best, safest, days, logged, highs, lows) -> list[str]:
+    import numpy as np
+
+    if not logged:
+        return ["This run has no minute-by-minute P&L log, so the stop loss and target cannot be tried on it."]
+    out = [f"As run: {_rs(base['total'])} over {days} days ({base['green']} green, {base['red']} red, worst day {_rs(base['worst'])})."]
+    out.append(f"Half the days reached {_rs(float(np.median(highs)))} or more at their best and fell to "
+               f"{_rs(-float(np.median(lows)))} or less at their worst.")
+    if best:
+        words = _rule_words({**best, "net_start": 0, "net_keep": 0, "at": None})
+        tag = "and it helped in both halves of the run" if best["holds"] else "but not in both halves of the run, so treat it with care"
+        out.append(f"Best pair: {words} → {_rs(best['total'])} ({_rs(best['gain'])} against as run), {tag}. "
+                   f"Target hit on {best['target_days']} days, stop on {best['stop_days']}.")
+    if safest and safest is not best:
+        words = _rule_words({**safest, "net_start": 0, "net_keep": 0, "at": None})
+        out.append(f"Smallest worst day without losing money against as run: {words} → worst day {_rs(safest['worst'])}, "
+                   f"total {_rs(safest['total'])}.")
+    if days < 15:
+        out.append(f"Only {days} days: run more days before trusting these numbers.")
+    return out

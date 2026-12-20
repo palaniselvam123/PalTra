@@ -691,7 +691,14 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   (`holds`, less likely luck), then P&L, then fewer rules; also the smallest worst day and each rule alone, plain-words
   `answer`; "Use it" fills the calculator, each day's high / low / close
   from the log with when they came and which came first (`GET /api/replay/runs/{id}/analysis`, `analyze`; half-hour
-  bars, CSV), and the stocks that lost (or made money) on every day they were traded (`always`, "Traded on at least N
+  bars, CSV), **Daily stop loss & target from the highs and lows** (`GET /api/replay/runs/{id}/square-off/grid?basis=&targets=
+  &losses=`, `grid`; owner's request; `RunAnalysis.StopTargetGrid`, anchor `#grid`, between the day high / low card and
+  the calculator, with jump links): every pair of a day target and a day stop loss (levels = the run's day highs / lows
+  at `GRID_PCTS` 10-90, `_levels`, or typed comma-separated, at most `GRID_MAX` 12 a side) played like the calculator on
+  the minute log (the same minute = the stop), each cell's total, against as run, green / red, worst day, target / stop
+  days and both halves (`holds`); `best` (holds first, then total), `safest` (smallest worst day not below as run),
+  `reach` (days each level was reached), `spread` (the day highs / lows at 10/25/50/75/90 %) and plain-words `answer`;
+  a cell or "Use it" fills the calculator (`paltra:calc-use` window event), CSV, and the stocks that lost (or made money) on every day they were traded (`always`, "Traded on at least N
   days"). `REPLAY_STOPPED` rows are left out. Follows the before / after charges switch. Nothing is replayed or ordered.
   A replay plays one bot's settings and armed stocks (`ReplayStart.bot`, 1-4,
   default 1; `ReplayEngine(bot=)` reads that bot's settings row, never writes it,
