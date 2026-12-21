@@ -715,6 +715,20 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   keeping the finished days, so the run ends as if it never stopped. The replay
   bar asks to resume (`/api/replay/resumable`, `POST /api/replay/resume`), and
   the Backtests tab has a Resume button.
+  **Carry on** (owner's request: a run played to 30 Nov carried on from 1 Dec, so one run covers 1 Nov to today):
+  `ReplaySession.resume(..., extend_to=)` adds the weekdays after a run's last day up to that day (`extend_days`) to a
+  run that has played every day and is not playing (`extendable`: FINISHED / STOPPED / INTERRUPTED with no day left; a
+  run with days left is resumed first) and plays only them with the run's saved settings; the days already played keep
+  their trades. Added days without candles (holidays) are dropped once the candles are read, and the run's `days`,
+  `days_total`, `end_date` and `settings.extended` (when, to which day, from which day) are saved before they play
+  (`_extend_run`), so a Stop or restart resumes them as usual. A pick run reads its added days' data first, the way its
+  start did (`POST /api/replay/extend` → `add_to_run`): an auto-arm run with a Most active source the days' saved scans
+  (`_auto_arm_scans`, `active_hits`), a saved-scan run the day's chosen scan (`_saved_scan_picks`, `chosen`), an
+  as-armed run the stocks armed on the added days (arm log). `GET /api/replay/runs/{id}/extendable` (last day, next
+  day, latest finished day), `POST /api/replay/extend` {run_id, end_date (blank = the latest finished day), speed}
+  (at most `MAX_RANGE_DAYS` added at a time; queueable from the busy prompt; same refusals as Resume, MCX runs too).
+  UI: the run's **Carry on** button in the Backtests tab (`BacktestRuns.carryOn`, asks for the last day) and a
+  "carried on" tag on the run (`CarriedOnTag`). Practice money; no order path.
   **Use this strategy on a bot** (`POST /api/replay/runs/{id}/apply`, `RunApply`: `to_desk` 1-5 / research, `reset`,
   `stock_settings`, `confirm_live`; the run detail's `components/Terminal/ApplyRunStrategy.tsx`): the run's saved strategy
   fields (ConfigUpdate minus `COPY_SKIP`, `run_apply_data`) written through `_import_desk` (dry run first, Save's checks);

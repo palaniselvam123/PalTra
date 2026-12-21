@@ -32,7 +32,7 @@ def test_each_queueable_start_plays_through_its_own_route(tmp_path, monkeypatch)
         return run
 
     for name in ("replay_start", "replay_scalp_picks", "replay_auto_arm", "replay_trend_picks", "replay_active_picks", "replay_saved_scans",
-                 "replay_resume", "replay_run_tune_backtest"):
+                 "replay_resume", "replay_extend", "replay_run_tune_backtest"):
         monkeypatch.setattr(main, name, fake(name))
 
     cases = [
@@ -40,6 +40,7 @@ def test_each_queueable_start_plays_through_its_own_route(tmp_path, monkeypatch)
         ("/api/replay/auto-arm", {"date": "2026-10-14", "speed": 300}, "replay_auto_arm"),
         ("/api/replay/scalp-picks", {"date": "2026-10-14", "universe": ["SBIN"]}, "replay_scalp_picks"),
         ("/api/replay/resume", {"run_id": 12, "speed": 300}, "replay_resume"),
+        ("/api/replay/extend", {"run_id": 12, "end_date": "2026-12-18", "speed": 300}, "replay_extend"),
         ("/api/replay/runs/12/tune-backtest", {"changes": {"use_vwap": False}}, "replay_run_tune_backtest"),
     ]
     for path, payload, name in cases:
@@ -54,6 +55,7 @@ def test_each_queueable_start_plays_through_its_own_route(tmp_path, monkeypatch)
     assert seen["replay_start"][0].origin == "scalp_arm", "the start's own origin is kept"
     assert seen["replay_auto_arm"][0].origin == "queue"
     assert seen["replay_resume"][2] == {"bot": 3} and seen["replay_resume"][0].run_id == 12
+    assert seen["replay_extend"][0].run_id == 12 and seen["replay_extend"][0].end_date == "2026-12-18"
     run_id, (tune,), _ = seen["replay_run_tune_backtest"]
     assert run_id == 12 and tune.changes == {"use_vwap": False}
 
