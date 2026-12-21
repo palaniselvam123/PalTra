@@ -20,7 +20,7 @@ def test_the_run_keeps_the_bots_number_or_zero():
     assert day_cap_part(cfg, False) == {"day_trade_cap": 0}
 
 
-async def _trades(monkeypatch, cap, resume=False):
+async def _trades(monkeypatch, cap, rows_too=False):
     from database import session_factory
     from models import TradeLog
 
@@ -44,6 +44,8 @@ async def _trades(monkeypatch, cap, resume=False):
     with session_factory()() as s:
         rows = s.query(TradeLog).filter(TradeLog.run_id == session.run_id).all()
         assert all(t.exit_time is not None for t in rows)  # nothing left open once the day stopped at the cap
+        if rows_too:
+            return [(t.date, t.symbol, t.direction, str(t.entry_time), str(t.exit_time), t.exit_reason, t.gross_pnl) for t in rows]
         return Counter(t.date for t in rows)
 
 
@@ -118,3 +120,72 @@ def test_starting_a_replay_saves_the_number_on_the_run(tmp_path, monkeypatch):
     assert seen == [4, 0] * 4
     database.reset_engine()
     get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_trades_open_at_the_cap_close_exactly_as_without_it(db, monkeypatch):  # noqa: F811
+    """The limit refuses new trades only: the day's first N trades exit at the same minute, for the same reason."""
+    free = await _trades(monkeypatch, 0, rows_too=True)
+    for cap in (1, 2, 3):
+        capped = await _trades(monkeypatch, cap, rows_too=True)
+        for day in {r[0] for r in free}:
+            first = [r for r in free if r[0] == day][:cap]
+            assert [r for r in capped if r[0] == day] == first, (cap, day)
+    assert any(r[5] == "MA_CROSS" for r in free)  # a signal exit, not only stops
+
+
+def _open(engine, name, entry=100.0):
+    from strategy_engine import OpenPosition
+
+    engine._focus = name
+    engine._ltps[name] = entry
+    engine.position = OpenPosition(
+        direction="LONG", qty=1, entry_price=entry, ma_cross_price=entry, atr_at_entry=1.0, sl_trigger=entry - 2,
+        sl_order_id="", entry_order_id="E1", entry_time=dt.datetime(2026, 9, 29, 10, 0, tzinfo=IST), trade_id=0, mode="REPLAY",
+    )
+
+
+def _engine(cap):
+    clock = dt.datetime.combine(DAY, dt.time(11, 0), tzinfo=IST)
+    eng = ReplayEngine(ReplayFeed(_frames(), clock), ["TCS"], day_trade_cap=cap)
+    eng.load_config()
+    eng.status = "RUNNING"
+    return eng
+
+
+def test_the_bot_halts_only_once_flat(db):  # noqa: F811
+    eng = _engine(2)
+    sent = []
+    eng._alert = lambda text, **_k: sent.append(text)
+    eng.trades_today = 2
+    _open(eng, "TCS")
+    for _ in range(3):  # asked again on every candle, told once
+        eng._cap_the_day("max_trades_per_day (2) reached")
+    cfg = eng.load_config()
+    assert eng.status == "RUNNING" and len(sent) == 1 and "TCS" in sent[0]
+    assert eng._cap_still_waits(cfg) is True and eng.status == "RUNNING"
+    assert eng.snapshot()["cap_wait"] is True
+    eng.positions.clear()
+    assert eng._cap_still_waits(cfg) is False
+    assert (eng.status, eng.halt_reason) == ("HALTED", "max_trades_per_day (2) reached")
+    assert eng.snapshot()["cap_wait"] is False
+
+
+def test_a_reset_count_lets_it_trade_on(db):  # noqa: F811
+    eng = _engine(2)
+    eng.trades_today = 2
+    _open(eng, "TCS")
+    eng._cap_the_day("max_trades_per_day (2) reached")
+    eng.trades_today = 0
+    eng.positions.clear()
+    assert eng._cap_still_waits(eng.load_config()) is True and eng.status == "RUNNING" and not eng._cap_wait
+
+
+def test_a_stock_played_as_another_bot_is_past_this_bots_cap(db):  # noqa: F811
+    eng = _engine(2)
+    cfg = eng.load_config()
+    for held, cap in ((False, 2), (True, REPLAY_TRADE_CAP)):
+        if held:
+            eng._on_bot["TCS"] = 2
+        assert eng._day_cap(SimpleNamespace(symbol="TCS", max_trades_per_day=cfg.max_trades_per_day)) == cap
+    assert eng._day_cap(SimpleNamespace(symbol="INFY", max_trades_per_day=2)) == 2

@@ -2108,6 +2108,8 @@ export type SmaState = {
   trades_today: number;
   /** null during a replay: replays have no daily trade cap. */
   max_trades: number | null;
+  /** The day limit is reached and the open trades run on to their own exits; the bot halts once flat. */
+  cap_wait?: boolean;
   max_daily_loss: number;
   kpis: {
     theoretical_gross: number;

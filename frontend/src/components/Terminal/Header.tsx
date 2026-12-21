@@ -875,6 +875,12 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
             {error || state?.halt_reason || state?.last_error}
           </div>
         )}
+        {state?.cap_wait ? (
+          <div role="status" className="border-t border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-300">
+            Max trades a day reached ({state.max_trades}): no new trades today. Open trades still follow every exit; the bot halts once they
+            have closed. <NewTag id="cap-keeps-exits" />
+          </div>
+        ) : null}
         {/* A 1-minute review stays in reach until it is answered or ends. */}
         <ReviewCards state={state} onChanged={onChanged} />
         {/* The section tabs stay pinned with the header, under the square-off / halt line. */}
