@@ -165,6 +165,9 @@ from replay import (
     ReplaySession,
     close_orphan_replay_rows,
     resumable_runs,
+    extendable as replay_extendable,
+    extend_days as replay_extend_days,
+    add_to_run as replay_add_to_run,
     delete_run,
     set_run_note as replay_set_run_note,
     set_run_favorite as replay_set_run_favorite,
@@ -174,6 +177,8 @@ from replay import (
     run_trades,
     list_runs,
     parse_replay_range,
+    parse_replay_day,
+    MAX_RANGE_DAYS,
     session_cut,
     parse_start,
     settings_snapshot,
@@ -4061,6 +4066,7 @@ def _queue_route_model(path: str):
         "/api/replay/saved-scans": SavedScanStart,
         "/api/replay/scalp-picks": ScalpPickStart,
         "/api/replay/resume": ReplayResume,
+        "/api/replay/extend": ReplayExtend,
     }.get(path) or (TuneBacktest if _TUNE_PATH.match(path) else None)
 
 
@@ -4094,6 +4100,8 @@ async def _queued_route(path: str, payload: dict, bot: int, origin: str | None =
         await replay_scalp_picks(body)
     elif path == "/api/replay/resume":
         await replay_resume(body, bot=bot)
+    elif path == "/api/replay/extend":
+        await replay_extend(body)
     else:
         m = _TUNE_PATH.match(path)
         await replay_run_tune_backtest(int(m.group(1)), body)  # type: ignore[union-attr]
@@ -5227,6 +5235,143 @@ async def replay_run_tune_backtest(run_id: int, body: TuneBacktest):
     await session.begin(_history_broker(), symbols, days[0], start, body.speed, end_day=days[-1], settings=settings,
                         rule=rule, bot=bot, bot_name=bot_label)
     return session.info()
+
+
+class ReplayExtend(BaseModel):
+    run_id: int
+    end_date: str | None = None  # the last day to add; blank = the latest finished day
+    speed: int = 300
+
+
+def _latest_closed_day(close=None) -> dt.date:
+    """The last weekday whose session has closed (today once past its close, as the replay's range check reads it)."""
+    day = dt.datetime.now(IST).date()
+    for _ in range(10):
+        if day.weekday() < 5:
+            try:
+                parse_replay_day(day.isoformat(), None, False, close(day) if close else None)
+                return day
+            except ValueError:
+                pass
+        day -= dt.timedelta(days=1)
+    return day
+
+
+@app.get("/api/replay/runs/{run_id}/extendable")
+async def replay_run_extendable(run_id: int):
+    """Can this run be carried on past its last day? Its last day, the next day it would play and the latest day."""
+    found = await asyncio.to_thread(replay_extendable, run_id)
+    if found is None:
+        return {"ok": False, "why": "Only a run that has played all its days and is not playing can be carried on."}
+    close = mcx_replay.close_time if found["bot"] == mcx_replay.BOT else None
+    latest = _latest_closed_day(close)
+    added = replay_extend_days([dt.date.fromisoformat(found["last_day"])], latest)
+    return {**found, "ok": bool(added), "next_day": added[0].isoformat() if added else None,
+            "latest": latest.isoformat(), "days_to_add": len(added),
+            "why": None if added else f"It already plays up to the latest finished day ({latest:%d %b %Y})."}
+
+
+@app.post("/api/replay/extend")
+async def replay_extend(body: ReplayExtend):
+    """Carry a finished run on from the day after its last day (owner's request: a run to 30 Nov carried on from
+    1 Dec, so one run covers 1 Nov to today), with the settings it was started with. Practice money; no order."""
+    _refuse_desk_replay_in_market()
+    found = await asyncio.to_thread(replay_extendable, body.run_id)
+    if found is None:
+        raise HTTPException(409, f"Run #{body.run_id} cannot be carried on: only a run that has played all its days and "
+                                 "is not playing can (a run cut short: Resume it first).")
+    run_bot = int(found["bot"])
+    close = mcx_replay.close_time if run_bot == mcx_replay.BOT else None
+    last = dt.date.fromisoformat(found["last_day"])
+    try:
+        if body.end_date and body.end_date.strip():
+            until = dt.date.fromisoformat(body.end_date.strip())
+            while until.weekday() >= 5 and until > last:
+                until -= dt.timedelta(days=1)
+            parse_replay_day(until.isoformat(), None, _replay_today_ok(), close(until) if close else None)
+        else:
+            until = _latest_closed_day(close)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc) or "Pick the last day as YYYY-MM-DD.") from exc
+    added = replay_extend_days([last], until)
+    if not added:
+        raise HTTPException(400, f"Run #{body.run_id} already plays up to {last:%d %b %Y}. Pick a later day.")
+    if (added[-1] - added[0]).days > MAX_RANGE_DAYS:
+        raise HTTPException(400, f"Carry it on at most {MAX_RANGE_DAYS} days at a time, then carry it on again.")
+    if body.speed not in SPEEDS:
+        raise HTTPException(400, f"Speed must be one of {', '.join(str(s) for s in SPEEDS)}.")
+    if any(s.run_id == body.run_id and s.active for s in replays.values()):
+        raise HTTPException(409, "That run is already playing.")
+    session = _replay_for(run_bot)
+    if session.status in ("LOADING", "PLAYING", "PAUSED"):
+        raise HTTPException(409, "This desk is already playing a backtest: stop it first, or wait until it ends.")
+    if run_bot != mcx_replay.BOT:
+        eng = engine if run_bot == 1 else bot_engines.get(run_bot)
+        if eng is None:
+            raise HTTPException(404, f"No bot {run_bot}")
+        cfg = eng.load_config()
+        if (cfg.trading_mode or "PAPER").upper() == "LIVE":
+            raise HTTPException(409, f"Switch {getattr(cfg, 'bot_name', None) or f'Bot {run_bot}'} to PAPER before replaying.")
+        if not engine.broker.token:
+            engine.broker.adopt_saved_session()
+        if not engine.broker.token:
+            raise HTTPException(400, "Replay needs Groww candles. Log in to Groww on the desk Settings page first.")
+    notes: list[str] = []
+    # The added days' own data, read the way the run's start read it, kept on the run before it plays.
+    from models import ReplayRun
+
+    with session_factory()() as db:
+        row = db.get(ReplayRun, body.run_id)
+        saved = json.loads(row.settings or "{}") if row is not None and row.settings else {}
+    pick = saved.get("scalp_pick") if isinstance(saved.get("scalp_pick"), dict) else None
+    kind = str((pick or {}).get("kind") or "").upper()
+    if pick is not None and kind in ("AUTOARM", "SAVED"):
+        from scalp_picks import rule_from_dict
+
+        pick = dict(pick)
+        universe = [x for x in pick.get("universe_symbols") or [] if isinstance(x, str) and x]
+        if kind == "AUTOARM" and str(pick.get("source") or "").upper() in ("ACTIVE", "BOTH"):
+            rule = rule_from_dict(pick, int(saved.get("sma_fast") or 9), int(saved.get("sma_slow") or 21))
+            hits_all = dict(pick.get("active_hits") or {})
+            for d in added:
+                hits, note = await _auto_arm_scans(d, rule)
+                if hits:
+                    hits_all[d.isoformat()] = [list(h) for h in hits]
+                    universe += [h[1] for h in hits if h[1] not in universe]
+                if note:
+                    notes.append(note)
+            pick["active_hits"] = hits_all
+        elif kind == "SAVED":
+            import saved_picks
+
+            rule = saved_picks.rule_from_dict(pick)
+            chosen = dict(pick.get("chosen") or {})
+            day_notes = dict(pick.get("notes") or {})
+            for d in added:
+                picks, note = await _saved_scan_picks(d, rule)
+                day_notes[d.isoformat()] = note
+                if picks:
+                    chosen[d.isoformat()] = picks
+                    universe += [p["symbol"] for p in picks if p["symbol"] not in universe]
+            pick["chosen"], pick["notes"] = chosen, day_notes
+            notes += [f"{k}: {v}" for k, v in day_notes.items() if k in {d.isoformat() for d in added} and v]
+        pick["universe_symbols"] = universe[: auto_arm.MAX_UNIVERSE]
+        await asyncio.to_thread(replay_add_to_run, body.run_id, pick=pick)
+    elif found.get("as_armed"):
+        # The stocks armed live on the added days join the run's list (each still traded only while it was armed).
+        symbols = list(found["symbols"])
+        cid = arm_log.config_id_of(run_bot)
+        for d in added:
+            for name in arm_log.windows(cid, d):
+                if name not in symbols:
+                    symbols.append(name)
+        await asyncio.to_thread(replay_add_to_run, body.run_id, symbols=symbols[:MAX_TRADE_SYMBOLS])
+    try:
+        broker = None if run_bot == mcx_replay.BOT else _history_broker()
+        await session.resume(broker, body.run_id, body.speed, extend_to=until)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {**session.info(), "notes": notes[:10], "added_days": len(added)}
 
 
 @app.get("/api/replay/runs/{run_id}/square-off/best")

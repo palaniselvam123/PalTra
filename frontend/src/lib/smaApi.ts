@@ -3668,6 +3668,18 @@ export type BacktestCompare = {
 };
 
 /** A replay run cut short with days still to play (GET /api/replay/resumable). */
+export type ReplayExtendable = {
+  ok: boolean;
+  why?: string | null;
+  id?: number;
+  bot?: number;
+  last_day?: string;
+  next_day?: string | null;
+  latest?: string;
+  days_to_add?: number;
+  kind?: string | null;
+};
+
 export type ResumableRun = {
   id: number;
   bot: number;
@@ -4839,6 +4851,18 @@ export const smaApi = {
       `/api/replay/resume?bot=${bot}`,
       { method: "POST", body: JSON.stringify({ run_id: runId, speed }) },
       20000,
+      false
+    ),
+  /** Can a finished run be carried on past its last day (the next day it would play, the latest finished day)? */
+  replayExtendable: (runId: number) =>
+    request<ReplayExtendable>(`/api/replay/runs/${runId}/extendable`, undefined, 20000, false),
+  /** Carry a finished run on from the day after its last day up to `endDate` (blank = the latest finished day),
+   * with the settings it was started with; the same run then covers both stretches. */
+  replayExtend: (runId: number, endDate: string | null, speed = 300) =>
+    request<ReplayInfo & { notes?: string[]; added_days?: number }>(
+      "/api/replay/extend",
+      { method: "POST", body: JSON.stringify({ run_id: runId, end_date: endDate || null, speed }) },
+      60000,
       false
     ),
   /** `asArmed`: the stocks the bot had armed on those days, each traded only while it was armed live (arm log). */

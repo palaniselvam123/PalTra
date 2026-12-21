@@ -3,7 +3,7 @@
 import { ByGap, ByTrend, HandoffSection } from "./HandoffTrail";
 import { TrendReadings } from "./TrendReadings";
 import { Fragment, type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, FileDown, LineChart, ListPlus, Loader2, Play, RotateCcw, Star, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, FastForward, FileDown, LineChart, ListPlus, Loader2, Play, RotateCcw, Star, Trash2 } from "lucide-react";
 import { BacktestQueuePanel } from "@/components/Scalp/BacktestQueue";
 import clsx from "clsx";
 import { readReverse } from "@/components/Terminal/ReverseOwnSettings";
@@ -125,6 +125,21 @@ function FromRunTag({ run, onOpen }: { run: ReplayRun; onOpen?: (id: number) => 
   ) : (
     <span className="ml-1 rounded border border-slate-600 px-1 text-[11px] text-slate-300" title={`Started from backtest run #${id}`}>
       {text}
+    </span>
+  );
+}
+
+/** "carried on to …": the run was carried on past its first last day ("Carry on", /api/replay/extend). Display only. */
+function CarriedOnTag({ run }: { run: ReplayRun }) {
+  const ext = Array.isArray(run.settings.extended) ? (run.settings.extended as { at?: string; to?: string; from_day?: number }[]) : [];
+  if (!ext.length) return null;
+  const lines = ext.map((e) => `${e.at ?? ""}: carried on from day ${e.from_day ?? "?"} to ${e.to ?? "?"}`).join("\n");
+  return (
+    <span
+      className="ml-1 rounded border border-amber-500/50 px-1 text-[11px] text-amber-300"
+      title={`Carried on with the run's own saved settings:\n${lines}`}
+    >
+      carried on{ext.length > 1 ? ` ×${ext.length}` : ""}
     </span>
   );
 }
@@ -1170,6 +1185,43 @@ export function BacktestRuns() {
     setPicked((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : cur.length >= COMPARE_MAX ? cur : [...cur, id]));
 
   /** Replay the same stocks and days again on the run's bot, with that bot's settings as they are now. */
+  /** Carry a finished run on past its last day with its own saved settings (one run covers both stretches). */
+  const carryOn = async (run: ReplayRun) => {
+    const bot = Number(run.settings.bot ?? 1) || 1;
+    setStarting(run.id);
+    try {
+      const can = await smaApi.replayExtendable(run.id);
+      if (!can.ok || !can.next_day) {
+        setError(can.why || `Run #${run.id} cannot be carried on.`);
+        return;
+      }
+      const ask =
+        `Carry run #${run.id} on from ${can.next_day}?\n\n` +
+        `It plays the days after ${can.last_day} with the run's own saved settings (not ${replayBotName(bot)}'s settings now), ` +
+        `so the run then covers ${run.start_date} to the day you pick. The days already played keep their results. ` +
+        `Holidays are skipped. Practice money only.\n\nPlay up to which day? (YYYY-MM-DD; ${can.latest} = the latest finished day)`;
+      const until = window.prompt(ask, can.latest ?? "");
+      if (until === null) return;
+      const endDate = until.trim() || null;
+      const g = await gateBacktest(bot, {
+        label: `carry run #${run.id} on from ${can.next_day}`,
+        queue: { path: "/api/replay/extend", payload: { run_id: run.id, end_date: endDate, speed: 300 } },
+      });
+      if (g !== "go") {
+        setQueueNote(gateNote(g, bot));
+        if (g === "queued") setQueueKey((k) => k + 1);
+        return;
+      }
+      const info = await smaApi.replayExtend(run.id, endDate, 300);
+      setError(info.notes && info.notes.length ? info.notes.join(" · ") : null);
+      load();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Carry on failed");
+    } finally {
+      setStarting(null);
+    }
+  };
+
   const runAgain = (run: ReplayRun) => {
     const bot = Number(run.settings.bot ?? 1) || 1;
     const days = run.end_date !== run.start_date ? `${run.start_date} → ${run.end_date}` : run.start_date;
@@ -1673,6 +1725,7 @@ run: <td className="px-2 py-2 align-top">
                         <div className="mt-0.5">
                           <RunSourceTag run={run} />
                           <FromRunTag run={run} onOpen={setOpenId} />
+                          <CarriedOnTag run={run} />
                         </div>
                         {run.note ? (
                           <div className="mt-0.5 max-w-[14rem] truncate text-slate-300" title={run.note}>
@@ -1763,6 +1816,30 @@ actions: <td className="px-2 py-2 text-right align-top">
                             className="mr-1 inline-flex min-h-9 items-center gap-1 rounded-md border border-violet-400/50 px-2 text-xs font-semibold text-violet-200 hover:bg-violet-500/10"
                           >
                             <Play size={12} aria-hidden /> Resume
+                          </button>
+                        ) : null}
+                        {(run.status === "FINISHED" || run.status === "INTERRUPTED" || run.status === "STOPPED") &&
+                        run.days_total > 0 &&
+                        run.days_done >= run.days_total &&
+                        (!scalpPickOf(run.settings) || scalpPickOf(run.settings)?.resumable) ? (
+                          <button
+                            type="button"
+                            aria-label={`Carry on run ${run.id}`}
+                            title={`Carry on: play the days after ${run.end_date} up to the day you pick, with this run's own saved settings, so the same run covers ${run.start_date} to then`}
+                            disabled={starting === run.id}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void carryOn(run);
+                            }}
+                            className="mr-1 inline-flex min-h-9 min-w-9 items-center justify-center gap-1 rounded-md border border-amber-500/40 px-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/10 disabled:opacity-60"
+                          >
+                            {starting === run.id ? (
+                              <Loader2 size={13} aria-hidden className="animate-spin" />
+                            ) : (
+                              <FastForward size={13} aria-hidden />
+                            )}
+                            <span className="hidden lg:inline">Carry on</span>
+                            <NewTag id="backtest-carry-on" link={false} />
                           </button>
                         ) : null}
                         <a

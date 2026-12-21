@@ -1185,6 +1185,55 @@ def resumable_runs(bot: int | None = None) -> list[dict]:
     return out
 
 
+def extend_days(days: list[dt.date], until: dt.date) -> list[dt.date]:
+    """The weekdays after a run's last day up to `until` (holidays are dropped later, once the candles are read)."""
+    if not days:
+        return []
+    out, day = [], days[-1] + dt.timedelta(days=1)
+    while day <= until:
+        if day.weekday() < 5:
+            out.append(day)
+        day += dt.timedelta(days=1)
+    return out
+
+
+def extendable(run_id: int) -> dict | None:
+    """A run that has played every one of its days and is not playing: its bot, last day and kind; else None."""
+    with session_factory()() as db:
+        run = db.get(ReplayRun, int(run_id))
+        if run is None or run.status not in ("FINISHED", "INTERRUPTED", "STOPPED"):
+            return None
+        days = [d for d in (run.days or "").split(",") if d]
+        if not days or int(run.days_done or 0) < len(days):
+            return None
+        settings = _run_settings(run)
+        pick = settings.get("scalp_pick") if isinstance(settings.get("scalp_pick"), dict) else None
+        if pick is not None and not pick_resumable(pick):
+            return None
+        return {
+            "id": run.id,
+            "bot": int(settings.get("bot") or 1),
+            "last_day": days[-1],
+            "kind": (str(pick.get("kind") or "SCALP").upper() if pick else None),
+            "as_armed": bool(settings.get("as_armed")),
+            "symbols": [s for s in (run.symbols or "").split(",") if s],
+        }
+
+
+def add_to_run(run_id: int, *, pick: dict | None = None, symbols: list[str] | None = None) -> None:
+    """Before an extension plays: a pick run's rule with the added days' saved data, or an as-armed run's stocks."""
+    with session_factory()() as db:
+        run = db.get(ReplayRun, int(run_id))
+        if run is None:
+            return
+        if pick is not None:
+            settings = _run_settings(run)
+            run.settings = json.dumps({**settings, "scalp_pick": pick}, default=str)
+        if symbols is not None:
+            run.symbols = ",".join(symbols)
+        db.commit()
+
+
 def _drop_unfinished_days(run_id: int, days: list[str]) -> int:
     """Delete a run's trades on days it had not finished, so a resume plays them afresh."""
     if not days:
@@ -1805,12 +1854,17 @@ class ReplaySession:
         self._stop = False
         self._task = asyncio.create_task(self._load_and_play(broker, symbols, settings or {}))
 
-    async def resume(self, broker, run_id: int, speed: int) -> None:
+    async def resume(self, broker, run_id: int, speed: int, extend_to: dt.date | None = None) -> None:
         """Carry on a run that was cut short, from the first day it had not finished.
 
         The finished days keep their trades; the unfinished day's partial
         trades are dropped and that day plays again from 09:15, with the
         settings the run was started with.
+
+        With `extend_to` (owner's request: a run played to 30 Nov carried on from 1 Dec, so one run covers 1 Nov to
+        today): a run that has played all its days gets the weekdays after its last day up to `extend_to` added and
+        plays them with the same saved settings; the days already played keep their trades. Days without candles
+        (holidays) are dropped once the candles are read (`_load_and_play`).
         """
         with session_factory()() as db:
             run = db.get(ReplayRun, int(run_id))
@@ -1823,10 +1877,19 @@ class ReplaySession:
                     f"Run #{run.id} was started before Scalp-page backtests could be resumed (it did not save the "
                     "stocks it picks from). Start it again from the Scalp page."
                 )
-            if run.status not in ("INTERRUPTED", "STOPPED") or run.days_done >= run.days_total:
-                raise ValueError(f"Run #{run.id} has nothing left to play.")
             all_days = [dt.date.fromisoformat(d) for d in (run.days or "").split(",") if d]
             done = int(run.days_done or 0)
+            if extend_to is not None:
+                if run.status not in ("FINISHED", "INTERRUPTED", "STOPPED"):
+                    raise ValueError(f"Run #{run.id} is still playing.")
+                if done < len(all_days):
+                    raise ValueError(f"Run #{run.id} has days it never finished: Resume it first, then extend it.")
+                added = extend_days(all_days, extend_to)
+                if not added:
+                    raise ValueError(f"Run #{run.id} already plays up to {all_days[-1]:%d %b %Y}. Pick a later day to carry it on to.")
+                all_days = all_days + added
+            elif run.status not in ("INTERRUPTED", "STOPPED") or run.days_done >= run.days_total:
+                raise ValueError(f"Run #{run.id} has nothing left to play.")
             symbols = [x for x in (run.symbols or "").split(",") if x]
             rule = None
             if pick is not None:
@@ -1856,6 +1919,7 @@ class ReplaySession:
         self._want = len(symbols)
         self.engine = None
         self._stop = False
+        self._extending = extend_to is not None
         self._task = asyncio.create_task(
             self._load_and_play(broker, symbols, settings, resume=(int(run_id), all_days, done))
         )
@@ -1954,6 +2018,10 @@ class ReplaySession:
         if resume is not None:
             # The run's own day list: finished days count, the rest play now.
             _, all_days, done = resume
+            if getattr(self, "_extending", False):
+                # Added days without candles (holidays) are dropped; the days already played stay as they were.
+                kept = [d for d in all_days[done:] if d in traded_days]
+                all_days = all_days[:done] + kept
             days = all_days
         self.days = days
         if self.rule is not None and resume is None:
@@ -2009,6 +2077,10 @@ class ReplaySession:
         self._settings = settings
         if resume is not None:
             self.run_id = resume[0]
+            if getattr(self, "_extending", False):
+                # The added days go on the run before they play, so a Stop or a restart can Resume them.
+                self._extend_run(days, settings)
+                self._extending = False
             self._mark_run(status="RUNNING")
             # The automatic safety net sizes each day from the run's earlier days: the finished ones, from its log.
             self.day_bests = finished_day_bests(self.run_id, [d.isoformat() for d in days[: resume[2]]])
@@ -2299,6 +2371,22 @@ class ReplaySession:
                 self._settings.pop("favorite", None)
             run.settings = json.dumps(self._settings, default=str)
             run.symbols = ",".join(picked)
+            db.commit()
+
+    def _extend_run(self, days: list[dt.date], settings: dict) -> None:
+        """An extended run's new day list, last day and settings (a pick run's rule with the added days' data)."""
+        with session_factory()() as db:
+            run = db.get(ReplayRun, self.run_id)
+            if run is None:
+                return
+            run.days = ",".join(d.isoformat() for d in days)
+            run.days_total = len(days)
+            run.end_date = days[-1].isoformat()
+            extended = list(settings.get("extended") or [])
+            extended.append({"at": dt.datetime.now(IST).strftime("%Y-%m-%d %H:%M"), "to": days[-1].isoformat(),
+                             "from_day": int(run.days_done or 0) + 1})
+            self._settings = {**settings, "extended": extended}
+            run.settings = json.dumps(self._settings, default=str)
             db.commit()
 
     def _mark_run(self, *, days_done: int | None = None, status: str | None = None) -> None:
