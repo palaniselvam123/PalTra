@@ -629,7 +629,8 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   body, on by default, the forms' "Follow max trades a day" (`components/Terminal/DayCapTick.tsx`); the run keeps the
   bot's number at the start as `day_trade_cap` (`replay.day_cap_part`, 0 = not used, missing on older runs = no cap),
   `ReplayEngine.day_trade_cap`, so each replayed day halts at it like a live day and Resume / Carry on play the same;
-  trades of stocks handed to Bot 2 / Bot 3 inside the run count too. Stock ranking, the Strategy lab's "Backtest this"
+  a stock handed to Bot 2 / Bot 3 / Bot 5 inside the run is neither counted nor refused (`_as_other_bot`; live, that bot
+  counts it). Stock ranking, the Strategy lab's "Backtest this"
   and Walk-forward play without it), no alerts are
   sent, and the live engine keeps running. The engine ticks on a fixed
   10-second grid of replay time (`_to_next_grid`), whatever the speed or server
@@ -3951,6 +3952,12 @@ spinning top), body and range) / Matched / Call columns
 
 The ORB bot (a different strategy) is `backend/app/strategies/orb_strategy.py`,
 driven by `backend/app/services/strategy_runner.py`.
+
+**Max trades / day reached with trades open** (`StrategyEngine._cap_the_day`, `_cap_wait`; PAPER, LIVE and replays; owner's
+APARINDS case: a halted bot reads no signal exit, so a trade that should have closed on counter candles ran to its stop):
+the bot stays RUNNING for them: every new entry is refused by the same count (`_day_cap`), every exit works, one alert says
+so, and `_cap_still_waits` (each pass) halts it once flat ("max_trades_per_day (N) reached"), or lets it trade on when the
+count was reset or the limit raised. State `cap_wait` (amber line under the terminal header). Nothing is squared off by it.
 
 **Panic / square-off** (`StrategyEngine._square_off` → `_square_off_one`): every held stock is closed at the same time,
 `SQUARE_OFF_PARALLEL` (4) at once (each close is its own chain: stop cancel verified, Groww position read, exit, fill

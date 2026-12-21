@@ -1590,6 +1590,9 @@ class StrategyEngine:
         self.realized_net = 0.0
         self.realized_gross = 0.0  # today's closed P&L before charges (the P&L log reads it)
         self.trades_today = 0
+        # Max trades / day reached while trades are still open: the halt's reason, kept until the bot is flat
+        # (`_cap_the_day`). No new entry meanwhile, every exit keeps working. "" = not waiting.
+        self._cap_wait = ""
         # Per-stock day net / day loss (stock_day_net.py): each stock's closed P&L today before charges, its best day
         # P&L so far, and the stocks done for the day (symbol → why). Memory; restored from today's rows.
         self._stock_day_gross: dict[str, float] = {}
@@ -1971,6 +1974,7 @@ class StrategyEngine:
             self.realized_gross = 0.0
             self._realized_mode = None
             self.trades_today = 0
+            self._cap_wait = ""
             self._stock_trades.clear()
             self._stock_day_gross.clear()
             self._stock_day_best.clear()
@@ -2231,6 +2235,9 @@ class StrategyEngine:
 
         if self._loss_breached(cfg):
             await self._stop_for_loss(cfg)
+            return
+
+        if self._cap_wait and not self._cap_still_waits(cfg):
             return
 
         if await self._live_eod_square_off(now, cfg):
@@ -3904,7 +3911,7 @@ class StrategyEngine:
                 return no("before 09:20")
             if now.time() >= _entry_cutoff(cfg):
                 return no("past the bot's entry cut-off")
-            if self.trades_today >= int(cfg.max_trades_per_day or 0) > 0:
+            if self.trades_today >= self._day_cap(cfg) > 0:
                 return no("the bot's trade cap for the day is reached")
         if uses_gap_mode(cfg) or flow_exit.only_mode(cfg):
             if want is not None:
@@ -4305,7 +4312,7 @@ class StrategyEngine:
                 return f"closed on {signal} — ADX filter blocked the reverse"
             if entry_block:
                 return f"closed on {signal} — {entry_block}"
-            if self.trades_today >= int(cfg.max_trades_per_day):
+            if self.trades_today >= self._day_cap(cfg):
                 self._cap_the_day(f"max_trades_per_day ({cfg.max_trades_per_day}) reached")
                 return "closed on cross — trade cap locks the day"
             if (stock_cap := self._stock_cap_hit(cfg)) is not None:
@@ -4332,7 +4339,7 @@ class StrategyEngine:
             return f"{signal} ignored — ADX below {cfg.adx_threshold}"
         if entry_block:
             return f"{signal} ignored — {entry_block}"
-        if self.trades_today >= int(cfg.max_trades_per_day):
+        if self.trades_today >= self._day_cap(cfg):
             self._cap_the_day(f"max_trades_per_day ({cfg.max_trades_per_day}) reached")
             return "entry blocked — trade cap"
         if (stock_cap := self._stock_cap_hit(cfg)) is not None:
@@ -4959,7 +4966,7 @@ class StrategyEngine:
                     if order.confirm
                     else f"the price did not come back to {order.limit:.2f} within {order.candles} candle(s)"
                 )
-            elif self.trades_today >= int(symbol_cfg.max_trades_per_day):
+            elif self.trades_today >= self._day_cap(symbol_cfg):
                 why = "trade cap reached"
             elif (stock_cap := self._stock_cap_hit(symbol_cfg)) is not None:
                 why = stock_cap
@@ -8297,11 +8304,35 @@ class StrategyEngine:
         mode = (cfg.trading_mode if cfg is not None else "PAPER") or "PAPER"
         return mode.upper() != "LIVE" and not self._market_open(self._now())
 
+    def _day_cap(self, cfg) -> int:
+        """The bot's max trades a day for this entry (a replay lets a stock played as another bot past it)."""
+        return int(cfg.max_trades_per_day or 0)
+
+    def _cap_still_waits(self, cfg: BotConfig) -> bool:
+        """After the day limit was reached with trades open (`_cap_wait`): halt once the last one has closed (False =
+        halted, this pass is over); carry on trading when the count was reset or the limit raised."""
+        if self.trades_today < int(cfg.max_trades_per_day or 0):
+            self._cap_wait = ""
+        elif not self.positions:
+            reason, self._cap_wait = self._cap_wait, ""
+            self._cap_the_day(reason)
+            return self.status == "RUNNING"
+        return True
+
     def _cap_the_day(self, reason: str) -> None:
+        """Max trades / day reached. With trades still open the bot keeps running for them (owner's request: a halted
+        bot reads no signal exit, so counter candles, crosses and the like never closed them): every new entry is
+        refused by the same count, every exit works, and the bot halts once flat."""
         if self._practice_off_session():
             self.status = "STOPPED"
             self.halt_reason = ""
             self.last_signal = reason
+            return
+        if self.positions and self.status == "RUNNING":
+            if not self._cap_wait:
+                names = ", ".join(sorted(self.positions))
+                self._alert(f"{reason}: no new trades today. Still open: {names}; every exit keeps working.")
+            self._cap_wait = reason
             return
         self.status = "HALTED"
         self.halt_reason = reason
@@ -8941,6 +8972,8 @@ class StrategyEngine:
             "realized_net_pnl": kpis["net"],
             "trades_today": self.trades_today,
             "max_trades": cfg.max_trades_per_day if cfg else 40,
+            # The day limit is reached and open trades run on to their own exits (`_cap_wait`).
+            "cap_wait": bool(self._cap_wait and self.positions and self.status == "RUNNING"),
             "max_daily_loss": cfg.max_daily_loss if cfg else 5000,
             "kpis": kpis,
             "connected": self.data_source != "ERROR",

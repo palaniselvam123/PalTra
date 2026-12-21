@@ -44,6 +44,8 @@ const TERM = "/terminal/";
 const S = (anchor: string) => `/settings/#${anchor}`;
 
 export const FEATURES: Feature[] = [
+  { id: "cap-keeps-exits", area: "terminal", added: "2026-12-22", pr: 712, href: TERM, where: "SMA terminal → the amber line under the header once Max trades / day is reached", title: "Max trades a day: open trades keep every exit",
+    purpose: "Reaching the day's trade limit used to halt the bot at once, and a halted bot reads only the stop, target and square-off. Now it takes no new trades but still closes the open ones by your own exits (counter candles, crosses, V-turn and the rest), and halts once they have closed. Paper, live and backtests." },
   { id: "bt-day-cap", area: "terminal", added: "2026-12-21", pr: 711, href: TERM, where: "Every backtest start form (replay bar, auto-arm, strong-trend, Most active, saved scan, bot-ready) → Follow max trades a day", title: "Backtests follow the bot's max trades a day",
     purpose: "A backtest used to ignore Max trades / day, so it took trades the bot would never take live. Each replayed day now stops at the bot's own number, as live. Untick it on the form to play the day without that limit. The run shows which number it used; runs played before are not changed." },
   { id: "emergency-loss-quit", area: "settings", added: "2026-12-21", pr: 710, href: "/settings/#all-bots-profit-net", where: "Settings → Bots → All bots: loss quit and profit safety net → Try it on past days → Find the best numbers → Emergency loss quit", title: "Safety net: a suggested emergency loss quit",

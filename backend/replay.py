@@ -874,7 +874,18 @@ class ReplayEngine(StrategyEngine):
         played = self._on_bot.get((cfg.symbol or "").upper())
         if played is not None and played != self.bot_id:
             why = handoff_chain.tag(why, played)  # this trade is the other bot's, played in the backtest
+        before = self.trades_today
         await super()._open(direction, cross_price, atr, cfg, now, why=why)
+        if self._as_other_bot(cfg.symbol) and self.trades_today > before:
+            self.trades_today -= 1  # live, that bot counts it on its own max trades a day
+
+    def _as_other_bot(self, symbol: str) -> bool:
+        """This stock plays as another bot now (a hand-off or a fast mover), so this bot's day limit is not its."""
+        name = (symbol or "").upper()
+        return name in self._fast_moved or self._on_bot.get(name, self.bot_id) != self.bot_id
+
+    def _day_cap(self, cfg) -> int:
+        return REPLAY_TRADE_CAP if self._as_other_bot(getattr(cfg, "symbol", "")) else super()._day_cap(cfg)
 
     def _hand_off(self, from_bot: int, symbol: str, source_live: bool, to_bot: int = recovery.HANDOFF_BOT, chop: bool | None = None, keep_source: bool = False) -> str:  # noqa: ARG002
         """Hand-off in a replay. With "Play hand-offs" on (`chain`), it is played inside the run (`_chain_hand_off`).
