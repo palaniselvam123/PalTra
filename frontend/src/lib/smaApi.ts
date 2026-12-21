@@ -2525,7 +2525,18 @@ export interface BestNumbers<R> {
   note: string | null;
   /** The safety net only: the best plain set as is, then its option combinations, best first (null = none tried). */
   options?: { base: BestSet<R>; rows: BestSet<R>[]; tried: number } | null;
+  /** The safety net only: a wide loss quit beyond the deepest these days went (null = no day went under zero). */
+  emergency?: EmergencyQuit | null;
 }
+export type EmergencyQuit = {
+  stop: number;
+  /** the lowest P&L of any of the days (negative), and the day */
+  deepest: number;
+  day: string | null;
+  days: number;
+  /** the days' usual lows as a loss quit on its own: days closed, and the change against holding */
+  tighter: { stop: number; closed: number; diff: number }[];
+};
 /** The safety net's numbers; `from` / `strong_*` are its two options ("" / 0 = not set). */
 export type SafetyNetRule = {
   stop: number;
