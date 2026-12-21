@@ -13,7 +13,7 @@ import { ScanArm } from "@/components/Terminal/ScanArm";
 import { useTheme } from "@/hooks/useTheme";
 import { useTitle } from "@/lib/useTitle";
 import clsx from "clsx";
-import { inr, smaApi, px, type BotSummary, type Desk, type ReplayInfo, type SmaConfig, type SmaState, type StockRegime } from "@/lib/smaApi";
+import { inr, smaApi, px, type BotSummary, type CloseWait, type Desk, type ReplayInfo, type SmaConfig, type SmaState, type StockRegime } from "@/lib/smaApi";
 import { StatusBar } from "./StatusBar";
 import { DeskNav, PhoneNav } from "@/components/Layout/MainNav";
 import { serverBadge } from "@/components/ServerAccent";
@@ -59,6 +59,45 @@ function RegimeSummary({
       {none ? <span title="Not enough of today's candles have closed to tell"> · {none} too early to tell</span> : null}
     </p>
   );
+}
+
+/** Stocks a panic / square-off / exit could not close, or that take no new order, because a LIVE order's state on
+ * Groww is unknown (or its stop cancel is not confirmed). Shown in red under the header, each stock named, until it
+ * clears: a halt line must never make a panic that left a position open look done. */
+function CloseWaits({ waits }: { waits?: CloseWait[] }) {
+  if (!waits?.length) return null;
+  return (
+    <div role="alert" className="border-t border-rose-500/50 bg-rose-500/15 px-4 py-2 text-xs text-rose-200">
+      <div className="flex items-center gap-1.5 font-semibold text-rose-100">
+        <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        {waits.some((w) => w.held && w.close)
+          ? `Not closed: ${waits.filter((w) => w.held && w.close).map((w) => w.symbol).join(", ")}. Check ${waits.length > 1 ? "them" : "it"} on Groww now.`
+          : `Order state unknown: ${waits.map((w) => w.symbol).join(", ")}. Check on Groww.`}
+      </div>
+      <ul className="mt-1 space-y-1">
+        {waits.map((w) => (
+          <li key={w.symbol}>
+            <span className="font-semibold text-rose-100">{w.symbol}</span>
+            {w.held && w.qty ? ` (${w.side} ${w.qty})` : ""}
+            {w.held && w.close ? ` — ${w.close} could not close it. ` : w.held ? " — held. " : " — "}
+            {w.why} <span className="font-semibold">{w.check}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** A panic's answer: the stocks it could not close, in words (empty when it closed everything). */
+function notClosedText(rows: { bot?: number; not_closed?: CloseWait[] }[]): string {
+  const parts = rows.flatMap((r) =>
+    (r.not_closed ?? [])
+      .filter((w) => w.held)
+      .map((w) => `${r.bot ? `Bot ${r.bot} ` : ""}${w.symbol}`),
+  );
+  return parts.length
+    ? `Panic could NOT close ${parts.join(", ")}: an order's state on Groww is unknown or its stop cancel is not confirmed. Check ${parts.length > 1 ? "them" : "it"} on Groww now.`
+    : "";
 }
 
 function chipNote(note: string, symbol: string): string {
@@ -749,7 +788,9 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
     setBusy(true);
     setError(null);
     try {
-      await smaApi.killAllBots();
+      const rows = await smaApi.killAllBots();
+      const left = notClosedText(rows ?? []);
+      if (left) setError(left);
       onChanged();
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Panic all failed");
@@ -762,7 +803,9 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
     setBusy(true);
     setError(null);
     try {
-      await smaApi.kill();
+      const r = await smaApi.kill();
+      const left = notClosedText(r ? [r] : []);
+      if (left) setError(left);
       onChanged();
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Kill switch failed");
@@ -875,6 +918,7 @@ export function Header({ state, config, connected, loadNote, onChanged, notice, 
             {error || state?.halt_reason || state?.last_error}
           </div>
         )}
+        <CloseWaits waits={state?.close_waits} />
         {/* A 1-minute review stays in reach until it is answered or ends. */}
         <ReviewCards state={state} onChanged={onChanged} />
         {/* The section tabs stay pinned with the header, under the square-off / halt line. */}

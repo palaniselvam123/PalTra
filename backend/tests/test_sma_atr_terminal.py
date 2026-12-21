@@ -1393,11 +1393,15 @@ def test_a_refused_groww_body_is_not_an_order():
         raise AssertionError("expected a refusal")
     except GrowwOrderRejected as exc:
         assert "Intraday" in str(exc)
+    from groww_client import OrderUnknown
+
     try:
-        _order_ack_from_response({"payload": {"remark": "stopped"}})
+        _order_ack_from_response({"payload": {"remark": "stopped"}}, "PTREF1")
         raise AssertionError("missing id must not be invented")
-    except GrowwOrderRejected as exc:
-        assert "stopped" in str(exc)
+    except OrderUnknown as exc:
+        # A success reply without an id is not a refusal either: the order may be working on Groww (looked up by
+        # its reference id), so nothing is booked and nothing is called "not placed".
+        assert "stopped" in str(exc) and exc.ref == "PTREF1"
     ack = _order_ack_from_response(
         {"payload": {"groww_order_id": "GM123", "order_status": "EXECUTED", "average_fill_price": 600.5}}
     )

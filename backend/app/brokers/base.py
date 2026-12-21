@@ -32,6 +32,8 @@ class OrderRequest:
     stop_loss: float | None = None
     target: float | None = None
     tag: str = "orb-strategy"
+    # Our own reference id for a real Groww order (order_refs.new_order_ref); the broker makes one when blank.
+    ref: str = ""
 
 
 @dataclass
@@ -48,6 +50,15 @@ class BrokerAuthError(Exception):
 
 class BrokerOrderError(Exception):
     pass
+
+
+class BrokerOrderUnknown(BrokerOrderError):
+    """Groww's answer to a place was lost or unclear (a timeout, a server error code, a reply without an order id):
+    the order may be working on Groww. Never "not placed"; look it up by `ref` (`GrowwClient.find_order`)."""
+
+    def __init__(self, message: str, ref: str) -> None:
+        super().__init__(message)
+        self.ref = ref
 
 
 class BrokerClient(ABC):

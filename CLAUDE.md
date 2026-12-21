@@ -4024,6 +4024,47 @@ price from the positions book, read-only), never at the stop trigger unless Grow
 - No new entry before `OPENING_BUFFER_END` (09:20) by any path (cross, Force, news / hand-off orders, Reverse).
 - Order-side Groww SDK calls carry `timeout=_ORDER_TIMEOUT_SEC` (8 s; positions 4 s); net quantity and closing price
   read only MIS rows (`_intraday_row`).
+- **A lost answer is "unknown", never "not placed"** (Dec 2026, the six simulator findings): every LIVE order carries
+  our own reference id (`order_refs.new_order_ref`, growwapi 1.5.0 `place_order(order_reference_id=)`; `ORDER_REF`).
+  `_live_order` raises `OrderUnknown(ref)` for anything but Groww's own clear refusal (`order_refs.answered_refusal`:
+  only the codes in `REFUSAL_CODES`, GA001 bad request, GA005 not authorised, 400 / 401 / 403 / 429; the SDK raises
+  Groww's own code even on HTTP 500 / 503, so GA000, GA003, GA006, GA007, a timeout and any code not listed are
+  unknown), and a reply with no order id (not a dead status) is unknown too. `StrategyEngine._place_live` writes the ref down first
+  (`_sending`, `lost_orders.json` next to the SMA DB, `LOST_ORDERS_FILE`), looks a lost answer up
+  (`GrowwClient.find_order` → `get_order_status_by_reference`; None = Groww's "not found"), and else records a
+  `LostOrder` (`_lost`, alert with a call: at once for a stop, after `LOST_ALERT_SEC` otherwise). While a stock has one,
+  `_lost_block` stops every new entry, stop cancel / exit and new stop on it; `_resolve_lost` (each pass, under the order
+  lock) settles it: found working → cancelled and confirmed; a filled entry is booked with its stop (`_book_entry`, the
+  booking half of `_open`); a filled exit closes (part of) its trade; a found stop becomes the trade's stop; "not found"
+  for `LOST_ABSENT_SEC` = never placed. After a restart the file's entries (unknown and in-flight) are loaded
+  (`restore_open_books` → `_lost_load`). An unfilled order is called cancelled only once Groww shows it finished
+  (`_cancel_confirmed`: CANCELLATION_REQUESTED is not finished); else `OrderStillWorking` → a `LostOrder`.
+  An exit made outside the bot is booked at that trade's own price (`_own_close_price`: Groww's day closing leg,
+  `GrowwClient.closed_leg`, minus today's earlier LIVE trades on the stock; else the stop trigger), never the day's
+  average. Tests: `tests/test_live_lost_orders.py`.
+  **Trades made in the Groww app** (`StrategyEngine._outside_trade`, from `_watch_stop` when Groww's MIS book holds fewer
+  shares on the trade's side than the bot): the stop is cancelled (confirmed), a sale of all of it is booked
+  `SOLD_ON_GROWW` at that sale's own price, a part sale keeps the rest with a stop for it (`_reprotect`). A stop that
+  filled as well and opened the other side (`_stop_doubled`) is booked, alerted with a call once, and kept as a
+  `LostOrder` of kind `OUTSIDE`: no new order on the stock until Groww shows it flat (the bot does not close that
+  position itself). After every LIVE stop fill Groww's book is read again until it shows the stock flat
+  (`_check_after_stops`, `_after_stop`), so that alert also goes when the book could not be read at the stop's booking
+  (unreadable for `AFTER_STOP_ALERT_SEC` 30 s: told once). A trade with no stop closed in the app is booked at its own
+  price by the 15-second "not on Groww" sweep (₹0 only when Groww's book shows no closing leg for it). An entry that part-filled
+  before Groww cancelled the rest is booked at those shares' own average (`GrowwClient.order_fill`, the order detail),
+  not the order's reference price, so its stop is worked out from the real fill. **A stop gone before a restart** is saved as `STOP_GONE` ("-") in `trade_log.sl_order_id`, so
+  `restore_open_books` marks the position unprotected (`stop_cancelled`, `naked_since`, critical alert) and the no-stop
+  watch places a stop again or closes it. **Close waits on screen** (`StrategyEngine.close_waits`, state `close_waits`,
+  the panic routes' `not_closed`): every stock a panic / square-off / exit could not close, or that takes no new order,
+  because an order's state on Groww is unknown or a stop cancel is not confirmed, named with why and "Check … on
+  Groww"; the terminal header shows it in red (`Header.CloseWaits`) under the halt line.
+  **The manual desk too** (`app/services/manual_desk.py`, `app/brokers/groww_client.py`): every Groww order carries a
+  reference id (`OrderRequest.ref`); a lost answer, a server code or a reply with no id raises `BrokerOrderUnknown`, is
+  looked up (`GrowwClient.find_order`) and else kept in `manual_unknown.json` next to the desk DB (`MANUAL_UNKNOWN_FILE`;
+  sends are journalled first, so a crash mid-order is followed after the restart): a critical alert with a call, a 409
+  on any new order or close of that stock ("check … on Groww") until `resolve_unknown` finds it (filled → booked,
+  finished unfilled → cleared, "not found" for `UNKNOWN_ABSENT_SEC` 60 s → never placed). `GET /api/manual/unknown-orders`;
+  Square off all answers `not_closed`.
 
 **Broker fault simulator** (`backend/tests/groww_chaos.py`, `tests/test_live_chaos.py`; tests only, no network, no real
 order): a fake Groww (`Exchange` keeps the truth: orders, fills, the MIS position; `FakeSdk` is the SDK object under the

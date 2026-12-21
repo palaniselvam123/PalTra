@@ -70,14 +70,21 @@ class StickyLiveBroker:
         self.held = 0
         return OrderAck("X2", "FILLED", ltp)
 
+    # Groww shows a cancel once it lands. (This fake used to report X1 OPEN after its cancel, which the bot then
+    # called cancelled after one read: the simulator's "unfilled exit not confirmed cancelled" finding.)
+    cancel_lands = True
+
     async def read_order(self, order_id):
-        return ("FILLED", self.exits[-1][3]) if order_id == "X2" else ("OPEN", None)
+        if order_id == "X2":
+            return ("FILLED", self.exits[-1][3])
+        return ("CANCELLED", None) if (order_id in self.cancelled and self.cancel_lands) else ("OPEN", None)
 
     async def get_order_status(self, order_id):
         return (await self.read_order(order_id))[0]
 
     async def cancel_order(self, order_id):
-        self.cancelled.append(order_id)
+        if order_id not in self.cancelled:
+            self.cancelled.append(order_id)
 
 
 def _seed(symbol: str, direction: str, entry: float, mode: str = "PAPER") -> int:
@@ -203,3 +210,67 @@ async def test_an_ordinary_exit_is_not_sent_twice(db):  # noqa: F811
     with pytest.raises(SlCancelFailed):
         await eng._close_position(pos, 800.0, "MA_CROSS", NOW, cfg)
     assert len(broker.exits) == 1 and broker.cancelled == ["X1"]
+
+
+@pytest.mark.asyncio
+async def test_a_square_off_whose_unfilled_exit_is_not_confirmed_cancelled_sends_no_second_exit(db):  # noqa: F811
+    """Groww never shows the first exit cancelled: it may still fill, so the wider second exit must not go out."""
+    from models import BotConfig
+
+    with db.session_factory()() as s:
+        row = s.get(BotConfig, 1)
+        row.trading_mode = "LIVE"
+        s.commit()
+    broker = StickyLiveBroker()
+    broker.cancel_lands = False
+    eng = _engine(broker)
+    eng.positions["SBIN"] = _position("SBIN", "LONG", 800.0, _seed("SBIN", "LONG", 800.0, "LIVE"), "LIVE")
+    eng._ltps["SBIN"] = 800.0
+    await eng.kill("Manual PANIC SQUARE-OFF")
+    assert len(broker.exits) == 1  # never a second closing order next to one that may still fill
+    assert "SBIN" in eng.positions and eng._lost_block("SBIN")  # followed as unknown; the stock is blocked
+
+
+@pytest.mark.asyncio
+async def test_a_panic_that_could_not_close_a_stock_names_it_and_says_check_groww(db):  # noqa: F811
+    """The owner's ask: a panic blocked by an order in an unknown state must show on screen, naming the stock and
+    telling him to check Groww (the halt line alone made it look done)."""
+    from models import BotConfig
+
+    with db.session_factory()() as s:
+        row = s.get(BotConfig, 1)
+        row.trading_mode = "LIVE"
+        s.commit()
+    broker = StickyLiveBroker()
+    broker.cancel_lands = False
+    eng = _engine(broker)
+    eng.positions["SBIN"] = _position("SBIN", "LONG", 800.0, _seed("SBIN", "LONG", 800.0, "LIVE"), "LIVE")
+    eng._ltps["SBIN"] = 800.0
+    await eng.kill("Manual PANIC SQUARE-OFF")
+    assert "SBIN" in eng.positions  # still open
+    waits = eng.close_waits()
+    assert [w["symbol"] for w in waits] == ["SBIN"]
+    w = waits[0]
+    assert w["held"] and w["qty"] == 10 and w["side"] == "LONG"
+    assert w["close"] == "Panic" and w["unknown"]
+    assert "SBIN" in w["why"] and "Check SBIN on Groww" in w["check"]
+    snap = eng.snapshot()
+    assert [x["symbol"] for x in snap["close_waits"]] == ["SBIN"]
+    # The panic is tried again; once Groww shows the stuck exit cancelled and the next exit fills, it clears.
+    broker.cancel_lands = True
+    for _ in range(5):
+        await eng._resolve_lost(eng.load_config())
+        if "SBIN" not in eng._lost:
+            break
+    await eng._square_off("KILL_SWITCH")
+    assert "SBIN" not in eng.positions
+    assert eng.close_waits() == []
+
+
+@pytest.mark.asyncio
+async def test_a_paper_panic_shows_nothing_to_check(db):  # noqa: F811
+    eng = _engine(SlowPaperBroker(0.0))
+    eng.positions["SBIN"] = _position("SBIN", "LONG", 800.0, _seed("SBIN", "LONG", 800.0))
+    eng._ltps["SBIN"] = 800.0
+    await eng.kill("Manual PANIC SQUARE-OFF")
+    assert eng.positions == {} and eng.close_waits() == [] and eng.snapshot()["close_waits"] == []

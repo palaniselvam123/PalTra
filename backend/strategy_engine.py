@@ -28,7 +28,8 @@ import operator
 import os
 import re
 import time
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
+from pathlib import Path
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -163,6 +164,10 @@ class ExitUnknown(SlCancelFailed):
     """Sending a LIVE exit raised: Groww may or may not have taken it, so a new stop is not placed at once."""
 
 
+class OrderStillWorking(Exception):
+    """A cancelled order Groww did not show finished (cancelled, rejected or filled) in time: it may still fill."""
+
+
 class ExitUnfilled(SlCancelFailed):
     """A LIVE exit that Groww never filled and that was then cancelled: nothing is working on Groww, so the exit
     may be sent again (a square-off does, a step further through the touch)."""
@@ -171,6 +176,18 @@ class ExitUnfilled(SlCancelFailed):
 # Exits that must get out whatever it takes: a square-off / panic retries an unfilled limit a step further through
 # the touch (SQUARE_OFF_RETRY_PCT) before giving up, instead of leaving the position open.
 SQUARE_OFF_REASONS = frozenset({"KILL_SWITCH", "EOD_SQUARE_OFF", "SQUARE_OFF_CUTOFF"})
+
+
+def _close_label(reason: str) -> str:
+    """A close's reason in plain words for the screens (`close_waits`)."""
+    reason = (reason or "").upper()
+    return {
+        "": "",
+        "KILL_SWITCH": "Panic",
+        "EOD_SQUARE_OFF": "End-of-day square-off",
+        "SQUARE_OFF_CUTOFF": "Square-off at the cut-off",
+        "OPEN_PROFIT_LOCK": "Open-profit lock",
+    }.get(reason, reason.replace("_", " ").capitalize())
 SQUARE_OFF_RETRY_PCT = 0.8
 # How many stocks a square-off closes at once (each close is a few Groww calls).
 SQUARE_OFF_PARALLEL = 4
@@ -390,6 +407,8 @@ class OpenPosition:
     # still have a stop working on Groww, and a second one could sell twice.
     stop_cancelled: bool = False
     naked_alerted: bool = False
+    outside_alerted: bool = False  # LIVE: told once that the shares were traded outside the bot (`_outside_trade`)
+    doubled_alerted: bool = False  # LIVE: told that its stop filled too and opened the other side (`_stop_doubled`)
     # LIVE: shares of this trade a part-filled exit already closed, and what they sold / bought back for (qty × price).
     # `qty` is what Groww still holds; the trade is booked on all of them when the rest closes.
     part_qty: int = 0
@@ -1480,6 +1499,18 @@ class StrategyEngine:
         # A square-off (panic, loss limit, end of day) that left a position open: tried again every few seconds.
         self._squareoff_due = ""
         self._squareoff_try_at = 0.0
+        # LIVE orders whose state on Groww is unknown, per stock (`LostOrder`, `_resolve_lost`).
+        self._lost: dict[str, list[LostOrder]] = {}
+        # LIVE orders being sent or followed right now, by reference id: kept in the same file, so after a crash in the
+        # middle of an order the new process looks each one up instead of forgetting it (`_lost_load`).
+        self._sending: dict[str, LostOrder] = {}
+        # Why a held LIVE stock's close (panic, square-off, an exit) is waiting, per stock: shown on the screen by
+        # `close_waits` while the position still has `pending_exit` set.
+        self._close_wait: dict[str, str] = {}
+        # LIVE stop fills just booked, per stock: (trade id, its side, qty, when): `_check_after_stops` reads Groww until
+        # it shows the stock flat, so a stop that filled after a trade in the Groww app and opened the other side is
+        # always told, even when Groww's book could not be read at the moment the stop was booked.
+        self._after_stop: dict[str, tuple[int, str, int, float]] = {}
         self._focus = ""
         self._unbound_position: OpenPosition | None = None
         self._frames: dict[str, pd.DataFrame] = {}
@@ -1832,6 +1863,8 @@ class StrategyEngine:
 
     def restore_open_books(self) -> None:
         """A restart must remember a live position or the next cross orders again."""
+        if not self.is_backtest and not self._lost:
+            self._lost_load()  # LIVE orders left in an unknown state: still blocked, settled by `_resolve_lost`
         with session_factory()() as db:
             rows = db.query(TradeLog).filter(TradeLog.exit_time.is_(None), self._bot_rows()).all()
             # Replay and research rows belong to their own engines, never to this book.
@@ -1906,8 +1939,11 @@ class StrategyEngine:
                 ma_cross_price=cross,
                 atr_at_entry=atr,
                 sl_trigger=sl,
-                # LIVE: the exchange stop saved with the trade, so it is cancelled before any bot exit.
-                sl_order_id=sl_id if stop_active else "",
+                # LIVE: the exchange stop saved with the trade, so it is cancelled before any bot exit. STOP_GONE: the
+                # bot knew no stop was working when it stopped; the no-stop watch protects the shares again.
+                sl_order_id=sl_id if (stop_active and sl_id != STOP_GONE) else "",
+                stop_cancelled=bool(stop_active and sl_id == STOP_GONE),
+                naked_since=self._now() if (stop_active and sl_id == STOP_GONE) else None,
                 entry_order_id="",
                 entry_time=when or self._now(),
                 trade_id=trade_id,
@@ -1940,6 +1976,14 @@ class StrategyEngine:
                 # A stop already at or past breakeven was moved by the plan before the restart.
                 plan_stage=1 if (plan_r is not None and sl is not None and ((direction == "LONG" and sl >= entry) or (direction == "SHORT" and sl <= entry))) else 0,
             )
+            if stop_active and sl_id == STOP_GONE:
+                self._alert(
+                    f"PalTra ALERT\n{symbol} has NO STOP after the restart: its exchange stop was already gone before "
+                    "the app stopped. The bot places it again (or closes the position) now.",
+                    critical=True,
+                    call=True,
+                )
+                self.positions[symbol].naked_alerted = True
 
     def _bot_rows(self):
         """This bot's rows of the trade table (see bot_rows)."""
@@ -2116,6 +2160,8 @@ class StrategyEngine:
         self._forget_unwatched(set(watch))
         self._focus = view
         self._anchor_held_prices()
+        await self._resolve_lost(cfg)
+        await self._check_after_stops(cfg)
         await self._drop_positions_groww_does_not_hold(cfg)
         await self._settle_exchange_flat(cfg, armed)
         if self.config_id == 1:
@@ -5467,12 +5513,389 @@ class StrategyEngine:
         logger.warning("order %s %s: %s", order_id or "-", status, reason or "no reason given")
         return SlCancelFailed(text)
 
-    async def _require_live_fill(self, ack, cfg: BotConfig):
+    # ---- LIVE orders whose state is unknown -------------------------------------------------------------------------
+
+    def _lost_block(self, symbol: str) -> str:
+        """Why this stock may not get a new order now (an earlier order's state on Groww is unknown), else ''."""
+        lost = self._lost.get((symbol or "").upper())
+        if not lost:
+            return ""
+        outside = next((lo for lo in lost if lo.kind == "OUTSIDE"), None)
+        if outside is not None:
+            return (f"{(symbol or '').upper()}: Groww holds {outside.side} {outside.qty} that the bot does not manage (its "
+                    "stop filled after the position was closed in the Groww app). Check it on Groww. No new order on "
+                    "this stock until Groww shows it flat.")
+        what = ", ".join(f"{lo.kind.lower()} {lo.order_id or lo.ref}" for lo in lost)
+        return (f"{(symbol or '').upper()}: the state of an earlier Groww order ({what}) is not known yet. "
+                "No new order on this stock until Groww shows it.")
+
+    def close_waits(self) -> list[dict]:
+        """Stocks this bot could not close or order on because a LIVE order's state on Groww is unknown, or a close
+        (panic, square-off, an exit) that waits for Groww to confirm the stop cancel. The screens show each one with the
+        stock's name and "check it on Groww" (a panic that leaves a stock open must never look done)."""
+        out: list[dict] = []
+        # A full square-off (panic, end of day) that left stocks open is retried (`_squareoff_due`): each stock it has
+        # not closed counts, whatever held it back.
+        due = self._squareoff_due
+        names = (
+            set(self._lost)
+            | {s for s, p in self.positions.items() if p is not None and p.pending_exit}
+            | ({s for s, p in self.positions.items() if p is not None and (p.mode or "").upper() == "LIVE"} if due else set())
+        )
+        for sym in sorted(n for n in names if n):
+            pos = self.positions.get(sym)
+            pending = ((pos.pending_exit or due) if pos is not None else "") or ""
+            lost_why = self._lost_block(sym)
+            if not lost_why and not pending:
+                continue
+            why = lost_why or self._close_wait.get(sym) or self._signals.get(sym) or (
+                f"{sym}: Groww has not confirmed that the bot's stop was cancelled, so no exit was sent (it could sell "
+                "twice). The stop stays in charge; the close is tried again every few seconds."
+            )
+            out.append(
+                {
+                    "symbol": sym,
+                    "held": pos is not None,
+                    "side": ("LONG" if pos.direction == "LONG" else "SHORT") if pos is not None else "",
+                    "qty": int(pos.qty) if pos is not None else 0,
+                    # What could not go: "Panic", "Square-off", an exit's reason; "" = only new orders are blocked.
+                    "close": _close_label(pending),
+                    "unknown": bool(lost_why),
+                    "why": why,
+                    "check": f"Check {sym} on Groww (its orders and its position) before you do anything else on it.",
+                }
+            )
+        for gone in [k for k in self._close_wait if k not in names]:
+            self._close_wait.pop(gone, None)
+        return out
+
+    def _lost_load(self) -> None:
+        """After a restart: the unknown orders this bot left (lost_orders.json), and the orders it was sending or
+        following when it stopped: those are unknown now too. Records from an earlier session are dropped (MIS DAY
+        orders end with their day); an unreadable file is a critical alert (orders may be working on Groww)."""
+        try:
+            path = lost_orders_path()
+            if not path.exists():
+                return
+            data = json.loads(path.read_text() or "{}")
+            if not isinstance(data, dict):
+                raise ValueError("not a JSON object")
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("could not read the unknown-orders file")
+            self._alert(
+                f"PalTra ALERT\nThe bot's list of LIVE orders in an unknown state ({lost_orders_path().name}) could not "
+                f"be read after a restart ({exc}). An order may be working on Groww that the bot does not know: check "
+                "Groww's orders and positions.",
+                critical=True,
+                call=True,
+            )
+            return
+        today = self._now().date().isoformat()
+        for raw in data.get(str(self.config_id), []) or []:
+            try:
+                lo = LostOrder(**{k: raw[k] for k in raw if k in LostOrder.__dataclass_fields__})
+            except Exception:  # noqa: BLE001
+                continue
+            if lo.day and lo.day != today:
+                logger.warning("dropping the unknown %s order %s of %s: an earlier session", lo.kind, lo.order_id or lo.ref, lo.day)
+                continue
+            lo.sent_at = time.monotonic() - LOST_ALERT_SEC  # its age is not known: alert soon if still unknown
+            lo.absent_since, lo.alerted = None, False
+            self._lost.setdefault(lo.symbol, []).append(lo)
+        self._lost_save()  # drops the earlier sessions' records from the file
+
+    def _lost_save(self) -> None:
+        try:
+            path = lost_orders_path()
+            try:
+                data = json.loads(path.read_text() or "{}") if path.exists() else {}
+                if not isinstance(data, dict):
+                    data = {}
+            except Exception:  # noqa: BLE001 - an unreadable file must not stop the journal: write it afresh
+                logger.exception("the unknown-orders file was unreadable; writing it afresh")
+                data = {}
+            rows = [asdict(lo) for items in self._lost.values() for lo in items]
+            known = {lo.ref for items in self._lost.values() for lo in items if lo.ref}
+            rows += [asdict(lo) for ref, lo in self._sending.items() if ref not in known]
+            if rows:
+                data[str(self.config_id)] = rows
+            else:
+                data.pop(str(self.config_id), None)
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text(json.dumps(data))
+            os.replace(tmp, path)  # a crash mid-write leaves the old file whole
+        except Exception:  # noqa: BLE001 - the list in memory still guards this process
+            logger.exception("could not save the unknown-orders file")
+
+    def _sent_done(self, *acks) -> None:
+        """These orders are settled (booked, or known not working): no longer followed after a restart."""
+        gone = False
+        for ack in acks:
+            ref = getattr(ack, "ref", "") or (ack if isinstance(ack, str) else "")
+            if ref and self._sending.pop(ref, None) is not None:
+                gone = True
+        if gone:
+            self._lost_save()
+
+    def _lost_add(self, lo: LostOrder, alert: bool = False) -> None:
+        lo.symbol = (lo.symbol or "").upper()
+        if not lo.sent_at:
+            lo.sent_at = time.monotonic()
+        self._lost.setdefault(lo.symbol, []).append(lo)
+        self._lost_save()
+        text = self._lost_block(lo.symbol)
+        self._signals[lo.symbol] = text
+        self.last_error = text
+        logger.warning(text)
+        if alert:
+            self._lost_alert(lo)
+
+    def _lost_alert(self, lo: LostOrder) -> None:
+        if lo.alerted:
+            return
+        lo.alerted = True
+        what = {"ENTRY": "entry", "EXIT": "exit", "SL": "stop-loss"}.get(lo.kind, lo.kind.lower())
+        self._alert(
+            f"PalTra ALERT\n{lo.symbol}: Groww's answer for a {what} order ({lo.side} {lo.qty}, "
+            f"{lo.order_id or 'ref ' + lo.ref}) was lost or the order was not confirmed cancelled, and its state is "
+            "still not known. The bot sends no new order on this stock until Groww shows it. Check the stock on Groww.",
+            critical=True,
+            call=True,
+        )
+
+    def _lost_drop(self, lo: LostOrder) -> None:
+        items = self._lost.get(lo.symbol) or []
+        if lo in items:
+            items.remove(lo)
+        if not items:
+            self._lost.pop(lo.symbol, None)
+        self._lost_save()
+
+    async def _place_live(self, kind: str, symbol: str, side: str, qty: int, call, **lost_kw):
+        """Send one order through `call()`. Its reference id is written down first (`_sending`, saved), so a crash
+        while it is out can still find it. A lost answer (`OrderUnknown`) is never "not placed": the order is looked
+        up by its reference id; found = its ack. Still unknown = recorded (`_lost_add`, the stock is blocked) and
+        `SlCancelFailed` (ENTRY / SL) or `ExitUnknown` (EXIT) is raised. The ack carries `ref`; the caller calls
+        `_sent_done(ack)` once the order is booked or known not working."""
+        from groww_client import ORDER_REF, OrderAck, OrderUnknown, new_order_ref
+
+        ref = new_order_ref()
+        journal = LostOrder(kind=kind, symbol=(symbol or "").upper(), side=side, qty=int(qty), ref=ref,
+                            sent_at=time.monotonic(), day=self._now().date().isoformat(), **lost_kw)
+        self._sending[ref] = journal
+        self._lost_save()
+        token = ORDER_REF.set(ref)
+        try:
+            ack = await call()
+        except OrderUnknown as exc:
+            error = str(exc)
+        except Exception:
+            self._sent_done(ref)  # Groww answered "no": nothing is working
+            raise
+        else:
+            journal.order_id = str(getattr(ack, "order_id", "") or "")
+            try:
+                ack.ref = ref
+            except Exception:  # noqa: BLE001 - a broker's own ack type; the journal entry then stays until a restart
+                pass
+            return ack
+        finally:
+            ORDER_REF.reset(token)
+        find = getattr(self.broker, "find_order", None)
+        for attempt in range(LOST_LOOKUPS if find is not None else 0):
+            if attempt:
+                await self._sleep(0.5)
+            try:
+                got = await find(ref)
+            except Exception:  # noqa: BLE001 - the read failed: try again
+                continue
+            if got is None:
+                continue  # not there (yet): it may still arrive
+            logger.warning("%s %s order %s: the answer was lost, found by its reference %s", symbol, kind, got["order_id"], ref)
+            journal.order_id = got["order_id"]
+            ack = OrderAck(got["order_id"], got["status"] or "PENDING", got.get("price"))
+            ack.ref = ref
+            return ack
+        self._sending.pop(ref, None)
+        self._lost_add(journal, alert=kind == "SL")
+        text = f"Groww's answer to the {kind.lower()} order was lost ({error}) and the order is not found yet."
+        if kind == "EXIT":
+            raise ExitUnknown(text)
+        raise SlCancelFailed(text)
+
+    async def _cancel_confirmed(self, order_id: str, reads: int | None = None) -> tuple[str, float | None]:
+        """Cancel an order and wait until Groww shows it finished: (status, average price), the status being a
+        filled, cancelled / rejected or failed word. CANCELLATION_REQUESTED is not finished (it can still fill).
+        Raises `OrderStillWorking` when it is not shown finished in time."""
+        from groww_client import TERMINAL_CANCELLED, TERMINAL_FILLED
+
+        sent = False
+        for i in range(reads or CANCEL_CONFIRM_READS):
+            if not sent or i % 4 == 3:
+                try:
+                    await self.broker.cancel_order(order_id)
+                    sent = True
+                except Exception as exc:  # noqa: BLE001 - it may be filled or gone: the status decides
+                    logger.warning("cancel of %s failed: %s", order_id, exc)
+            status, seen = await self._read_order(order_id)
+            if status in TERMINAL_FILLED or status in TERMINAL_CANCELLED or status in _DONE_STATUSES:
+                return status, seen
+            await self._sleep(0.5)
+        raise OrderStillWorking(f"Groww order {order_id} was not confirmed cancelled")
+
+    async def _resolve_lost(self, cfg: BotConfig) -> None:
+        """Every pass: read Groww for each order whose state is unknown and settle it (see `_settle_lost`)."""
+        if not self._lost:
+            return
+        async with self.lock:
+            if self.inflight:
+                return
+            self.inflight = "TRANSIT"
+            saved_focus, saved_ltp = self._focus, self.ltp
+            try:
+                for symbol in list(self._lost):
+                    for lo in list(self._lost.get(symbol) or []):
+                        self._focus = symbol
+                        self.ltp = self._ltps.get(symbol, 0.0)
+                        try:
+                            done = await self._settle_lost(_cfg_for(cfg, symbol), lo)
+                        except OrderStillWorking:
+                            done = False  # its cancel has not landed yet: read again next pass
+                        except Exception:  # noqa: BLE001 - still unknown: tried again next pass
+                            logger.exception("could not settle the unknown order %s", lo.order_id or lo.ref)
+                            done = False
+                        if done:
+                            self._lost_drop(lo)
+                        elif time.monotonic() - lo.sent_at >= LOST_ALERT_SEC:
+                            self._lost_alert(lo)
+            finally:
+                self.inflight = None
+                self._focus, self.ltp = saved_focus, saved_ltp
+
+    async def _settle_lost(self, cfg: BotConfig, lo: LostOrder) -> bool:
+        """One unknown order. True once its state is known and acted on: a found ENTRY / EXIT still working is
+        cancelled (confirmed) first; a filled ENTRY is booked with its stop; a filled EXIT closes (part of) its trade;
+        a found SL becomes the trade's stop. A reference Groww keeps saying it does not know is taken as never placed
+        after LOST_ABSENT_SEC. False while still unknown."""
+        from groww_client import TERMINAL_CANCELLED, TERMINAL_FILLED
+
+        symbol = lo.symbol
+        if lo.kind == "OUTSIDE":
+            # Shares the bot's stop bought / sold after a close in the Groww app: blocked until Groww shows it flat.
+            return await self._groww_net(symbol) == 0
+        status, price = "", None
+        if not lo.order_id:
+            find = getattr(self.broker, "find_order", None)
+            if find is None:
+                return False
+            try:
+                got = await find(lo.ref)
+            except Exception:  # noqa: BLE001
+                return False
+            if got is None:
+                now_m = time.monotonic()
+                if lo.absent_since is None:
+                    lo.absent_since = now_m
+                if now_m - lo.absent_since < LOST_ABSENT_SEC:
+                    return False
+                status = "NOT_PLACED"
+            else:
+                lo.order_id = got["order_id"]
+                self._lost_save()
+                status, price = got["status"], got.get("price")
+        else:
+            status, price = await self._read_order(lo.order_id)
+            if status in ("UNKNOWN", ""):
+                return False
+        finished = status == "NOT_PLACED" or status in TERMINAL_FILLED or status in TERMINAL_CANCELLED or status in _DONE_STATUSES
+        pos = self.positions.get(symbol)
+        mine = pos is not None and (lo.kind == "ENTRY" or pos.trade_id == lo.trade_id or (
+            # A stop sent while its trade was being booked (journalled before the trade id existed): the stop of the
+            # position held on this stock when it closes that position's side.
+            lo.kind == "SL" and not lo.trade_id and lo.side == ("SELL" if pos.direction == "LONG" else "BUY")))
+        if lo.kind == "SL" and not finished:
+            if mine and not pos.sl_order_id:
+                # The stop is working on Groww: it is this trade's stop.
+                pos.sl_order_id = lo.order_id
+                pos.stop_cancelled, pos.naked_since, pos.naked_alerted, pos.stop_dead_at = False, None, False, None
+                self._save_stop_id(pos)
+                self._signals[symbol] = f"{symbol}: the stop {lo.order_id} whose answer was lost is working on Groww."
+                return True
+            finished = True  # no trade wants it: take it away below
+            status, price = await self._cancel_confirmed(lo.order_id, reads=SETTLE_CANCEL_READS)
+        elif not finished:
+            # An entry / exit left working: take it away. A few reads a pass, so the other stocks' stops are not held up.
+            status, price = await self._cancel_confirmed(lo.order_id, reads=SETTLE_CANCEL_READS)
+        filled = status in TERMINAL_FILLED
+        if lo.kind == "SL":
+            if mine and not pos.sl_order_id:
+                if filled:
+                    pos.sl_order_id = lo.order_id  # the stop watch books it at the stop's own price
+                    self._save_stop_id(pos)
+                else:
+                    pos.stop_cancelled = True  # nothing of ours works on Groww: the stop may be placed again
+                    self._save_stop_id(pos)
+                    if pos.naked_since is None:
+                        self._mark_naked(pos, symbol, "lost stop", f"Groww shows the stop {status.lower()}")
+            return True
+        net = await self._groww_net(symbol)
+        if net is None:
+            return False  # the shares held are not known: try again
+        if lo.kind == "ENTRY":
+            direction = lo.ctx.get("direction") or ("LONG" if lo.side == "BUY" else "SHORT")
+            if any(other is not lo for other in self._lost.get(symbol, [])):
+                # Another order on this stock (its stop, say) is still unknown: booking now would place a second stop.
+                return False
+            held = 0
+            if (direction == "LONG" and net > 0) or (direction == "SHORT" and net < 0):
+                held = min(abs(int(net)), int(lo.qty)) if int(lo.qty) > 0 else abs(int(net))
+            if held and pos is None:
+                ack = SimpleNamespace(order_id=lo.order_id, status=status, fill_price=price)
+                self.position = None
+                self._alert(f"{symbol}: an entry whose answer was lost filled {held} share(s) on Groww; booked now with its stop.")
+                await self._book_entry(
+                    cfg, direction, bool(lo.ctx.get("flipped")), held, ack, float(lo.ctx.get("order_price") or 0.0),
+                    float(lo.ctx.get("cross_price") or 0.0), float(lo.ctx.get("atr") or 0.0), self._now(),
+                    lo.ctx.get("why") or "SMA_CROSS", True,
+                )
+            elif held and not (pos.direction == direction and abs(int(net)) == int(pos.qty)):
+                # (Shares matching the trade the bot holds are that trade: an entry followed when the process stopped
+                # and already booked before it did.)
+                self._alert(f"PalTra ALERT\n{symbol}: an entry whose answer was lost filled while the bot holds another "
+                            "trade on it. Check the stock on Groww.", critical=True, call=True)
+            return True
+        # EXIT
+        if not mine:
+            return True
+        left = 0
+        if (pos.direction == "LONG" and net > 0) or (pos.direction == "SHORT" and net < 0):
+            left = abs(int(net))
+        if left == 0:
+            px = float(price or await self._real_exit_price(pos, symbol))
+            px, costs = self._exit_costs(pos, round_price(symbol, px))
+            self._finalize_trade(pos.trade_id, px, lo.reason or STOP_SOLD_OUTSIDE, self._now(), costs, extremes=(pos.high, pos.low))
+            self.positions.pop(symbol, None)
+            self._signals[symbol] = f"{symbol}: the exit whose answer was lost filled at {px:.2f} — flat"
+            return True
+        if left < int(pos.qty):
+            ack = SimpleNamespace(order_id=lo.order_id, fill_price=price)
+            await self._note_part_exit(pos, cfg, ack, int(pos.qty), net, float(price or self.ltp or pos.entry_price))
+        if pos.stop_active and not pos.sl_order_id:
+            # A LIVE exit goes out only once its stop is confirmed cancelled (or there was none): nothing of ours is
+            # working on Groww now, so the stop may be placed again (also after a restart, which forgets that flag).
+            pos.stop_cancelled = True
+            self._save_stop_id(pos)
+        if pos.stop_active and not pos.sl_order_id and pos.stop_cancelled and pos.naked_since is None:
+            self._mark_naked(pos, symbol, lo.reason or "exit", "the exit did not fill")
+        return True
+
+    async def _require_live_fill(self, ack, cfg: BotConfig, kind: str = "ENTRY", **lost_kw):
         """Return only when Groww has filled this order.
 
-        A DAY limit that is still pending is cancelled. Leaving it working is
-        how a batch of orders filled hours later, after this screen already
-        showed them as done.
+        A DAY limit that is still pending is cancelled, and the cancel is confirmed (`_cancel_confirmed`): leaving it
+        working is how a batch of orders filled hours later, after this screen already showed them as done. One not
+        shown finished is recorded as unknown (`_lost_add`, the stock is blocked) and `ExitUnknown` (EXIT) or
+        `SlCancelFailed` is raised; `ExitUnfilled` only once Groww shows it cancelled.
         """
         from groww_client import TERMINAL_CANCELLED, TERMINAL_FILLED
 
@@ -5494,21 +5917,33 @@ class StrategyEngine:
                 if status in TERMINAL_CANCELLED or status in {"REJECTED", "FAILED", "FAILURE"}:
                     raise await self._rejection(order_id, status)
         if status in TERMINAL_FILLED:
+            for _ in range(2 if not price else 0):
+                # Filled, but the read of its average price failed: the order's own price is not the fill.
+                await self._sleep(0.5)
+                _again, price = await self._read_order(order_id)
+                if price:
+                    break
             ack.status = status
             if price:
                 ack.fill_price = price
             return ack
         try:
-            await self.broker.cancel_order(order_id)
-        except Exception as exc:  # noqa: BLE001
-            status, seen = await self._read_order(order_id)
-            if status in TERMINAL_FILLED:
-                ack.status = status
-                if seen:
-                    ack.fill_price = seen
-                return ack
-            raise SlCancelFailed(f"Could not cancel the unfilled Groww order: {exc}") from exc
-        status, seen = await self._read_order(order_id)
+            status, seen = await self._cancel_confirmed(order_id)
+        except OrderStillWorking as exc:
+            ref = getattr(ack, "ref", "") or ""
+            lo = self._sending.pop(ref, None)
+            if lo is None:
+                # Not journalled (a broker without references): side and quantity from the order client's own record.
+                side = getattr(self.broker, "_orders", {}).get(order_id)
+                lo = LostOrder(
+                    kind=kind, symbol=(cfg.symbol or "").upper(), side=getattr(side, "side", "") or "",
+                    qty=int(getattr(side, "qty", 0) or 0), ref=ref, **lost_kw,
+                )
+            lo.order_id = order_id  # its send time stays the journal's: the alert clock started when it went out
+            self._lost_add(lo)
+            if kind == "EXIT":
+                raise ExitUnknown(f"{exc}; it may still fill.") from exc
+            raise SlCancelFailed(f"{exc}; it may still fill.") from exc
         if status in TERMINAL_FILLED:
             ack.status = status
             if seen:
@@ -5546,6 +5981,12 @@ class StrategyEngine:
         """LIVE: an exit for `sent` shares did not fill whole and is no longer working. Groww's book says how many
         shares are left; the ones that did fill leave the position now (quantity, trade row), so the stop placed
         again, the next exit and every stop move are for the shares Groww really holds. Returns the shares left."""
+        for _ in range(3 if net_after is None else 0):
+            # A failed read must not leave the old quantity on the position (the next stop would be for too many).
+            await self._sleep(0.5)
+            net_after = await self._groww_net((cfg.symbol or "").upper())
+            if net_after is not None:
+                break
         if net_after is None:
             return sent
         left = abs(int(net_after))
@@ -5605,7 +6046,7 @@ class StrategyEngine:
             pos = self.positions.get(symbol)
             if pos is None or (pos.mode or "").upper() != "LIVE":
                 continue
-            if pos.sl_order_id or pos.naked_since is not None:
+            if pos.sl_order_id or pos.naked_since is not None or self._lost_block(symbol):
                 # Its own stop order (or the no-stop watch) says how it closed: `_watch_stop` books a filled stop at
                 # Groww's price. Booking it here as "not on Groww" wrote a real stop-loss as ₹0 and gave back its slot.
                 continue
@@ -5618,6 +6059,18 @@ class StrategyEngine:
             if net != 0:
                 continue
             self._focus = symbol
+            # Closed outside the bot (the Groww app) when Groww's book shows this trade's own closing leg: booked at
+            # that price. Else it never was on Groww: booked at ₹0 as before.
+            price = await self._own_close_price(pos, symbol)
+            if price:
+                px, costs = self._exit_costs(pos, round_price(symbol, price))
+                self._finalize_trade(pos.trade_id, px, STOP_SOLD_OUTSIDE, self._now(), costs, extremes=(pos.high, pos.low))
+                self.position = None
+                text = f"{symbol} was closed outside the bot (the Groww app) at {px:.2f}. Booked here. No order was sent."
+                self.last_signal = text
+                self._signals[symbol] = text
+                self._alert(f"{symbol}: closed outside the bot (the Groww app) at {px:.2f}. The bot booked the trade.")
+                continue
             self._book_not_on_groww(pos, self._now())
             self.position = None
             text = f"{symbol} is not on Groww. Removed it here. No order was sent."
@@ -5708,22 +6161,84 @@ class StrategyEngine:
                 loan = None
             if loan is not None:
                 self.wallet_loan = loan
-        try:
-            ack = await self.broker.place_entry(cfg.symbol, side, qty, order_price)
-        except Exception as exc:  # noqa: BLE001
-            raise SlCancelFailed(str(exc) or "Groww did not accept the entry") from exc
+        symbol_now = (cfg.symbol or "").upper()
+        blocked = self._lost_block(symbol_now)
+        if blocked:
+            # An earlier order on this stock is in an unknown state: a new entry could double the position.
+            raise SlCancelFailed(blocked)
+        # What a lost entry needs to be booked later, if Groww filled it (`_settle_lost`).
+        ctx = {"direction": direction, "flipped": flipped, "order_price": order_price, "cross_price": cross_price,
+               "atr": atr, "why": why}
         if live:
             try:
-                ack = await self._require_live_fill(ack, cfg)
+                ack = await self._place_live(
+                    "ENTRY", symbol_now, side, qty, lambda: self.broker.place_entry(cfg.symbol, side, qty, order_price), ctx=ctx,
+                )
             except SlCancelFailed:
+                raise
+            except Exception as exc:  # noqa: BLE001 - Groww answered "no": nothing was placed
+                raise SlCancelFailed(str(exc) or "Groww did not accept the entry") from exc
+        else:
+            try:
+                ack = await self.broker.place_entry(cfg.symbol, side, qty, order_price)
+            except Exception as exc:  # noqa: BLE001
+                raise SlCancelFailed(str(exc) or "Groww did not accept the entry") from exc
+        if live:
+            try:
+                ack = await self._require_live_fill(ack, cfg, "ENTRY", ctx=ctx)
+            except SlCancelFailed:
+                if self._lost_block(symbol_now):
+                    raise  # still working on Groww: booked once its state is known (`_settle_lost`)
                 # A cancelled order can still have part-filled. Groww's book
                 # is the truth: book what it holds, otherwise stay FLAT.
                 held = await self._held_after_failed_entry(cfg.symbol, direction, qty)
+                if held is None:
+                    # Groww's book could not be read: shares may be held with no stop. Followed as an unknown order
+                    # (`_settle_lost` reads the book again and books what Groww holds, with its stop).
+                    ref = getattr(ack, "ref", "") or ""
+                    lo = self._sending.pop(ref, None) or LostOrder(
+                        kind="ENTRY", symbol=symbol_now, side=side, qty=int(qty), ref=ref, ctx=ctx)
+                    lo.order_id = str(getattr(ack, "order_id", "") or "")
+                    self._lost_add(lo)
+                    raise
                 if not held:
+                    self._sent_done(ack)  # Groww shows it finished with nothing held
                     raise
                 qty = held
+                # The shares part-filled before the cancel: booked at their own average, not the order's limit (the stop
+                # was placed from the limit and could land on the wrong side of the price).
+                fill_fn = getattr(self.broker, "order_fill", None)
+                avg = None
+                if fill_fn is not None and getattr(ack, "order_id", ""):
+                    try:
+                        avg = await fill_fn(ack.order_id)
+                    except Exception:  # noqa: BLE001
+                        avg = None
+                if avg:
+                    try:
+                        ack = replace(ack, fill_price=float(avg))
+                    except TypeError:  # not a dataclass (a test broker's answer)
+                        ack.fill_price = float(avg)
         elif (ack.status or "").upper() in ("REJECTED", "FAILED", "FAILURE", "CANCELLED", "CANCELED"):
             raise SlCancelFailed(f"Entry rejected: {ack.message or ack.status}")
+        await self._book_entry(cfg, direction, flipped, qty, ack, order_price, cross_price, atr, now, why, live)
+
+    async def _book_entry(
+        self,
+        cfg: BotConfig,
+        direction: str,
+        flipped: bool,
+        qty: int,
+        ack,
+        order_price: float,
+        cross_price: float,
+        atr: float,
+        now: dt.datetime,
+        why: str,
+        live: bool,
+    ) -> None:
+        """Book a filled entry (`direction` is the real position's side) and place its stop. Also books an entry whose
+        answer was lost once Groww shows it filled (`_settle_lost`)."""
         fill = round_price(cfg.symbol, ack.fill_price or order_price)
         sl = self._sl_price(direction, fill, atr, float(cfg.atr_multiplier), cfg.symbol)
         atr_distance = abs(fill - sl)
@@ -5796,12 +6311,21 @@ class StrategyEngine:
         sl_id = ""
         sl_error = ""
         stop_active = bool(getattr(cfg, "use_stop", True))
+        sl_lost = False
+        sl_ack = None
         if stop_active:
             try:
-                sl_ack = await self.broker.place_sl(cfg.symbol, sl_side, qty, sl)
+                if live:
+                    sl_ack = await self._place_live(
+                        "SL", (cfg.symbol or "").upper(), sl_side, qty, lambda: self.broker.place_sl(cfg.symbol, sl_side, qty, sl),
+                    )
+                else:
+                    sl_ack = await self.broker.place_sl(cfg.symbol, sl_side, qty, sl)
                 sl_id = sl_ack.order_id
             except Exception as exc:  # noqa: BLE001
                 sl_error = str(exc) or "Groww refused the stop"
+                # The stop's answer was lost: it may be working. Never send an exit next to it (`_settle_lost` finds it).
+                sl_lost = bool(self._lost_block(cfg.symbol))
         trade_id = self._insert_open_trade(
             cfg=cfg,
             direction=direction,
@@ -5823,6 +6347,9 @@ class StrategyEngine:
         self._rejects.pop((cfg.symbol or "").upper(), None)
         if live and sl_id:
             self._save_stop_id(SimpleNamespace(mode="LIVE", trade_id=trade_id, sl_order_id=sl_id))
+        if live:
+            # Booked (and its stop id saved): a restart restores them from the trade book from here on.
+            self._sent_done(ack, sl_ack if sl_id else None)
         self._alert(
             fill_alert(
                 mode=(cfg.trading_mode or "PAPER").upper(),
@@ -5872,11 +6399,18 @@ class StrategyEngine:
             closed_ts = _closed_bar_ts(self._frames.get((cfg.symbol or "").upper()))
             if closed_ts is not None:
                 self._trail_bar[(cfg.symbol or "").upper()] = closed_ts
-        if sl_error:
+        if sl_lost:
+            for lo in self._lost.get((cfg.symbol or "").upper(), []):
+                if lo.kind == "SL" and not lo.trade_id:
+                    lo.trade_id = trade_id
+            self._lost_save()
+            self.position.naked_since = self._now()  # its stop is not known: the stop watch waits on `_settle_lost`
+            self.position.protect_at = time.monotonic()
+        elif sl_error:
             await self._exit_unprotected(cfg, now, sl_error)
 
-    async def _held_after_failed_entry(self, symbol: str, direction: str, qty: int) -> int:
-        """Shares Groww holds after an entry this bot treated as failed."""
+    async def _held_after_failed_entry(self, symbol: str, direction: str, qty: int) -> int | None:
+        """Shares Groww holds after an entry this bot treated as failed. None when Groww's book could not be read."""
         net = await self._groww_net(symbol)
         for _ in range(2):
             if net is not None:
@@ -5891,7 +6425,7 @@ class StrategyEngine:
                 critical=True,
                 call=True,
             )
-            return 0
+            return None
         if not net:
             return 0
         if (direction == "LONG" and net > 0) or (direction == "SHORT" and net < 0):
@@ -6240,8 +6774,11 @@ class StrategyEngine:
         try:
             with session_factory()() as db:
                 row = db.get(TradeLog, pos.trade_id)
-                if row is not None and row.exit_time is None and (row.sl_order_id or "") != (pos.sl_order_id or ""):
-                    row.sl_order_id = pos.sl_order_id or None
+                # No stop id but the bot itself took the stop away (or Groww dropped it): STOP_GONE, so a restart
+                # knows no stop is working and protects the shares again, instead of "a stop may still be working".
+                want = pos.sl_order_id or (STOP_GONE if getattr(pos, "stop_cancelled", False) else None)
+                if row is not None and row.exit_time is None and (row.sl_order_id or None) != want:
+                    row.sl_order_id = want
                     db.commit()
         except Exception:  # noqa: BLE001 - bookkeeping only; the order state on Groww is unchanged
             logger.exception("could not save the stop id of trade %s", pos.trade_id)
@@ -6259,6 +6796,11 @@ class StrategyEngine:
         if self.positions.get(symbol) is not pos:
             return
         pos.protect_at = time.monotonic()
+        if self._lost_block(symbol):
+            # An earlier order on this stock is in an unknown state (an exit or a stop that may be working): a new
+            # stop next to it could sell twice. Marked, so the watcher tries again once `_settle_lost` knows.
+            self._mark_naked(pos, symbol, why, self._lost_block(symbol))
+            return
         net = await self._groww_net(symbol)
         held = 0
         if net is not None and ((pos.direction == "LONG" and net > 0) or (pos.direction == "SHORT" and net < 0)):
@@ -6275,7 +6817,10 @@ class StrategyEngine:
             else:
                 side = "SELL" if pos.direction == "LONG" else "BUY"
                 try:
-                    ack = await self.broker.place_sl(symbol, side, held, trigger)
+                    ack = await self._place_live(
+                        "SL", symbol, side, held, lambda: self.broker.place_sl(symbol, side, held, trigger),
+                        trade_id=int(pos.trade_id),
+                    )
                 except Exception as exc:  # noqa: BLE001
                     error = str(exc) or "Groww refused the stop"
                 else:
@@ -6286,6 +6831,7 @@ class StrategyEngine:
                         pos.naked_alerted = False
                         pos.stop_dead_at = None
                         self._save_stop_id(pos)
+                        self._sent_done(ack)
                         text = f"{symbol}: the exit ({why}) did not go through, so the stop was placed again at {trigger:.2f}."
                         self._signals[symbol] = text
                         self._alert(text)
@@ -6313,6 +6859,8 @@ class StrategyEngine:
         if time.monotonic() - pos.protect_at < NAKED_RETRY_SEC:
             return
         pos.protect_at = time.monotonic()
+        if self._lost_block(symbol):
+            return  # an order on this stock is in an unknown state: `_settle_lost` first, then this watch
         net = await self._groww_net(symbol)
         if net is None:
             return
@@ -6328,7 +6876,16 @@ class StrategyEngine:
         if through:
             await self._exit_now(cfg, ltp, STOP_LOST, gate=False, only=pos)
             return
-        await self._reprotect(pos, cfg, "retry")
+        # Under the order lock: a Close / Reverse / square-off may be sending its exit right now, and a stop placed
+        # next to that exit could sell twice.
+        async with self.lock:
+            if self.inflight or self.positions.get(symbol) is not pos:
+                return
+            self.inflight = "TRANSIT"
+            try:
+                await self._reprotect(pos, cfg, "retry")
+            finally:
+                self.inflight = None
 
     async def _groww_net(self, symbol: str) -> int | None:
         fn = getattr(self.broker, "net_quantity", None)
@@ -6338,6 +6895,49 @@ class StrategyEngine:
             return await fn(symbol)
         except Exception:  # noqa: BLE001
             return None
+
+    async def _check_after_stops(self, cfg: BotConfig) -> None:
+        """LIVE: after a stop fill was booked, Groww must show the stock flat. Holding the other side means the trade had
+        been closed outside the bot (the Groww app) before the stop filled: a critical alert with a call, and no new
+        order on the stock until Groww shows it flat (no order is sent for those shares). Not readable for
+        AFTER_STOP_ALERT_SEC: told once that it could not be checked."""
+        if not self._after_stop or (cfg.trading_mode or "").upper() != "LIVE" or self.inflight:
+            return
+        for symbol, (trade_id, direction, qty, since) in list(self._after_stop.items()):
+            if symbol in self.positions or self._lost.get(symbol):
+                # A new trade on it (its own watch reads Groww), or an order whose state is unknown (settled first).
+                if symbol in self.positions:
+                    self._after_stop.pop(symbol, None)
+                continue
+            net = await self._groww_net(symbol)
+            if net is None:
+                if time.monotonic() - since >= AFTER_STOP_ALERT_SEC and trade_id > 0:
+                    self._after_stop[symbol] = (-trade_id, direction, qty, since)  # told once
+                    self._alert(
+                        f"PalTra ALERT\n{symbol}: the bot's stop filled, but Groww's positions could not be read since, "
+                        "so the bot cannot confirm the stock is flat. Check it on Groww.",
+                        critical=True,
+                        call=True,
+                    )
+                continue
+            self._after_stop.pop(symbol, None)
+            if net == 0:
+                continue
+            side = "SHORT" if net < 0 else "LONG"
+            opposite = side != direction
+            self._alert(
+                f"PalTra ALERT\n{symbol}: after the bot's stop filled, Groww holds {side} {abs(int(net))} {symbol} that "
+                + ("the bot does NOT manage (the trade had been closed outside the bot, in the Groww app, and the stop then "
+                   "opened the other side). " if opposite else "the bot does NOT manage. ")
+                + "No stop is working on it. Check it on Groww. The bot sends no new order on this stock until Groww "
+                "shows it flat.",
+                critical=True,
+                call=True,
+            )
+            lo = LostOrder(kind="OUTSIDE", symbol=symbol, side=side, qty=abs(int(net)),
+                           trade_id=abs(int(trade_id)), day=self._now().date().isoformat())
+            lo.alerted = True
+            self._lost_add(lo)
 
     async def _settle_exchange_flat(self, cfg: BotConfig, symbols: list[str]) -> None:
         """Book an open terminal trade once Groww's MIS book for it is flat.
@@ -6415,6 +7015,8 @@ class StrategyEngine:
         elif (cfg.trading_mode or "").upper() == "LIVE" and pos.sl_order_id:
             status = (await self.broker.get_order_status(pos.sl_order_id)).upper()
             if status in TERMINAL_FILLED:
+                if await self._stop_doubled(cfg, pos, symbol):
+                    return  # the shares were closed in the Groww app first: the stop opened the other side
                 hit = True
                 # Groww's own fill price; the trigger only when Groww gives none.
                 fill_price = await self._real_exit_price(pos, symbol)
@@ -6441,15 +7043,13 @@ class StrategyEngine:
                 if opened.tzinfo is None:
                     opened = opened.replace(tzinfo=IST)
                 age = (self._now() - opened).total_seconds()
-                if age >= 20 and await self._groww_net(cfg.symbol) == 0:
-                    hit = True
-                    fill_price = await self._real_exit_price(pos, symbol)
-                    # Groww is flat but the stop did not say it filled: something else closed the shares. Take the
-                    # stop away too (best effort), or it could later open the other side.
-                    try:
-                        await self.broker.cancel_order(pos.sl_order_id)
-                    except Exception:  # noqa: BLE001 - already filled / already gone
-                        pass
+                net = await self._groww_net(cfg.symbol) if age >= 20 else None
+                held = abs(int(net)) if net is not None and ((pos.direction == "LONG" and net > 0) or (pos.direction == "SHORT" and net < 0)) else 0
+                if net is not None and held < int(pos.qty):
+                    # Groww holds fewer shares than the bot while its stop still works: they were sold / bought back
+                    # outside the bot (the Groww app). The stop must go (confirmed), or it could open the other side.
+                    await self._outside_trade(cfg, pos, symbol, int(net))
+                    return
         elif pos.stop_active:
             if pos.direction == "LONG" and self.ltp <= pos.sl_trigger:
                 hit = True
@@ -6504,6 +7104,86 @@ class StrategyEngine:
             self._alert(text)
         self._signals[name] = text
 
+    async def _outside_trade(self, cfg: BotConfig, pos: OpenPosition, symbol: str, net: int) -> None:
+        """LIVE: the stop is working but Groww holds fewer of the trade's shares than the bot (some or all closed in the
+        Groww app). Cancel the stop and confirm it; then book what was closed at its own price and, with shares left,
+        place the stop again for them. The stop filled meanwhile = `_stop_doubled`. Not confirmed = the stop stays, the
+        owner is told, and the next check tries again (booking now would forget a stop that may still sell)."""
+        same_side = (pos.direction == "LONG" and net > 0) or (pos.direction == "SHORT" and net < 0)
+        if net and not same_side:
+            # Groww is on the other side while the bot's stop still works: not ours to fix by sending more orders.
+            if not pos.outside_alerted:
+                pos.outside_alerted = True
+                self._alert(f"PalTra ALERT\n{symbol}: the bot holds {pos.direction} {pos.qty} but Groww shows {net:+d}. "
+                            "Check the stock on Groww.", critical=True, call=True)
+            return
+        try:
+            await self._cancel_sl_verified(pos)
+        except SlAlreadyFilled:
+            if not await self._stop_doubled(cfg, pos, symbol):
+                await self._exit_now(cfg, await self._real_exit_price(pos, symbol), _stop_reason(pos), gate=False, only=pos)
+            return
+        except SlCancelFailed as exc:
+            if not pos.outside_alerted:
+                pos.outside_alerted = True
+                self._alert(f"PalTra ALERT\n{symbol} was closed outside the bot (Groww now holds {net:+d}), but its stop "
+                            f"could not be cancelled yet ({exc}). It may open the other side: check the stock on Groww. "
+                            "The bot keeps trying to cancel it.", critical=True, call=True)
+            return
+        if net == 0:
+            price = await self._real_exit_price(pos, symbol)
+            self._signals[symbol] = f"{symbol} closed in the Groww app at {price:.2f}; the bot's stop was cancelled"
+            self._alert(f"{symbol}: closed outside the bot (the Groww app) at {price:.2f}. The bot cancelled its stop "
+                        "and booked the trade.")
+            await self._exit_now(cfg, price, STOP_SOLD_OUTSIDE, gate=False, only=pos)
+            return
+        # Part closed outside: book that part, then the stop goes back for the shares left.
+        price = float(self._ltps.get(symbol) or self.ltp or pos.entry_price)
+        await self._note_part_exit(pos, cfg, SimpleNamespace(order_id="", fill_price=price), int(pos.qty), net, price)
+        self._alert(f"{symbol}: {abs(net)} share(s) left after a trade outside the bot (the Groww app); the bot's stop "
+                    "was cancelled and is placed again for them.")
+        await self._reprotect(pos, cfg, "a trade in the Groww app")
+
+    async def _stop_doubled(self, cfg: BotConfig, pos: OpenPosition, symbol: str) -> bool:
+        """LIVE: the stop filled. When Groww now holds the other side, the trade's shares had already been closed
+        outside the bot (the Groww app) and the stop opened a new position: book the trade at its own outside price,
+        alert with a call and block the stock until Groww shows it flat (no order is sent for those shares). True when
+        that is what happened."""
+        net = await self._groww_net(symbol)
+        if net is None or not ((pos.direction == "LONG" and net < 0) or (pos.direction == "SHORT" and net > 0)):
+            return False
+        stop_id = pos.sl_order_id
+        read = getattr(self.broker, "read_order", None)
+        stop_px = None
+        if stop_id and read is not None:
+            try:
+                _status, stop_px = await read(stop_id)
+            except Exception:  # noqa: BLE001
+                stop_px = None
+        stop_px = float(stop_px or pos.sl_trigger)
+        price = await self._own_close_price(pos, symbol, minus=(int(pos.qty), stop_px))
+        side = "SHORT" if net < 0 else "LONG"
+        lo = LostOrder(kind="OUTSIDE", symbol=symbol, side=side, qty=abs(int(net)), order_id=stop_id,
+                       trade_id=int(pos.trade_id), day=self._now().date().isoformat())
+        lo.alerted = True
+        if not pos.doubled_alerted:
+            # Its own flag: an earlier "the stop could not be cancelled" alert must not silence this one.
+            pos.doubled_alerted = True
+            self._alert(
+                f"PalTra ALERT\n{symbol}: the position was closed outside the bot (the Groww app) and then the bot's "
+                f"stop filled too, at {stop_px:.2f}. Groww now holds {side} {abs(int(net))} {symbol} that the bot does NOT "
+                "manage (no stop). Check it on Groww. The bot sends no new order on this stock until Groww shows it flat.",
+                critical=True,
+                call=True,
+            )
+        sl_id = pos.sl_order_id
+        pos.sl_order_id = ""
+        if await self._exit_now(cfg, float(price or self.ltp or stop_px), STOP_SOLD_OUTSIDE, gate=False, only=pos):
+            self._lost_add(lo)
+        else:
+            pos.sl_order_id = sl_id  # another order is in flight: judged again on the next pass
+        return True
+
     async def _real_exit_price(self, pos: OpenPosition, symbol: str) -> float:
         """The price Groww really closed a LIVE position at: the stop's own fill, else Groww's average
         closing price for the stock today, else the stop trigger (the last resort it used to be)."""
@@ -6515,15 +7195,71 @@ class StrategyEngine:
                 status, price = "", None
             if price and (status or "").upper() in TERMINAL_FILLED:
                 return float(price)
-        closed = getattr(self.broker, "closed_price", None)
-        if closed is not None:
-            try:
-                price = await closed(symbol, pos.direction)
-            except Exception:  # noqa: BLE001
-                price = None
-            if price:
-                return float(price)
+        price = await self._own_close_price(pos, symbol)
+        if price:
+            return float(price)
         return float(pos.sl_trigger or self.ltp)
+
+    async def _own_close_price(self, pos: OpenPosition, symbol: str, minus: tuple[int, float] | None = None) -> float | None:
+        """This trade's own closing price from Groww's positions book. The book gives the day's closing side for the
+        stock as one average over every trade of the day, so the closing legs of today's earlier LIVE trades on the
+        stock (all bots: one LIVE bot per stock at a time) and this trade's part-filled exit are taken out first; what
+        is left must be exactly this trade's shares, else None (not this trade's price)."""
+        leg_fn = getattr(self.broker, "closed_leg", None)
+        if leg_fn is None:
+            # A broker that only gives the day's average (not Groww's client): that, as before.
+            closed = getattr(self.broker, "closed_price", None)
+            try:
+                return await closed(symbol, pos.direction) if closed is not None else None
+            except Exception:  # noqa: BLE001
+                return None
+        leg = None
+        for attempt in range(3):
+            # A failed read of Groww's book is tried again: giving up at once booked an app-closed trade at ₹0.
+            try:
+                leg = await leg_fn(symbol, pos.direction)
+            except Exception:  # noqa: BLE001
+                leg = None
+            if leg:
+                break
+            if attempt < 2:
+                await self._sleep(0.2)
+        if not leg:
+            return None
+        day_qty, day_avg = int(leg[0]), float(leg[1])
+        if day_qty <= 0:
+            return None
+        side_sells = pos.direction == "LONG"  # the side that closes this trade: sells for a long, buys for a short
+        qty, value = day_qty, day_qty * day_avg
+        try:
+            with session_factory()() as db:
+                rows = (
+                    db.query(TradeLog)
+                    .filter(TradeLog.symbol == symbol, TradeLog.mode == "LIVE", TradeLog.date == self._now().date().isoformat(),
+                            TradeLog.id != pos.trade_id)
+                    .all()
+                )
+                for row in rows:
+                    n = int(row.qty or 0)
+                    # Shares of an earlier trade on the same side as this trade's close: its entry when it went the
+                    # other way, its exit when it went this way.
+                    if (row.direction == "SHORT") == side_sells:
+                        qty, value = qty - n, value - n * float(row.entry_price or 0.0)
+                    elif row.exit_time is not None:
+                        if row.exit_reason == "NOT_ON_GROWW":
+                            return None  # booked without a real exit price: the arithmetic cannot be trusted
+                        qty, value = qty - n, value - n * float(row.exit_price or 0.0)
+                    else:
+                        return None  # another open trade on this stock: not one trade's leg
+        except Exception:  # noqa: BLE001
+            return None
+        qty, value = qty - int(pos.part_qty or 0), value - float(pos.part_value or 0.0)
+        if minus:
+            # Another fill on the same side that is not this trade's close (the stop filling after a Groww app close).
+            qty, value = qty - int(minus[0]), value - int(minus[0]) * float(minus[1])
+        if qty != int(pos.qty) or qty <= 0:
+            return None
+        return round(value / qty, 2)
 
     async def _stop_slipped(self, cfg: BotConfig, pos: OpenPosition, symbol: str) -> bool:
         """LIVE: the exchange stop is a stop-limit only a small buffer through its trigger. In a fast move the price
@@ -7725,9 +8461,15 @@ class StrategyEngine:
                 return False
             self.inflight = "TRANSIT"
             try:
-                if reason not in _STOP_FILLS and self.position.sl_order_id:
+                blocked = self._lost_block(cfg.symbol or self._focus) if (self.position.mode or "").upper() == "LIVE" else ""
+                if blocked and reason not in _STOP_FILLS:
+                    # An order on this stock is in an unknown state: no stop cancel and no exit until it is known.
+                    self._signals[(cfg.symbol or self._focus or "").upper()] = f"{reason} waits — {blocked}"
+                    return False
+                if (reason not in _STOP_FILLS or reason == STOP_LOST) and self.position.sl_order_id:
                     # The stop is still working on Groww. Cancel it first so
-                    # it cannot fill after the exit and open a reverse.
+                    # it cannot fill after the exit and open a reverse. (STOP_LOST is sent because the stop was gone;
+                    # a stop placed again while this exit waited for the lock is cancelled first too.)
                     try:
                         await self._cancel_sl_verified(self.position)
                     except SlAlreadyFilled:
@@ -7744,6 +8486,7 @@ class StrategyEngine:
                         logger.warning(text)
                         self.last_error = text
                         self._signals[symbol] = text
+                        self._close_wait[symbol] = text
                         return False
                 # SL already fired (or paper touch). Do not place a reverse.
                 self.position.sl_order_id = ""
@@ -7847,6 +8590,15 @@ class StrategyEngine:
         if pos is None:
             return None
         own = _cfg_for(cfg, symbol)
+        blocked = self._lost_block(symbol) if (pos.mode or "").upper() == "LIVE" else ""
+        if blocked:
+            # An order on this stock is in an unknown state: no stop cancel and no exit until it is known. The
+            # square-off is tried again on the next pass.
+            pos.pending_exit = reason
+            self.last_error = f"{symbol}: square-off waits — {blocked}"
+            self._signals[symbol] = self.last_error
+            self._close_wait[symbol] = blocked
+            return None
         try:
             await self._cancel_sl_verified(pos)
         except SlAlreadyFilled:
@@ -7862,6 +8614,10 @@ class StrategyEngine:
             pos.pending_exit = reason
             self.last_error = text
             self._signals[symbol] = text
+            self._close_wait[symbol] = (
+                f"{symbol}: Groww has not confirmed that the bot's stop was cancelled ({exc}), so no exit was sent (it "
+                "could sell twice). The stop stays in charge; the close is tried again every few seconds."
+            )
             return None
         pos = self.positions.get(symbol)
         if pos is None:
@@ -7922,6 +8678,9 @@ class StrategyEngine:
         live = (cfg.trading_mode or "").upper() == "LIVE"
         # LIVE ATR hits are filled by the exchange SL; don't send a second exit.
         send_exit = not (live and reason in _STOP_FILLS and reason not in ("GAP_SL_HIT", STOP_LOST))
+        if live and not send_exit:
+            # Groww's book is read again after it (`_check_after_stops`): the stop may have opened the other side.
+            self._after_stop[(cfg.symbol or "").upper()] = (int(pos.trade_id), pos.direction, int(pos.qty), time.monotonic())
         if send_exit and live:
             net = await self._groww_net(cfg.symbol)
             if net is None:
@@ -7937,11 +8696,22 @@ class StrategyEngine:
                     self._finalize_trade(pos.trade_id, px, STOP_SOLD_OUTSIDE, now, costs, extremes=(pos.high, pos.low))
                     return
                 if net == 0:
+                    # Closed outside the bot (the Groww app): book this trade's own price when Groww's book proves it.
+                    price = await self._own_close_price(pos, cfg.symbol)
+                    if price:
+                        px, costs = self._exit_costs(pos, round_price(cfg.symbol, price))
+                        self._finalize_trade(pos.trade_id, px, STOP_SOLD_OUTSIDE, now, costs, extremes=(pos.high, pos.low))
+                        return
                     self._book_not_on_groww(pos, now)
                     return
                 raise SlCancelFailed(
                     f"Groww's {cfg.symbol} position does not match this {pos.direction}. No order was sent."
                 )
+            blocked = self._lost_block(cfg.symbol)
+            if blocked:
+                # An earlier order on this stock is in an unknown state (it may be an exit still working): a second
+                # closing order could sell twice. `_settle_lost` settles it first.
+                raise ExitUnknown(blocked)
             qty = min(pos.qty, abs(int(net)))
             # A square-off that Groww did not fill at the usual limit is sent once more, a step further through the
             # touch (SQUARE_OFF_RETRY_PCT): a panic must get out, not leave the position open for the owner to find.
@@ -7950,37 +8720,19 @@ class StrategyEngine:
                 wider = px * (1 - SQUARE_OFF_RETRY_PCT / 100) if exit_side == "SELL" else px * (1 + SQUARE_OFF_RETRY_PCT / 100)
                 tries.append(round_price(cfg.symbol, wider))
             ack = None
-            for attempt, ask in enumerate(tries):
-                try:
-                    ack = await self.broker.place_exit(cfg.symbol, exit_side, qty, ask)
-                except Exception as exc:  # noqa: BLE001
-                    raise ExitUnknown(str(exc) or "Groww did not accept the exit") from exc
-                try:
-                    ack = await self._require_live_fill(ack, cfg)
-                    break
-                except ExitUnfilled:
-                    # Cancelled unfilled: nothing is working on Groww. A square-off tries once more, wider.
-                    net_after = await self._groww_net(cfg.symbol)
-                    if net_after == 0:
-                        ack = None
-                        break
-                    # Part-filled before the cancel: those shares are out of the position from here on.
-                    qty = await self._note_part_exit(pos, cfg, ack, qty, net_after, ask)
-                    if attempt + 1 < len(tries):
-                        logger.warning("%s square-off exit unfilled at %s; sending again %.1f%% further through", cfg.symbol, ask, SQUARE_OFF_RETRY_PCT)
-                        continue
-                    raise
-                except SlCancelFailed:
-                    # The exit may have filled while it was being cancelled.
-                    net_after = await self._groww_net(cfg.symbol)
-                    if net_after != 0:
-                        await self._note_part_exit(pos, cfg, ack, qty, net_after, ask)
-                        raise
-                    ack = None
-                    break
+            sent_acks: list = []
+            try:
+                ack = await self._send_exit_tries(pos, cfg, reason, exit_side, qty, tries, sent_acks)
+            except Exception:
+                self._sent_done(*sent_acks)  # known not working (or already moved to the unknown orders)
+                raise
             if ack is not None and ack.fill_price:
                 px = round_price(cfg.symbol, ack.fill_price)
-        elif send_exit:
+            px, costs = self._exit_costs(pos, px)
+            self._finalize_trade(pos.trade_id, px, reason, now, costs, extremes=(pos.high, pos.low))
+            self._sent_done(*sent_acks)
+            return
+        if send_exit:
             # A replay with realistic fills prices a stop as a stop (fill_model.py); no other broker listens.
             note = getattr(self.broker, "note_exit", None)
             if note is not None:
@@ -7990,6 +8742,50 @@ class StrategyEngine:
                 px = round_price(cfg.symbol, ack.fill_price)
         px, costs = self._exit_costs(pos, px)
         self._finalize_trade(pos.trade_id, px, reason, now, costs, extremes=(pos.high, pos.low))
+
+    async def _send_exit_tries(self, pos: OpenPosition, cfg: BotConfig, reason: str, exit_side: str, qty: int,
+                               tries: list, sent_acks: list):
+        """LIVE: send the exit (a square-off once more, wider, when the first went unfilled). The filled ack, or None
+        when Groww's book went flat meanwhile. Each order sent is added to `sent_acks`."""
+        ack = None
+        for attempt, ask in enumerate(tries):
+            lost_kw = {"trade_id": int(pos.trade_id), "reason": reason}
+            try:
+                ack = await self._place_live(
+                    "EXIT", (cfg.symbol or "").upper(), exit_side, qty,
+                    lambda: self.broker.place_exit(cfg.symbol, exit_side, qty, ask), **lost_kw,
+                )
+            except ExitUnknown:
+                raise
+            except Exception as exc:  # noqa: BLE001 - Groww refused it (answered): nothing is working
+                raise SlCancelFailed(str(exc) or "Groww did not accept the exit") from exc
+            sent_acks.append(ack)
+            try:
+                ack = await self._require_live_fill(ack, cfg, "EXIT", **lost_kw)
+                break
+            except ExitUnknown:
+                raise  # still working on Groww (not confirmed cancelled): `_settle_lost` settles it
+            except ExitUnfilled:
+                # Cancelled unfilled: nothing is working on Groww. A square-off tries once more, wider.
+                net_after = await self._groww_net(cfg.symbol)
+                if net_after == 0:
+                    ack = None
+                    break
+                # Part-filled before the cancel: those shares are out of the position from here on.
+                qty = await self._note_part_exit(pos, cfg, ack, qty, net_after, ask)
+                if attempt + 1 < len(tries):
+                    logger.warning("%s square-off exit unfilled at %s; sending again %.1f%% further through", cfg.symbol, ask, SQUARE_OFF_RETRY_PCT)
+                    continue
+                raise
+            except SlCancelFailed:
+                # The exit may have filled while it was being cancelled.
+                net_after = await self._groww_net(cfg.symbol)
+                if net_after != 0:
+                    await self._note_part_exit(pos, cfg, ack, qty, net_after, ask)
+                    raise
+                ack = None
+                break
+        return ack
 
     def _insert_open_trade(
         self,
@@ -8868,6 +9664,9 @@ class StrategyEngine:
             "bot_name": (getattr(cfg, "bot_name", None) if cfg else None) or f"Bot {self.bot_id}",
             "bot_status": self.status,
             "halt_reason": self.halt_reason,
+            # Stocks a panic / square-off / exit could not close, or that no new order may touch, because a LIVE order's
+            # state on Groww is unknown or a stop cancel is not confirmed (`close_waits`).
+            "close_waits": self.close_waits(),
             "mode": (cfg.trading_mode if cfg else "PAPER"),
             "data_source": self.data_source,
             "second_ticks": tick_store.enabled(),
@@ -10133,6 +10932,59 @@ NAKED_RETRY_SEC = 5  # how often a LIVE position with no exchange stop is re-che
 FLAT_CHECK_SEC = 10  # how often an unanswered stop status falls back to reading Groww's book
 STOP_LOST = "STOP_LOST"
 STOP_SOLD_OUTSIDE = "SOLD_ON_GROWW"
+#: Kept as a LIVE trade's `sl_order_id` when no exchange stop is working and the bot knows it (it cancelled the stop
+#: for an exit that then failed, or Groww dropped it): a restart protects the shares again (`restore_open_books`).
+STOP_GONE = "-"
+
+# LIVE orders whose state is unknown (`LostOrder`, `StrategyEngine._lost`): place_order's answer was lost and the order
+# could not be found yet by its reference id, or an unfilled order was not confirmed cancelled. Until each is known, the
+# stock takes no new entry, no second closing order and no new stop (`_lost_block`); `_resolve_lost` reads Groww every
+# pass until it is. A reference Groww has said "no such order" about for LOST_ABSENT_SEC is taken as never placed.
+LOST_LOOKUPS = 3  # reads by reference straight after a lost answer
+LOST_ABSENT_SEC = 60.0
+LOST_ALERT_SEC = 10.0  # still unknown this long: critical alert with a call
+# A stop fill whose Groww book could not be read since: told after this many seconds (`_check_after_stops`).
+AFTER_STOP_ALERT_SEC = 30.0
+CANCEL_CONFIRM_READS = 12  # status reads (0.5 s apart) waiting for a cancel to land
+SETTLE_CANCEL_READS = 2  # the same from `_settle_lost`, per pass (OrderStillWorking = tried again next pass)
+_DONE_STATUSES = frozenset({"FAILED", "FAILURE"})
+
+
+@dataclass
+class LostOrder:
+    """A LIVE order whose state on Groww is not known yet. `kind` ENTRY | EXIT | SL; `ref` our order_reference_id,
+    `order_id` Groww's id once known. `trade_id` is the trade an EXIT / SL belongs to; `ctx` what an ENTRY needs to be
+    booked if it filled (direction, cross_price, atr, why, order_price, flipped); `reason` an EXIT's exit reason."""
+
+    kind: str
+    symbol: str
+    side: str
+    qty: int
+    ref: str = ""
+    order_id: str = ""
+    trade_id: int = 0
+    reason: str = ""
+    ctx: dict = field(default_factory=dict)
+    sent_at: float = 0.0  # time.monotonic() when it was sent
+    absent_since: float | None = None  # first time Groww answered "no such order"
+    alerted: bool = False
+    day: str = ""  # IST date it was sent: Groww's DAY orders are gone by the next session
+
+
+def lost_orders_path() -> Path:
+    """`lost_orders.json` next to the SMA database: the unknown orders survive a restart."""
+    explicit = os.environ.get("LOST_ORDERS_FILE", "").strip()
+    if explicit:
+        return Path(explicit)
+    try:
+        from database import database_url
+
+        url = database_url()
+    except Exception:  # noqa: BLE001
+        url = ""
+    if url.startswith("sqlite:///"):
+        return Path(url[len("sqlite:///"):]).with_name("lost_orders.json")
+    return Path("lost_orders.json")
 
 #: Exits the exchange stop itself made (or that find it already gone): the bot sends no exit and cancels nothing.
 #: Every other exit reason is the bot's own decision, so the working exchange stop is cancelled (and checked) first;

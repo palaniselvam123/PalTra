@@ -1970,7 +1970,25 @@ export type FastLogRow = {
   from_bot: number;
 };
 
+/** A stock a panic / square-off / exit could not close yet, or that takes no new order: a LIVE order's state on
+ * Groww is unknown, or Groww has not confirmed the stop cancel (`StrategyEngine.close_waits`). */
+export type CloseWait = {
+  symbol: string;
+  /** The bot still holds it. */
+  held: boolean;
+  side: "LONG" | "SHORT" | "";
+  qty: number;
+  /** What could not go ("Panic", "End-of-day square-off", an exit); "" = only new orders are blocked. */
+  close: string;
+  /** An order's state on Groww is unknown (else only the stop cancel waits). */
+  unknown: boolean;
+  why: string;
+  check: string;
+};
+
 export type SmaState = {
+  /** Stocks a panic / square-off / exit could not close yet, or that take no new order (see CloseWait). */
+  close_waits?: CloseWait[];
   /** Bot 5's view of a Bot 1-4 replay: the bot it follows and the day's fast moves. */
   follows_bot?: number;
   fast_log?: FastLogRow[];
@@ -4621,7 +4639,8 @@ export const smaApi = {
     for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null) params.set(k, String(v));
     return request<DayTslTry>(`/api/bots/guard/tsl-try?${params}`, undefined, 30000);
   },
-  killAllBots: () => request<{ bot: number; bot_status: string }[]>("/api/bots/kill-all", { method: "POST" }),
+  killAllBots: () =>
+    request<{ bot: number; bot_status: string; not_closed?: CloseWait[] }[]>("/api/bots/kill-all", { method: "POST" }),
   setMode: (mode: "PAPER" | "LIVE", confirmLive = false) =>
     request<{ trading_mode: string }>("/api/mode", {
       method: "POST",
@@ -4634,7 +4653,8 @@ export const smaApi = {
       body: JSON.stringify({ symbol }),
     }),
   pause: () => request<{ bot_status: string }>("/api/bot/pause", { method: "POST" }),
-  kill: () => request<{ bot_status: string; halt_reason: string }>("/api/bot/kill", { method: "POST" }),
+  kill: () =>
+    request<{ bot_status: string; halt_reason: string; not_closed?: CloseWait[] }>("/api/bot/kill", { method: "POST" }),
   /** Today's trade count back to 0; the daily cap counts again from here. Not during a replay. */
   resetTrades: () =>
     request<{ bot_status: string; trades_today: number; was: number }>("/api/bot/reset-trades", { method: "POST" }),

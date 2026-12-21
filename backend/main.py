@@ -3392,7 +3392,9 @@ async def research_reset_trades():
 async def _kill_bot(eng: StrategyEngine):
     """Panic: cancel SL, flatten MIS, lock the strategy. Each desk only its own."""
     await eng.kill("Manual PANIC SQUARE-OFF (research)" if isinstance(eng, ResearchEngine) else "Manual PANIC SQUARE-OFF")
-    return {"bot_status": eng.status, "halt_reason": eng.halt_reason}
+    # Stocks the panic could not close yet (an order's state on Groww unknown, a stop cancel not confirmed): named, so
+    # the screen never shows a panic as done while a position is open.
+    return {"bot_status": eng.status, "halt_reason": eng.halt_reason, "not_closed": eng.close_waits()}
 
 
 @app.post("/api/bot/kill")
@@ -9892,7 +9894,7 @@ async def kill_all_bots():
     bots = (engine, *bot_engines.values())
     # Every bot squares off at the same time (each kill is its own chain of Groww calls), not one after another.
     await asyncio.gather(*(eng.kill("Manual PANIC SQUARE-OFF (all bots)") for eng in bots), return_exceptions=True)
-    return [{"bot": eng.bot_id, "bot_status": eng.status} for eng in bots]
+    return [{"bot": eng.bot_id, "bot_status": eng.status, "not_closed": eng.close_waits()} for eng in bots]
 
 
 @app.get("/api/bots/{bot}/state")
