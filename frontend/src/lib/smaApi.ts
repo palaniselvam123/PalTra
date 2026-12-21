@@ -3969,6 +3969,8 @@ export type AutoArmBody = {
   bot: number;
   speed?: number;
   play_handoffs: boolean;
+  /** Stop each day at the bot's max trades / day, as live (default on). */
+  day_cap?: boolean;
   max_day?: number;
   /** The picking rules (backend AutoArmStart): sent with every run so it never falls back to the server's Alerts tab. */
   min_checks?: number;
@@ -4046,7 +4048,7 @@ export function replayStartBody(
   /** Where it is started from (backend run_source.ORIGINS), shown as the run's source tag. */
   origin?: ReplayOrigin,
   /** The completed run it is started from (Run again) and the person's notes on the new run. */
-  extra?: { from_run?: number; run_note?: string }
+  extra?: { from_run?: number; run_note?: string; day_cap?: boolean }
 ) {
   return {
     date,
@@ -4057,6 +4059,8 @@ export function replayStartBody(
     bot,
     ...(asArmed ? { as_armed: true } : {}),
     play_handoffs: playHandoffs,
+    // Stop each day at the bot's max trades / day, as live (backend replay.day_cap_part).
+    day_cap: extra?.day_cap ?? true,
     ...(origin ? { origin } : {}),
     ...(extra?.from_run ? { from_run: extra.from_run } : {}),
     ...(extra?.run_note?.trim() ? { run_note: extra.run_note.trim() } : {}),
@@ -4078,6 +4082,7 @@ export const smaApi = {
     bot: number;
     as_armed?: boolean;
     play_handoffs?: boolean;
+    day_cap?: boolean;
     note?: string;
     /** The run it is queued again from, saved on the new run as "from run #N". */
     from_run?: number;
@@ -4772,6 +4777,7 @@ export const smaApi = {
     speed?: number;
     /** Play the bot's hand-offs to Bot 2 / Bot 3 inside the run (on by default, like the replay bar). */
     play_handoffs?: boolean;
+    day_cap?: boolean;
     /** Last price (LTP) range in ₹ at the pick time; 0 = no bound. */
     price_min?: number;
     price_max?: number;
@@ -4793,6 +4799,8 @@ export const smaApi = {
     until?: string;
     bot: number;
     play_handoffs: boolean;
+    /** Stop each day at the bot's max trades / day, as live (default on). */
+    day_cap?: boolean;
     speed?: number;
     /** Last price (LTP) range in ₹ at the pick time; 0 = no bound. */
     price_min?: number;
@@ -4816,6 +4824,8 @@ export const smaApi = {
     until?: string;
     bot: number;
     play_handoffs: boolean;
+    /** Stop each day at the bot's max trades / day, as live (default on). */
+    day_cap?: boolean;
     speed?: number;
   }) => request<ReplayInfo & { notes?: string[]; days_with_picks?: number }>("/api/replay/saved-scans", { method: "POST", body: JSON.stringify({ speed: 300, ...body }) }, 120000),
   /** Stock ranking: backtest a bot's strategy on many stocks in batches, then rank the stocks (stock_rank.py). */
@@ -4856,6 +4866,7 @@ export const smaApi = {
     bot: number;
     lists?: string[];
     play_handoffs?: boolean;
+    day_cap?: boolean;
     source?: "TREND" | "ACTIVE";
     rank?: ActivePickRank;
     bias?: ActivePickBias;

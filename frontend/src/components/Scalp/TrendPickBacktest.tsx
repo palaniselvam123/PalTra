@@ -1,5 +1,6 @@
 "use client";
 
+import DayCapTick from "@/components/Terminal/DayCapTick";
 import { SKIP_FIRST_CHOICES, SKIP_FIRST_HELP, skipFirstLabel } from "@/lib/skipFirst";
 import { NewTag } from "@/components/ui/NewTag";
 import { DAY_CLOSE, PICK_TIMES, fitUntil, untilAfter } from "@/lib/pickWindow";
@@ -44,6 +45,7 @@ export function TrendPickBacktest({ armed }: { armed: Map<string, string[]> }) {
   const [skipFirst, setSkipFirst] = useState(0);
   const [bot, setBot] = useState(1);
   const [playHandoffs, setPlayHandoffs] = useState(true);
+  const [dayCap, setDayCap] = useState(true);
   const [price, setPrice] = usePriceRange("sma.trendpick.price");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
@@ -77,6 +79,7 @@ export function TrendPickBacktest({ armed }: { armed: Map<string, string[]> }) {
         skip_candles: skipFirst,
         bot,
         play_handoffs: playHandoffs,
+        day_cap: dayCap,
         price_min: price[0],
         price_max: price[1],
       };
@@ -230,6 +233,7 @@ export function TrendPickBacktest({ armed }: { armed: Map<string, string[]> }) {
           <input type="checkbox" checked={playHandoffs} onChange={(e) => setPlayHandoffs(e.target.checked)} className="accent-violet-400" />
           Play hand-offs (Bot 2 / Bot 3)
         </label>
+        <DayCapTick on={dayCap} onChange={setDayCap} />
         <button
           type="button"
           disabled={busy}
@@ -262,6 +266,7 @@ export function TrendPickBacktest({ armed }: { armed: Map<string, string[]> }) {
         until={fitUntil(until, pickTime)}
         bot={bot}
         playHandoffs={playHandoffs}
+        dayCap={dayCap}
         price={price}
       />
 

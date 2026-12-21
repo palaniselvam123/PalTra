@@ -1,5 +1,6 @@
 "use client";
 
+import DayCapTick from "@/components/Terminal/DayCapTick";
 import { SKIP_FIRST_CHOICES, SKIP_FIRST_HELP, skipFirstLabel } from "@/lib/skipFirst";
 import { NewTag } from "@/components/ui/NewTag";
 import { DAY_CLOSE, PICK_TIMES, fitUntil, untilAfter } from "@/lib/pickWindow";
@@ -51,6 +52,7 @@ export function AutoArmReplay({ armed }: { armed: Map<string, string[]> }) {
   const [bot, setBot] = useState(1);
   const [speed, setSpeed] = useState(300);
   const [handoffs, setHandoffs] = useState(true);
+  const [dayCap, setDayCap] = useState(true);
   const [th, setTh] = useState<Rules | null>(null);
   // The Trend quality scan's own candle (size and kind): the live auto-arm reads that scan, so the backtest starts on it.
   const [scanCandle, setScanCandle] = useState<{ minutes: number; candles: "NORMAL" | "HA" } | null>(null);
@@ -122,6 +124,7 @@ export function AutoArmReplay({ armed }: { armed: Map<string, string[]> }) {
       ...(sma.fast ? { sma_fast: sma.fast, sma_slow: sma.slow } : {}),
       until: fitUntil(until, last),
       play_handoffs: handoffs,
+      day_cap: dayCap,
       min_checks: th.min_checks,
       side: th.side,
       stack: th.stack || th.widen > 0,
@@ -367,6 +370,7 @@ export function AutoArmReplay({ armed }: { armed: Map<string, string[]> }) {
           <input type="checkbox" checked={handoffs} onChange={(e) => setHandoffs(e.target.checked)} />
           Play hand-offs (Bot 2 / Bot 3)
         </label>
+        <DayCapTick on={dayCap} onChange={setDayCap} />
         <button
           type="button"
           onClick={() => void run()}

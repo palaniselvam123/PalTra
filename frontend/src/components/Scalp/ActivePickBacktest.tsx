@@ -1,5 +1,6 @@
 "use client";
 
+import DayCapTick from "@/components/Terminal/DayCapTick";
 import Link from "next/link";
 import clsx from "clsx";
 import { Flame, Loader2 } from "lucide-react";
@@ -48,6 +49,7 @@ export function ActivePickBacktest({ armed }: { armed: Map<string, string[]> }) 
   const [minValue, setMinValue] = useState(5);
   const [bot, setBot] = useState(1);
   const [playHandoffs, setPlayHandoffs] = useState(true);
+  const [dayCap, setDayCap] = useState(true);
   const [price, setPrice] = usePriceRange("sma.activepick.price");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
@@ -71,6 +73,7 @@ export function ActivePickBacktest({ armed }: { armed: Map<string, string[]> }) 
         min_value_cr: minValue,
         bot,
         play_handoffs: playHandoffs,
+        day_cap: dayCap,
         price_min: price[0],
         price_max: price[1],
       };
@@ -205,6 +208,7 @@ export function ActivePickBacktest({ armed }: { armed: Map<string, string[]> }) 
           <input type="checkbox" checked={playHandoffs} onChange={(e) => setPlayHandoffs(e.target.checked)} className="accent-violet-400" />
           Play hand-offs (Bot 2 / Bot 3)
         </label>
+        <DayCapTick on={dayCap} onChange={setDayCap} />
         <button
           type="button"
           disabled={busy}
@@ -235,6 +239,7 @@ export function ActivePickBacktest({ armed }: { armed: Map<string, string[]> }) 
         minutes={5}
         bot={bot}
         playHandoffs={playHandoffs}
+        dayCap={dayCap}
         active={{ rank, bias, min_value_cr: minValue }}
         price={price}
       />

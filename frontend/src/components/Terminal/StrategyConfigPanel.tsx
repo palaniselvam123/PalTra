@@ -3695,7 +3695,8 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               <SectionTitle
                 info={
                   <>
-                    Max daily loss and trades a day are for this bot only. If the bot stopped on the trade cap, type a higher
+                    Max daily loss and trades a day are for this bot only. Backtests follow both (untick &quot;Follow max trades a day&quot;
+                    when you start one to play it without the trade limit). If the bot stopped on the trade cap, type a higher
                     max and press Save, then Start. Open positions stay open. A loss-limit stop stays locked for the day.
                   </>
                 }
