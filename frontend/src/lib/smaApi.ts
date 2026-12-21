@@ -3281,8 +3281,29 @@ export type ReplayOrigin =
 /** What a run is and where it came from (run_source.describe): e.g. "Auto-arm · Most active", via "Backtest queue". */
 export type ReplayRunSource = { code: string; label: string; via: string | null };
 
+/** One stretch of a carried-on run: the days as first started, then each Carry on (replay.run_parts). */
+export type ReplayRunPart = {
+  part: number;
+  kind: "START" | "CARRIED_ON";
+  played_at: string | null;
+  first_day: string;
+  last_day: string;
+  days: number;
+  days_done: number;
+  trades: number;
+  wins: number;
+  green_days: number;
+  green_days_gross: number;
+  gross: number;
+  net: number;
+  run_gross: number;
+  run_net: number;
+};
+
 export type ReplayRun = {
   id: number;
+  /** A carried-on run's stretches (none for a run never carried on). */
+  parts?: ReplayRunPart[];
   /** Where the run came from (Most active auto-arm, Trend quality picks, Strategy lab, ...). Display only. */
   source?: ReplayRunSource;
   /** The completed run this one was started from (Run again / Queue again); display only. */

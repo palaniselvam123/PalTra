@@ -728,7 +728,13 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   day, latest finished day), `POST /api/replay/extend` {run_id, end_date (blank = the latest finished day), speed}
   (at most `MAX_RANGE_DAYS` added at a time; queueable from the busy prompt; same refusals as Resume, MCX runs too).
   UI: the run's **Carry on** button in the Backtests tab (`BacktestRuns.carryOn`, asks for the last day) and a
-  "carried on" tag on the run (`CarriedOnTag`). Practice money; no order path.
+  "carried on" tag on the run (`CarriedOnTag`). Practice money; no order path. A day is added only once its session has
+  closed (the latest finished trading day); the refusal says which day comes next and when (`main._carry_wait_note`).
+  **Stretches** (owner's request: see the carried-on days apart, with the total going on; display only): `_run_dict`
+  gives `parts` (`replay.run_parts`, from `settings.extended`: each stretch's first / last day, days played, trades,
+  green days, P&L before / after charges and the run's total by its end); the runs list shows each stretch's dates, the
+  run detail a "carried on" table (`BacktestRuns.RunParts`) and a divider row in the day table where each carried-on
+  stretch begins (`partStarts`; only while the table is in date order).
   **Use this strategy on a bot** (`POST /api/replay/runs/{id}/apply`, `RunApply`: `to_desk` 1-5 / research, `reset`,
   `stock_settings`, `confirm_live`; the run detail's `components/Terminal/ApplyRunStrategy.tsx`): the run's saved strategy
   fields (ConfigUpdate minus `COPY_SKIP`, `run_apply_data`) written through `_import_desk` (dry run first, Save's checks);

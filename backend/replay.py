@@ -1436,6 +1436,56 @@ def _handoff_part(trades: list[TradeLog]) -> list[dict] | None:
     ]
 
 
+def run_parts(run: ReplayRun, day_rows: list[dict]) -> list[dict]:
+    """A carried-on run in its stretches (owner's request: see the carried-on days apart from the first ones and the
+    running total going on from them): the first stretch as started, then each Carry on, with its days, trades and P&L
+    (before / after charges) and the run's total so far at its end. None for a run never carried on."""
+    settings = _run_settings(run)
+    extended = [e for e in settings.get("extended") or [] if isinstance(e, dict)]
+    days = [d for d in (run.days or "").split(",") if d]
+    if not extended or not days:
+        return []
+    starts = [0]
+    played = [run.created_at.strftime("%Y-%m-%d %H:%M") if run.created_at else None]
+    for e in extended:
+        try:
+            first = int(e.get("from_day") or 0) - 1
+        except (TypeError, ValueError):
+            continue
+        if starts[-1] < first < len(days):
+            starts.append(first)
+            played.append(e.get("at"))
+    done = int(run.days_done or 0)
+    by_day = {d["date"]: d for d in day_rows}
+    parts, run_gross, run_net = [], 0.0, 0.0
+    for i, start in enumerate(starts):
+        end = starts[i + 1] if i + 1 < len(starts) else len(days)
+        span = days[start:end]
+        rows = [by_day[d] for d in span if d in by_day]
+        gross = sum(r["gross"] for r in rows)
+        net = sum(r["net"] for r in rows)
+        run_gross += gross
+        run_net += net
+        parts.append({
+            "part": i + 1,
+            "kind": "START" if i == 0 else "CARRIED_ON",
+            "played_at": played[i],
+            "first_day": span[0],
+            "last_day": span[-1],
+            "days": len(span),
+            "days_done": max(0, min(end, done) - start),
+            "trades": sum(r["trades"] for r in rows),
+            "wins": sum(r["wins"] for r in rows),
+            "green_days": sum(1 for r in rows if r["net"] > 0),
+            "green_days_gross": sum(1 for r in rows if r["gross"] > 0),
+            "gross": round(gross, 2),
+            "net": round(net, 2),
+            "run_gross": round(run_gross, 2),
+            "run_net": round(run_net, 2),
+        })
+    return parts
+
+
 def _run_dict(run: ReplayRun, trades: list[TradeLog], with_days: bool) -> dict:
     day_rows = _day_rows(trades)
     out = {
@@ -1462,6 +1512,9 @@ def _run_dict(run: ReplayRun, trades: list[TradeLog], with_days: bool) -> dict:
         "handoffs": _handoff_part(trades),
         "fills": _fills_part(run),
     }
+    parts = run_parts(run, day_rows)
+    if parts:
+        out["parts"] = parts
     if with_days:
         out["days"] = day_rows
         out["stocks"] = _stock_rows(trades, out["symbols"])

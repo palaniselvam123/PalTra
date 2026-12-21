@@ -57,6 +57,18 @@ async def test_a_finished_run_carries_on_like_one_played_to_the_end(db, monkeypa
         (d, [t[0] for t in v], [t[3] for t in v]) for d, v in sorted(expected.items())
     ]
 
+    # The run shows its stretches: Monday as started, then Tuesday-Wednesday carried on, the total going on.
+    from replay import get_run
+
+    parts = get_run(run_id)["parts"]
+    assert [(p["part"], p["kind"], p["first_day"], p["last_day"], p["days"]) for p in parts] == [
+        (1, "START", MON.isoformat(), MON.isoformat(), 1),
+        (2, "CARRIED_ON", TUE.isoformat(), WED.isoformat(), 2),
+    ]
+    assert parts[0]["run_gross"] == parts[0]["gross"]
+    assert parts[1]["run_gross"] == pytest.approx(parts[0]["gross"] + parts[1]["gross"])
+    assert parts[1]["trades"] == len(got.get(TUE.isoformat(), [])) + len(got.get(WED.isoformat(), []))
+
     # Already up to date: nothing to add.
     with pytest.raises(ValueError, match="already plays up to"):
         await ReplaySession().resume(object(), run_id, 60, extend_to=WED)
@@ -100,3 +112,12 @@ def test_routes_refuse_a_run_that_cannot_be_carried_on(tmp_path, monkeypatch):
     assert res.status_code == 200 and res.json()["ok"] is False
     res = client.post("/api/replay/extend", json={"run_id": 987})
     assert res.status_code == 409 and "Resume it first" in res.json()["detail"]
+
+
+def test_the_wait_note_says_when_the_next_day_can_be_added():
+    import datetime as _dt
+
+    import main
+
+    note = main._carry_wait_note("2026-12-18", _dt.date(2026, 12, 18))
+    assert "Fri 18 Dec" in note and "Mon 21 Dec" in note and "15:30" in note
