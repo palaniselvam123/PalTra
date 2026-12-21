@@ -3162,6 +3162,9 @@ spinning top), body and range) / Matched / Call columns
   once, simplest first. Picks: MOST (most P&L), SAFEST (best worst day), BALANCED (beats holding overall and in both halves
   of the days, worst day no worse than holding; None when no set does); `rows` = the best `BEST_TOP` by `judge`; picks and
   rows are played again through `try_days`, so their figures are exact; `beats_hold` says whether any set beat holding.
+  `emergency` (`emergency_quit`; owner's request: the best sets often have no loss quit) = a round loss quit `EMERGENCY_X` (1.15) × the
+  deepest these days went, so it closes none of them, plus `tighter` (the days' usual lows as a loss quit alone: days closed,
+  change against holding); `SafetyNetBest.EmergencyBox` adds it to a picked set without a loss quit (tick, on) or puts only it in the form.
   The card's "Find the best numbers" box (`components/Settings/SafetyNetBest.tsx`, generic `BestNumbersPanel`, inside Try
   it on past days): Best by, Work it out, three pick cards and the table; "Use these" fills My own numbers in ₹ and plays
   that set at once, so its "Day by day" table shows next to holding (Save applies). **The day trailing stop too**

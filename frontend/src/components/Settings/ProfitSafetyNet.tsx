@@ -130,6 +130,14 @@ export function ProfitSafetyNet() {
     setNote(`Filled in: ${ruleText(r)}. Press Save to apply.`);
   };
 
+  /** The suggested emergency loss quit alone: only the loss box changes (Automatic reads it too). */
+  const useLoss = (rs: number) => {
+    setStop(String(rs));
+    setStopPct(toPct(rs, cap));
+    if (unit === "PCT" && cap <= 0) setUnit("RS");
+    setNote(`Filled in: quit at -${inr(rs, 0)}. The other numbers are as they were. Press Save to apply.`);
+  };
+
   const s1 = unit === "PCT" ? (num(startPct) * cap) / 100 : num(start);
   const k1 = Number(keep) || 70;
   const s2 = unit === "PCT" ? (num(start2Pct) * cap) / 100 : num(start2);
@@ -352,6 +360,7 @@ export function ProfitSafetyNet() {
           strong_keep: Number(strongKeep) || 50,
         }}
         onUse={useBest}
+        onLoss={useLoss}
       />
     </SettingsCard>
   );
@@ -506,11 +515,13 @@ function TryOnPastDays({
   autoLoss,
   steps,
   onUse,
+  onLoss,
 }: {
   mode: Mode;
   autoLoss: boolean;
   steps: Rule;
   onUse: (rule: Rule) => void;
+  onLoss: (stop: number) => void;
 }) {
   const [source, setSource] = useState<"market" | "replay">("replay");
   const [runs, setRuns] = useState<PnlDashRun[]>([]);
@@ -620,6 +631,7 @@ function TryOnPastDays({
       <SafetyNetBest
         source={source}
         run={run}
+        onLoss={onLoss}
         onUse={(rule) => {
           onUse(rule);
           setEveryDay(true);

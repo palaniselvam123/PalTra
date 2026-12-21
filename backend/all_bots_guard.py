@@ -316,6 +316,39 @@ def _levels(values: list[float]) -> list[float]:
     return sorted({_nice(float(np.percentile(vals, p))) for p in BEST_LEVEL_PCTS} - {0.0})
 
 
+#: The emergency loss quit sits this far beyond the deepest the days went (the log has one point a minute, the live
+#: guard looks every 5 s, so a real dip can go a little deeper than the logged one).
+EMERGENCY_X = 1.15
+
+
+def emergency_quit(days: list[dict]) -> dict | None:
+    """A wide loss quit for "Find the best numbers" (owner's request: its best sets often have none): a round amount
+    beyond the deepest these days' P&L went, so it closes none of them and only guards a worse day than any seen.
+    `tighter` = the days' usual lows as a loss quit on its own: how many days each closed, and what that made or cost
+    against holding, i.e. why a tight one is not picked. None when no day went under zero. Read-only."""
+    played = []
+    for d in days:
+        curve = [float(v or 0.0) for v in d.get("curve") or []]
+        if day_curve_best(curve)[1]:
+            played.append((d.get("day"), curve))
+    lows = [(-min([0.0, *curve]), day) for day, curve in played]
+    deepest, day = max(lows, key=lambda x: x[0], default=(0.0, None))
+    if deepest <= 0:
+        return None
+    stop = _nice(deepest * EMERGENCY_X)
+    while stop <= deepest:
+        stop = _nice(stop + 100) if _nice(stop + 100) > stop else stop + 1_000
+    hold = sum(curve[-1] for _, curve in played)
+    tighter = []
+    for level_rs in _levels([low for low, _ in lows]):
+        hits = [next((v for v in curve if v <= -level_rs), None) for _, curve in played]
+        total = sum(curve[-1] if hit is None else hit for hit, (_, curve) in zip(hits, played))
+        if any(hit is not None for hit in hits):
+            tighter.append({"stop": level_rs, "closed": sum(1 for hit in hits if hit is not None),
+                            "diff": round(total - hold, 2)})
+    return {"stop": stop, "deepest": round(-deepest, 2), "day": day, "days": len(played), "tighter": tighter}
+
+
 def best_numbers(days: list[dict], judge: str = "MOST", options: bool = True) -> dict:
     """Every set of the net's numbers from a grid built on these days (loss quit: none or the days' usual lows; start:
     the days' usual bests; keep %; a second step at 1.5 / 2 / 3 × the start with a higher keep, or none), each played
@@ -457,6 +490,7 @@ def best_numbers(days: list[dict], judge: str = "MOST", options: bool = True) ->
 
     out = _best_out(scored, hold, judge, exact)
     return {**out, "days": n, "tried": tried, "options": _options_table(scored, judge, exact) if options else None,
+            "emergency": emergency_quit(days),
             "grid": {"stops": stops, "starts": starts, "keeps": list(BEST_KEEPS), "keep2s": list(BEST_KEEP2S),
                      "step2_x": list(BEST_STEP2_X)}}
 
