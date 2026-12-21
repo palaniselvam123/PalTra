@@ -77,7 +77,7 @@ SPEEDS = (1, 10, 60, 300)
 # whole range are held at once, so a 24-stock run of 90 days holds about 800k one-minute bars.
 MAX_RANGE_DAYS = 90
 # Settings saved with each run, so runs with different strategies compare.
-# No trade cap: a replay has none (REPLAY_TRADE_CAP).
+# Trade cap: the run's own `day_trade_cap`; none (REPLAY_TRADE_CAP) when it is off.
 SESSION_OPEN = dt.time(9, 15)
 SESSION_END = dt.time(15, 30)
 # Days of candles before the replayed day so SMA 21, ATR 14 and the day
@@ -160,12 +160,18 @@ LOOP_SECONDS = 0.2
 # Replay seconds per engine tick. Six ticks a minute land on the candle's
 # open, both extremes and its close.
 STEP_SECONDS = 10
-# A replay has no daily trade cap: it is practice on a past day, and the cap
-# exists to protect a real session. The daily loss limit still applies.
+# "Max trades / day" in a replay: the run keeps the bot's number as it was at the start (settings `day_trade_cap`,
+# `day_cap_part`), and each replayed day stops at it like a live day. 0 (the tick box off) or a run saved before
+# the setting = no cap, this number. The daily loss limit always applies.
 REPLAY_TRADE_CAP = 1_000_000
 #: Picks the ready gate never armed that a run keeps per day (with the count of the rest).
 NOT_READY_KEEP = 40
 COLUMNS = ("ts", "open", "high", "low", "close", "volume")
+
+
+def day_cap_part(cfg, on: bool) -> dict:
+    """The run's own "Max trades / day": the bot's number at the start, 0 = not used (the tick box off)."""
+    return {"day_trade_cap": max(0, int(getattr(cfg, "max_trades_per_day", 0) or 0)) if on else 0}
 
 
 def cpu_share() -> float:
@@ -467,6 +473,7 @@ class ReplayEngine(StrategyEngine):
         ready_every: int = 5,
         ready_enter: bool = False,
         ready_cross: int = 0,
+        day_trade_cap: int = 0,
     ):
         self.feed = feed
         # Auto-arm replay's "only when the bot would trade it now" (auto_arm.ready_gate): each pick is armed only once
@@ -517,6 +524,8 @@ class ReplayEngine(StrategyEngine):
         self._forced: set[str] = set()
         self._armed_before: set[str] | None = None
         self.run_id = run_id
+        # The run's "Max trades / day" (day_cap_part); 0 = no cap.
+        self.day_trade_cap = max(0, int(day_trade_cap or 0))
         # A resumed run plays the settings it was started with, not today's.
         self.saved_settings = dict(settings) if settings else None
         # Whose settings it plays: bot 1 (the main desk) or bots 2-4 (settings rows 3-5).
@@ -931,7 +940,7 @@ class ReplayEngine(StrategyEngine):
             data["trade_sources"] = json.dumps({**(own_sources if isinstance(own_sources, dict) else {}),
                                                 **self.pick_sources})
         data["trading_mode"] = "REPLAY"
-        data["max_trades_per_day"] = REPLAY_TRADE_CAP
+        data["max_trades_per_day"] = self.day_trade_cap or REPLAY_TRADE_CAP
         data["trade_symbols"] = ",".join(self._armed_now())
         view = (data.get("symbol") or "").upper()
         data["symbol"] = view if view in self.replay_symbols else (self.replay_symbols[0] if self.replay_symbols else "")
@@ -950,8 +959,12 @@ class ReplayEngine(StrategyEngine):
 
     def snapshot(self) -> dict:
         snap = super().snapshot()
-        snap["max_trades"] = None  # no cap on a replay
+        snap["max_trades"] = self.day_trade_cap or None  # None = no cap on this replay
         return snap
+
+    def release_trade_cap(self, new_max: int | None = None) -> bool:  # noqa: ARG002
+        # The run keeps the cap it started with: raising the bot's own number does not change a run being played.
+        return super().release_trade_cap(self.day_trade_cap or REPLAY_TRADE_CAP)
 
 
 def pick_sources(rule, picked: list[dict]) -> dict[str, str]:
@@ -2271,6 +2284,7 @@ class ReplaySession:
                     force_on_arm=auto_force if auto_windows is not None else None,
                     chain=chain_snap, on_bot=day_on, sources=day_sources,
                     pick_qty=int(getattr(self.rule, "qty", 0) or 0),
+                    day_trade_cap=int(settings.get("day_trade_cap") or 0),
                     ready_gate=ready_gate if auto_windows is not None else None,
                     ready_max=int(getattr(self.rule, "max_day", 0) or 0),
                     ready_every=int(getattr(self.rule, "every_min", 5) or 5),
@@ -2649,7 +2663,7 @@ class ReplaySession:
 
     @staticmethod
     def _halted_flat(eng) -> bool:
-        """The day is over for this bot: halted (all-bots day target / stop loss / square-off time, the daily loss
+        """The day is over for this bot: halted (its max trades / day, all-bots day target / stop loss / square-off time, the daily loss
         limit, a panic) with nothing held, so it cannot trade again that day. The rest of the day is not played
         (owner's request: it used to tick empty minutes to 15:30); the day finishes and the next one starts. A halted
         bot still holding a stock plays on, so its square-off is retried as live."""

@@ -603,6 +603,8 @@ export function strategyLabel(s: Settings): string {
     if (s.vturn_exit) parts.push("SMA 9 V-turn exit");
     if (s.as_armed) parts.push("as armed live");
     if (s.play_handoffs) parts.push("hand-offs played as Bot 2 / Bot 3");
+    // Runs saved before the setting, and ones with it unticked, played without the bot's day limit.
+    parts.push(Number(s.day_trade_cap ?? 0) > 0 ? `max ${s.day_trade_cap} trades a day` : "no max trades a day");
     if (s.wallet_locked) parts.push(`wallet locked (₹${Math.round(Number(s.wallet_free ?? 0)).toLocaleString("en-IN")} free at start)`);
     if (s.slow_sma_exit) parts.push("slow SMA exit");
     if (s.recovery_hold) parts.push(`recovery hold (${s.recovery_tolerance_pct ?? 0.15}%, ${s.recovery_max_candles ?? 6} candles)`);
@@ -1245,7 +1247,7 @@ export function BacktestRuns() {
       Boolean(run.settings.play_handoffs),
       // Run again keeps where the run came from (its source tag).
       (typeof run.settings.origin === "string" ? run.settings.origin : "replay") as ReplayOrigin,
-      { from_run: run.id, run_note: note },
+      { from_run: run.id, run_note: note, day_cap: run.settings.day_trade_cap !== 0 },
     ] as const;
     gateBacktest(bot, {
       label: `run #${run.id} again (${days})`,
@@ -1292,6 +1294,7 @@ export function BacktestRuns() {
           bot: Math.min(4, Number(run.settings.bot ?? 1) || 1),
           as_armed: Boolean(run.settings.as_armed),
           play_handoffs: run.settings.play_handoffs == null ? true : Boolean(run.settings.play_handoffs),
+          day_cap: run.settings.day_trade_cap !== 0,
           note: `again from run #${run.id}`,
           from_run: run.id,
         });

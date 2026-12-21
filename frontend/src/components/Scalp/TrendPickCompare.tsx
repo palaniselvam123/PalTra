@@ -87,6 +87,7 @@ export function TrendPickCompare({
   until = DAY_CLOSE,
   bot,
   playHandoffs,
+  dayCap,
   active,
   price = [0, 0],
 }: {
@@ -104,6 +105,7 @@ export function TrendPickCompare({
   until?: string;
   bot: number;
   playHandoffs: boolean;
+  dayCap: boolean;
   /** Compare the Most active picks (active_picks.py) instead of the strong-trend ones. */
   active?: ActivePickParams;
   /** Last price (LTP) range in ₹ at each pick time, from the form above; 0 = no bound. */
@@ -190,6 +192,7 @@ export function TrendPickCompare({
         bot,
         lists,
         play_handoffs: playHandoffs,
+        day_cap: dayCap,
         price_min: price[0],
         price_max: price[1],
         source,

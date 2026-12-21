@@ -1,5 +1,6 @@
 "use client";
 
+import DayCapTick from "@/components/Terminal/DayCapTick";
 import Link from "next/link";
 import clsx from "clsx";
 import { History, Loader2 } from "lucide-react";
@@ -49,6 +50,7 @@ export function SavedScanBacktest() {
   const [priceMax, setPriceMax] = useState(0);
   const [bot, setBot] = useState(1);
   const [playHandoffs, setPlayHandoffs] = useState(true);
+  const [dayCap, setDayCap] = useState(true);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string; lines?: string[] } | null>(null);
 
@@ -79,6 +81,7 @@ export function SavedScanBacktest() {
         price_max: priceMax,
         bot,
         play_handoffs: playHandoffs,
+        day_cap: dayCap,
       };
       const g = await gateBacktest(bot, { label: `saved-scan backtest, ${from} → ${to}`, queue: { path: "/api/replay/saved-scans", payload: body } });
       if (g !== "go") {
@@ -188,6 +191,7 @@ export function SavedScanBacktest() {
           <input type="checkbox" checked={playHandoffs} onChange={(e) => setPlayHandoffs(e.target.checked)} className="accent-violet-400" />
           Play hand-offs (Bot 2 / Bot 3)
         </label>
+        <DayCapTick on={dayCap} onChange={setDayCap} />
       </div>
 
       <div className="text-xs text-slate-400">

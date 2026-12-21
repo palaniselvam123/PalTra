@@ -392,8 +392,9 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
           widen: Number(r.widen ?? 0), third: Number(r.third ?? 50), max_day: Number(r.max_day),
           price_min: Number(r.price_min ?? 0), price_max: Number(r.price_max ?? 0), force_strong: false, force_pressure: false,
           bot: target, speed: 300, play_handoffs: true, origin: "strategy_lab",
+          day_cap: false, // the lab counts every trade, so its proof does too
         });
-      } else await smaApi.replayStart(job.first, "09:15", 300, job.last, stocks, target, false, true, "strategy_lab");
+      } else await smaApi.replayStart(job.first, "09:15", 300, job.last, stocks, target, false, true, "strategy_lab", { day_cap: false });
       setNote({
         ok: true,
         text: `${resetFirst ? "Reset and saved" : "Saved"} on Bot ${target} and started the replay. Its trades build up in the terminal's Backtests tab; compare them with the lab's ${result.totals.trades} trade(s) and ${money(result.totals.gross, true)}.`,

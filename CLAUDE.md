@@ -625,7 +625,12 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   (subclass of `StrategyEngine`) plays a past session's Groww 1-minute
   candles on its own clock (`_now`), through `ReplayBroker`, which fills
   locally and has no Groww SDK path. Trades are tagged `REPLAY` (own book
-  and P&L; no daily trade cap, the loss limit still applies), no alerts are
+  and P&L; the loss limit applies, and since 21 Dec 2026 so does the bot's **Max trades / day**: `day_cap` on every start
+  body, on by default, the forms' "Follow max trades a day" (`components/Terminal/DayCapTick.tsx`); the run keeps the
+  bot's number at the start as `day_trade_cap` (`replay.day_cap_part`, 0 = not used, missing on older runs = no cap),
+  `ReplayEngine.day_trade_cap`, so each replayed day halts at it like a live day and Resume / Carry on play the same;
+  trades of stocks handed to Bot 2 / Bot 3 inside the run count too. Stock ranking, the Strategy lab's "Backtest this"
+  and Walk-forward play without it), no alerts are
   sent, and the live engine keeps running. The engine ticks on a fixed
   10-second grid of replay time (`_to_next_grid`), whatever the speed or server
   load, so the same day with the same settings always gives the same trades.
