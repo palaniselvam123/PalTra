@@ -5257,6 +5257,19 @@ def _latest_closed_day(close=None) -> dt.date:
     return day
 
 
+def _carry_wait_note(last_day: str, latest: dt.date, close=None) -> str:
+    """Why nothing can be added yet, and when it can (a day is added only once its session has closed)."""
+    now = dt.datetime.now(IST)
+    nxt = dt.date.fromisoformat(last_day) + dt.timedelta(days=1)
+    while nxt.weekday() >= 5:
+        nxt += dt.timedelta(days=1)
+    shut = close(nxt) if close else dt.time(15, 30)
+    when = (f"today after the market closes at {shut:%H:%M} IST" if nxt == now.date()
+            else f"after its market closes at {shut:%H:%M} IST")
+    return (f"It already plays up to {dt.date.fromisoformat(last_day):%a %d %b}, the latest finished trading day. "
+            f"The next day, {nxt:%a %d %b}, can be added {when}.")
+
+
 @app.get("/api/replay/runs/{run_id}/extendable")
 async def replay_run_extendable(run_id: int):
     """Can this run be carried on past its last day? Its last day, the next day it would play and the latest day."""
@@ -5268,7 +5281,7 @@ async def replay_run_extendable(run_id: int):
     added = replay_extend_days([dt.date.fromisoformat(found["last_day"])], latest)
     return {**found, "ok": bool(added), "next_day": added[0].isoformat() if added else None,
             "latest": latest.isoformat(), "days_to_add": len(added),
-            "why": None if added else f"It already plays up to the latest finished day ({latest:%d %b %Y})."}
+            "why": None if added else _carry_wait_note(found["last_day"], latest, close)}
 
 
 @app.post("/api/replay/extend")
@@ -5295,7 +5308,7 @@ async def replay_extend(body: ReplayExtend):
         raise HTTPException(400, str(exc) or "Pick the last day as YYYY-MM-DD.") from exc
     added = replay_extend_days([last], until)
     if not added:
-        raise HTTPException(400, f"Run #{body.run_id} already plays up to {last:%d %b %Y}. Pick a later day.")
+        raise HTTPException(400, f"Run #{body.run_id}: " + _carry_wait_note(found["last_day"], until, close))
     if (added[-1] - added[0]).days > MAX_RANGE_DAYS:
         raise HTTPException(400, f"Carry it on at most {MAX_RANGE_DAYS} days at a time, then carry it on again.")
     if body.speed not in SPEEDS:

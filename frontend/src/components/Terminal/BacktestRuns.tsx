@@ -7,7 +7,7 @@ import { ChevronDown, ChevronRight, FastForward, FileDown, LineChart, ListPlus, 
 import { BacktestQueuePanel } from "@/components/Scalp/BacktestQueue";
 import clsx from "clsx";
 import { readReverse } from "@/components/Terminal/ReverseOwnSettings";
-import { MCX_REPLAY_BOT, replayBotName, inr, replayStartBody, smaApi, type DaySwing, type ReplayCapitalPeak, type ReplayDayRow, type ReplayOrigin, type ReplayRun, type ReplayRunSource, type ReplayStockRow, type ScalpPick, type ScalpPickRule } from "@/lib/smaApi";
+import { MCX_REPLAY_BOT, replayBotName, inr, replayStartBody, smaApi, type DaySwing, type ReplayCapitalPeak, type ReplayDayRow, type ReplayOrigin, type ReplayRun, type ReplayRunPart, type ReplayRunSource, type ReplayStockRow, type ScalpPick, type ScalpPickRule } from "@/lib/smaApi";
 import { gateBacktest, gateNote } from "@/lib/backtestGate";
 import { SortTh, useSort } from "./sortable";
 import { ColumnHint, inOrder, useColumnOrder } from "@/components/ui/columnOrder";
@@ -17,6 +17,7 @@ import { chartHref } from "./StockTabs";
 import { runName } from "@/lib/liveBook";
 import { NewTag } from "@/components/ui/NewTag";
 import { BacktestBasisSwitch, useBacktestBasis } from "@/components/ui/BacktestBasisSwitch";
+import type { BacktestBasis } from "@/lib/pnlBasis";
 import { backtestBasis as backtestBasisNow, basisWords, tradesOnBasis } from "@/lib/pnlBasis";
 import { ApplyRunStrategy } from "./ApplyRunStrategy";
 import { daySplit, pctOf, pctText, useMarginPct } from "@/lib/runMoney";
@@ -1736,6 +1737,11 @@ run: <td className="px-2 py-2 align-top">
                           {shortDate(run.start_date)}
                           {run.end_date !== run.start_date ? ` → ${shortDate(run.end_date)}` : ""}
                         </div>
+                        {run.parts && run.parts.length > 1 ? (
+                          <div className="text-[11px] text-amber-300/90" title="The run's stretches: the days it was started on, then each Carry on">
+                            {run.parts.map((p) => `${p.part === 1 ? "" : "+ "}${shortDate(p.first_day)} → ${shortDate(p.last_day)}`).join(" ")}
+                          </div>
+                        ) : null}
                         {run.created_at ? (
                           <div className="text-slate-500" title="When this backtest was started (IST)">
                             run {runAt(run.created_at)}
@@ -2239,6 +2245,67 @@ export function RunDetail({
   return <RunDetailBody run={run} t={t} days={days} heading={heading} subheading={subheading} settingsTitle={settingsTitle} settingsRows={settingsRows} />;
 }
 
+function partTitle(p: ReplayRunPart): string {
+  return p.kind === "START" ? "Part 1 · as started" : `Part ${p.part} · carried on`;
+}
+
+/** The table row each carried-on stretch starts on: its first day with a closed trade (a day without trades has no row). */
+function partStarts(parts: ReplayRunPart[] | undefined, days: ReplayDayRow[]): Map<string, ReplayRunPart> {
+  const out = new Map<string, ReplayRunPart>();
+  if (!parts || parts.length < 2) return out;
+  const dates = days.map((d) => d.date).sort();
+  for (const p of parts) {
+    if (p.part === 1) continue;
+    const first = dates.find((d) => d >= p.first_day && d <= p.last_day);
+    if (first) out.set(first, p);
+  }
+  return out;
+}
+
+/** A carried-on run's stretches side by side, with the run's total going on from one to the next. Display only. */
+function RunParts({ parts, basis }: { parts: ReplayRunPart[]; basis: BacktestBasis }) {
+  const net = basis === "net";
+  const pnl = (p: ReplayRunPart) => (net ? p.net : p.gross);
+  const total = (p: ReplayRunPart) => (net ? p.run_net : p.run_gross);
+  return (
+    <div className="mb-3 overflow-x-auto rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2">
+      <p className="mb-1 text-xs font-semibold text-amber-200">
+        This run was carried on {parts.length - 1} time{parts.length === 2 ? "" : "s"}: each stretch on its own, and the run&apos;s
+        total going on from one to the next ({net ? "after" : "before"} charges).
+      </p>
+      <table className="w-full text-xs" data-table-id="run-parts">
+        <thead>
+          <tr className="text-left text-slate-400">
+            <th className="px-2 py-1 font-medium">Stretch</th>
+            <th className="px-2 py-1 font-medium">Days</th>
+            <th className="px-2 py-1 font-medium">Played</th>
+            <th className="px-2 py-1 text-right font-medium">Trades</th>
+            <th className="px-2 py-1 text-right font-medium">Green days</th>
+            <th className="px-2 py-1 text-right font-medium">P&amp;L of the stretch</th>
+            <th className="px-2 py-1 text-right font-medium">Run total by its end</th>
+          </tr>
+        </thead>
+        <tbody className="font-mono">
+          {parts.map((p) => (
+            <tr key={p.part} className="border-t border-white/5">
+              <td className="px-2 py-1 font-sans text-slate-200">{partTitle(p)}</td>
+              <td className="px-2 py-1 font-sans text-slate-300">
+                {dayLabel(p.first_day)} → {dayLabel(p.last_day)} ({p.days_done < p.days ? `${p.days_done} of ` : ""}
+                {p.days} day{p.days === 1 ? "" : "s"})
+              </td>
+              <td className="px-2 py-1 font-sans text-slate-400">{p.played_at ? `${p.played_at} IST` : "—"}</td>
+              <td className="px-2 py-1 text-right text-slate-200">{p.trades}</td>
+              <td className="px-2 py-1 text-right text-slate-200">{net ? p.green_days : p.green_days_gross}</td>
+              <td className={clsx("px-2 py-1 text-right font-semibold", pnlTone(pnl(p)))}>{signed(pnl(p))}</td>
+              <td className={clsx("px-2 py-1 text-right", pnlTone(total(p)))}>{signed(total(p))}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 /** Each stock's result on one day of the run, best first. */
 function stocksOnDay(stocks: ReplayStockRow[], date: string): { symbol: string; day: ReplayDayRow }[] {
   const out: { symbol: string; day: ReplayDayRow }[] = [];
@@ -2277,6 +2344,7 @@ function RunDetailBody({
   const capByDay = useMemo(() => new Map((run.capital?.days ?? []).map((c) => [c.date, c])), [run.capital]);
   const capOf = (date: string) => ((capByDay.get(date)?.peak_value ?? 0) * marginPct) / 100;
   const runCap = ((run.capital?.peak_value ?? 0) * marginPct) / 100;
+  const partStartAt = useMemo(() => partStarts(run.parts, days), [run.parts, days]);
   const { sorted: sortedDays, sort: daySort, onSort: onDaySort } = useSort<ReplayDayRow, DayKey>(days, (d, k) => (k === "roc" ? pctOf(d.net, capOf(d.date)) : d[k]));
   return (
     <section aria-label={heading ?? `Run ${run.id} day-wise P&L`} className="border-t border-white/10 px-2 py-3 sm:px-4">
@@ -2309,6 +2377,7 @@ function RunDetailBody({
       </div>
       {run.id > 0 ? <RunNotes run={run} /> : null}
       {days.length ? <MoneyStrip days={days} net={t.net} capital={runCap} marginPct={marginPct} basis={basis} /> : null}
+      {run.parts && run.parts.length > 1 ? <RunParts parts={run.parts} basis={basis} /> : null}
       {scalpPickOf(run.settings) ? <PickList pick={scalpPickOf(run.settings)!} stocks={stocks} swings={run.day_swings} /> : null}
       {run.fast_move ? (
         <p className="mb-2 rounded-lg border border-violet-400/30 bg-violet-500/10 px-3 py-2 text-xs text-violet-100">
@@ -2392,8 +2461,17 @@ function RunDetailBody({
               sortedDays.map((d) => {
                 const isOpen = openDay === d.date;
                 const perStock = stocks.length ? stocksOnDay(stocks, d.date) : [];
+                const startsPart = !daySort || daySort.key === "date" ? partStartAt.get(d.date) ?? null : null;
                 return (
                 <Fragment key={d.date}>
+                {startsPart ? (
+                  <tr className="bg-amber-500/10">
+                    <td colSpan={dayCols.order.length} className="px-2 py-1 font-sans text-[11px] font-semibold text-amber-200">
+                      {partTitle(startsPart)} · {dayLabel(startsPart.first_day)} → {dayLabel(startsPart.last_day)}
+                      {startsPart.played_at ? ` · played ${startsPart.played_at} IST` : ""} · the running total carries on from the stretch before
+                    </td>
+                  </tr>
+                ) : null}
                 <tr>
 {inOrder(dayCols.order, {
 date: <td className="px-2 py-1.5 font-sans text-slate-200">
