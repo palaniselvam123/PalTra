@@ -101,6 +101,7 @@ import carry_scan
 import turn_scan
 import bot_scan
 import stock_net
+import stock_net_learned
 import strategy_router
 import own_exit
 import candles as candles_mod
@@ -2942,6 +2943,9 @@ async def _reset_stock_config(eng: StrategyEngine, symbol: str):
         db.refresh(row)
         payload = {**_config_dict(_cfg_for(row, name)), "symbol": name, "own": {}}
         db.expunge(row)
+    learned_bot = stock_net_learned.bot_of_config(eng.config_id)
+    if learned_bot is not None:
+        await asyncio.to_thread(stock_net_learned.drop, learned_bot, name)
     _reload(eng, payload)
     return payload
 
@@ -9702,6 +9706,33 @@ async def stock_net_best(
         row["armed"] = row["symbol"] in armed
     return {"source": source, "runs": ids, "bot": bot, "mode": mode, "scope": scope, **out}
 
+
+class StockNetLearned(BaseModel):
+    bot: int = Field(ge=1, le=5)
+    symbol: str = Field(min_length=1, max_length=40)
+    first: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    last: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    days: int = Field(ge=0, le=10000)
+    source: Literal["market", "replay"] = "replay"
+    runs: list[int] = Field(default_factory=list, max_length=20)
+    values: dict[str, float | bool] = Field(default_factory=dict)
+
+
+@app.get("/api/stock-net/learned")
+async def stock_net_learned_view(bot: int = Query(1, ge=1, le=5)):
+    """Where each stock's own safety-net numbers on `bot` were learned from (stock_net_learned.py): the first / last day
+    read, how many days, the runs, when saved, and whether the last day is more than STALE_DAYS old. Display only."""
+    today = dt.datetime.now(IST).date()
+    return await asyncio.to_thread(stock_net_learned.view, bot, today)
+
+
+@app.put("/api/stock-net/learned")
+async def stock_net_learned_note(body: StockNetLearned):
+    """Note the days a stock's numbers were learned from, right after the card's "Use on this stock" saved them.
+    Bookkeeping only: nothing in the strategy reads it, no order is placed."""
+    entry = body.model_dump()
+    entry["saved_at"] = dt.datetime.now(IST).isoformat(timespec="seconds")
+    return await asyncio.to_thread(stock_net_learned.note, body.bot, _stock_name(body.symbol), entry)
 
 class PnlAlertSettings(BaseModel):
     profit: float = Field(ge=0, le=pnl_alerts.MAX_AMOUNT)

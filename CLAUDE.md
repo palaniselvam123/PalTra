@@ -3285,6 +3285,13 @@ spinning top), body and range) / Matched / Call columns
   `day_rows` (`day_rows`: per day held to the close, the day's best / worst P&L and minute, the picked net played that day
   through `all_bots_guard.try_days` (`net`, `net_at`, `net_kind` net / loss) and the P&L at the best exit time); the card's
   stock name (or Open all) opens them (`StockSafetyNet.StockDays`, bars, totals matching the row, CSV).
+  **Learned from which days** (`backend/stock_net_learned.py`, display only; owner's request): each "Use on this stock"
+  also notes the first / last day read, how many, the runs (or the bots' market days), the save time and the values
+  saved (`PUT /api/stock-net/learned`, `stock_net_learned.json` next to the SMA DB, `STOCK_NET_LEARNED_FILE`; a stock's
+  reset drops it). Settings → Strategy, the "Own settings" line and a stock's own box (`components/Settings/LearnedNote.tsx`,
+  `GET /api/stock-net/learned?bot=`): "learned 12 Nov – 10 Dec (18 days, runs #212, #215) · saved 15 Dec", "changed by
+  hand since" when the values differ, amber "N days old, learn again" once the last day read is over `STALE_DAYS` (14)
+  old, "learned: not recorded" for numbers saved before.
 - `backend/portfolio_risk.py` – **All bots: portfolio risk** (off by default; entries only, never an exit; no order path of
   its own; `portfolio_risk.json` next to the SMA DB, `PORTFOLIO_RISK_FILE`; owner's request: the bots judged as one
   account, five correlated trades never one big bet). `StrategyEngine.risk_gate` (None on a lone engine; set on Bots 1-5

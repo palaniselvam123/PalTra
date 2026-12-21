@@ -10,6 +10,7 @@ import { TierTag } from "@/components/Settings/SettingsCard";
 import { FreshSetup, Only, SidewaysGuard, StyleCtx, StylePicker, useStyleView } from "@/components/Settings/StylePicker";
 import { NewCountChip, NewTag } from "@/components/ui/NewTag";
 import { ChartIndicatorPicker } from "@/components/Settings/ChartIndicatorPicker";
+import { LearnedNote, useStockNetLearned } from "@/components/Settings/LearnedNote";
 import { strategyGroupOf } from "@/lib/features";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
@@ -126,6 +127,8 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
   const [loadedScope, setLoadedScope] = useState<string>(ALL);
   const dirty = useRef(false);
   const [confirmClear, setConfirmClear] = useState(false);
+  // Where each stock's own safety-net numbers were learned from (stock_net_learned.py), re-read after a change.
+  const learned = useStockNetLearned(config);
   // The wide page's Save bar stays at the bottom of the screen unless unfrozen.
   const [saveBarPinned, setSaveBarPinned] = usePinned("settings-save-bar");
   // Shown on the Save bar; the browser also asks before the page is left with these edits.
@@ -970,6 +973,11 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
               {Object.keys(own).length
                 ? `${scope} has its own ${ownSummary(own)} (marked “own”). Everything else follows the shared settings.`
                 : `${scope} uses the shared settings. Change any value below and Save to give it its own.`}{" "}
+              {Object.keys(own).length ? (
+                <>
+                  <LearnedNote symbol={scope} own={own as Record<string, unknown>} shared={config as Record<string, unknown> | null} data={learned} tag />{" "}
+                </>
+              ) : null}
               Daily loss, trades per day, entry cut-off and square-off are for the whole account.
             </p>
           ) : withOwn.length ? (
@@ -981,7 +989,9 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                   <button type="button" className="text-violet-300 underline-offset-2 hover:underline" onClick={() => pick(name)}>
                     {name}
                   </button>{" "}
-                  ({ownSummary(config?.stock_settings?.[name] as Record<string, unknown>)})
+                  ({ownSummary(config?.stock_settings?.[name] as Record<string, unknown>)}
+                  <LearnedNote symbol={name} own={config?.stock_settings?.[name] as Record<string, unknown>} shared={config as Record<string, unknown> | null} data={learned} prefix="; " tag={i === 0} />
+                  )
                 </span>
               ))}
               . Changing a shared value here does not change those.{" "}

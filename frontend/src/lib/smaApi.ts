@@ -2637,6 +2637,21 @@ export type StockNetBest = {
   left_out: number;
   min_days: number;
 };
+/** Where one stock's own safety-net numbers were learned from (backend stock_net_learned.py; display only). */
+export type StockNetLearnedRow = {
+  first: string;
+  last: string;
+  days: number;
+  source: "market" | "replay";
+  runs: number[];
+  saved_at: string;
+  /** The values "Use on this stock" saved, to tell whether they were changed by hand since. */
+  values: Record<string, number | boolean>;
+  /** Days since the last day read; `stale` once over `stale_days`. */
+  age_days: number;
+  stale: boolean;
+};
+export type StockNetLearned = { bot: number; stale_days: number; rows: Record<string, StockNetLearnedRow> };
 export type SafetyNetSet = BestSet<SafetyNetRule>;
 export type SafetyNetBest = BestNumbers<SafetyNetRule>;
 /** The open-profit lock's numbers (open_lock_best.py): start ₹, keep %, second step ₹ (0 = none), keep %. */
@@ -4594,6 +4609,11 @@ export const smaApi = {
     for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null && v !== "") params.set(k, String(v));
     return request<StockNetBest>(`/api/stock-net/best?${params}`, undefined, 180000, false);
   },
+  /** Where each stock's own safety-net numbers on a bot were learned from (display only). */
+  stockNetLearned: (bot: number) => request<StockNetLearned>(`/api/stock-net/learned?bot=${bot}`, undefined, 15000, false),
+  /** Note the days a stock's numbers were learned from, after "Use on this stock" saved them (bookkeeping only). */
+  noteStockNetLearned: (body: { bot: number; symbol: string; first: string; last: string; days: number; source: "market" | "replay"; runs: number[]; values: Record<string, number | boolean> }) =>
+    request<StockNetLearnedRow>("/api/stock-net/learned", { method: "PUT", body: JSON.stringify(body) }, 15000, false),
   /** Many sets of the safety net's numbers played on the same past days, best first by `judge` (read-only). */
   findProfitNet: (q: { source: "market" | "replay"; run?: number; judge: SafetyNetJudge }) => {
     const params = new URLSearchParams();
