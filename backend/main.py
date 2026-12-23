@@ -3784,8 +3784,9 @@ class AutoArmStart(BaseModel):
     candles: Literal["NORMAL", "HA"] = "NORMAL"
     #: Today's first N candles left out of the trend read (the Trend quality card's "Skip today's first candles").
     skip_candles: int = Field(default=0, ge=0, le=chop_scan.MAX_SKIP_CANDLES)
-    #: None = the Scalp alerts' own thresholds (scalp_alerts.json), as the live auto-arm reads them.
-    min_checks: int | None = Field(default=None, ge=5, le=7)
+    #: None = the Scalp alerts' own thresholds (scalp_alerts.json), as the live auto-arm reads them. 1-4 = any trend with
+    #: that many checks passed, not only one labelled Strong (auto_arm.LOOSE_BELOW).
+    min_checks: int | None = Field(default=None, ge=1, le=7)
     side: Literal["BOTH", "UP", "DOWN"] | None = None
     #: Trend quality picks need the three SMAs stacked the trend's way / both gaps widening N candles, with this third
     #: SMA; None = the auto-arm's own (arm_strong_stack / arm_strong_widen / arm_strong_third).
@@ -8042,7 +8043,7 @@ class LabAutoArm(BaseModel):
     minutes: Literal[1, 3, 5, 10, 15] = 5
     candles: Literal["NORMAL", "HA"] = "NORMAL"
     skip_candles: int = Field(default=0, ge=0, le=chop_scan.MAX_SKIP_CANDLES)
-    min_checks: int | None = Field(default=None, ge=5, le=7)
+    min_checks: int | None = Field(default=None, ge=1, le=7)
     side: Literal["BOTH", "UP", "DOWN"] | None = None
     stack: bool | None = None
     widen: int | None = Field(default=None, ge=0, le=scalp_alerts.STACK_WIDEN_MAX)

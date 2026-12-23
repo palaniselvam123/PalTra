@@ -439,7 +439,7 @@ function rulesFrom(a: ScalpAlerts): Rules {
 function ruleText(t: Rules, source: "TREND" | "ACTIVE" | "BOTH", sma: ScanSma = DESK_SMA): string {
   return [
     source !== "ACTIVE"
-      ? `strong ${t.side === "BOTH" ? "up or down" : t.side.toLowerCase()} trend, ${t.min_checks === 7 ? "all 7 checks" : `${t.min_checks} of 7 checks or more`}${
+      ? `${t.min_checks < 5 ? "trend" : "strong"} ${t.side === "BOTH" ? "up or down" : t.side.toLowerCase()} trend, ${t.min_checks === 7 ? "all 7 checks" : `${t.min_checks} of 7 checks or more`}${
           sma.fast ? ` on SMA ${sma.fast} / ${sma.slow}` : ""
         }${
           t.stack || t.widen ? `, three SMAs (third SMA ${t.third}) stacked${t.widen ? ` with both gaps widening ${t.widen}+ candles` : ""}` : ""
@@ -497,10 +497,15 @@ function RulesBox({
         {source !== "ACTIVE" ? (
           <>
             <label className="flex flex-col gap-1">
-              Strong trend: checks that must pass
+              <span>
+                Strong trend: checks that must pass <NewTag id="arm-checks-from-1" />
+              </span>
               <select value={th.min_checks} onChange={(e) => set("min_checks", Number(e.target.value))} className={select}>
-                <option value={5}>5 of 7 or more</option>
-                <option value={6}>6 of 7 or more</option>
+                {[1, 2, 3, 4, 5, 6].map((n) => (
+                  <option key={n} value={n}>
+                    {n} of 7 or more{n < 5 ? " (any trend, not only Strong)" : ""}
+                  </option>
+                ))}
                 <option value={7}>All 7 only</option>
               </select>
             </label>

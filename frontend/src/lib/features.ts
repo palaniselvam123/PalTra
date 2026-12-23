@@ -44,6 +44,8 @@ const TERM = "/terminal/";
 const S = (anchor: string) => `/settings/#${anchor}`;
 
 export const FEATURES: Feature[] = [
+  { id: "arm-checks-from-1", area: "trend", added: "2026-12-23", pr: 713, href: "/scalp/#backtest", where: "Scalp → Backtest → Auto-arm replay → Picking rules → Strong trend: checks that must pass (also the Strategy lab's \"Stocks auto-armed each day\" → Checks passed)", title: "Auto-arm backtest: pick stocks from 1 of 7 checks",
+    purpose: "The checks menu now goes from 1 of 7 to all 7. 5, 6 and 7 work as before (only stocks the Trend quality card labels Strong). 1 to 4 arm any stock whose trend, the way its SMAs point, passes at least that many of the 7 checks, so you can test looser picks. Backtests only; the live alert and auto-arm keep 5 to 7." },
   { id: "cap-keeps-exits", area: "terminal", added: "2026-12-22", pr: 712, href: TERM, where: "SMA terminal → the amber line under the header once Max trades / day is reached", title: "Max trades a day: open trades keep every exit",
     purpose: "Reaching the day's trade limit used to halt the bot at once, and a halted bot reads only the stop, target and square-off. Now it takes no new trades but still closes the open ones by your own exits (counter candles, crosses, V-turn and the rest), and halts once they have closed. Paper, live and backtests." },
   { id: "bt-day-cap", area: "terminal", added: "2026-12-21", pr: 711, href: TERM, where: "Every backtest start form (replay bar, auto-arm, strong-trend, Most active, saved scan, bot-ready) → Follow max trades a day", title: "Backtests follow the bot's max trades a day",
