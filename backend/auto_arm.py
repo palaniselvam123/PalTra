@@ -310,6 +310,8 @@ class AutoArmRule:
     on_step: object = field(default=None, repr=False, compare=False)
     #: Called with (HH:MM, symbol, LONG / SHORT) as each Trend quality pick is found (the replay bar). Not saved.
     on_found: object = field(default=None, repr=False, compare=False)
+    #: Asked before each read; True ends the reads at once (the replay was stopped, nobody waits for them). Not saved.
+    should_stop: object = field(default=None, repr=False, compare=False)
 
     @property
     def pick_time(self) -> dt.time:
@@ -495,6 +497,10 @@ def picks_for_day(frames: dict[str, pd.DataFrame], day: dt.date, rule: AutoArmRu
         # Only the candles up to that day's end are ever read: cut each tape once, not on every read.
         end = int(dt.datetime.combine(day + dt.timedelta(days=1), dt.time(0, 0), tzinfo=IST).timestamp())
         tapes = {s: f[f["ts"].astype("int64") < end] for s, f in frames.items()}
+        # The price range is read before the trend: it costs next to nothing, a trend read does not.
+        priced = bool(rule.price_min or rule.price_max)
+        stamps = {s: f["ts"].to_numpy(dtype="int64") for s, f in tapes.items()} if priced else {}
+        closes = {s: f["close"].to_numpy(dtype=float) for s, f in tapes.items()} if priced else {}
         for t in _times(rule):
             at = t.strftime("%H:%M")
             if callable(rule.on_step):
@@ -506,8 +512,15 @@ def picks_for_day(frames: dict[str, pd.DataFrame], day: dt.date, rule: AutoArmRu
                 # The day's picks are the first `max_day` by time: nothing armed later can make the list.
                 break
             for symbol, frame in tapes.items():
+                if callable(rule.should_stop) and rule.should_stop():
+                    return []
                 if symbol in found or any(e[1] == symbol and e[0] <= at for e in events):
                     continue
+                if priced:
+                    cut = int(dt.datetime.combine(day, t, tzinfo=IST).timestamp())
+                    n = int(stamps[symbol].searchsorted(cut))  # candles that began before this minute
+                    if n == 0 or not price_ok(float(closes[symbol][n - 1]), rule.price_min, rule.price_max):
+                        continue
                 try:
                     read = strong_read(frame, day, t, rule.minutes, rule.sma_fast, rule.sma_slow, ha=rule.candles == "HA",
                                        skip=rule.skip_candles * rule.minutes,
@@ -516,11 +529,6 @@ def picks_for_day(frames: dict[str, pd.DataFrame], day: dt.date, rule: AutoArmRu
                     log.exception("auto-arm trend read failed for %s", symbol)
                     continue
                 side = _strong_ok(read, rule)
-                if side and (rule.price_min or rule.price_max):
-                    cut = int(dt.datetime.combine(day, t, tzinfo=IST).timestamp())
-                    before = frame[frame["ts"].astype("int64") < cut]
-                    if before.empty or not price_ok(float(before["close"].iloc[-1]), rule.price_min, rule.price_max):
-                        side = None
                 if side:
                     found[symbol] = {"at": at}
                     if callable(rule.on_found):

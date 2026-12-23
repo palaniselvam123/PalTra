@@ -176,7 +176,13 @@ export function ReplayChip({ info, onChanged }: { info: ReplayInfo; onChanged?: 
     <span className="flex min-w-0 items-center gap-1.5">
       <span className="min-w-0">
         <span className="block truncate font-mono text-xs text-violet-100">
-          {info.status === "LOADING" ? "Loading…" : short}
+          {info.status === "LOADING" ? (
+            "Loading…"
+          ) : info.finding ? (
+            <span title={`Finding which stocks to arm: ${info.finding}. The day plays once they are found.`}>Finding stocks…</span>
+          ) : (
+            short
+          )}
           {daysTotal > 1 ? <span className="ml-1 font-sans text-xs font-normal text-violet-300">D{Math.min((info.day_index ?? 0) + 1, daysTotal)}/{daysTotal}</span> : null}
         </span>
         <span className="mt-0.5 block h-1 w-full overflow-hidden rounded-full bg-black/40" aria-hidden>

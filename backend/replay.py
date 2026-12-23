@@ -22,6 +22,7 @@ import asyncio
 import datetime as dt
 import json
 import logging
+import threading
 import time
 from dataclasses import dataclass, field
 from types import SimpleNamespace
@@ -2244,9 +2245,15 @@ class ReplaySession:
                     self.rule.on_step = step
                     self.rule.on_found = found
                     self.finding = f"{label}: starting"
+                # Cancelling the wait does not end the thread: without this every Stop / "Stop it and run this one"
+                # left the old run's reads going for minutes, and each new start got slower.
+                over = threading.Event()
+                if hasattr(self.rule, "should_stop"):
+                    self.rule.should_stop = over.is_set
                 try:
                     picked = await asyncio.to_thread(picks_for_day, frames, day, self.rule)
                 finally:
+                    over.set()
                     self.finding = None
                 self.picks[day.isoformat()] = picked
                 self._save_picks()
