@@ -116,7 +116,7 @@ export function LabAutoArmPick({ value, onChange, disabled }: { value: LabAutoAr
         <label className="flex flex-col gap-1">
           Checks passed
           <select value={value.min_checks ?? 7} onChange={(e) => set({ min_checks: Number(e.target.value) })} className={select} disabled={disabled}>
-            {[5, 6, 7].map((n) => (
+            {[1, 2, 3, 4, 5, 6, 7].map((n) => (
               <option key={n} value={n}>
                 {n} of 7
               </option>

@@ -419,14 +419,22 @@ def _skip_view(enriched: pd.DataFrame, today_start: int, skip_from: int | None) 
     return view if len(view) >= 2 else enriched
 
 
+#: A "checks that must pass" under this reads any trend with that many checks, not only one labelled Strong.
+LOOSE_BELOW = 5
+
+
 def _strong_ok(read: dict | None, rule: AutoArmRule) -> str | None:
     """'UP' / 'DOWN' when the read passes the rule, else None."""
     if not read:
         return None
     trend = read.get("trend")
-    if trend not in ("STRONG_BULLISH", "STRONG_BEARISH"):
+    if trend in ("STRONG_BULLISH", "STRONG_BEARISH"):
+        side = "UP" if trend == "STRONG_BULLISH" else "DOWN"
+    elif int(rule.min_checks) < LOOSE_BELOW and read.get("trend_side") in ("BULLISH", "BEARISH"):
+        # 1-4 of 7: the Strong label (5-6 of 7 plus its required checks) is not needed; the SMAs' side is the trend's.
+        side = "UP" if read["trend_side"] == "BULLISH" else "DOWN"
+    else:
         return None
-    side = "UP" if trend == "STRONG_BULLISH" else "DOWN"
     if rule.side != "BOTH" and rule.side != side:
         return None
     passed = sum(1 for ok in (read.get("trend_checks") or {}).values() if ok)
@@ -446,7 +454,9 @@ def strong_why(read: dict, side: str, rule: AutoArmRule) -> str:
     checks = {k: v for k, v in (read.get("trend_checks") or {}).items() if isinstance(v, bool)}
     passed = sum(1 for ok in checks.values() if ok)
     kind = "Heikin Ashi " if rule.candles == "HA" else ""
-    text = f"strong {side.lower()}, {passed} of {len(checks) or 7} checks on {rule.minutes}-min {kind}candles"
+    loose = int(rule.min_checks) < LOOSE_BELOW and read.get("trend") not in ("STRONG_BULLISH", "STRONG_BEARISH")
+    word = "trend" if loose else "strong"
+    text = f"{word} {side.lower()}, {passed} of {len(checks) or 7} checks on {rule.minutes}-min {kind}candles"
     if read.get("trend_mode") == "MORNING":
         text += " (morning rules, before 10:00)"
     if rule.skip_candles:

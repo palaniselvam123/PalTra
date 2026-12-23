@@ -669,3 +669,16 @@ def test_three_sma_read_puts_a_middle_third_sma_in_order():
                          "close": closes})
     read = chop_scan.three_read(bars, 5, 13, 9)
     assert read["stack3"] == "BULLISH"
+
+
+def test_fewer_than_five_checks_reads_any_trend():
+    """1-4 of 7 arm on the SMAs' side without the Strong label; 5-7 still need it."""
+    import auto_arm
+
+    read = {"trend": None, "trend_side": "BEARISH", "trend_checks": {"a": True, "b": True, "c": True, "d": False}}
+    loose = auto_arm.AutoArmRule(source="TREND", min_checks=3)
+    assert auto_arm._strong_ok(read, loose) == "DOWN"
+    assert auto_arm._strong_ok(read, auto_arm.AutoArmRule(source="TREND", min_checks=4)) is None
+    assert auto_arm._strong_ok(read, auto_arm.AutoArmRule(source="TREND", min_checks=5)) is None
+    assert auto_arm._strong_ok(read, auto_arm.AutoArmRule(source="TREND", min_checks=3, side="UP")) is None
+    assert auto_arm.strong_why(read, "DOWN", loose).startswith("trend down, 3 of 4")
