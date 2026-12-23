@@ -682,3 +682,23 @@ def test_fewer_than_five_checks_reads_any_trend():
     assert auto_arm._strong_ok(read, auto_arm.AutoArmRule(source="TREND", min_checks=5)) is None
     assert auto_arm._strong_ok(read, auto_arm.AutoArmRule(source="TREND", min_checks=3, side="UP")) is None
     assert auto_arm.strong_why(read, "DOWN", loose).startswith("trend down, 3 of 4")
+
+
+def test_a_stopped_replay_ends_the_reads_and_the_price_is_read_first(monkeypatch):
+    """Stop ends the arm-minute reads at once, and a stock outside the price range never costs a trend read."""
+    import auto_arm
+
+    reads: list[str] = []
+    monkeypatch.setattr(auto_arm, "strong_read", lambda *a, **k: reads.append("x"))
+    day = dt.date(2026, 11, 3)
+    start = int(dt.datetime.combine(day, dt.time(9, 15), tzinfo=auto_arm.IST).timestamp())
+    frame = pd.DataFrame({"ts": [start + i * 60 for i in range(375)], "close": [100.0] * 375})
+    base = dict(source="TREND", first=dt.time(9, 30), last=dt.time(10, 0), every_min=5)
+    auto_arm.picks_for_day({"A": frame}, day, auto_arm.AutoArmRule(**base, price_min=500, price_max=900))
+    assert reads == []
+    auto_arm.picks_for_day({"A": frame}, day, auto_arm.AutoArmRule(**base, price_min=50, price_max=900))
+    assert len(reads) == 7
+    reads.clear()
+    rule = auto_arm.AutoArmRule(**base, should_stop=lambda: len(reads) >= 2)
+    assert auto_arm.picks_for_day({"A": frame}, day, rule) == []
+    assert len(reads) == 2
