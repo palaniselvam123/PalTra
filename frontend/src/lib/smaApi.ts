@@ -2108,6 +2108,8 @@ export type SmaState = {
   trades_today: number;
   /** null during a replay: replays have no daily trade cap. */
   max_trades: number | null;
+  /** The day limit is reached and the open trades run on to their own exits; the bot halts once flat. */
+  cap_wait?: boolean;
   max_daily_loss: number;
   kpis: {
     theoretical_gross: number;
@@ -2525,7 +2527,18 @@ export interface BestNumbers<R> {
   note: string | null;
   /** The safety net only: the best plain set as is, then its option combinations, best first (null = none tried). */
   options?: { base: BestSet<R>; rows: BestSet<R>[]; tried: number } | null;
+  /** The safety net only: a wide loss quit beyond the deepest these days went (null = no day went under zero). */
+  emergency?: EmergencyQuit | null;
 }
+export type EmergencyQuit = {
+  stop: number;
+  /** the lowest P&L of any of the days (negative), and the day */
+  deepest: number;
+  day: string | null;
+  days: number;
+  /** the days' usual lows as a loss quit on its own: days closed, and the change against holding */
+  tighter: { stop: number; closed: number; diff: number }[];
+};
 /** The safety net's numbers; `from` / `strong_*` are its two options ("" / 0 = not set). */
 export type SafetyNetRule = {
   stop: number;
@@ -3281,8 +3294,29 @@ export type ReplayOrigin =
 /** What a run is and where it came from (run_source.describe): e.g. "Auto-arm · Most active", via "Backtest queue". */
 export type ReplayRunSource = { code: string; label: string; via: string | null };
 
+/** One stretch of a carried-on run: the days as first started, then each Carry on (replay.run_parts). */
+export type ReplayRunPart = {
+  part: number;
+  kind: "START" | "CARRIED_ON";
+  played_at: string | null;
+  first_day: string;
+  last_day: string;
+  days: number;
+  days_done: number;
+  trades: number;
+  wins: number;
+  green_days: number;
+  green_days_gross: number;
+  gross: number;
+  net: number;
+  run_gross: number;
+  run_net: number;
+};
+
 export type ReplayRun = {
   id: number;
+  /** A carried-on run's stretches (none for a run never carried on). */
+  parts?: ReplayRunPart[];
   /** Where the run came from (Most active auto-arm, Trend quality picks, Strategy lab, ...). Display only. */
   source?: ReplayRunSource;
   /** The completed run this one was started from (Run again / Queue again); display only. */
@@ -3668,6 +3702,18 @@ export type BacktestCompare = {
 };
 
 /** A replay run cut short with days still to play (GET /api/replay/resumable). */
+export type ReplayExtendable = {
+  ok: boolean;
+  why?: string | null;
+  id?: number;
+  bot?: number;
+  last_day?: string;
+  next_day?: string | null;
+  latest?: string;
+  days_to_add?: number;
+  kind?: string | null;
+};
+
 export type ResumableRun = {
   id: number;
   bot: number;
@@ -3925,6 +3971,8 @@ export type AutoArmBody = {
   bot: number;
   speed?: number;
   play_handoffs: boolean;
+  /** Stop each day at the bot's max trades / day, as live (default on). */
+  day_cap?: boolean;
   max_day?: number;
   /** The picking rules (backend AutoArmStart): sent with every run so it never falls back to the server's Alerts tab. */
   min_checks?: number;
@@ -4002,7 +4050,7 @@ export function replayStartBody(
   /** Where it is started from (backend run_source.ORIGINS), shown as the run's source tag. */
   origin?: ReplayOrigin,
   /** The completed run it is started from (Run again) and the person's notes on the new run. */
-  extra?: { from_run?: number; run_note?: string }
+  extra?: { from_run?: number; run_note?: string; day_cap?: boolean }
 ) {
   return {
     date,
@@ -4013,6 +4061,8 @@ export function replayStartBody(
     bot,
     ...(asArmed ? { as_armed: true } : {}),
     play_handoffs: playHandoffs,
+    // Stop each day at the bot's max trades / day, as live (backend replay.day_cap_part).
+    day_cap: extra?.day_cap ?? true,
     ...(origin ? { origin } : {}),
     ...(extra?.from_run ? { from_run: extra.from_run } : {}),
     ...(extra?.run_note?.trim() ? { run_note: extra.run_note.trim() } : {}),
@@ -4034,6 +4084,7 @@ export const smaApi = {
     bot: number;
     as_armed?: boolean;
     play_handoffs?: boolean;
+    day_cap?: boolean;
     note?: string;
     /** The run it is queued again from, saved on the new run as "from run #N". */
     from_run?: number;
@@ -4728,6 +4779,7 @@ export const smaApi = {
     speed?: number;
     /** Play the bot's hand-offs to Bot 2 / Bot 3 inside the run (on by default, like the replay bar). */
     play_handoffs?: boolean;
+    day_cap?: boolean;
     /** Last price (LTP) range in ₹ at the pick time; 0 = no bound. */
     price_min?: number;
     price_max?: number;
@@ -4749,6 +4801,8 @@ export const smaApi = {
     until?: string;
     bot: number;
     play_handoffs: boolean;
+    /** Stop each day at the bot's max trades / day, as live (default on). */
+    day_cap?: boolean;
     speed?: number;
     /** Last price (LTP) range in ₹ at the pick time; 0 = no bound. */
     price_min?: number;
@@ -4772,6 +4826,8 @@ export const smaApi = {
     until?: string;
     bot: number;
     play_handoffs: boolean;
+    /** Stop each day at the bot's max trades / day, as live (default on). */
+    day_cap?: boolean;
     speed?: number;
   }) => request<ReplayInfo & { notes?: string[]; days_with_picks?: number }>("/api/replay/saved-scans", { method: "POST", body: JSON.stringify({ speed: 300, ...body }) }, 120000),
   /** Stock ranking: backtest a bot's strategy on many stocks in batches, then rank the stocks (stock_rank.py). */
@@ -4812,6 +4868,7 @@ export const smaApi = {
     bot: number;
     lists?: string[];
     play_handoffs?: boolean;
+    day_cap?: boolean;
     source?: "TREND" | "ACTIVE";
     rank?: ActivePickRank;
     bias?: ActivePickBias;
@@ -4839,6 +4896,18 @@ export const smaApi = {
       `/api/replay/resume?bot=${bot}`,
       { method: "POST", body: JSON.stringify({ run_id: runId, speed }) },
       20000,
+      false
+    ),
+  /** Can a finished run be carried on past its last day (the next day it would play, the latest finished day)? */
+  replayExtendable: (runId: number) =>
+    request<ReplayExtendable>(`/api/replay/runs/${runId}/extendable`, undefined, 20000, false),
+  /** Carry a finished run on from the day after its last day up to `endDate` (blank = the latest finished day),
+   * with the settings it was started with; the same run then covers both stretches. */
+  replayExtend: (runId: number, endDate: string | null, speed = 300) =>
+    request<ReplayInfo & { notes?: string[]; added_days?: number }>(
+      "/api/replay/extend",
+      { method: "POST", body: JSON.stringify({ run_id: runId, end_date: endDate || null, speed }) },
+      60000,
       false
     ),
   /** `asArmed`: the stocks the bot had armed on those days, each traded only while it was armed live (arm log). */

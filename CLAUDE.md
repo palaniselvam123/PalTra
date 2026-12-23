@@ -625,7 +625,13 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   (subclass of `StrategyEngine`) plays a past session's Groww 1-minute
   candles on its own clock (`_now`), through `ReplayBroker`, which fills
   locally and has no Groww SDK path. Trades are tagged `REPLAY` (own book
-  and P&L; no daily trade cap, the loss limit still applies), no alerts are
+  and P&L; the loss limit applies, and since 21 Dec 2026 so does the bot's **Max trades / day**: `day_cap` on every start
+  body, on by default, the forms' "Follow max trades a day" (`components/Terminal/DayCapTick.tsx`); the run keeps the
+  bot's number at the start as `day_trade_cap` (`replay.day_cap_part`, 0 = not used, missing on older runs = no cap),
+  `ReplayEngine.day_trade_cap`, so each replayed day halts at it like a live day and Resume / Carry on play the same;
+  a stock handed to Bot 2 / Bot 3 / Bot 5 inside the run is neither counted nor refused (`_as_other_bot`; live, that bot
+  counts it). Stock ranking, the Strategy lab's "Backtest this"
+  and Walk-forward play without it), no alerts are
   sent, and the live engine keeps running. The engine ticks on a fixed
   10-second grid of replay time (`_to_next_grid`), whatever the speed or server
   load, so the same day with the same settings always gives the same trades.
@@ -715,6 +721,26 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   keeping the finished days, so the run ends as if it never stopped. The replay
   bar asks to resume (`/api/replay/resumable`, `POST /api/replay/resume`), and
   the Backtests tab has a Resume button.
+  **Carry on** (owner's request: a run played to 30 Nov carried on from 1 Dec, so one run covers 1 Nov to today):
+  `ReplaySession.resume(..., extend_to=)` adds the weekdays after a run's last day up to that day (`extend_days`) to a
+  run that has played every day and is not playing (`extendable`: FINISHED / STOPPED / INTERRUPTED with no day left; a
+  run with days left is resumed first) and plays only them with the run's saved settings; the days already played keep
+  their trades. Added days without candles (holidays) are dropped once the candles are read, and the run's `days`,
+  `days_total`, `end_date` and `settings.extended` (when, to which day, from which day) are saved before they play
+  (`_extend_run`), so a Stop or restart resumes them as usual. A pick run reads its added days' data first, the way its
+  start did (`POST /api/replay/extend` → `add_to_run`): an auto-arm run with a Most active source the days' saved scans
+  (`_auto_arm_scans`, `active_hits`), a saved-scan run the day's chosen scan (`_saved_scan_picks`, `chosen`), an
+  as-armed run the stocks armed on the added days (arm log). `GET /api/replay/runs/{id}/extendable` (last day, next
+  day, latest finished day), `POST /api/replay/extend` {run_id, end_date (blank = the latest finished day), speed}
+  (at most `MAX_RANGE_DAYS` added at a time; queueable from the busy prompt; same refusals as Resume, MCX runs too).
+  UI: the run's **Carry on** button in the Backtests tab (`BacktestRuns.carryOn`, asks for the last day) and a
+  "carried on" tag on the run (`CarriedOnTag`). Practice money; no order path. A day is added only once its session has
+  closed (the latest finished trading day); the refusal says which day comes next and when (`main._carry_wait_note`).
+  **Stretches** (owner's request: see the carried-on days apart, with the total going on; display only): `_run_dict`
+  gives `parts` (`replay.run_parts`, from `settings.extended`: each stretch's first / last day, days played, trades,
+  green days, P&L before / after charges and the run's total by its end); the runs list shows each stretch's dates, the
+  run detail a "carried on" table (`BacktestRuns.RunParts`) and a divider row in the day table where each carried-on
+  stretch begins (`partStarts`; only while the table is in date order).
   **Use this strategy on a bot** (`POST /api/replay/runs/{id}/apply`, `RunApply`: `to_desk` 1-5 / research, `reset`,
   `stock_settings`, `confirm_live`; the run detail's `components/Terminal/ApplyRunStrategy.tsx`): the run's saved strategy
   fields (ConfigUpdate minus `COPY_SKIP`, `run_apply_data`) written through `_import_desk` (dry run first, Save's checks);
@@ -958,7 +984,7 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   Supertrend exit, SMA 9 slope / V-turn / deceleration (when `slope_minutes` is 0), slow SMA exit, the exit-candle and
   smaller-candle exits' "own size" (so a 5-minute smaller-candle exit works under 15-minute colour candles), colours on
   smaller candles (entry check and turn confirm), the turn / reversed trades' colour exit, recovery hold, and the
-  Supertrend, VWAP and stop-plan trailing stops. The ATR stop at entry, the TSL and the per-tick price watch are unchanged.
+  Supertrend, VWAP and stop-plan trailing stops. The Supertrend and VWAP stops are also placed at entry on those candles (their line, and until it guards the trade the ATR stop on those candles' ATR; owner's R2122-392 case: a 15-minute colour buy got a 1-minute stop and was stopped out in 40 s). The plain ATR stop at entry, the TSL and the per-tick price watch are unchanged.
 - `backend/nth_candle.py` – **Second candle entries** (`entry_mode = "NTH_CANDLE"`, per bot and per stock, PAPER and LIVE,
   replays too): the owner's Most active routine as a bot entry, the rule the Scalp page's Second candle test measures.
   Once per stock per day, when the day's Nth candle (`nth_candle_no` 1-6, default 2) of `nth_candle_minutes` (1/3/5/10/15,
@@ -3142,6 +3168,9 @@ spinning top), body and range) / Matched / Call columns
   once, simplest first. Picks: MOST (most P&L), SAFEST (best worst day), BALANCED (beats holding overall and in both halves
   of the days, worst day no worse than holding; None when no set does); `rows` = the best `BEST_TOP` by `judge`; picks and
   rows are played again through `try_days`, so their figures are exact; `beats_hold` says whether any set beat holding.
+  `emergency` (`emergency_quit`; owner's request: the best sets often have no loss quit) = a round loss quit `EMERGENCY_X` (1.15) × the
+  deepest these days went, so it closes none of them, plus `tighter` (the days' usual lows as a loss quit alone: days closed,
+  change against holding); `SafetyNetBest.EmergencyBox` adds it to a picked set without a loss quit (tick, on) or puts only it in the form.
   The card's "Find the best numbers" box (`components/Settings/SafetyNetBest.tsx`, generic `BestNumbersPanel`, inside Try
   it on past days): Best by, Work it out, three pick cards and the table; "Use these" fills My own numbers in ₹ and plays
   that set at once, so its "Day by day" table shows next to holding (Save applies). **The day trailing stop too**
@@ -3923,6 +3952,12 @@ spinning top), body and range) / Matched / Call columns
 
 The ORB bot (a different strategy) is `backend/app/strategies/orb_strategy.py`,
 driven by `backend/app/services/strategy_runner.py`.
+
+**Max trades / day reached with trades open** (`StrategyEngine._cap_the_day`, `_cap_wait`; PAPER, LIVE and replays; owner's
+APARINDS case: a halted bot reads no signal exit, so a trade that should have closed on counter candles ran to its stop):
+the bot stays RUNNING for them: every new entry is refused by the same count (`_day_cap`), every exit works, one alert says
+so, and `_cap_still_waits` (each pass) halts it once flat ("max_trades_per_day (N) reached"), or lets it trade on when the
+count was reset or the limit raised. State `cap_wait` (amber line under the terminal header). Nothing is squared off by it.
 
 **Panic / square-off** (`StrategyEngine._square_off` → `_square_off_one`): every held stock is closed at the same time,
 `SQUARE_OFF_PARALLEL` (4) at once (each close is its own chain: stop cancel verified, Groww position read, exit, fill

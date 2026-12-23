@@ -43,7 +43,7 @@ MAX_STOCK_FIELDS = 300
 # Settings that are not strategy choices, or are compared in their own way.
 SKIP_KEYS = {"stock_settings", "scalp_pick", "fast_bot", "chain", "bot_name", "fill_model", "fill_cost"}
 PICK_SKIP = {"picks", "universe", "universe_symbols", "active_hits", "resumable", "active_days"}
-EXTRA_KEYS = ("bot", "as_armed", "play_handoffs")
+EXTRA_KEYS = ("bot", "as_armed", "play_handoffs", "day_trade_cap")
 
 
 def _r(value: float | None) -> float | None:
@@ -270,6 +270,8 @@ def _setting_value(settings: dict, key: str):
         return 1
     if key in ("as_armed", "play_handoffs"):
         return False
+    if key == "day_trade_cap":
+        return 0  # a run saved before backtests followed the bot's max trades / day played without it
     return _column_default(key)
 
 
@@ -417,6 +419,8 @@ def setting_differences(runs: list[dict]) -> tuple[list[dict], list[dict]]:
         for k in run["settings"]:
             if k not in keys and k not in SKIP_KEYS and not isinstance(run["settings"][k], (dict, list)):
                 keys.append(k)
+    if any(int(run["id"]) < 0 for run in runs):
+        keys.remove("day_trade_cap")  # a live book does not record the limit it traded under (live_book.py)
     fields = []
     for key in keys:
         values = {run["id"]: _setting_value(run["settings"], key) for run in runs}

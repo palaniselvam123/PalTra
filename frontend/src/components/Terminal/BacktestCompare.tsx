@@ -48,6 +48,7 @@ const BEST = "rounded bg-sky-500/10 px-1 font-semibold ring-1 ring-inset ring-sk
 const EXTRA_LABELS: Record<string, string> = {
   bot: "bot whose settings were played",
   as_armed: "replayed as armed live",
+  day_trade_cap: "max trades a day (0 = not used)",
   play_handoffs: "hand-offs played (Bot 2 / Bot 3)",
   fast_bot: "fast-mover hand-off to Bot 5",
   fill_model: "realistic fills (learned spread, size and stop costs)",

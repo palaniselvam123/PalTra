@@ -77,7 +77,7 @@ SPEEDS = (1, 10, 60, 300)
 # whole range are held at once, so a 24-stock run of 90 days holds about 800k one-minute bars.
 MAX_RANGE_DAYS = 90
 # Settings saved with each run, so runs with different strategies compare.
-# No trade cap: a replay has none (REPLAY_TRADE_CAP).
+# Trade cap: the run's own `day_trade_cap`; none (REPLAY_TRADE_CAP) when it is off.
 SESSION_OPEN = dt.time(9, 15)
 SESSION_END = dt.time(15, 30)
 # Days of candles before the replayed day so SMA 21, ATR 14 and the day
@@ -160,12 +160,18 @@ LOOP_SECONDS = 0.2
 # Replay seconds per engine tick. Six ticks a minute land on the candle's
 # open, both extremes and its close.
 STEP_SECONDS = 10
-# A replay has no daily trade cap: it is practice on a past day, and the cap
-# exists to protect a real session. The daily loss limit still applies.
+# "Max trades / day" in a replay: the run keeps the bot's number as it was at the start (settings `day_trade_cap`,
+# `day_cap_part`), and each replayed day stops at it like a live day. 0 (the tick box off) or a run saved before
+# the setting = no cap, this number. The daily loss limit always applies.
 REPLAY_TRADE_CAP = 1_000_000
 #: Picks the ready gate never armed that a run keeps per day (with the count of the rest).
 NOT_READY_KEEP = 40
 COLUMNS = ("ts", "open", "high", "low", "close", "volume")
+
+
+def day_cap_part(cfg, on: bool) -> dict:
+    """The run's own "Max trades / day": the bot's number at the start, 0 = not used (the tick box off)."""
+    return {"day_trade_cap": max(0, int(getattr(cfg, "max_trades_per_day", 0) or 0)) if on else 0}
 
 
 def cpu_share() -> float:
@@ -467,6 +473,7 @@ class ReplayEngine(StrategyEngine):
         ready_every: int = 5,
         ready_enter: bool = False,
         ready_cross: int = 0,
+        day_trade_cap: int = 0,
     ):
         self.feed = feed
         # Auto-arm replay's "only when the bot would trade it now" (auto_arm.ready_gate): each pick is armed only once
@@ -517,6 +524,8 @@ class ReplayEngine(StrategyEngine):
         self._forced: set[str] = set()
         self._armed_before: set[str] | None = None
         self.run_id = run_id
+        # The run's "Max trades / day" (day_cap_part); 0 = no cap.
+        self.day_trade_cap = max(0, int(day_trade_cap or 0))
         # A resumed run plays the settings it was started with, not today's.
         self.saved_settings = dict(settings) if settings else None
         # Whose settings it plays: bot 1 (the main desk) or bots 2-4 (settings rows 3-5).
@@ -865,7 +874,18 @@ class ReplayEngine(StrategyEngine):
         played = self._on_bot.get((cfg.symbol or "").upper())
         if played is not None and played != self.bot_id:
             why = handoff_chain.tag(why, played)  # this trade is the other bot's, played in the backtest
+        before = self.trades_today
         await super()._open(direction, cross_price, atr, cfg, now, why=why)
+        if self._as_other_bot(cfg.symbol) and self.trades_today > before:
+            self.trades_today -= 1  # live, that bot counts it on its own max trades a day
+
+    def _as_other_bot(self, symbol: str) -> bool:
+        """This stock plays as another bot now (a hand-off or a fast mover), so this bot's day limit is not its."""
+        name = (symbol or "").upper()
+        return name in self._fast_moved or self._on_bot.get(name, self.bot_id) != self.bot_id
+
+    def _day_cap(self, cfg) -> int:
+        return REPLAY_TRADE_CAP if self._as_other_bot(getattr(cfg, "symbol", "")) else super()._day_cap(cfg)
 
     def _hand_off(self, from_bot: int, symbol: str, source_live: bool, to_bot: int = recovery.HANDOFF_BOT, chop: bool | None = None, keep_source: bool = False) -> str:  # noqa: ARG002
         """Hand-off in a replay. With "Play hand-offs" on (`chain`), it is played inside the run (`_chain_hand_off`).
@@ -931,7 +951,7 @@ class ReplayEngine(StrategyEngine):
             data["trade_sources"] = json.dumps({**(own_sources if isinstance(own_sources, dict) else {}),
                                                 **self.pick_sources})
         data["trading_mode"] = "REPLAY"
-        data["max_trades_per_day"] = REPLAY_TRADE_CAP
+        data["max_trades_per_day"] = self.day_trade_cap or REPLAY_TRADE_CAP
         data["trade_symbols"] = ",".join(self._armed_now())
         view = (data.get("symbol") or "").upper()
         data["symbol"] = view if view in self.replay_symbols else (self.replay_symbols[0] if self.replay_symbols else "")
@@ -950,8 +970,12 @@ class ReplayEngine(StrategyEngine):
 
     def snapshot(self) -> dict:
         snap = super().snapshot()
-        snap["max_trades"] = None  # no cap on a replay
+        snap["max_trades"] = self.day_trade_cap or None  # None = no cap on this replay
         return snap
+
+    def release_trade_cap(self, new_max: int | None = None) -> bool:  # noqa: ARG002
+        # The run keeps the cap it started with: raising the bot's own number does not change a run being played.
+        return super().release_trade_cap(self.day_trade_cap or REPLAY_TRADE_CAP)
 
 
 def pick_sources(rule, picked: list[dict]) -> dict[str, str]:
@@ -1185,6 +1209,55 @@ def resumable_runs(bot: int | None = None) -> list[dict]:
     return out
 
 
+def extend_days(days: list[dt.date], until: dt.date) -> list[dt.date]:
+    """The weekdays after a run's last day up to `until` (holidays are dropped later, once the candles are read)."""
+    if not days:
+        return []
+    out, day = [], days[-1] + dt.timedelta(days=1)
+    while day <= until:
+        if day.weekday() < 5:
+            out.append(day)
+        day += dt.timedelta(days=1)
+    return out
+
+
+def extendable(run_id: int) -> dict | None:
+    """A run that has played every one of its days and is not playing: its bot, last day and kind; else None."""
+    with session_factory()() as db:
+        run = db.get(ReplayRun, int(run_id))
+        if run is None or run.status not in ("FINISHED", "INTERRUPTED", "STOPPED"):
+            return None
+        days = [d for d in (run.days or "").split(",") if d]
+        if not days or int(run.days_done or 0) < len(days):
+            return None
+        settings = _run_settings(run)
+        pick = settings.get("scalp_pick") if isinstance(settings.get("scalp_pick"), dict) else None
+        if pick is not None and not pick_resumable(pick):
+            return None
+        return {
+            "id": run.id,
+            "bot": int(settings.get("bot") or 1),
+            "last_day": days[-1],
+            "kind": (str(pick.get("kind") or "SCALP").upper() if pick else None),
+            "as_armed": bool(settings.get("as_armed")),
+            "symbols": [s for s in (run.symbols or "").split(",") if s],
+        }
+
+
+def add_to_run(run_id: int, *, pick: dict | None = None, symbols: list[str] | None = None) -> None:
+    """Before an extension plays: a pick run's rule with the added days' saved data, or an as-armed run's stocks."""
+    with session_factory()() as db:
+        run = db.get(ReplayRun, int(run_id))
+        if run is None:
+            return
+        if pick is not None:
+            settings = _run_settings(run)
+            run.settings = json.dumps({**settings, "scalp_pick": pick}, default=str)
+        if symbols is not None:
+            run.symbols = ",".join(symbols)
+        db.commit()
+
+
 def _drop_unfinished_days(run_id: int, days: list[str]) -> int:
     """Delete a run's trades on days it had not finished, so a resume plays them afresh."""
     if not days:
@@ -1387,6 +1460,56 @@ def _handoff_part(trades: list[TradeLog]) -> list[dict] | None:
     ]
 
 
+def run_parts(run: ReplayRun, day_rows: list[dict]) -> list[dict]:
+    """A carried-on run in its stretches (owner's request: see the carried-on days apart from the first ones and the
+    running total going on from them): the first stretch as started, then each Carry on, with its days, trades and P&L
+    (before / after charges) and the run's total so far at its end. None for a run never carried on."""
+    settings = _run_settings(run)
+    extended = [e for e in settings.get("extended") or [] if isinstance(e, dict)]
+    days = [d for d in (run.days or "").split(",") if d]
+    if not extended or not days:
+        return []
+    starts = [0]
+    played = [run.created_at.strftime("%Y-%m-%d %H:%M") if run.created_at else None]
+    for e in extended:
+        try:
+            first = int(e.get("from_day") or 0) - 1
+        except (TypeError, ValueError):
+            continue
+        if starts[-1] < first < len(days):
+            starts.append(first)
+            played.append(e.get("at"))
+    done = int(run.days_done or 0)
+    by_day = {d["date"]: d for d in day_rows}
+    parts, run_gross, run_net = [], 0.0, 0.0
+    for i, start in enumerate(starts):
+        end = starts[i + 1] if i + 1 < len(starts) else len(days)
+        span = days[start:end]
+        rows = [by_day[d] for d in span if d in by_day]
+        gross = sum(r["gross"] for r in rows)
+        net = sum(r["net"] for r in rows)
+        run_gross += gross
+        run_net += net
+        parts.append({
+            "part": i + 1,
+            "kind": "START" if i == 0 else "CARRIED_ON",
+            "played_at": played[i],
+            "first_day": span[0],
+            "last_day": span[-1],
+            "days": len(span),
+            "days_done": max(0, min(end, done) - start),
+            "trades": sum(r["trades"] for r in rows),
+            "wins": sum(r["wins"] for r in rows),
+            "green_days": sum(1 for r in rows if r["net"] > 0),
+            "green_days_gross": sum(1 for r in rows if r["gross"] > 0),
+            "gross": round(gross, 2),
+            "net": round(net, 2),
+            "run_gross": round(run_gross, 2),
+            "run_net": round(run_net, 2),
+        })
+    return parts
+
+
 def _run_dict(run: ReplayRun, trades: list[TradeLog], with_days: bool) -> dict:
     day_rows = _day_rows(trades)
     out = {
@@ -1413,6 +1536,9 @@ def _run_dict(run: ReplayRun, trades: list[TradeLog], with_days: bool) -> dict:
         "handoffs": _handoff_part(trades),
         "fills": _fills_part(run),
     }
+    parts = run_parts(run, day_rows)
+    if parts:
+        out["parts"] = parts
     if with_days:
         out["days"] = day_rows
         out["stocks"] = _stock_rows(trades, out["symbols"])
@@ -1805,12 +1931,17 @@ class ReplaySession:
         self._stop = False
         self._task = asyncio.create_task(self._load_and_play(broker, symbols, settings or {}))
 
-    async def resume(self, broker, run_id: int, speed: int) -> None:
+    async def resume(self, broker, run_id: int, speed: int, extend_to: dt.date | None = None) -> None:
         """Carry on a run that was cut short, from the first day it had not finished.
 
         The finished days keep their trades; the unfinished day's partial
         trades are dropped and that day plays again from 09:15, with the
         settings the run was started with.
+
+        With `extend_to` (owner's request: a run played to 30 Nov carried on from 1 Dec, so one run covers 1 Nov to
+        today): a run that has played all its days gets the weekdays after its last day up to `extend_to` added and
+        plays them with the same saved settings; the days already played keep their trades. Days without candles
+        (holidays) are dropped once the candles are read (`_load_and_play`).
         """
         with session_factory()() as db:
             run = db.get(ReplayRun, int(run_id))
@@ -1823,10 +1954,19 @@ class ReplaySession:
                     f"Run #{run.id} was started before Scalp-page backtests could be resumed (it did not save the "
                     "stocks it picks from). Start it again from the Scalp page."
                 )
-            if run.status not in ("INTERRUPTED", "STOPPED") or run.days_done >= run.days_total:
-                raise ValueError(f"Run #{run.id} has nothing left to play.")
             all_days = [dt.date.fromisoformat(d) for d in (run.days or "").split(",") if d]
             done = int(run.days_done or 0)
+            if extend_to is not None:
+                if run.status not in ("FINISHED", "INTERRUPTED", "STOPPED"):
+                    raise ValueError(f"Run #{run.id} is still playing.")
+                if done < len(all_days):
+                    raise ValueError(f"Run #{run.id} has days it never finished: Resume it first, then extend it.")
+                added = extend_days(all_days, extend_to)
+                if not added:
+                    raise ValueError(f"Run #{run.id} already plays up to {all_days[-1]:%d %b %Y}. Pick a later day to carry it on to.")
+                all_days = all_days + added
+            elif run.status not in ("INTERRUPTED", "STOPPED") or run.days_done >= run.days_total:
+                raise ValueError(f"Run #{run.id} has nothing left to play.")
             symbols = [x for x in (run.symbols or "").split(",") if x]
             rule = None
             if pick is not None:
@@ -1856,6 +1996,7 @@ class ReplaySession:
         self._want = len(symbols)
         self.engine = None
         self._stop = False
+        self._extending = extend_to is not None
         self._task = asyncio.create_task(
             self._load_and_play(broker, symbols, settings, resume=(int(run_id), all_days, done))
         )
@@ -1954,6 +2095,10 @@ class ReplaySession:
         if resume is not None:
             # The run's own day list: finished days count, the rest play now.
             _, all_days, done = resume
+            if getattr(self, "_extending", False):
+                # Added days without candles (holidays) are dropped; the days already played stay as they were.
+                kept = [d for d in all_days[done:] if d in traded_days]
+                all_days = all_days[:done] + kept
             days = all_days
         self.days = days
         if self.rule is not None and resume is None:
@@ -2009,6 +2154,10 @@ class ReplaySession:
         self._settings = settings
         if resume is not None:
             self.run_id = resume[0]
+            if getattr(self, "_extending", False):
+                # The added days go on the run before they play, so a Stop or a restart can Resume them.
+                self._extend_run(days, settings)
+                self._extending = False
             self._mark_run(status="RUNNING")
             # The automatic safety net sizes each day from the run's earlier days: the finished ones, from its log.
             self.day_bests = finished_day_bests(self.run_id, [d.isoformat() for d in days[: resume[2]]])
@@ -2146,6 +2295,7 @@ class ReplaySession:
                     force_on_arm=auto_force if auto_windows is not None else None,
                     chain=chain_snap, on_bot=day_on, sources=day_sources,
                     pick_qty=int(getattr(self.rule, "qty", 0) or 0),
+                    day_trade_cap=int(settings.get("day_trade_cap") or 0),
                     ready_gate=ready_gate if auto_windows is not None else None,
                     ready_max=int(getattr(self.rule, "max_day", 0) or 0),
                     ready_every=int(getattr(self.rule, "every_min", 5) or 5),
@@ -2299,6 +2449,22 @@ class ReplaySession:
                 self._settings.pop("favorite", None)
             run.settings = json.dumps(self._settings, default=str)
             run.symbols = ",".join(picked)
+            db.commit()
+
+    def _extend_run(self, days: list[dt.date], settings: dict) -> None:
+        """An extended run's new day list, last day and settings (a pick run's rule with the added days' data)."""
+        with session_factory()() as db:
+            run = db.get(ReplayRun, self.run_id)
+            if run is None:
+                return
+            run.days = ",".join(d.isoformat() for d in days)
+            run.days_total = len(days)
+            run.end_date = days[-1].isoformat()
+            extended = list(settings.get("extended") or [])
+            extended.append({"at": dt.datetime.now(IST).strftime("%Y-%m-%d %H:%M"), "to": days[-1].isoformat(),
+                             "from_day": int(run.days_done or 0) + 1})
+            self._settings = {**settings, "extended": extended}
+            run.settings = json.dumps(self._settings, default=str)
             db.commit()
 
     def _mark_run(self, *, days_done: int | None = None, status: str | None = None) -> None:
@@ -2508,7 +2674,7 @@ class ReplaySession:
 
     @staticmethod
     def _halted_flat(eng) -> bool:
-        """The day is over for this bot: halted (all-bots day target / stop loss / square-off time, the daily loss
+        """The day is over for this bot: halted (its max trades / day, all-bots day target / stop loss / square-off time, the daily loss
         limit, a panic) with nothing held, so it cannot trade again that day. The rest of the day is not played
         (owner's request: it used to tick empty minutes to 15:30); the day finishes and the next one starts. A halted
         bot still holding a stock plays on, so its square-off is retried as live."""

@@ -1,5 +1,6 @@
 "use client";
 
+import DayCapTick from "@/components/Terminal/DayCapTick";
 import { useState } from "react";
 import { History, Loader2 } from "lucide-react";
 import { NewTag } from "@/components/ui/NewTag";
@@ -36,6 +37,7 @@ type Props = {
  */
 export function BotReadyBacktest({ bot, live, lists, side, armed, crossWithin = 0, plainSma = false }: Props) {
   const [enterNow, setEnterNow] = useState(true);
+  const [dayCap, setDayCap] = useState(true);
   const [days, setDays] = useState(5);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -75,6 +77,7 @@ export function BotReadyBacktest({ bot, live, lists, side, armed, crossWithin = 
         every_min: every,
         minutes: 5,
         play_handoffs: true,
+        day_cap: dayCap,
         max_day: maxDay,
         side: side === "LONG" ? "UP" : side === "SHORT" ? "DOWN" : "BOTH",
         bot,
@@ -188,6 +191,7 @@ export function BotReadyBacktest({ bot, live, lists, side, armed, crossWithin = 
           <input type="checkbox" checked={enterNow} onChange={(e) => setEnterNow(e.target.checked)} className="accent-[#26A69A]" />
           Enter as soon as a stock is armed <NewTag id="bot-ready-enter" />
         </label>
+        <DayCapTick on={dayCap} onChange={setDayCap} />
         <button
           type="button"
           onClick={() => void run()}

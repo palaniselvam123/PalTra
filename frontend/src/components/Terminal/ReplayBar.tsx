@@ -1,5 +1,6 @@
 "use client";
 
+import DayCapTick from "./DayCapTick";
 import { NewTag } from "@/components/ui/NewTag";
 import { useEffect, useState, type FormEvent } from "react";
 import { ChevronsLeft, ChevronsRight, History, Loader2, Pause, Play, Plus, RotateCcw, Square } from "lucide-react";
@@ -381,6 +382,7 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
   const [asArmed, setAsArmed] = useState(false);
   // Play the hand-offs (handoff_chain.py): a stock handed to Bot 2 / Bot 3 stays in the run on that bot's settings.
   const [playHandoffs, setPlayHandoffs] = useState(true);
+  const [dayCap, setDayCap] = useState(true);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -467,6 +469,7 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
       asArmed && !mcx,
       playHandoffs && !mcx,
       "replay",
+      { day_cap: dayCap },
     ] as const;
     const days = endDay && endDay !== day ? `${day} → ${endDay}` : day;
     void gated(
@@ -568,6 +571,7 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
             </label>
             </>
             )}
+            <DayCapTick on={dayCap} onChange={setDayCap} />
             <button
               type="submit"
               disabled={busy || live || (armedCount === 0 && !(asArmed && !mcx))}

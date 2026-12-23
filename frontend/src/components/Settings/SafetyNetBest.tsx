@@ -5,7 +5,7 @@ import clsx from "clsx";
 import { Loader2, Wand2 } from "lucide-react";
 import { NewTag } from "@/components/ui/NewTag";
 import type { ReactNode } from "react";
-import { inr, smaApi, type BestNumbers, type BestSet, type DayTslRuleSet, type SafetyNetJudge, type SafetyNetRule } from "@/lib/smaApi";
+import { inr, smaApi, type BestNumbers, type BestSet, type DayTslRuleSet, type EmergencyQuit, type SafetyNetJudge, type SafetyNetRule } from "@/lib/smaApi";
 
 const JUDGES: { key: SafetyNetJudge; title: string; text: string }[] = [
   { key: "MOST", title: "Most profit", text: "The most P&L over all the days." },
@@ -32,8 +32,21 @@ type Column<R> = { head: string; cell: (rule: R) => ReactNode };
 /**
  * "Find the best numbers" for the profit safety net (all_bots_guard.best_numbers): loss quit, start, keep % and a
  * second step. "Use these" fills the form (and plays that set day by day); Save applies. Read-only.
+ * The emergency loss quit (all_bots_guard.emergency_quit) is added to a picked set that has no loss quit while its
+ * tick is on; `onLoss` puts just that amount in the form.
  */
-export function SafetyNetBest({ source, run, onUse }: { source: "market" | "replay"; run: number | null; onUse: (rule: SafetyNetRule) => void }) {
+export function SafetyNetBest({
+  source,
+  run,
+  onUse,
+  onLoss,
+}: {
+  source: "market" | "replay";
+  run: number | null;
+  onUse: (rule: SafetyNetRule) => void;
+  onLoss: (stop: number) => void;
+}) {
+  const [addIt, setAddIt] = useState(true);
   return (
     <BestNumbersPanel<SafetyNetRule>
       tag="safety-net-best"
@@ -58,8 +71,66 @@ export function SafetyNetBest({ source, run, onUse }: { source: "market" | "repl
         { head: "Strong start: best by", cell: (r) => (r.strong_at && (r.strong_rs ?? 0) > 0 ? `+${inr(r.strong_rs ?? 0)} by ${r.strong_at}` : "off") },
         { head: "then keep", cell: (r) => (r.strong_at && (r.strong_rs ?? 0) > 0 ? `${r.strong_keep} %` : "—") },
       ]}
-      onUse={onUse}
+      extra={(best) => (best.emergency ? <EmergencyBox quit={best.emergency} addIt={addIt} onAddIt={setAddIt} onLoss={onLoss} /> : null)}
+      onUse={(rule, best) => onUse(addIt && rule.stop <= 0 && best?.emergency ? { ...rule, stop: best.emergency.stop } : rule)}
     />
+  );
+}
+
+/** The suggested emergency loss quit, and why the best sets have no tighter one. */
+function EmergencyBox({
+  quit,
+  addIt,
+  onAddIt,
+  onLoss,
+}: {
+  quit: EmergencyQuit;
+  addIt: boolean;
+  onAddIt: (v: boolean) => void;
+  onLoss: (stop: number) => void;
+}) {
+  return (
+    <section aria-label="Emergency loss quit" className="mt-2 rounded-md border border-amber-400/40 bg-amber-500/10 p-2 text-xs">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="inline-flex items-center gap-1 text-sm font-semibold text-slate-100">
+          Emergency loss quit: <span className="font-mono">-{inr(quit.stop, 0)}</span> <NewTag id="emergency-loss-quit" link={false} />
+        </span>
+        <button
+          type="button"
+          onClick={() => onLoss(quit.stop)}
+          className="min-h-8 rounded-md px-2 font-semibold text-emerald-300 ring-1 ring-inset ring-emerald-400/40 hover:bg-emerald-500/10"
+        >
+          Put only this in the form
+        </button>
+      </div>
+      <p className="mt-1 text-slate-300">
+        The lowest any of these {quit.days} days went was <span className="font-mono">{inr(quit.deepest, 0)}</span>
+        {quit.day ? ` (${quit.day})` : ""}. This sits beyond it, so it would have closed none of them and cost nothing; it only stops a day worse
+        than any seen here. Sized for the quantity of these days: set it again if you trade bigger or smaller. A fast fall can close below it.
+      </p>
+      <label className="mt-1.5 flex items-center gap-1.5 text-slate-200">
+        <input type="checkbox" checked={addIt} onChange={(e) => onAddIt(e.target.checked)} className="accent-violet-400" />
+        Add it when I press &quot;Use these&quot; on a set with no loss quit
+      </label>
+      {quit.tighter.length > 0 ? (
+        <details className="mt-1.5 text-slate-300">
+          <summary className="cursor-pointer font-semibold">What would a tighter one have done?</summary>
+          <ul className="mt-1 space-y-0.5">
+            {quit.tighter.map((t) => (
+              <li key={t.stop}>
+                <span className="font-mono">-{inr(t.stop, 0)}</span>: closed {t.closed} day{t.closed === 1 ? "" : "s"} early,{" "}
+                <span className={clsx("font-mono", t.diff > 0 ? "text-emerald-300" : t.diff < 0 ? "text-rose-300" : "")}>
+                  {t.diff > 0 ? "+" : ""}
+                  {inr(t.diff, 0)}
+                </span>{" "}
+                against holding
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 text-slate-400">The loss quit on its own, without the safety net.</p>
+        </details>
+      ) : null}
+    </section>
   );
 }
 
@@ -99,6 +170,7 @@ export function BestNumbersPanel<R>({
   describe,
   columns,
   optionColumns,
+  extra,
   onUse,
 }: {
   tag: string;
@@ -115,7 +187,9 @@ export function BestNumbersPanel<R>({
   columns: Column<R>[];
   /** Columns for the options table (the safety net only). */
   optionColumns?: Column<R>[];
-  onUse: (rule: R) => void;
+  /** Shown above the picks (the safety net's emergency loss quit). */
+  extra?: (best: BestNumbers<R>) => ReactNode;
+  onUse: (rule: R, best: BestNumbers<R> | null) => void;
 }) {
   const [judge, setJudge] = useState<SafetyNetJudge>("BALANCED");
   const [best, setBest] = useState<BestNumbers<R> | null>(null);
@@ -136,6 +210,7 @@ export function BestNumbersPanel<R>({
   };
 
   const hold = best?.hold;
+  const use = (rule: R) => onUse(rule, best);
   return (
     <div className="mt-3 rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3">
       <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -190,6 +265,7 @@ export function BestNumbersPanel<R>({
               saved on the worst day.
             </p>
           ) : null}
+          {extra?.(best)}
           <div className="mt-2 grid gap-2 md:grid-cols-3">
             {JUDGES.map((j) => {
               const p = best.picks[j.key];
@@ -212,7 +288,7 @@ export function BestNumbersPanel<R>({
                       </div>
                       <button
                         type="button"
-                        onClick={() => onUse(p.rule)}
+                        onClick={() => use(p.rule)}
                         className="mt-1.5 rounded-md px-2 py-1 font-semibold text-emerald-300 ring-1 ring-inset ring-emerald-400/40 hover:bg-emerald-500/10"
                       >
                         Use these
@@ -230,7 +306,7 @@ export function BestNumbersPanel<R>({
               caption={`The best ${best.rows.length} sets by ${JUDGES.find((j) => j.key === best.judge)?.title.toLowerCase()}`}
               columns={columns}
               rows={best.rows}
-              onUse={onUse}
+              onUse={use}
             />
           ) : null}
           {best.options && optionColumns ? (
@@ -246,7 +322,7 @@ export function BestNumbersPanel<R>({
                 columns={optionColumns}
                 rows={[best.options.base, ...best.options.rows]}
                 first="as is"
-                onUse={onUse}
+                onUse={use}
               />
             </div>
           ) : null}

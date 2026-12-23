@@ -983,3 +983,26 @@ def test_best_numbers_tries_the_options_and_plays_them_exactly(monkeypatch):
     assert all((r["rule"]["from"] or r["rule"]["strong_at"]) and r["rule"]["start"] == base["start"]
                and r["rule"]["stop"] == base["stop"] for r in table["rows"])
     assert [r["with_net"] for r in table["rows"]] == sorted((r["with_net"] for r in table["rows"]), reverse=True)
+
+
+def test_emergency_loss_quit_sits_beyond_every_day_seen():
+    """Owner's case (run 2089): every best set had no loss quit, since good days dipped first."""
+    def day(i, *curve):
+        return {"day": f"2026-11-{i:02d}", "curve": list(curve)}
+
+    days = [day(2, -15000, 110730), day(3, -14220, 120620), day(4, -21845, -21845), day(5, 500, 900), day(6, 0, 0)]
+    out = guard.emergency_quit(days)
+    assert out["stop"] == 25000 and out["deepest"] == -21845 and out["day"] == "2026-11-04"
+    assert out["days"] == 4  # the day without a trade is not one
+    # it closes none of the days: the same result as holding
+    played = guard.try_days(days, False, None, out["stop"])["totals"]
+    assert played["closed_early"] == 0 and played["diff"] == 0
+    # each tighter one is what try_days makes of it
+    assert out["tighter"]
+    for t in out["tighter"]:
+        same = guard.try_days(days, False, None, t["stop"])["totals"]
+        assert (t["closed"], t["diff"]) == (same["closed_early"], same["diff"])
+    assert guard.emergency_quit([day(2, 100, 900)]) is None
+    for low in (1, 90, 640, 1990, 19900, 99900, 250000, 1234567):
+        assert guard.emergency_quit([day(2, -low, 5)])["stop"] > low
+    assert guard.best_numbers(_search_days(), "MOST")["emergency"]["stop"] > 0

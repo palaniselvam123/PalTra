@@ -28,7 +28,7 @@ type Props = {
   connected: boolean;
   busy: boolean;
   onModeClick: () => void;
-  /** Set today's trade count back to 0. Hidden during a replay (no cap there). */
+  /** Set today's trade count back to 0. Hidden during a replay. */
   onResetTrades?: () => void;
   /** Turn the per-second Groww price fetch on or off. Hidden during a replay. */
   onToggleSeconds?: () => void;
@@ -97,7 +97,7 @@ export function StatusBar({ state, config, connected, busy, onModeClick, onReset
     .filter(([, own]) => own.candle_minutes != null && Number(own.candle_minutes) !== Number(config?.candle_minutes ?? 1))
     .map(([name, own]) => `${name} ${own.candle_minutes}m`);
   const used = state?.trades_today ?? null;
-  const noCap = state?.mode === "REPLAY";
+  const noCap = state?.mode === "REPLAY" && state.max_trades == null;
   const cap = noCap ? null : state?.max_trades ?? config?.max_trades_per_day ?? null;
   const nearCap = used != null && cap != null && cap > 0 && used / cap >= 0.9;
   // Before charges (the screens' basis); charges are on the P&L row.
@@ -270,7 +270,7 @@ export function StatusBar({ state, config, connected, busy, onModeClick, onReset
       <Cell label="Cut-off" title="No new entries from this time">
         {cutoff ? <span className="text-slate-100">{cutoff}</span> : <Skeleton className="h-4 w-12" />}
       </Cell>
-      <Cell label="Trades" className="col-span-2 sm:col-span-1" title={noCap ? "A replay has no daily trade cap" : undefined}>
+      <Cell label="Trades" className="col-span-2 sm:col-span-1" title={noCap ? "This replay plays without the bot's max trades a day" : "Trades taken today / the bot's max trades a day"}>
         {noCap && used != null ? (
           <span className="font-mono text-slate-100">
             {used} <span className="font-sans text-xs font-normal text-slate-400">· no cap</span>

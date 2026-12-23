@@ -355,6 +355,7 @@ function setupRows(run: Run): [string, string][] {
     ["Quantity", s.qty == null ? "—" : String(s.qty)],
     ["Flip orders", onOff(s.flip_orders)],
     ["Hand-offs played", onOff(s.play_handoffs)],
+    ["Max trades a day", Number(s.day_trade_cap ?? 0) > 0 ? String(s.day_trade_cap) : "not used"],
   ];
   if (pick) {
     rows.push(["Stocks picked by", String(pick.kind ?? "—")]);

@@ -165,15 +165,21 @@ from replay import (
     ReplaySession,
     close_orphan_replay_rows,
     resumable_runs,
+    extendable as replay_extendable,
+    extend_days as replay_extend_days,
+    add_to_run as replay_add_to_run,
     delete_run,
     set_run_note as replay_set_run_note,
     set_run_favorite as replay_set_run_favorite,
+    day_cap_part,
     favorite_ids as replay_favorite_ids,
     get_run,
     run_market_reads,
     run_trades,
     list_runs,
     parse_replay_range,
+    parse_replay_day,
+    MAX_RANGE_DAYS,
     session_cut,
     parse_start,
     settings_snapshot,
@@ -3538,6 +3544,8 @@ class ReplayStart(BaseModel):
     #: Play the hand-offs (handoff_chain.py): a stock handed to Bot 2 / Bot 3 stays in the run and trades with
     #: that bot's settings, and the live Trade lists are not touched. Off = dropped from the run (and moved live).
     play_handoffs: bool = True
+    #: Stop each day at the bot's "Max trades / day", as live (replay.day_cap_part). Off = no such limit in this run.
+    day_cap: bool = True
     #: Where it was started (run_source.ORIGINS), saved on the run for the Backtests tab's source tag; display only.
     origin: str | None = Field(default=None, max_length=32)
     #: The completed run this one is started from (Run again / Queue again), shown as "from run #N"; display only.
@@ -3642,7 +3650,7 @@ async def replay_scalp_picks(body: ScalpPickStart):
         pick_time,
         body.speed,
         end_day=end_day,
-        settings={**settings_snapshot(cfg), "stock_settings": stock_settings(cfg)},
+        settings={**settings_snapshot(cfg), "stock_settings": stock_settings(cfg), **day_cap_part(cfg, True)},
         rule=rule,
     )
     return replay.info()
@@ -3667,6 +3675,8 @@ class TrendPickStart(BaseModel):
     speed: int = 300
     #: Play Bot 1's hand-offs inside the run on Bot 2's / Bot 3's settings (handoff_chain.py), like the replay bar.
     play_handoffs: bool = True
+    #: Stop each day at the bot's "Max trades / day", as live (replay.day_cap_part). Off = no such limit in this run.
+    day_cap: bool = True
     #: Where it was started (run_source.ORIGINS), saved on the run for the Backtests tab's source tag; display only.
     origin: str | None = Field(default=None, max_length=32)
     #: Last price (LTP) range in ₹ at the pick time; 0 = no bound (typed the wrong way round = swapped).
@@ -3678,7 +3688,7 @@ async def _start_trend_picks(
     bot: int, universe: list[str], day: dt.date, end_day: dt.date, pick_time: dt.time, top_n: int, direction: str,
     minutes: int, speed: int, play_handoffs: bool = True, active: dict | None = None, rule=None,
     candles: str = "NORMAL", until: dt.time | None = None, cap: int | None = None, skip_candles: int = 0,
-    origin: str | None = None, price_min: float = 0.0, price_max: float = 0.0,
+    origin: str | None = None, price_min: float = 0.0, price_max: float = 0.0, day_cap: bool = True,
 ) -> dict:
     """Start a strong-trend pick backtest on `bot`'s replay player, or with `active` (rank, bias, min_value_cr) a Most
     active pick backtest (active_picks.py). Raises HTTPException on a refusal."""
@@ -3729,6 +3739,7 @@ async def _start_trend_picks(
             "bot": bot,
             "bot_name": bot_label,
             **({"play_handoffs": True} if play_handoffs else {}),
+            **day_cap_part(cfg, day_cap),
             **({"origin": run_source.clean(origin)} if run_source.clean(origin) else {}),
         },
         rule=rule,
@@ -3753,7 +3764,7 @@ async def replay_trend_picks(body: TrendPickStart):
         raise HTTPException(400, str(exc)) from exc
     return await _start_trend_picks(
         body.bot, body.universe, day, end_day, pick_time, body.top_n, body.direction, body.minutes, body.speed,
-        play_handoffs=body.play_handoffs, candles=body.candles, until=until, skip_candles=body.skip_candles,
+        play_handoffs=body.play_handoffs, day_cap=body.day_cap, candles=body.candles, until=until, skip_candles=body.skip_candles,
         origin=body.origin, price_min=body.price_min, price_max=body.price_max,
     )
 
@@ -3813,6 +3824,8 @@ class AutoArmStart(BaseModel):
     bot: int = Field(default=1, ge=1, le=4)
     speed: int = 300
     play_handoffs: bool = True
+    #: Stop each day at the bot's "Max trades / day", as live (replay.day_cap_part). Off = no such limit in this run.
+    day_cap: bool = True
     #: Where it was started (run_source.ORIGINS), saved on the run for the Backtests tab's source tag; display only.
     origin: str | None = Field(default=None, max_length=32)
 
@@ -3940,7 +3953,7 @@ async def replay_auto_arm(body: AutoArmStart):
         names = names[: auto_arm.MAX_UNIVERSE]
     info = await _start_trend_picks(
         body.bot, names, day, end_day, first, rule.max_day, "BOTH", body.minutes, body.speed,
-        play_handoffs=body.play_handoffs, rule=rule, origin=body.origin,
+        play_handoffs=body.play_handoffs, day_cap=body.day_cap, rule=rule, origin=body.origin,
     )
     return {**info, "notes": notes[:10]}
 
@@ -3964,6 +3977,8 @@ class SavedScanStart(BaseModel):
     bot: int = Field(default=1, ge=1, le=4)
     speed: int = 300
     play_handoffs: bool = True
+    #: Stop each day at the bot's "Max trades / day", as live (replay.day_cap_part). Off = no such limit in this run.
+    day_cap: bool = True
     #: Where it was started (run_source.ORIGINS), saved on the run for the Backtests tab's source tag; display only.
     origin: str | None = Field(default=None, max_length=32)
 
@@ -4024,7 +4039,7 @@ async def replay_saved_scans(body: SavedScanStart):
         raise HTTPException(400, " · ".join(notes[:5]) or "No saved Most active scans for those days.")
     info = await _start_trend_picks(
         body.bot, names[: saved_picks.MAX_UNIVERSE], day, end_day, at, body.top_n, "BOTH", 5, body.speed,
-        play_handoffs=body.play_handoffs, rule=rule, cap=saved_picks.MAX_UNIVERSE, origin=body.origin,
+        play_handoffs=body.play_handoffs, day_cap=body.day_cap, rule=rule, cap=saved_picks.MAX_UNIVERSE, origin=body.origin,
     )
     return {**info, "notes": notes, "days_with_picks": len(rule.chosen)}
 
@@ -4062,6 +4077,7 @@ def _queue_route_model(path: str):
         "/api/replay/saved-scans": SavedScanStart,
         "/api/replay/scalp-picks": ScalpPickStart,
         "/api/replay/resume": ReplayResume,
+        "/api/replay/extend": ReplayExtend,
     }.get(path) or (TuneBacktest if _TUNE_PATH.match(path) else None)
 
 
@@ -4095,6 +4111,8 @@ async def _queued_route(path: str, payload: dict, bot: int, origin: str | None =
         await replay_scalp_picks(body)
     elif path == "/api/replay/resume":
         await replay_resume(body, bot=bot)
+    elif path == "/api/replay/extend":
+        await replay_extend(body)
     else:
         m = _TUNE_PATH.match(path)
         await replay_run_tune_backtest(int(m.group(1)), body)  # type: ignore[union-attr]
@@ -4300,6 +4318,8 @@ class ActivePickStart(BaseModel):
     bot: int = Field(default=1, ge=1, le=4)
     speed: int = 300
     play_handoffs: bool = True
+    #: Stop each day at the bot's "Max trades / day", as live (replay.day_cap_part). Off = no such limit in this run.
+    day_cap: bool = True
     #: Where it was started (run_source.ORIGINS), saved on the run for the Backtests tab's source tag; display only.
     origin: str | None = Field(default=None, max_length=32)
     #: Last price (LTP) range in ₹ at the pick time; 0 = no bound (typed the wrong way round = swapped).
@@ -4324,7 +4344,7 @@ async def replay_active_picks(body: ActivePickStart):
         raise HTTPException(409, "A comparison or stock ranking is using the replay players. Stop it first or wait for it.")
     return await _start_trend_picks(
         body.bot, body.universe, day, end_day, pick_time, body.top_n, "BOTH", 5, body.speed,
-        play_handoffs=body.play_handoffs, until=until, origin=body.origin,
+        play_handoffs=body.play_handoffs, day_cap=body.day_cap, until=until, origin=body.origin,
         active={"rank": body.rank, "bias": body.bias, "min_value_cr": body.min_value_cr},
         price_min=body.price_min, price_max=body.price_max,
     )
@@ -4402,6 +4422,8 @@ class TrendCompareStart(BaseModel):
     bot: int = Field(default=1, ge=1, le=4)
     lists: list[str] = Field(default_factory=list, max_length=5)
     play_handoffs: bool = True
+    #: Stop each day at the bot's "Max trades / day", as live (replay.day_cap_part). Off = no such limit in this run.
+    day_cap: bool = True
     #: TREND (strong-trend picks, trend_picks.py) or ACTIVE (Most active picks, active_picks.py, with rank / bias /
     #: min_value_cr).
     source: Literal["TREND", "ACTIVE"] = "TREND"
@@ -4470,7 +4492,7 @@ async def trend_compare_start(body: TrendCompareStart):
         h, m = at.split(":")
         await _start_trend_picks(
             body.bot, names, day, end_day, dt.time(int(h), int(m)), body.top_n, body.direction, body.minutes,
-            max(SPEEDS), play_handoffs=body.play_handoffs, active=active, candles=body.candles,
+            max(SPEEDS), play_handoffs=body.play_handoffs, day_cap=body.day_cap, active=active, candles=body.candles,
             until=until, skip_candles=body.skip_candles, origin="pick_compare", price_min=lo, price_max=hi,
         )
         # The run id is known once the candles are in; wait for it (or for the load to fail).
@@ -4688,6 +4710,7 @@ def _play_rank(item: dict) -> None:
                 ReplayStart(
                     date=day, end_date=end_day, symbols=symbols, bot=bot,
                     speed=max(SPEEDS), play_handoffs=play_handoffs, origin="stock_rank",
+                    day_cap=False,  # a batch of many stocks is measured stock by stock: a day limit would starve most
                 )
             )
         while session.run_id is None and session.status == "LOADING":
@@ -4844,6 +4867,7 @@ async def replay_start(body: ReplayStart):
             "bot_name": bot_label,
             **({"as_armed": True} if body.as_armed else {}),
             **({"play_handoffs": True} if body.play_handoffs else {}),
+            **day_cap_part(cfg, body.day_cap),
             **({"origin": run_source.clean(body.origin)} if run_source.clean(body.origin) else {}),
             **({"from_run": body.from_run} if body.from_run else {}),
             **({"run_note": body.run_note.strip()} if body.run_note and body.run_note.strip() else {}),
@@ -4892,6 +4916,7 @@ async def _mcx_replay_start(body: ReplayStart) -> dict:
             "stock_settings": stock_settings(cfg),
             "bot": mcx_replay.BOT,
             "bot_name": mcx_replay.NAME,
+            **day_cap_part(cfg, body.day_cap),
             **({"origin": run_source.clean(body.origin)} if run_source.clean(body.origin) else {}),
             **({"from_run": body.from_run} if body.from_run else {}),
             **({"run_note": body.run_note.strip()} if body.run_note and body.run_note.strip() else {}),
@@ -5228,6 +5253,156 @@ async def replay_run_tune_backtest(run_id: int, body: TuneBacktest):
     await session.begin(_history_broker(), symbols, days[0], start, body.speed, end_day=days[-1], settings=settings,
                         rule=rule, bot=bot, bot_name=bot_label)
     return session.info()
+
+
+class ReplayExtend(BaseModel):
+    run_id: int
+    end_date: str | None = None  # the last day to add; blank = the latest finished day
+    speed: int = 300
+
+
+def _latest_closed_day(close=None) -> dt.date:
+    """The last weekday whose session has closed (today once past its close, as the replay's range check reads it)."""
+    day = dt.datetime.now(IST).date()
+    for _ in range(10):
+        if day.weekday() < 5:
+            try:
+                parse_replay_day(day.isoformat(), None, False, close(day) if close else None)
+                return day
+            except ValueError:
+                pass
+        day -= dt.timedelta(days=1)
+    return day
+
+
+def _carry_wait_note(last_day: str, latest: dt.date, close=None) -> str:
+    """Why nothing can be added yet, and when it can (a day is added only once its session has closed)."""
+    now = dt.datetime.now(IST)
+    nxt = dt.date.fromisoformat(last_day) + dt.timedelta(days=1)
+    while nxt.weekday() >= 5:
+        nxt += dt.timedelta(days=1)
+    shut = close(nxt) if close else dt.time(15, 30)
+    when = (f"today after the market closes at {shut:%H:%M} IST" if nxt == now.date()
+            else f"after its market closes at {shut:%H:%M} IST")
+    return (f"It already plays up to {dt.date.fromisoformat(last_day):%a %d %b}, the latest finished trading day. "
+            f"The next day, {nxt:%a %d %b}, can be added {when}.")
+
+
+@app.get("/api/replay/runs/{run_id}/extendable")
+async def replay_run_extendable(run_id: int):
+    """Can this run be carried on past its last day? Its last day, the next day it would play and the latest day."""
+    found = await asyncio.to_thread(replay_extendable, run_id)
+    if found is None:
+        return {"ok": False, "why": "Only a run that has played all its days and is not playing can be carried on."}
+    close = mcx_replay.close_time if found["bot"] == mcx_replay.BOT else None
+    latest = _latest_closed_day(close)
+    added = replay_extend_days([dt.date.fromisoformat(found["last_day"])], latest)
+    return {**found, "ok": bool(added), "next_day": added[0].isoformat() if added else None,
+            "latest": latest.isoformat(), "days_to_add": len(added),
+            "why": None if added else _carry_wait_note(found["last_day"], latest, close)}
+
+
+@app.post("/api/replay/extend")
+async def replay_extend(body: ReplayExtend):
+    """Carry a finished run on from the day after its last day (owner's request: a run to 30 Nov carried on from
+    1 Dec, so one run covers 1 Nov to today), with the settings it was started with. Practice money; no order."""
+    _refuse_desk_replay_in_market()
+    found = await asyncio.to_thread(replay_extendable, body.run_id)
+    if found is None:
+        raise HTTPException(409, f"Run #{body.run_id} cannot be carried on: only a run that has played all its days and "
+                                 "is not playing can (a run cut short: Resume it first).")
+    run_bot = int(found["bot"])
+    close = mcx_replay.close_time if run_bot == mcx_replay.BOT else None
+    last = dt.date.fromisoformat(found["last_day"])
+    try:
+        if body.end_date and body.end_date.strip():
+            until = dt.date.fromisoformat(body.end_date.strip())
+            while until.weekday() >= 5 and until > last:
+                until -= dt.timedelta(days=1)
+            parse_replay_day(until.isoformat(), None, _replay_today_ok(), close(until) if close else None)
+        else:
+            until = _latest_closed_day(close)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc) or "Pick the last day as YYYY-MM-DD.") from exc
+    added = replay_extend_days([last], until)
+    if not added:
+        raise HTTPException(400, f"Run #{body.run_id}: " + _carry_wait_note(found["last_day"], until, close))
+    if (added[-1] - added[0]).days > MAX_RANGE_DAYS:
+        raise HTTPException(400, f"Carry it on at most {MAX_RANGE_DAYS} days at a time, then carry it on again.")
+    if body.speed not in SPEEDS:
+        raise HTTPException(400, f"Speed must be one of {', '.join(str(s) for s in SPEEDS)}.")
+    if any(s.run_id == body.run_id and s.active for s in replays.values()):
+        raise HTTPException(409, "That run is already playing.")
+    session = _replay_for(run_bot)
+    if session.status in ("LOADING", "PLAYING", "PAUSED"):
+        raise HTTPException(409, "This desk is already playing a backtest: stop it first, or wait until it ends.")
+    if run_bot != mcx_replay.BOT:
+        eng = engine if run_bot == 1 else bot_engines.get(run_bot)
+        if eng is None:
+            raise HTTPException(404, f"No bot {run_bot}")
+        cfg = eng.load_config()
+        if (cfg.trading_mode or "PAPER").upper() == "LIVE":
+            raise HTTPException(409, f"Switch {getattr(cfg, 'bot_name', None) or f'Bot {run_bot}'} to PAPER before replaying.")
+        if not engine.broker.token:
+            engine.broker.adopt_saved_session()
+        if not engine.broker.token:
+            raise HTTPException(400, "Replay needs Groww candles. Log in to Groww on the desk Settings page first.")
+    notes: list[str] = []
+    # The added days' own data, read the way the run's start read it, kept on the run before it plays.
+    from models import ReplayRun
+
+    with session_factory()() as db:
+        row = db.get(ReplayRun, body.run_id)
+        saved = json.loads(row.settings or "{}") if row is not None and row.settings else {}
+    pick = saved.get("scalp_pick") if isinstance(saved.get("scalp_pick"), dict) else None
+    kind = str((pick or {}).get("kind") or "").upper()
+    if pick is not None and kind in ("AUTOARM", "SAVED"):
+        from scalp_picks import rule_from_dict
+
+        pick = dict(pick)
+        universe = [x for x in pick.get("universe_symbols") or [] if isinstance(x, str) and x]
+        if kind == "AUTOARM" and str(pick.get("source") or "").upper() in ("ACTIVE", "BOTH"):
+            rule = rule_from_dict(pick, int(saved.get("sma_fast") or 9), int(saved.get("sma_slow") or 21))
+            hits_all = dict(pick.get("active_hits") or {})
+            for d in added:
+                hits, note = await _auto_arm_scans(d, rule)
+                if hits:
+                    hits_all[d.isoformat()] = [list(h) for h in hits]
+                    universe += [h[1] for h in hits if h[1] not in universe]
+                if note:
+                    notes.append(note)
+            pick["active_hits"] = hits_all
+        elif kind == "SAVED":
+            import saved_picks
+
+            rule = saved_picks.rule_from_dict(pick)
+            chosen = dict(pick.get("chosen") or {})
+            day_notes = dict(pick.get("notes") or {})
+            for d in added:
+                picks, note = await _saved_scan_picks(d, rule)
+                day_notes[d.isoformat()] = note
+                if picks:
+                    chosen[d.isoformat()] = picks
+                    universe += [p["symbol"] for p in picks if p["symbol"] not in universe]
+            pick["chosen"], pick["notes"] = chosen, day_notes
+            notes += [f"{k}: {v}" for k, v in day_notes.items() if k in {d.isoformat() for d in added} and v]
+        pick["universe_symbols"] = universe[: auto_arm.MAX_UNIVERSE]
+        await asyncio.to_thread(replay_add_to_run, body.run_id, pick=pick)
+    elif found.get("as_armed"):
+        # The stocks armed live on the added days join the run's list (each still traded only while it was armed).
+        symbols = list(found["symbols"])
+        cid = arm_log.config_id_of(run_bot)
+        for d in added:
+            for name in arm_log.windows(cid, d):
+                if name not in symbols:
+                    symbols.append(name)
+        await asyncio.to_thread(replay_add_to_run, body.run_id, symbols=symbols[:MAX_TRADE_SYMBOLS])
+    try:
+        broker = None if run_bot == mcx_replay.BOT else _history_broker()
+        await session.resume(broker, body.run_id, body.speed, extend_to=until)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {**session.info(), "notes": notes[:10], "added_days": len(added)}
 
 
 @app.get("/api/replay/runs/{run_id}/square-off/best")
