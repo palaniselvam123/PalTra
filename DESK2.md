@@ -29,7 +29,7 @@ fly auth login            # sign in with the NEW Fly account
 
    ```bash
    fly apps create pritra
-   fly volumes create data -a pritra -r sin -s 3
+   fly volumes create data -a pritra -r sin -s 10
    ```
 
 2. **Set its secrets.** Make a new `ENCRYPTION_KEY` (it also signs the Google sign-in cookie), not the
@@ -117,6 +117,21 @@ pritra then becomes the only desk. In this order:
 5. **pritra's size**: `fly.desk2.toml` asks for a performance machine (2 dedicated CPUs, 4 GB), so the new
    account must be on Pay As You Go before the next desk2 deploy.
 6. Close the old account last.
+
+## When the disk is full
+
+"database or disk is full" on a page means the volume has no room and nothing can be saved. Start no bot and do
+not deploy or restart until it is bigger:
+
+```bash
+fly volumes list -a pritra                       # the volume's id (vol_…) and size
+fly volumes extend vol_XXXX -s 10 -a pritra      # bigger; Fly never makes a volume smaller
+fly ssh console -a pritra -C "df -h /data"       # still the old size: fly apps restart pritra
+fly ssh console -a pritra -C "du -ah /data --max-depth=2"   # what uses the space
+```
+
+`fly.desk2.toml` makes the volume grow by itself (1 GB more at 80 % full, up to 20 GB) once a deploy has carried
+that setting. At 20 GB it stops: raise `auto_extend_size_limit` or free some space.
 
 ## Copy the backtest server's runs too
 
