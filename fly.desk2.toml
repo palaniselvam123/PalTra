@@ -28,9 +28,14 @@ kill_timeout = '15s'
   soft_limit = 200
   hard_limit = 250
 
+# The disk grows by itself: 1 GB more each time it is 80 % full, up to 20 GB (it filled up on 24 Dec 2026 and
+# nothing could be saved: "database or disk is full"). Fly bills by size and never makes a volume smaller.
 [[mounts]]
   source = 'data'
   destination = '/data'
+  auto_extend_size_threshold = 80
+  auto_extend_size_increment = '1GB'
+  auto_extend_size_limit = '20GB'
 
 # Two dedicated performance CPUs and 4 GB, like fly.toml (owner's choice). The shared CPUs used first were
 # throttled by Fly once their burst allowance ran out, and backtests then froze the desk for 5-20 s at a time.
