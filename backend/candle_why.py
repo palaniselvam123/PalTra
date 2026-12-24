@@ -19,7 +19,10 @@ candle changed it. Kept in memory per stock (`StrategyEngine._why_log`, last `KE
 `CANDLE_WHY_FILE`; a run's notes go with the run, an unfinished day's with a resume / rewind), so a finished backtest's
 chart (`/api/history?run_id=`) shows them. A live desk's notes are saved too (every few minutes and at shutdown,
 `main._save_live_why` → `save_live`, key `live_key`: -(bot × 10), research -13, kept `LIVE_KEEP_DAYS`), so the chart of
-an earlier live day (`/api/history` without a run, e.g. the blotter's chart button) shows them after a restart. Nothing in the strategy reads this; no order path.
+an earlier live day (`/api/history` without a run, e.g. the blotter's chart button) shows them after a restart. The
+notes are stored compressed (`pack`), and `tidy` (run by `main._why_tidy_loop` while NSE is closed) keeps a backtest's
+notes only for the newest `KEEP_RUNS` runs and the starred ones: at one note per stock and candle the file had grown to
+2.6 GB in 17 days and filled the disk. An older run loses only the hover notes on its chart. Nothing in the strategy reads this; no order path.
 """
 from __future__ import annotations
 
@@ -29,6 +32,8 @@ import logging
 import os
 import sqlite3
 import threading
+import time
+import zlib
 from pathlib import Path
 from typing import Iterable
 
@@ -92,7 +97,7 @@ def _day_of(ts: int) -> str:
 def save(run_id: int, rows: Iterable[tuple[str, dict]]) -> int:
     """Store (symbol, note) pairs of a run. Never raises: the notes must not hurt the replay."""
     data = [
-        (int(run_id), _day_of(note["start"]), symbol, int(note["start"]), json.dumps(note, separators=(",", ":")))
+        (int(run_id), _day_of(note["start"]), symbol, int(note["start"]), pack(note))
         for symbol, note in rows
     ]
     if not data:
@@ -122,6 +127,87 @@ def delete_run(run_id: int, days: list[str] | None = None) -> int:
     except Exception:  # noqa: BLE001
         log.exception("could not drop run %s's candle notes", run_id)
         return 0
+
+
+# ---- keeping the file small ------------------------------------------------------------------------------------
+
+
+KEEP_RUNS = 50  # the newest backtest runs that keep their notes (starred runs always do)
+TIDY_ROWS = 500  # old plain notes compressed per step, so nobody waits long for the file
+TIDY_PAUSE_SEC = 0.05
+
+
+# The notes' usual words (from made-up test candles), shared by every note: a note is too short to compress well alone
+# (a third saved), with these it takes a fifth or less. NEVER change this file: saved notes cannot be read without it.
+WORDS = Path(__file__).with_name("candle_why_words.txt").read_bytes()
+
+
+def _squeeze(text: str) -> bytes:
+    z = zlib.compressobj(6, zdict=WORDS)
+    return z.compress(text.encode()) + z.flush()
+
+
+def pack(note: dict) -> bytes:
+    """One note as stored: its JSON, compressed."""
+    return _squeeze(json.dumps(note, separators=(",", ":")))
+
+
+def unpack(data: str | bytes) -> dict:
+    """A stored note back (notes saved before compression are plain JSON text)."""
+    return json.loads(zlib.decompressobj(zdict=WORDS).decompress(data) if isinstance(data, bytes) else data)
+
+
+def _runs_to_keep() -> set[int]:
+    """The newest KEEP_RUNS runs, the starred ones and any that is playing. Raises when they cannot be read."""
+    from database import session_factory
+    from models import ReplayRun
+    from replay import favorite_ids
+
+    with session_factory()() as db:
+        newest = {i for (i,) in db.query(ReplayRun.id).order_by(ReplayRun.id.desc()).limit(KEEP_RUNS)}
+        playing = {i for (i,) in db.query(ReplayRun.id).filter(ReplayRun.status == "RUNNING")}
+    return newest | playing | favorite_ids()
+
+
+def tidy(may_run=lambda: True) -> dict:
+    """Drop the notes of older backtests, then compress the notes saved as plain text, in small steps; `may_run` is
+    asked before each step (False = stop here, the next call goes on). SQLite reuses the room inside the file, so the
+    file stops growing but does not get smaller. Blocking: call it in a thread. Never raises."""
+    out = {"runs": 0, "dropped": 0, "packed": 0}
+    try:
+        with _lock, _connect() as con:
+            days = con.execute("SELECT DISTINCT run_id, day FROM candle_why WHERE run_id > 0").fetchall()
+        keep = _runs_to_keep()  # read after the notes' runs, so a run started meanwhile is never on the list
+        old = [(r["run_id"], r["day"]) for r in days if r["run_id"] not in keep]
+        out["runs"] = len({run for run, _ in old})
+        for run, day in old:
+            if not may_run():
+                return out
+            with _lock, _connect() as con:
+                out["dropped"] += con.execute("DELETE FROM candle_why WHERE run_id = ? AND day = ?", (run, day)).rowcount
+            time.sleep(TIDY_PAUSE_SEC)
+        with _lock, _connect() as con:
+            done = con.execute("PRAGMA user_version").fetchone()[0] >= 1
+        last = 0
+        while not done:
+            if not may_run():
+                return out
+            with _lock, _connect() as con:
+                rows = con.execute(
+                    "SELECT rowid AS id, data FROM candle_why WHERE rowid > ? ORDER BY rowid LIMIT ?", (last, TIDY_ROWS)
+                ).fetchall()
+                plain_rows = [(_squeeze(r["data"]), r["id"]) for r in rows if isinstance(r["data"], str)]
+                con.executemany("UPDATE candle_why SET data = ? WHERE rowid = ?", plain_rows)
+                out["packed"] += len(plain_rows)
+                if rows:
+                    last = rows[-1]["id"]
+                else:
+                    con.execute("PRAGMA user_version = 1")  # every note is compressed; new ones are saved that way
+                    done = True
+            time.sleep(TIDY_PAUSE_SEC)
+    except Exception:  # noqa: BLE001
+        log.exception("could not tidy the candle notes")
+    return out
 
 
 LIVE_KEEP_DAYS = 30  # a live desk's notes are kept this many days
@@ -175,7 +261,7 @@ def for_run(run_id: int, symbol: str, start: int, end: int) -> list[dict]:
     except Exception:  # noqa: BLE001
         log.exception("could not read run %s's candle notes", run_id)
         return []
-    return [json.loads(r["data"]) for r in rows]
+    return [unpack(r["data"]) for r in rows]
 
 
 # ---- the signal line, with when each stock's line last changed ------------------------------------------------

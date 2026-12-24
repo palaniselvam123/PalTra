@@ -3158,7 +3158,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
         <p className="px-3 pb-1.5 text-xs text-slate-300 sm:px-4" aria-live="off" title="Why the bot took no trade on this candle. Move the mouse over any candle to read it there.">
           <span className="font-semibold text-slate-200">{hoverOhlc ? `At ${istClock(ohlc.time)}` : "Now"}:</span>{" "}
           <span className="text-slate-500">
-            ({candleNotes?.length ? "no note from the bot for this candle" : "the bot kept no notes for these candles (an older backtest or an earlier day)"}, so this is worked out by the chart and may be incomplete)
+            ({candleNotes?.length ? "no note from the bot for this candle" : "the bot kept no notes for these candles (an earlier day, or an older backtest: only the newest 50 and starred runs keep them)"}, so this is worked out by the chart and may be incomplete)
           </span>{" "}
           {whyLine}
           {filters?.entry_mode === "FLOW" ? <> <NewTag id="chart-flow-decisions" link={false} /></> : null}

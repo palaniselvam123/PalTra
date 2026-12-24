@@ -1,0 +1,77 @@
+d 55%)
+BEARISH ignored \u2014 VWAP: 1010.89 is above 1008.34
+No order: the buy signal (the candle colour) was refused \u2014 VWAP: 990.83 is below 1000.52.
+No order: the sell signal (the three-SMA entry) was refused \u2014 Room to support: only 0.02 (0.01 ATR) to today's low 998.96, needs 1 ATR and reward 0.01\u00d7 the 2.13 stop to today's low 998.96, needs 1.5\u00d7.
+TCS three-SMA entry: no SHORT order yet \u2014 Room to support: only 0.02 (0.01 ATR) to today's low 998.96, needs 1 ATR and reward 0.01\u00d7 the 2.13 stop to today's low 998.96, needs 1.5\u00d7 (SMA 9 / 21 / 50 stacked down, both gaps widening 19 candle(s) (gaps -0.26% \u00b7 -0.42%))
+No order: three-SMA entry: no signal \u2014 SMA 9 / 21 / 50 not stacked (gaps +0.06% \u00b7 -0.36%). Late entry asked to buy and the entry checks refused it \u2014 Room to resistance: only 0.10 (0.05 ATR) to today's high 1007.27, needs 1 ATR and reward 0.04\u00d7 the 2.79 stop to today's high 1007.27, needs 1.5\u00d7. It could not have opened a trade anyway: only the three-SMA stack opens trades on this bot.
+BULLISH ignored \u2014 VWAP: 989.58 is below 1000.93
+Room to support: reward 0.79\u00d7 the 2.14 stop to yesterday's low 986.71, needs 1.5\u00d7
+The 5-min Heikin Ashi colour candle 09:15\u201309:20 closed red (red 5-minute candle) \u2192 asks for a sell
+No order: three-SMA entry: no signal \u2014 SMA 9 / 21 / 50 stacked up, both gaps widening 0 of 2 candle(s) (gaps +0.21% \u00b7 +0.02%). Late entry asked to buy and the entry checks refused it \u2014 Sideways candles: last 6 candles moved only 0.85 ATR, needs 1; Room to resistance: only 0.28 (0.15 ATR) to today's high 1011.48, needs 1 ATR and reward 0.10\u00d7 the 2.73 stop to today's high 1011.48, needs 1.5\u00d7. It could not have opened a trade anyway: only the three-SMA stack opens trades on this bot.
+No order: no SMA 9 / 21 cross on this candle (SMA 9 above SMA 21). Also, after the entry cut-off (15:00) no new trade opens.
+No order: three-SMA entry: no signal \u2014 SMA 9 / 21 / 50 stacked up, both gaps widening 0 of 2 candle(s) (gaps +0.19% \u00b7 +0.61%). Also, after the entry cut-off (15:00) no new trade opens.
+The 5-min Heikin Ashi colour candle 09:25\u201309:30 closed green (green 5-minute candle) \u2192 asks for a buy
+No new order: the bot had finished for the day (its square-off or a daily limit was reached).
+SMA cross exit: SMA 9 1,008.84 is below SMA 21 1,008.86 \u2014 it closes on a cross under
+No order: three-SMA entry: no signal \u2014 SMA 9 / 21 / 50 not stacked (gaps -0.02% \u00b7 +0.31%). Late entry asked to sell and the entry checks refused it \u2014 Supertrend is up (1006.58 under the price); Sideways candles: last 6 candles moved only 0.26 ATR, needs 1; Room to support: only 0.38 (0.23 ATR) to the last 6 candles' low 1010.39, needs 1 ATR and reward 0.15\u00d7 the 2.49 stop to the last 6 candles' low 1010.39, needs 1.5\u00d7. It could not have opened a trade anyway: only the three-SMA stack opens trades on this bot.
+TCS holding \u2014 green 5-minute candle
+TCS holding \u2014 red 5-minute candle
+SMA cross exit: SMA 9 1,010.33 is above SMA 21 1,009.45 \u2014 it closes on a cross over
+No order: three-SMA entry: no signal \u2014 SMA 9 / 21 / 50 not stacked (gaps +0.04% \u00b7 -0.36%). Late entry asked to buy and the entry checks refused it \u2014 Supertrend is down (991.61 above the price); Sideways candles: last 6 candles moved only 0.30 ATR, needs 1; Room to resistance: only 0.37 (0.24 ATR) to the last 6 candles' high 989.27, needs 1 ATR and reward 0.16\u00d7 the 2.37 stop to the last 6 candles' high 989.27, needs 1.5\u00d7. It could not have opened a trade anyway: only the three-SMA stack opens trades on this bot.
+Supertrend is down (991.61 above the price)
+Counter-candle exit: 0 of 3 needed against the trade since the entry (it closes on 3 red candles in a row, past the fast SMA)
+TCS holding
+Room to resistance: only 0.09 (0.05 ATR) to today's high 1006.86, needs 1 ATR and reward 0.03\u00d7 the 2.79 stop to today's high 1006.86, needs 1.5\u00d7
+Supertrend is up (1006.58 under the price)
+Room to support: only 0.02 (0.01 ATR) to today's low 998.96, needs 1 ATR and reward 0.01\u00d7 the 2.13 stop to today's low 998.96, needs 1.5\u00d7
+No order: no colour signal on this minute: the 5-min Heikin Ashi colour candle closes at 09:25; the last closed one: red 5-minute candle.
+No order: the sell signal (the three-SMA entry) was refused \u2014 Room to support: only 0.13 (0.09 ATR) to the last 6 candles' low 1006.45, needs 1 ATR and reward 0.06\u00d7 the 2.22 stop to the last 6 candles' low 1006.45, needs 1.5\u00d7.
+TCS three-SMA entry: no SHORT order yet \u2014 Room to support: only 0.13 (0.09 ATR) to the last 6 candles' low 1006.45, needs 1 ATR and reward 0.06\u00d7 the 2.22 stop to the last 6 candles' low 1006.45, needs 1.5\u00d7 (SMA 9 / 21 / 50 stacked down, both gaps widening 2 candle(s) (gaps -0.14% \u00b7 -0.05%))
+No colour signal on this minute: the 5-min Heikin Ashi colour candle closes at 09:20; the last closed one: red 5-minute candle
+MACD 12,26,9: MACD -2.165 below its signal -1.333
+No colour signal on this minute: the 5-min Heikin Ashi colour candle closes at 11:30; the last closed one: green 5-minute candle
+No order: no colour signal on this minute: the 5-min Heikin Ashi colour candle closes at 11:30; the last closed one: green 5-minute candle.
+No order: the buy signal (the three-SMA entry) was refused \u2014 Room to resistance: only 0.12 (0.07 ATR) to the last 6 candles' high 993.32, needs 1 ATR and reward 0.05\u00d7 the 2.60 stop to the last 6 candles' high 993.32, needs 1.5\u00d7.
+TCS three-SMA entry: no LONG order yet \u2014 Room to resistance: only 0.12 (0.07 ATR) to the last 6 candles' high 993.32, needs 1 ATR and reward 0.05\u00d7 the 2.60 stop to the last 6 candles' high 993.32, needs 1.5\u00d7 (SMA 9 / 21 / 50 stacked up, both gaps widening 3 candle(s) (gaps +0.15% \u00b7 +0.06%))
+Three-SMA entry: SMA 9 / 21 / 50 stacked up, both gaps widening 3 candle(s) (gaps +0.15% \u00b7 +0.06%) \u2192 asks for a buy
+No order: three-SMA entry: no signal \u2014 SMA 9 / 21 / 50 stacked up, both gaps widening 0 of 2 candle(s) (gaps +0.28% \u00b7 +0.56%).
+Three-SMA entry: SMA 9 / 21 / 50 stacked down, both gaps widening 2 candle(s) (gaps -0.22% \u00b7 -0.08%) \u2192 asks for a sell
+MACD 12,26,9: MACD -0.641 above its signal -1.204
+RSI 31.0 (inside 30\u201360)
+TCS waits \u2014 SMA 9 / 21 / 50 not stacked (gaps +0.01% \u00b7 -0.35%)
+Three-SMA entry: no signal \u2014 SMA 9 / 21 / 50 not stacked (gaps +0.01% \u00b7 -0.35%)
+No order: three-SMA entry: no signal \u2014 SMA 9 / 21 / 50 stacked down, both gaps widening 0 of 2 candle(s) (gaps -0.31% \u00b7 -0.30%).
+TCS waits \u2014 SMA 9 / 21 / 50 stacked down, both gaps widening 0 of 2 candle(s) (gaps -0.31% \u00b7 -0.30%)
+Three-SMA entry: no signal \u2014 SMA 9 / 21 / 50 stacked down, both gaps widening 1 of 2 candle(s) (gaps -0.17% \u00b7 -0.05%)
+TCS no order \u2014 waiting for the 5-minute candle to close
+VWAP: 1006.77 above 1003.63
+Three-SMA entry: no signal \u2014 SMA 9 / 21 / 50 stacked up, both gaps widening 0 of 2 candle(s) (gaps +0.21% \u00b7 +0.02%)
+TCS waits \u2014 SMA 9 / 21 / 50 stacked up, both gaps widening 0 of 2 candle(s) (gaps +0.21% \u00b7 +0.02%)
+VWAP: 1002.31 is above 1001.33
+SMA cross exit: SMA 9 1,008.16 is below SMA 21 1,008.49 \u2014 it closes on a cross over
+Room to support: only 0.40 (0.24 ATR) to the last 6 candles' low 1010.49, needs 1 ATR and reward 0.16\u00d7 the 2.52 stop to the last 6 candles' low 1010.49, needs 1.5\u00d7
+In a short since 10:15 at 1,007.70; this candle closed 1,007.31 (+0.39 points). Nothing closed the trade on this candle:
+Stop at 1,009.90: the candle's high 1,008.21 stayed below it (1.69 away)
+VWAP: 988.77 is below 1001.41
+Sideways candles: last 6 candles moved only 0.95 ATR, needs 1
+VWAP: 1008.61 below 1008.65
+SMA cross exit: SMA 9 1,005.48 is above SMA 21 1,004.87 \u2014 it closes on a cross under
+Supertrend down, above the price (1006.39)
+Room to resistance: only 0.39 (0.25 ATR) to the last 6 candles' high 989.16, needs 1 ATR and reward 0.17\u00d7 the 2.34 stop to the last 6 candles' high 989.16, needs 1.5\u00d7
+No order: no SMA 9 / 21 cross on this candle (SMA 9 above SMA 21).
+Supertrend up, under the price (1000.75)
+In a buy since 09:30 at 1,006.40; this candle closed 1,007.18 (+0.78 points). Nothing closed the trade on this candle:
+Stop at 1,003.60: the candle's low 1,005.88 stayed above it (2.28 away)
+No SMA 9 / 21 cross on this candle (SMA 9 above SMA 21)
+TCS no order \u2014 SMA 9 is above SMA 21 already, waiting for a new cross. Checked: VWAP, RSI.
+No order: no SMA 9 / 21 cross on this candle (SMA 9 below SMA 21).
+TCS no order \u2014 SMA 9 is below SMA 21 already, waiting for a new cross. Checked: VWAP, RSI.
+No SMA 9 / 21 cross on this candle (SMA 9 below SMA 21)
+TCS holding \u2014 waiting for the 5-minute candle to close
+Not sideways: last 6 candles efficiency 0.89, moved 3.97 ATR
+RSI 23.2 is outside 30\u201360
+
+{"start":1790670540,"end":1790670600,"minutes":1,"lines":[],"checks":[{"ok":false,"text":"VWAP: 989.19 is below 1000.35"},{"ok":true,"text":"MACD 12,26,9: MACD -0.613 above its signal -1.070"}],"events":[{"t":1790670600,"kind":"exit","side":"SHORT","price":988.55,"reason":"COLOUR_TURN","gross":113.50000000000023,"detail":"TCS holding \u2014 waiting for the 5-minute candle to close"}],"signal":"BULLISH ignored \u2014 VWAP: 989.19 is below 1000.35","close":989.1880568161472,"state":"EXITED","head":"Closed the short at 988.55 (14:00): candle turned the other colour \u2014 waiting for the 5-minute candle to close (P&L before charges +114). Then: No order: the buy signal (the candle colour) was refused \u2014 VWAP: 989.19 is below 1000.35.","read":"The 5-min Heikin Ashi colour candle 13:55\u201314:00 closed green (green 5-minute candle) \u2192 asks for a buy","side":"LONG","refused":"VWAP: 989.19 is below 1000.35","refused_at":1790670600}
+{"start":1790654340,"end":1790654400,"minutes":1,"lines":[],"checks":[{"ok":true,"text":"VWAP: 1006.77 above 1003.63"},{"ok":true,"text":"RSI 55.7 (inside 40\u201370)"}],"events":[{"t":1790654400,"kind":"entry","side":"LONG","price":1006.4,"reason":"SMA_CROSS"}],"signal":"opened LONG","close":1006.7742343750506,"state":"ENTERED","read":"SMA 9 / 21 crossed up on this candle \u2192 asks for a buy","head":"Entry: SMA 9 / 21 crossed up on this candle \u2192 asks for a buy. The bot bought at 1,006.40 (09:30, start of the next candle).","side":"LONG"}
+{"start":1790654400,"end":1790654460,"minutes":1,"lines":[{"ok":true,"text":"Stop at 1,003.60: the candle's low 1,005.88 stayed above it (2.28 away)"},{"ok":true,"text":"Counter-candle exit: 0 of 3 needed against the trade since the entry (it closes on 3 red candles in a row, past the fast SMA)"},{"ok":true,"text":"SMA cross exit: SMA 9 1,005.48 is above SMA 21 1,004.87 \u2014 it closes on a cross under"}],"checks":[],"events":[],"signal":"TCS holding","close":1007.1757096807404,"state":"HELD","head":"In a buy since 09:30 at 1,006.40; this candle closed 1,007.18 (+0.78 points). Nothing closed the trade on this candle:"}
+{"start":1790653500,"end":1790653560,"minutes":1,"lines":[{"ok":true,"text":"{"ok":false,"text":"{"ok":null,"text":"

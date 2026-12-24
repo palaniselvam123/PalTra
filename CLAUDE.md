@@ -3401,6 +3401,12 @@ spinning top), body and range) / Matched / Call columns
   on the minutes in between it says when the colour candle closes and shows the checks for the last colour's side
   (`colour_lean`, "If a … signal came now"). Pattern / second-candle / executed-volume modes still only quote their
   signal line.
+  **Storage**: `candle_why.db` next to the SMA DB, each note compressed (`pack` / `unpack`, older plain ones still read) with the
+  shared words in `candle_why_words.txt` (never change that file: saved notes cannot be read without it).
+  `candle_why.tidy` (`main._why_tidy_loop`, hourly while NSE is closed, small steps; desk and backtest server) keeps a
+  backtest's notes only for the newest `KEEP_RUNS` (50) runs, starred ones and one that is playing, and compresses the old
+  plain ones once (`PRAGMA user_version` 1): the file had grown to 2.6 GB in 17 days and filled pritra's disk. Live desks'
+  notes stay `LIVE_KEEP_DAYS` (30). SQLite reuses the freed room; the file itself does not shrink.
 - `backend/arm_log.py` – arm log (bookkeeping only): a SQLAlchemy `before_flush` hook writes an `ArmLog` row
   (`config_id` 1 / 2 research / 3-5, symbol, `ARM` / `UNARM`, source chip, PAPER/LIVE) for every change of a
   `BotConfig.trade_symbols` saved through the ORM (Settings, Arm switch, scanner link, copy settings, handoffs, chat /
