@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
+import threading
 import time
 import datetime as dt
 import os
@@ -504,6 +505,7 @@ def boot_engine() -> asyncio.Task | None:
     chop_autos.start_loop(_chop_auto_start)
     _start_bot_scan_loop()
     _start_skip_save_loop()
+    _start_why_tidy_loop()
     scan_arm_runner.start_loop(_scan_arm_scheduled, _scan_arm_can_scan)
     _start_trend_picks_loop()
     if not server_role.is_scanner():
@@ -675,6 +677,7 @@ def _boot_backtest_server() -> asyncio.Task:
     scan_arm_runner.start_loop(_scan_arm_scheduled, _scan_arm_can_scan)
     _start_trend_picks_loop()
     _start_backtest_queue()
+    _start_why_tidy_loop()
     _task = asyncio.create_task(backtest_server.run(import_bot_settings, lambda: replays))
     if backtest_server.auto_resume_on() and replay_mod.cut_short_at_boot:
         global _auto_resume_task
@@ -814,6 +817,8 @@ def stop_engine() -> None:
         logging.getLogger("sma.skiplog").exception("saving the live missed entries failed")
     if _skip_save_task is not None and not _skip_save_task.done():
         _skip_save_task.cancel()
+    if _why_tidy_task is not None and not _why_tidy_task.done():
+        _why_tidy_task.cancel()
     scan_checker.stop("Stopped: the app is shutting down.")
     scan_worker.shutdown()
     lab_worker.shutdown()
@@ -7093,6 +7098,35 @@ async def _skip_save_loop() -> None:
             await asyncio.to_thread(_save_live_skips)
         except Exception:  # noqa: BLE001 - bookkeeping only
             logging.getLogger("sma.skiplog").exception("saving the live missed entries failed")
+
+
+# ---- Candle notes kept small (candle_why.tidy) ---------------------------------------------------------------------------
+_why_tidy_task: asyncio.Task | None = None
+WHY_TIDY_FIRST_SEC = 300
+WHY_TIDY_EVERY_SEC = 3600
+
+
+async def _why_tidy_loop() -> None:
+    """Once an hour while NSE is closed: the notes of older backtests go and old plain notes are compressed, so
+    candle_why.db cannot fill the disk again. Stops by itself when the market opens or the app stops."""
+    over = threading.Event()
+    log_ = logging.getLogger("sma.candlewhy")
+    try:
+        await asyncio.sleep(WHY_TIDY_FIRST_SEC)
+        while True:
+            if not market_is_open():
+                done = await asyncio.to_thread(candle_why.tidy, lambda: not over.is_set() and not market_is_open())
+                if done["dropped"] or done["packed"]:
+                    log_.info("candle notes tidied: %s", done)
+            await asyncio.sleep(WHY_TIDY_EVERY_SEC)
+    finally:
+        over.set()
+
+
+def _start_why_tidy_loop() -> None:
+    global _why_tidy_task
+    if _why_tidy_task is None or _why_tidy_task.done():
+        _why_tidy_task = asyncio.create_task(_why_tidy_loop())
 
 
 def _start_skip_save_loop() -> None:

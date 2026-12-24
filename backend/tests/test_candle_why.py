@@ -195,3 +195,87 @@ async def test_candle_colour_mode_lists_the_entry_checks(tmp_path, monkeypatch):
     between = [n for n in notes if n["state"] == "FLAT" and "closes at" in (n.get("read") or "")]
     missing = [n["head"] for n in between if n.get("checks_side") not in ("LONG", "SHORT") and " Also, " not in n["head"]]
     assert between and not missing, missing[:5]
+
+
+def test_old_backtests_lose_their_notes_and_plain_ones_are_compressed(monkeypatch, tmp_path):
+    """The notes file filled the disk (2.6 GB in 17 days): only the newest, starred and playing runs keep theirs."""
+    import json
+
+    import database
+    from models import ReplayRun
+
+    monkeypatch.setenv("SMA_DATABASE_URL", f"sqlite:///{tmp_path}/runs.db")
+    monkeypatch.setenv("CANDLE_WHY_FILE", str(tmp_path / "why.db"))
+    monkeypatch.setattr(candle_why, "KEEP_RUNS", 2)
+    monkeypatch.setattr(candle_why, "TIDY_ROWS", 3)
+    monkeypatch.setattr(candle_why, "TIDY_PAUSE_SEC", 0)
+    database.reset_engine()
+    database.init_db()
+    with database.session_factory()() as s:
+        for i in range(1, 7):
+            s.add(ReplayRun(
+                id=i, created_at=dt.datetime(2026, 12, 1), start_date="2026-12-01", end_date="2026-12-01",
+                settings=json.dumps({"favorite": True} if i == 2 else {}), status="RUNNING" if i == 3 else "FINISHED",
+            ))
+        s.commit()
+
+    start = int(dt.datetime(2026, 12, 1, 9, 15, tzinfo=IST).timestamp())
+    notes = [{"start": start + 60 * k, "end": start + 60 * (k + 1), "head": f"No order ₹{k}", "lines": []} for k in range(4)]
+    for run in (1, 2, 3, 4, 5, 6, -10):
+        candle_why.save(run, [("TCS", n) for n in notes])
+    # the notes of run 6 and the live desk were saved before compression
+    with candle_why._connect() as con:
+        for run in (6, -10):
+            for n in notes:
+                con.execute("UPDATE candle_why SET data = ? WHERE run_id = ? AND ts = ?", (json.dumps(n), run, n["start"]))
+
+    def read(run):
+        return candle_why.for_run(run, "TCS", start, start + 3600)
+
+    assert read(6) == notes, "plain notes still read"
+    assert candle_why.tidy(lambda: False) == {"runs": 2, "dropped": 0, "packed": 0}, "nothing while the market is open"
+    assert candle_why.tidy() == {"runs": 2, "dropped": 8, "packed": 8}
+    assert read(1) == [] and read(4) == []
+    assert all(read(run) == notes for run in (2, 3, 5, 6, -10))
+    with candle_why._connect() as con:
+        assert {r[0] for r in con.execute("SELECT typeof(data) FROM candle_why")} == {"blob"}
+    assert candle_why.tidy() == {"runs": 0, "dropped": 0, "packed": 0}
+    database.reset_engine()
+
+
+def test_a_failed_read_of_the_runs_deletes_nothing(monkeypatch, tmp_path):
+    monkeypatch.setenv("CANDLE_WHY_FILE", str(tmp_path / "why.db"))
+    start = int(dt.datetime(2026, 12, 1, 9, 15, tzinfo=IST).timestamp())
+    candle_why.save(1, [("TCS", {"start": start, "end": start + 60})])
+
+    def broken():
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(candle_why, "_runs_to_keep", broken)
+    assert candle_why.tidy()["dropped"] == 0
+    assert len(candle_why.for_run(1, "TCS", start, start)) == 1
+
+
+def test_the_shared_words_never_change():
+    """Saved notes are compressed with candle_why_words.txt: another file could not read them back."""
+    import zlib
+
+    assert zlib.adler32(candle_why.WORDS) == 854089090
+
+
+@pytest.mark.asyncio
+async def test_the_tidy_loop_runs_while_the_market_is_closed(monkeypatch):
+    import asyncio
+
+    import main
+
+    calls = []
+    monkeypatch.setattr(main, "WHY_TIDY_FIRST_SEC", 0)
+    monkeypatch.setattr(main, "WHY_TIDY_EVERY_SEC", 0.01)
+    monkeypatch.setattr(main, "market_is_open", lambda: len(calls) >= 2)
+    monkeypatch.setattr(main.candle_why, "tidy", lambda may: calls.append(may) or {"runs": 0, "dropped": 0, "packed": 0})
+    task = asyncio.create_task(main._why_tidy_loop())
+    await asyncio.sleep(0.3)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert len(calls) == 2 and calls[0]() is False, "stops when the market opens or the app stops"
