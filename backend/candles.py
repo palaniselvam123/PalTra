@@ -14,6 +14,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+import session_clock
+
 CANDLE_MINUTES = (1, 2, 3, 5, 10, 15, 30, 60)
 # Sizes that need more 1-minute history than the five days every stock gets (history_days).
 LONG_MINUTES = 30
@@ -124,14 +126,26 @@ def need_of(symbol: str) -> tuple[int, int]:
     return max(d for d, _ in asks.values()), max(b for _, b in asks.values())
 
 
+def _clock():
+    """(UTC offset, session open in seconds after local midnight) of the market being read (session_clock):
+    NSE's fixed 19,800 / 09:15 unless a US read is running. A zone with daylight saving gives None for the offset,
+    worked out per candle by the caller."""
+    s = session_clock.current()
+    if s is session_clock.NSE:
+        return _IST_OFFSET, _SESSION_OPEN
+    return s.fixed_offset, s.open_sec
+
+
 def bucket_start(ts: int, minutes: int) -> int:
     """Start (epoch seconds) of the `minutes` candle holding `ts`, counted from 09:15 IST."""
     if minutes <= 1:
         return int(ts) - int(ts) % 60
     span = minutes * 60
-    local = int(ts) + _IST_OFFSET
-    anchor = local - local % 86400 + _SESSION_OPEN
-    return anchor + ((local - anchor) // span) * span - _IST_OFFSET
+    off, open_sec = _clock()
+    off = off if isinstance(off, int) else session_clock.offset(int(ts))
+    local = int(ts) + off
+    anchor = local - local % 86400 + open_sec
+    return anchor + ((local - anchor) // span) * span - off
 
 
 _F64, _I64 = np.dtype("float64"), np.dtype("int64")
@@ -162,9 +176,12 @@ def resample(frame: pd.DataFrame | None, minutes: int) -> pd.DataFrame | None:
         return frame
     ts = frame["ts"].to_numpy(dtype="int64")
     span = minutes * 60
-    local = ts + _IST_OFFSET
-    anchor = local - local % 86400 + _SESSION_OPEN
-    start = anchor + ((local - anchor) // span) * span - _IST_OFFSET
+    off, open_sec = _clock()
+    if not isinstance(off, int):
+        off = session_clock.offset(ts)
+    local = ts + off
+    anchor = local - local % 86400 + open_sec
+    start = anchor + ((local - anchor) // span) * span - off
     first = np.flatnonzero(np.r_[True, start[1:] != start[:-1]])
     last = np.r_[first[1:] - 1, len(ts) - 1]
     out: dict[str, np.ndarray] = {"ts": start[first]}

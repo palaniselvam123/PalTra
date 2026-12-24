@@ -21,6 +21,7 @@ import { StrategyLab } from "@/components/Scalp/StrategyLab";
 import { ScanHistory } from "@/components/Scalp/ScanHistory";
 import { MostActive } from "@/components/Scalp/MostActive";
 import { ChopScan } from "@/components/Scalp/ChopScan";
+import { TrendMarketSwitch } from "@/components/Scalp/TrendMarketSwitch";
 import { CrossScan } from "@/components/Scalp/CrossScan";
 import { MorningScan } from "@/components/Scalp/MorningScan";
 import { CarryScan } from "@/components/Scalp/CarryScan";
@@ -789,7 +790,10 @@ export default function ScalpPage() {
           <CarryScan armed={armed} arming={arming} onArm={(s) => arm(s, "Carry-over")} onArmMany={(list) => armSeveral(list, "Carry-over")} paused={paused} onStatus={onCarryStatus} />
         </div>
         <div hidden={tab !== "trend"}>
-          <ChopScan armed={armed} arming={arming} onArm={(s) => arm(s, "Trend quality")} onArmMany={(list) => armSeveral(list, "Trend quality")} paused={paused} onStatus={onTrendStatus} />
+          <TrendMarketSwitch
+            nse={<ChopScan armed={armed} arming={arming} onArm={(s) => arm(s, "Trend quality")} onArmMany={(list) => armSeveral(list, "Trend quality")} paused={paused} onStatus={onTrendStatus} />}
+            us={<ChopScan key="us" market="US" armed={armed} arming={arming} onArm={() => undefined} paused={paused} />}
+          />
         </div>
         <div hidden={tab !== "high52"}>
           <High52Scan armed={armed} arming={arming} onArm={(s) => arm(s, "52-week high")} onArmMany={(list) => armSeveral(list, "52-week high")} paused={paused} onStatus={onHigh52Status} />

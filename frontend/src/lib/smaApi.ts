@@ -928,6 +928,19 @@ export type ChopScan = {
   rows: ChopScanRow[];
   /** The server's own re-scan (older servers leave it out). */
   auto?: ChopAuto;
+  /** Which market the scan read: NSE (the Scalp page's scan) or US (Alpaca prices, New York session). */
+  market?: "NSE" | "US";
+};
+
+/** The US Trend quality scan's lists: S&P 100, index funds, the US desk's own stocks. */
+export type UsScanList = "sp100" | "funds" | "desk";
+
+/** The US Trend quality scan (read-only; GET /api/chop-scan/us). */
+export type UsChopScan = ChopScan & {
+  paused?: boolean;
+  us_market?: { open: boolean; et: string; ist: string; trading_day: boolean; close_et: string; close_ist: string; next_open_et: string; next_open_ist: string };
+  lists?: { sp100: number; funds: number; desk: string[] };
+  feed_note?: string;
 };
 
 /** One minute of a desk's open P&L (the Stocks bar's "Open" figure), from the open P&L log. */
@@ -4354,6 +4367,35 @@ export const smaApi = {
       false
     ),
   chopScan: () => request<ChopScan>("/api/chop-scan", undefined, undefined, false),
+  /** Start the US Trend quality scan (read-only; Alpaca's 1-minute bars, New York session; no alert, no arm). */
+  chopScanUsStart: (
+    lists: UsScanList[],
+    symbols: string[],
+    minutes: CrossScanMinutes = 5,
+    force = false,
+    opts: { quiet_min?: number; candles?: ChopCandles; skip_candles?: number; sma_fast?: number; sma_slow?: number; sma_third?: number } = {}
+  ) =>
+    request<UsChopScan>(
+      "/api/chop-scan/us/start",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          lists,
+          symbols,
+          minutes,
+          force,
+          quiet_min: opts.quiet_min ?? 60,
+          candles: opts.candles ?? "NORMAL",
+          skip_candles: opts.skip_candles ?? 0,
+          sma_fast: opts.sma_fast || 9,
+          sma_slow: opts.sma_slow || 21,
+          sma_third: opts.sma_third ?? 0,
+        }),
+      },
+      20000,
+      false
+    ),
+  chopScanUs: () => request<UsChopScan>("/api/chop-scan/us", undefined, undefined, false),
   /** Start the 09:30 morning checklist (read-only; candles only). Returns at once; poll `morningScan`. */
   morningScanStart: (symbols: string[], force = false) =>
     request<MorningScan>("/api/morning-scan/start", { method: "POST", body: JSON.stringify({ symbols, force }) }, 20000, false),
@@ -4377,7 +4419,7 @@ export const smaApi = {
   botScanSettings: (patch: Partial<BotScanSettings>) =>
     request<BotScan>("/api/bot-scan/settings", { method: "PUT", body: JSON.stringify(patch) }, undefined, false),
   /** Stop one running Scalp scan; the last finished rows stay (backend main.scan_stop). */
-  scanStop: (kind: "cross" | "chop" | "morning" | "high52" | "carry" | "turn" | "first") =>
+  scanStop: (kind: "cross" | "chop" | "chopus" | "morning" | "high52" | "carry" | "turn" | "first") =>
     request<{ stopped: boolean; running: boolean }>(`/api/scan-stop/${kind}`, { method: "POST" }, 20000, false),
   /** Start the 52-week high scan (read-only; Groww daily candles). Returns at once; poll `high52Scan`. */
   high52ScanStart: (symbols: string[], force = false) =>

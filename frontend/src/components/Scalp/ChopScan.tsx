@@ -9,7 +9,7 @@ import { lastScanText } from "@/lib/lastScan";
 import { Activity, Loader2, RefreshCw } from "lucide-react";
 import { SmaPick } from "@/components/Scalp/SmaPick";
 import { DESK_SMA, SCAN_SIZES, cleanSma, sizeLabel, sizeShort, sizeWords, type ScanSma } from "@/lib/scanSizes";
-import { smaApi, type ChopAuto, type ChopAutoUpdate, type ChopCandles, type ChopScan as ChopScanData, type ChopPhaseSide, type ChopScanRow, type ChopScore, type ChopTrendCheck, type CrossScanMinutes, type TrendAlerts } from "@/lib/smaApi";
+import { smaApi, type ChopAuto, type ChopAutoUpdate, type ChopCandles, type ChopScan as ChopScanData, type ChopPhaseSide, type ChopScanRow, type ChopScore, type ChopTrendCheck, type CrossScanMinutes, type TrendAlerts, type UsChopScan, type UsScanList } from "@/lib/smaApi";
 import { FilterField, FilterGroup, FilterRow, NumberFilter, SelectFilter, TextFilter, Toggle, matchesText } from "@/components/ui/tableTools";
 import { SortTh, useSort } from "@/components/Terminal/sortable";
 import { Pager, usePaged } from "@/components/ui/pagination";
@@ -53,13 +53,35 @@ type Props = {
   saved?: ChopScanData;
   /** "10:04 IST · Wed, 14 Oct" for a saved scan's title. */
   savedTitle?: string;
+  /** NSE (default) or US stocks: the US card reads Alpaca's prices on the New York session and has no alert, no
+   * arming and no server re-scan (it can scan again by itself while this page is open). */
+  market?: "NSE" | "US";
 };
+
+/** The US card's own choices, kept per browser. */
+const US_STORE = "scalp.trend.us.v1";
+const US_LISTS: readonly [UsScanList, string][] = [
+  ["sp100", "S&P 100 (large US stocks)"],
+  ["funds", "Index funds (SPY, QQQ, DIA, IWM)"],
+  ["desk", "US desk's stocks"],
+];
+const US_EVERY = [0, 5, 10, 15, 30] as const;
+/** The New York open (09:30) of the day holding `ts`, as an epoch second. */
+function nyOpenOf(ts: number): number {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(new Date(ts * 1000));
+  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0) % 24;
+  return ts - (get("hour") * 3600 + get("minute") * 60 + get("second")) + 9.5 * 3600;
+}
+const parseTickers = (text: string) =>
+  Array.from(new Set(text.toUpperCase().split(/[\s,;]+/).map((x) => x.trim()).filter((x) => /^[A-Z][A-Z0-9.\-]{0,9}$/.test(x))));
 
 const fmtGap = (v: number | null | undefined) => (v == null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`);
 
 type SortKey = "symbol" | "ltp" | "score" | "first" | "rank" | "age" | "gap" | "three" | "vsIndex" | "cpr" | "trend" | "phase" | "dayMove" | "buyers" | "crosses" | "since" | "avgGap" | "avgMove" | "speed" | "volume";
 type Col = SortKey | "sizes" | "arm";
 const COLUMNS: readonly Col[] = ["symbol", "ltp", "score", "first", "rank", "age", "gap", "three", "trend", "phase", "dayMove", "vsIndex", "cpr", "buyers", "sizes", "crosses", "since", "avgGap", "avgMove", "speed", "volume", "arm"];
+/** The US card: no first seen, buyers waiting or arming (NSE-only parts). */
+const US_COLUMNS: readonly Col[] = COLUMNS.filter((c) => c !== "first" && c !== "buyers" && c !== "arm");
 
 const SCORE_LABEL: Record<ChopScore, string> = { TRENDING: "Trending", MIXED: "Mixed", CHOPPY: "Choppy" };
 const SCORE_CLASS: Record<ChopScore, string> = {
@@ -137,8 +159,36 @@ function shares(v: number | null | undefined): string {
  * Choppy. Information only: it places no order, and Arm only puts a stock on a
  * bot's Trade list.
  */
-export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onStatus, saved, savedTitle }: Props) {
-  const cols = useColumnOrder<Col>("scalp.cols.trend", COLUMNS);
+export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onStatus, saved, savedTitle, market = "NSE" }: Props) {
+  // The page keys this card by market, so `us` never changes while it is mounted.
+  const us = market === "US" && !saved;
+  const cols = useColumnOrder<Col>(us ? "scalp.cols.trend.us" : "scalp.cols.trend", us ? US_COLUMNS : COLUMNS);
+  const load = useCallback(() => (us ? smaApi.chopScanUs() : smaApi.chopScan()), [us]);
+  const indexName = us ? "SPY" : "Nifty";
+  const money = us ? "$" : "₹";
+  // US: which stocks (lists + typed tickers) and how often the page scans again by itself (0 = off).
+  const [usLists, setUsLists] = useState<UsScanList[]>(["sp100"]);
+  const [usTyped, setUsTyped] = useState("");
+  const [usEvery, setUsEvery] = useState<number>(0);
+  useEffect(() => {
+    if (!us) return;
+    try {
+      const raw = JSON.parse(localStorage.getItem(US_STORE) ?? "{}");
+      if (Array.isArray(raw.lists)) setUsLists(raw.lists.filter((x: unknown) => US_LISTS.some(([k]) => k === x)));
+      if (typeof raw.typed === "string") setUsTyped(raw.typed);
+      if (US_EVERY.includes(raw.every)) setUsEvery(raw.every);
+    } catch {
+      /* private mode */
+    }
+  }, [us]);
+  useEffect(() => {
+    if (!us) return;
+    try {
+      localStorage.setItem(US_STORE, JSON.stringify({ lists: usLists, typed: usTyped, every: usEvery }));
+    } catch {
+      /* private mode */
+    }
+  }, [us, usLists, usTyped, usEvery]);
   const [data, setData] = useState<ChopScanData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [minutes, setMinutes] = useState<CrossScanMinutes>(5);
@@ -242,7 +292,7 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
   }, [saved, lists, armedOnly, quietMin, alertOnQuiet, minSpeed, score, noCrossOn, crossCount, priceMin, priceMax, trendOn, trendDir, trendKind, maxAge, minGap, hideFading]);
 
   useEffect(() => {
-    if (saved) return;
+    if (saved || us) return;
     smaApi
       .trendAlerts()
       .then(setTrendAlert)
@@ -280,6 +330,19 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
       setBusy(true);
       setError(null);
       try {
+        if (us) {
+          setData(
+            await smaApi.chopScanUsStart(usLists, parseTickers(usTyped), minutes, force, {
+              quiet_min: quietMin,
+              candles,
+              skip_candles: skipFirst,
+              sma_fast: scanSma.fast,
+              sma_slow: scanSma.slow,
+              sma_third: scanThird,
+            })
+          );
+          return;
+        }
         const symbols = await resolveScanSymbols(lists, armed.keys());
         setData(
           await smaApi.chopScanStart(symbols, minutes, force, {
@@ -300,12 +363,12 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
         setBusy(false);
       }
     },
-    [minutes, candles, skipFirst, scanSma.fast, scanSma.slow, scanThird, armed, lists, quietMin, alertOnQuiet, priceMin, priceMax]
+    [us, usLists, usTyped, minutes, candles, skipFirst, scanSma.fast, scanSma.slow, scanThird, armed, lists, quietMin, alertOnQuiet, priceMin, priceMax]
   );
 
   // The server re-scans by itself (no browser needed). Tell it the card's choices, so its scans match.
   useEffect(() => {
-    if (!synced || saved) return;
+    if (!synced || saved || us) return;
     const id = setTimeout(() => {
       smaApi
         .chopScanAuto({
@@ -328,7 +391,7 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
         });
     }, 800);
     return () => clearTimeout(id);
-  }, [synced, saved, minutes, candles, skipFirst, sma.fast, sma.slow, scanThird, armedOnly, lists, quietMin, alertOnQuiet, priceMin, priceMax]);
+  }, [synced, saved, us, minutes, candles, skipFirst, sma.fast, sma.slow, scanThird, armedOnly, lists, quietMin, alertOnQuiet, priceMin, priceMax]);
 
   const changeAuto = (change: ChopAutoUpdate) => {
     setError(null);
@@ -340,11 +403,10 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
 
   // While the server's re-scan is on, pick up each new result (and its quiet runners) once a minute.
   useEffect(() => {
-    if (saved || !auto?.on || paused) return;
+    if (saved || us || !auto?.on || paused) return;
     const id = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
-      smaApi
-        .chopScan()
+      load()
         .then((d) => {
           setData(d);
           if (d.auto) setAuto(d.auto);
@@ -387,8 +449,7 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
   useEffect(() => {
     if (saved) return;
     let live = true;
-    smaApi
-      .chopScan()
+    load()
       .then((d) => {
         if (!live) return;
         setData(d);
@@ -408,19 +469,29 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
     return () => {
       live = false;
     };
-  }, [saved]);
+  }, [saved, load]);
+
+  // US: scan again by itself every N minutes while this page is open and the US market is open.
+  const usOpen = !!(data as UsChopScan | null)?.us_market?.open;
+  useEffect(() => {
+    if (!us || !usEvery || paused || !usOpen) return;
+    const id = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void start(true);
+    }, usEvery * 60_000);
+    return () => clearInterval(id);
+  }, [us, usEvery, paused, usOpen, start]);
 
   // While a pass runs, watch its progress.
   useEffect(() => {
     if (!data?.running) return;
     const id = setInterval(() => {
-      smaApi
-        .chopScan()
+      load()
         .then(setData)
         .catch((e: unknown) => setError(e instanceof Error ? e.message : "Lost the scan"));
     }, POLL_MS);
     return () => clearInterval(id);
-  }, [data?.running]);
+  }, [data?.running, load]);
 
   const scannedThisCandle =
     data?.minutes === minutes &&
@@ -462,7 +533,7 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
   // Buyers vs sellers waiting, from the latest Most active scan (the live card only; read-only).
   const [buyers, setBuyers] = useState<{ at: string | null; by: Map<string, ActiveStock> }>({ at: null, by: new Map() });
   useEffect(() => {
-    if (saved) return;
+    if (saved || us) return;
     let live = true;
     api
       .scalpActive({ top: 250 })
@@ -473,9 +544,9 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
     return () => {
       live = false;
     };
-  }, [saved, data?.as_of]);
+  }, [saved, us, data?.as_of]);
   // When each stock first showed up in this list (these filters) in today's saved scans.
-  const firstSeen = useFirstSeen(scannedThisCandle ? data?.as_of : null, data?.minutes, shownRows, passes, "chop", data?.candles ?? "NORMAL", data ? { fast: data.sma_fast, slow: data.sma_slow } : undefined);
+  const firstSeen = useFirstSeen(scannedThisCandle && !us ? data?.as_of : null, data?.minutes, shownRows, passes, "chop", data?.candles ?? "NORMAL", data ? { fast: data.sma_fast, slow: data.sma_slow } : undefined);
   const { sorted: rows, sort, onSort } = useSort<ChopScanRow, SortKey>(filtered, (r, k) => {
     switch (k) {
       case "symbol":
@@ -537,7 +608,7 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
           <Activity size={15} className="text-accentSky" />{" "}
           {saved
             ? `Trend quality — saved scan${savedTitle ? ` · ${savedTitle}` : ""} · ${sizeWords(minutes)} ${candleWords(candles)}candle`
-            : `Trend quality — how choppy each stock has looked today on the ${sizeWords(minutes)} ${candleWords(candles)}candle`}
+            : `Trend quality${us ? " (US stocks)" : ""} — how choppy each stock has looked today on the ${sizeWords(minutes)} ${candleWords(candles)}candle`}
         </h2>
         {!saved && (
         <>
@@ -552,8 +623,8 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
         </button>
         <StopScan
           running={data?.running}
-          stop={() => smaApi.scanStop("chop")}
-          onStopped={() => void smaApi.chopScan().then(setData).catch(() => undefined)}
+          stop={() => smaApi.scanStop(us ? "chopus" : "chop")}
+          onStopped={() => void load().then(setData).catch(() => undefined)}
         />
         </>
         )}
@@ -817,11 +888,11 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
         </FilterGroup>
         <FilterGroup title="Market & levels">
           <SelectFilter
-            label="Against Nifty today"
+            label={`Against ${indexName} today`}
             value={vsIndex}
             onChange={(v) => setVsIndex(v as VsIndexFilter)}
             options={VS_INDEX_OPTIONS}
-            title="The stock's move today minus Nifty's. Stronger than Nifty suits buys, weaker suits sells. Needs a scan that could read Nifty"
+            title={`The stock's move today minus ${indexName}'s. Stronger than ${indexName} suits buys, weaker suits sells. Needs a scan that could read ${indexName}`}
             className="w-48"
           />
           {vsIndex !== "ANY" ? (
@@ -891,7 +962,7 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
             </span>
           </FilterGroup>
         )}
-        {!saved && trendAlert && (
+        {!saved && !us && trendAlert && (
           <FilterGroup title="Trend rank alert">
             <FilterField label="Alert">
               <Toggle
@@ -945,7 +1016,7 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
             )}
           </FilterGroup>
         )}
-        <FilterGroup title={saved ? "Price" : "Price & alert"}>
+        <FilterGroup title={saved || us ? "Price" : "Price & alert"}>
           <NumberFilter
             label="Price from (0 = any)"
             value={priceMin}
@@ -953,7 +1024,7 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
             min={0}
             max={5000}
             step={50}
-            prefix="₹"
+            prefix={money}
             className="w-36"
           />
           <NumberFilter
@@ -963,10 +1034,10 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
             min={0}
             max={5000}
             step={50}
-            prefix="₹"
+            prefix={money}
             className="w-36"
           />
-          {!saved && (
+          {!saved && !us && (
           <NumberFilter
             label="Alert when quiet for ≥"
             value={quietMin}
@@ -978,13 +1049,48 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
             className="w-40"
           />
           )}
-          {!saved && (
+          {!saved && !us && (
           <FilterField label="Quiet runner alert">
             <Toggle label="Telegram" checked={alertOnQuiet} onChange={setAlertOnQuiet} title="Ping the owner on Telegram for a new quiet runner" />
           </FilterField>
           )}
         </FilterGroup>
-        {!saved && (
+        {us && (
+        <FilterGroup title="Scanning US stocks">
+          <FilterField label="Stocks">
+            <span className="flex flex-wrap gap-x-3 gap-y-1">
+              {US_LISTS.map(([k, text]) => (
+                <label key={k} className="inline-flex min-h-9 items-center gap-1.5 text-xs text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={usLists.includes(k)}
+                    onChange={(e) => setUsLists((now) => (e.target.checked ? [...now.filter((x) => x !== k), k] : now.filter((x) => x !== k)))}
+                  />
+                  {text}
+                  {k === "desk" && (data as UsChopScan | null)?.lists?.desk?.length ? ` (${(data as UsChopScan).lists!.desk.length})` : ""}
+                </label>
+              ))}
+            </span>
+          </FilterField>
+          <FilterField label="More tickers">
+            <input
+              value={usTyped}
+              onChange={(e) => setUsTyped(e.target.value)}
+              placeholder="AAPL, MSFT, NVDA"
+              aria-label="More US tickers, separated by commas"
+              className="min-h-9 w-56 rounded-md border border-slate-700 bg-slate-900 px-2 text-xs"
+            />
+          </FilterField>
+          <SelectFilter
+            label="Scan again by itself"
+            value={usEvery}
+            onChange={(v) => setUsEvery(Number(v))}
+            options={US_EVERY.map((m) => ({ value: m, label: m ? `every ${m} min (page open)` : "Off" }))}
+            className="w-48"
+          />
+        </FilterGroup>
+        )}
+        {!saved && !us && (
         <FilterGroup title="Scanning">
           <FilterField label="Stocks">
             <ScanListPicker value={lists} onChange={setLists} />
@@ -1007,7 +1113,8 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
         </FilterGroup>
         )}
       </FilterRow>
-      {auto && !saved ? <AutoLine auto={auto} paused={paused} /> : null}
+      {auto && !saved && !us ? <AutoLine auto={auto} paused={paused} /> : null}
+      {us && <UsLine data={data as UsChopScan | null} />}
       {toast && (
         <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
           <span>🔔 Quiet runner — {toast}</span>
@@ -1029,11 +1136,13 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
               ? "The scan could not read any stock, so there is nothing to show yet."
               : data?.as_of && scannedThisCandle
                 ? "No stock matches these filters. Change Show or clear the stock filter, or press Scan now after the next candle closes."
-                : `${auto?.on ? `The server scans by itself every ${auto.every_min} min while the market is open, or press Scan now.` : "Nothing is scanned until you press Scan now."} A scan reads about 200 stocks one at a time and takes a few minutes${scannedThisCandle || !data?.as_of ? "" : `; the last scan was for the ${sizeWords(data.minutes)} candle (SMA ${data.sma_fast}/${data.sma_slow})`}.`}
+                : us
+                  ? "Nothing is scanned until you press Scan now. US prices come from Alpaca (the free key saved on the US desk page); a scan of the S&P 100 takes about a minute."
+                  : `${auto?.on ? `The server scans by itself every ${auto.every_min} min while the market is open, or press Scan now.` : "Nothing is scanned until you press Scan now."} A scan reads about 200 stocks one at a time and takes a few minutes${scannedThisCandle || !data?.as_of ? "" : `; the last scan was for the ${sizeWords(data.minutes)} candle (SMA ${data.sma_fast}/${data.sma_slow})`}.`}
         </p>
       ) : (
         <div className="overflow-x-auto" ref={paged.anchor}>
-          {onArmMany ? <TickBar ticks={ticks} onArm={onArmMany} /> : null}
+          {onArmMany && !us ? <TickBar ticks={ticks} onArm={onArmMany} /> : null}
           <Pager p={paged} className="mb-2" />
           <ColumnHint moved={cols.moved} onReset={cols.reset} cols={cols} />
           <table className="w-full text-sm">
@@ -1094,12 +1203,12 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
                   ),
                   vsIndex: (
                     <SortTh
-                      label="vs Nifty"
+                      label={`vs ${indexName}`}
                       k="vsIndex"
                       sort={sort}
                       onSort={onSort}
                       num
-                      title="The stock's move today minus Nifty's move today, in % points. Above 0 = stronger than the market, below 0 = weaker"
+                      title={`The stock's move today minus ${indexName}'s move today, in % points. Above 0 = stronger than the market, below 0 = weaker`}
                       drag={cols.dragProps("vsIndex")}
                     />
                   ),
@@ -1210,7 +1319,7 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
             </thead>
             <tbody>
               {paged.shown.map((r) => (
-                <Row key={r.symbol} order={cols.order} row={r} buyer={saved ? null : buyers.by.get(r.symbol) ?? null} rank={ranks.get(r.symbol) ?? null} tick={onArmMany ? <TickCell ticks={ticks} symbol={r.symbol} /> : null} firstAt={firstSeen.get(r.symbol) ?? null} armedOn={armed.get(r.symbol.toUpperCase()) ?? []} arming={arming === r.symbol} onArm={() => onArm(r.symbol)} />
+                <Row key={r.symbol} us={us} order={cols.order} row={r} buyer={saved ? null : buyers.by.get(r.symbol) ?? null} rank={ranks.get(r.symbol) ?? null} tick={onArmMany ? <TickCell ticks={ticks} symbol={r.symbol} /> : null} firstAt={firstSeen.get(r.symbol) ?? null} armedOn={armed.get(r.symbol.toUpperCase()) ?? []} arming={arming === r.symbol} onArm={() => onArm(r.symbol)} />
               ))}
             </tbody>
           </table>
@@ -1231,7 +1340,9 @@ function Row({
   arming,
   onArm,
   buyer,
+  us = false,
 }: {
+  us?: boolean;
   /** The stock's row in the latest Most active scan (buyers vs sellers waiting). */
   buyer: ActiveStock | null;
   order: readonly Col[];
@@ -1248,7 +1359,7 @@ function Row({
       {tick}
       {inOrder(order, {
         symbol: (
-          <td className="py-1.5 font-semibold text-slate-100"><GrowwLink symbol={r.symbol} /></td>
+          <td className="py-1.5 font-semibold text-slate-100">{us ? r.symbol : <GrowwLink symbol={r.symbol} />}</td>
         ),
         ltp: <td className="py-1.5 text-right tabular-nums">{num(r.ltp)}</td>,
         score: (
@@ -1344,9 +1455,9 @@ function Row({
         vsIndex: (
           <td className="py-1.5 text-right tabular-nums text-xs">
             {r.rs_pct == null ? (
-              <span className="text-slate-600" title="Nifty could not be read in this scan">—</span>
+              <span className="text-slate-600" title={`${us ? "SPY" : "Nifty"} could not be read in this scan`}>—</span>
             ) : (
-              <span className={r.rs_pct >= 0 ? "text-profit" : "text-loss"} title={`Stock ${fmtGap(r.day_move_pct)} · Nifty ${fmtGap(r.index_move_pct)}`}>
+              <span className={r.rs_pct >= 0 ? "text-profit" : "text-loss"} title={`Stock ${fmtGap(r.day_move_pct)} · ${us ? "SPY" : "Nifty"} ${fmtGap(r.index_move_pct)}`}>
                 {fmtGap(r.rs_pct)}
               </span>
             )}
@@ -1417,7 +1528,7 @@ function Row({
         ),
         phase: (
           <td className="py-1.5">
-            <PhaseCell row={r} />
+            <PhaseCell row={r} us={us} />
           </td>
         ),
         dayMove: (
@@ -1598,21 +1709,24 @@ const PHASE_LOOK: Record<ChopPhaseSide, { label: string; chip: string; bar: stri
   CHOP: { label: "Choppy", chip: "bg-slate-500/10 text-slate-400 ring-slate-600/40", bar: "bg-slate-600/60" },
 };
 const SESSION_MIN = 375; // 09:15 to 15:30 IST
+const US_SESSION_MIN = 390; // 09:30 to 16:00 New York
 /** trend_phases.MIN_RUN: trending candles in a row before a strong phase is named. */
 const PHASE_MIN_RUN = 5;
 
 /** The phase now as a chip, and today's phases as a strip from 09:15 to 15:30. */
-function PhaseCell({ row: r }: { row: ChopScanRow }) {
+function PhaseCell({ row: r, us = false }: { row: ChopScanRow; us?: boolean }) {
   const all = r.phases ?? [];
   if (!r.phase || !all.length) return <span className="text-slate-600">—</span>;
   const look = PHASE_LOOK[r.phase];
   const step = (r.minutes || 5) * 60;
+  const sessionMin = us ? US_SESSION_MIN : SESSION_MIN;
   const dayStart = (() => {
     const first = all[0].start_ts;
+    if (us) return nyOpenOf(first);
     const ist = first + 19_800;
     return ist - (ist % 86_400) + 33_300 - 19_800; // 09:15 IST that day
   })();
-  const pct = (ts: number) => Math.max(0, Math.min(100, ((ts - dayStart) / 60 / SESSION_MIN) * 100));
+  const pct = (ts: number) => Math.max(0, Math.min(100, ((ts - dayStart) / 60 / sessionMin) * 100));
   const move = (m: number | null) => (m == null ? "" : ` ${m >= 0 ? "+" : ""}${m.toFixed(2)}%`);
   const tip = all.map((p) => `${PHASE_LOOK[p.side].label} ${istTime(p.start_ts)}–${istTime(p.end_ts + step)}${move(p.move_pct)}`).join("\n");
   if (r.phase_early) {
@@ -1697,6 +1811,22 @@ function whenText(iso: string) {
 }
 
 /** One line on the server's own re-scan: on/off, how often, when next, or why it did not run. */
+/** The US card's status line: the New York session and where the prices come from. */
+function UsLine({ data }: { data: UsChopScan | null }) {
+  const m = data?.us_market;
+  return (
+    <p className="mb-3 text-xs text-slate-400">
+      {m
+        ? m.open
+          ? `US market open: ${m.et} New York (${m.ist} IST), closes ${m.close_et} New York (${m.close_ist} IST).`
+          : `US market closed: ${m.et} New York (${m.ist} IST). Next open ${m.next_open_et} New York (${m.next_open_ist} IST); a scan now reads the last session.`
+        : "US market hours: 09:30 to 16:00 New York."}{" "}
+      Times in the table are IST. Information only: nothing here arms a bot or places an order.
+      {data?.feed_note ? <span className="block text-slate-500">{data.feed_note}</span> : null}
+    </p>
+  );
+}
+
 function AutoLine({ auto, paused }: { auto: ChopAuto; paused: boolean }) {
   if (!auto.on)
     return <p className="mb-3 text-xs text-slate-500">Auto re-scan is off. Scans run only when you press Scan now.</p>;

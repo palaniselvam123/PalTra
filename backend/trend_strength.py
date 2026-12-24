@@ -42,10 +42,12 @@ from indicators import derive_minute_volume, sma_gap_pct
 
 IST = ZoneInfo("Asia/Kolkata")
 
+import session_clock  # noqa: E402
+
 STRONG_BULLISH = "STRONG_BULLISH"
 STRONG_BEARISH = "STRONG_BEARISH"
 
-MORNING_END = dt.time(10, 0)  # before this, the morning rules
+MORNING_END = dt.time(10, 0)  # before this, the morning rules (NSE; a US read uses session_clock.US.morning_end)
 MIDDAY = "MIDDAY"
 MORNING = "MORNING"
 
@@ -86,12 +88,16 @@ def _f(value) -> float | None:
     return None if pd.isna(out) else out
 
 
+def _morning_end() -> dt.time:
+    return MORNING_END if session_clock.is_nse() else session_clock.current().morning_end
+
+
 def _ist_date(ts: int) -> dt.date:
-    return dt.datetime.fromtimestamp(int(ts), IST).date()
+    return dt.datetime.fromtimestamp(int(ts), session_clock.tz()).date()
 
 
 def _ist_time(ts: int) -> dt.time:
-    return dt.datetime.fromtimestamp(int(ts), IST).time()
+    return dt.datetime.fromtimestamp(int(ts), session_clock.tz()).time()
 
 
 def read(closed: pd.DataFrame, vwap: float | None, now: dt.datetime | None = None, tape: pd.DataFrame | None = None) -> dict:
@@ -101,7 +107,7 @@ def read(closed: pd.DataFrame, vwap: float | None, now: dt.datetime | None = Non
     (with the running session volume) for the morning volume check. Never raises on short data.
     Without `now` the midday rules apply, as before.
     """
-    if now is not None and _ist_time(int(now.timestamp())) < MORNING_END:
+    if now is not None and _ist_time(int(now.timestamp())) < _morning_end():
         return _morning(closed, vwap, now, tape)
     return _midday(closed, vwap)
 
@@ -125,7 +131,7 @@ def _morning(closed: pd.DataFrame, vwap: float | None, now: dt.datetime, tape: p
     empty = _empty(MORNING)
     if closed is None or len(closed) == 0:
         return empty
-    today_date = now.astimezone(IST).date() if now.tzinfo else now.replace(tzinfo=IST).date()
+    today_date = now.astimezone(session_clock.tz()).date() if now.tzinfo else now.replace(tzinfo=session_clock.tz()).date()
     dates = [_ist_date(ts) for ts in closed["ts"]]
     mask = [d == today_date for d in dates]
     today = closed[mask]
@@ -219,11 +225,11 @@ def _opening_rvol(tape: pd.DataFrame | None, now: dt.datetime) -> tuple[float | 
     df = tape.sort_values("ts")
     minute_vol = derive_minute_volume(df)
     ts = df["ts"].astype("int64")
-    local = pd.to_datetime(ts, unit="s", utc=True).dt.tz_convert(IST)
+    local = pd.to_datetime(ts, unit="s", utc=True).dt.tz_convert(session_clock.tz())
     times = local.dt.time
-    today_date = now.astimezone(IST).date() if now.tzinfo else now.replace(tzinfo=IST).date()
-    now_time = (now.astimezone(IST) if now.tzinfo else now.replace(tzinfo=IST)).time()
-    in_span = (times >= dt.time(9, 15)) & (times <= now_time)
+    today_date = now.astimezone(session_clock.tz()).date() if now.tzinfo else now.replace(tzinfo=session_clock.tz()).date()
+    now_time = (now.astimezone(session_clock.tz()) if now.tzinfo else now.replace(tzinfo=session_clock.tz())).time()
+    in_span = (times >= session_clock.current().open) & (times <= now_time)
     sessions = local.dt.date
     today_sum = minute_vol[in_span & (sessions == today_date)].dropna()
     if today_sum.empty:

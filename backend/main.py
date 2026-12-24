@@ -94,6 +94,8 @@ import arm_log
 import handoff_log
 import chop_auto
 import chop_scan
+import session_clock
+import us_tape
 import cross_scan
 import high52
 import morning_scan
@@ -222,6 +224,8 @@ from strategy_engine import (
 engine = StrategyEngine()
 cross_scanner = CrossScanner()
 chop_scanner = ChopScanner()
+# The Trend quality card's US twin (read-only; New York session, Alpaca prices, SPY as the market). No alert, no arm.
+us_chop_scanner = ChopScanner(session=session_clock.US, index_symbol="SPY")
 # The Scalp page's 09:30 Morning tab: five opening checks per stock (morning_scan.py).
 morning_scanner = morning_scan.MorningScanner()
 first_candle_scanner = first_candles.FirstCandleScanner()
@@ -655,7 +659,7 @@ def _boot_backtest_server() -> asyncio.Task:
         logging.getLogger("sma.backtest").exception("boot note not written")
     # A scan pass (on demand, its own Groww login) keeps the machine awake like a playing replay.
     backtest_server.add_busy_check(
-        lambda: any(s.snapshot().get("running") for s in (cross_scanner, chop_scanner, morning_scanner, high52_scanner, carry_scanner, turn_scanner, first_candle_scanner))
+        lambda: any(s.snapshot().get("running") for s in (cross_scanner, chop_scanner, us_chop_scanner, morning_scanner, high52_scanner, carry_scanner, turn_scanner, first_candle_scanner))
     )
     backtest_server.add_busy_check(lambda: scan_arm_runner.busy)
     backtest_server.add_busy_check(lambda: regime_study.study().running)
@@ -5851,6 +5855,7 @@ async def scans_pause(body: ScanPause):
     if _scans_paused:
         cross_scanner.stop("Stopped: scans are paused.")
         chop_scanner.stop("Stopped: scans are paused.")
+        us_chop_scanner.stop("Stopped: scans are paused.")
         morning_scanner.stop("Stopped: scans are paused.")
         high52_scanner.stop("Stopped: scans are paused.")
         carry_scanner.stop("Stopped: scans are paused.")
@@ -5867,6 +5872,7 @@ async def scan_stop(kind: str):
     scanners = {
         "cross": cross_scanner,
         "chop": chop_scanner,
+        "chopus": us_chop_scanner,
         "morning": morning_scanner,
         "high52": high52_scanner,
         "carry": carry_scanner,
@@ -6138,6 +6144,107 @@ async def chop_scan_auto(body: ChopAutoUpdate):
             raise HTTPException(400, str(exc)) from exc
     chop_autos.update(**body.model_dump())
     return chop_autos.snapshot()
+
+
+class UsChopScanStart(BaseModel):
+    """The US Trend quality scan (read-only). Stocks: the ticked lists (`sp100`, `funds`, `desk`) plus typed tickers."""
+
+    lists: list[Literal["sp100", "funds", "desk"]] = Field(default_factory=list)
+    symbols: list[str] = Field(default_factory=list, max_length=us_tape.MAX_STOCKS)
+    minutes: Literal[1, 2, 3, 5, 10, 15, 30, 60] = 5
+    sma_fast: int = Field(default=9, ge=cross_scan.SMA_MIN, le=cross_scan.SMA_MAX)
+    sma_slow: int = Field(default=21, ge=cross_scan.SMA_MIN, le=cross_scan.SMA_MAX)
+    sma_third: int = Field(default=0, ge=0, le=cross_scan.SMA_MAX)
+    quiet_min: int = Field(default=chop_scan.QUIET_MIN_DEFAULT, ge=1, le=390)
+    candles: Literal["NORMAL", "COLOUR", "HA"] = "NORMAL"
+    skip_candles: int = Field(default=0, ge=0, le=chop_scan.MAX_SKIP_CANDLES)
+    force: bool = False
+
+
+def _us_chop_job(fast: int, slow: int, minutes: int, quiet_min: int, candles: str, skip: int, third: int):
+    """One US stock's Trend quality row: its Alpaca tape (day cache) read with the New York session, in a thread."""
+
+    async def job(symbol: str, start: dt.datetime, end: dt.datetime):
+        # `end` is the pass's clock in New York time (the scanner's `now` without its zone).
+        now = end.replace(tzinfo=session_clock.US.tz) if end.tzinfo is None else end.astimezone(session_clock.US.tz)
+        tape = await us_tape.reader.tape(symbol, start.date(), now.date())
+
+        def read():
+            frame, wide = chop_scan.scan_frames(tape, minutes, slow, now)
+            on_ha, by_colour = chop_scan.read_flags(candles)
+            return chop_scan.analyze(
+                frame, fast, slow, minutes, now, symbol=symbol, quiet_min=quiet_min,
+                ha=on_ha, colour=by_colour, skip=skip, wide=wide, third=third,
+            )
+
+        with session_clock.use(session_clock.US):
+            return await asyncio.to_thread(read)
+
+    return job
+
+
+async def _us_index_fetch(symbol: str, start: dt.datetime, end: dt.datetime):
+    return await us_tape.reader.tape(symbol, start.date(), dt.datetime.now(session_clock.US.tz).date())
+
+
+async def _us_desk_symbols() -> list[str]:
+    try:
+        from app.services.us_desk import parse_symbols, us_desk
+
+        return parse_symbols((await us_desk.config()).symbols)
+    except Exception:  # noqa: BLE001 - no desk in this process
+        return []
+
+
+@app.post("/api/chop-scan/us/start")
+async def us_chop_scan_start(body: UsChopScanStart):
+    """Start the US Trend quality scan (read-only: Alpaca's 1-minute bars, no order, no alert, no arm).
+
+    The same reads as the NSE card on the New York session (09:30-16:00, early closes included). Poll
+    GET /api/chop-scan/us."""
+    _refuse_when_paused()
+    names = us_tape.universe(body.lists, body.symbols, await _us_desk_symbols() if "desk" in body.lists else None)
+    if not names:
+        raise HTTPException(400, "Pick a US stock list or type some tickers (for example AAPL, MSFT).")
+    try:
+        fast, slow = cross_scan.pick_smas(body.sma_fast, body.sma_slow, 9, 21)
+        third = chop_scan.pick_third(body.sma_third, slow, fast)
+        await us_tape.reader.client()  # no key: say so at once, not once per stock
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except us_tape.NoKey as exc:
+        raise HTTPException(409, str(exc)) from exc
+    try:
+        return us_chop_scanner.start(
+            names,
+            _us_index_fetch,
+            minutes=body.minutes,
+            sma_fast=fast,
+            sma_slow=slow,
+            quiet_min=body.quiet_min,
+            force=body.force,
+            job=_us_chop_job(fast, slow, body.minutes, body.quiet_min, body.candles,
+                             chop_scan.skip_minutes(body.skip_candles, body.minutes), third),
+            candles=body.candles,
+            skip_candles=body.skip_candles,
+            sma_third=third,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/chop-scan/us")
+async def us_chop_scan_status():
+    """The last US Trend quality pass, the US market's state and the stock lists the card can tick."""
+    from app.services import us_market
+
+    return {
+        **us_chop_scanner.snapshot(),
+        "paused": _scans_paused,
+        "us_market": us_market.status(),
+        "lists": {"sp100": len(us_tape.SP100), "funds": len(us_tape.INDEX_FUNDS), "desk": await _us_desk_symbols()},
+        "feed_note": us_tape.FEED_NOTE,
+    }
 
 
 @app.get("/api/chop-scan")

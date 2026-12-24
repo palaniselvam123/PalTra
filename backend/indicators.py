@@ -124,6 +124,23 @@ def sma_gap_pct(fast: float, slow: float) -> float | None:
 _IST_SECONDS = 19800  # IST = UTC + 5:30
 
 
+def _session_offset(ts):
+    """Seconds to the session's wall clock: IST's fixed 19,800, or a US read's New York offset (session_clock)."""
+    import session_clock
+
+    if session_clock.is_nse():
+        return _IST_SECONDS
+    clean = np.nan_to_num(np.asarray(ts, dtype="float64")).astype("int64")
+    return session_clock.offset(clean).astype("float64")
+
+
+def _session_dates(ts: pd.Series) -> pd.Series:
+    """The session's calendar date of each epoch second (IST, or New York time during a US read)."""
+    import session_clock
+
+    return pd.to_datetime(ts, unit="s", utc=True).dt.tz_convert(session_clock.tz()).dt.date
+
+
 def derive_minute_volume(df: pd.DataFrame) -> pd.Series:
     """Shares traded in each candle, from Groww's cumulative session volume.
 
@@ -152,7 +169,7 @@ def derive_minute_volume(df: pd.DataFrame) -> pd.Series:
     ts_sorted = ts_all[pos]
     # The IST calendar day as a whole number (IST has no daylight saving): no per-row timezone conversion.
     with np.errstate(invalid="ignore"):
-        day_sorted = np.floor((ts_sorted + _IST_SECONDS) / 86400.0)
+        day_sorted = np.floor((ts_sorted + _session_offset(ts_sorted)) / 86400.0)
     work_rows = zip(df.index[pos].tolist(), ts_sorted.tolist(), vol_all[pos].tolist(), day_sorted.tolist())
 
     prev_cum: float | None = None
@@ -556,7 +573,7 @@ def _session_vwap(closed: pd.DataFrame) -> float | None:
         vol = derive_minute_volume(closed)
     mask = vol.notna()
     if "ts" in closed.columns:
-        dates = pd.to_datetime(closed["ts"], unit="s", utc=True).dt.tz_convert("Asia/Kolkata").dt.date
+        dates = _session_dates(closed["ts"])
         mask = mask & (dates == dates.iloc[-1])
     typical = typical[mask]
     vol = vol[mask]
@@ -580,7 +597,7 @@ def session_vwap_series(df: pd.DataFrame) -> pd.Series:
         vol = derive_minute_volume(df)
     weight = vol.where(vol.notna(), 0.0)
     if "ts" in df.columns:
-        session = pd.to_datetime(df["ts"], unit="s", utc=True).dt.tz_convert("Asia/Kolkata").dt.date
+        session = _session_dates(df["ts"])
     else:
         session = pd.Series(0, index=df.index)
     num = (typical.where(vol.notna(), 0.0) * weight).groupby(session).cumsum()
