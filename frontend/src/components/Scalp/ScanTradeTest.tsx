@@ -6,6 +6,7 @@ import { Loader2, PlayCircle } from "lucide-react";
 import { api, type ActiveHistoryResponse } from "@/lib/api";
 import { replayStartBody, smaApi, type ScanTradeLeg, type ScanTradePick, type ScanTradeResult } from "@/lib/smaApi";
 import { gateBacktest, gateNote } from "@/lib/backtestGate";
+import { ClampedNumber } from "@/components/ui/ClampedNumber";
 
 /**
  * "Trade a saved scan" on the Most active card (backend/scan_trade_test.py): one saved scan gives the day, the time
@@ -148,7 +149,7 @@ export function ScanTradeTestView() {
           <label className="flex flex-col gap-1" title="Buyers at least this share: buy. Sellers at least this share: sell short.">
             Share at least
             <span className="flex items-center gap-1">
-              <input type="number" min={55} max={95} step={1} value={share} onChange={(e) => setShare(Math.min(95, Math.max(55, Number(e.target.value) || 75)))} className={clsx(select, "w-20")} />%
+              <ClampedNumber min={55} max={95} step={1} value={share} onValue={setShare} className={clsx(select, "w-20")} />%
             </span>
           </label>
         ) : null}

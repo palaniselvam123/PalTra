@@ -6,6 +6,7 @@ import { Loader2, RefreshCw } from "lucide-react";
 import { api, type PressureAfter, type PressureTest } from "@/lib/api";
 import { PressureDayView } from "@/components/Scalp/PressureDay";
 import { WaitAgreement } from "@/components/Scalp/WaitAgreement";
+import { ClampedNumber } from "@/components/ui/ClampedNumber";
 
 /**
  * Buyers / sellers test on the Most active card (backend/pressure_study.py): each time buyers or sellers reached the
@@ -73,7 +74,7 @@ export function PressureTestView() {
         <label className="flex flex-col gap-1">
           Buyers / sellers at least
           <span className="flex items-center gap-1">
-            <input type="number" min={55} max={95} step={1} value={share} onChange={(e) => setShare(Math.min(95, Math.max(55, Number(e.target.value) || 75)))} className={clsx(select, "w-20")} />%
+            <ClampedNumber min={55} max={95} step={1} value={share} onValue={setShare} className={clsx(select, "w-20")} />%
           </span>
         </label>
         <label className="flex flex-col gap-1">

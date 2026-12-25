@@ -7,6 +7,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, CalendarClock, Loader2, Newspaper, Sea
 import { api, type NewsDayRow, type PressureDay, type PressureDayRow } from "@/lib/api";
 import { smaApi, type HoldTestResult, type HoldTestRow } from "@/lib/smaApi";
 import { GrowwLink } from "@/components/ui/growwLink";
+import { ClampedNumber } from "@/components/ui/ClampedNumber";
 
 /**
  * Day list of the buyers / sellers idea (backend/pressure_study.reached): every stock that reached the typed share
@@ -345,7 +346,7 @@ export function PressureDayView() {
         <label className="flex flex-col gap-1">
           Buyers / sellers at least
           <span className="flex items-center gap-1">
-            <input type="number" min={50} max={99} step={1} value={share} onChange={(e) => setShare(Math.min(99, Math.max(50, Number(e.target.value) || 75)))} className={clsx(select, "w-20")} />%
+            <ClampedNumber min={50} max={99} step={1} value={share} onValue={setShare} className={clsx(select, "w-20")} />%
           </span>
         </label>
         <label className="flex flex-col gap-1">
