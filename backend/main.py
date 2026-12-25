@@ -8358,6 +8358,8 @@ class StrategyLabChoice(BaseModel):
     trade_loss_rs: float = Field(default=0, ge=0, le=trade_loss_mod.MAX_RS)
     #: Wait for a Fibonacci pullback (fibonacci.py): trades enter at the level instead of the next open.
     fib_pull: bool = False
+    #: Hold a buy for N trading days (delivery) instead of the same-day square-off (strategy_lab.HOLD_DAYS); 0 = intraday.
+    hold_days: int = Field(default=0, ge=0, le=strategy_lab.HOLD_MAX)
 
 
 def _lab_saved_or_404(job_id: str) -> dict:
@@ -8411,6 +8413,8 @@ def _lab_rules() -> dict:
         "stops": [{"name": k, "label": strategy_lab.STOP_LABELS[k]} for k in strategy_lab.STOPS],
         "targets": [{"name": k, "label": v} for k, v in strategy_lab.TARGETS.items()],
         "pulls": [{"name": k, "label": v} for k, v in strategy_lab.PULLS.items()],
+        # Hold a buy for N trading days (delivery) instead of the same-day square-off; 0 = intraday.
+        "holds": [{"name": str(k), "label": v} for k, v in strategy_lab.HOLD_LABELS.items()],
         "numbers": strategy_lab.NUMBER_FIELDS,
         "sources": [{"name": k, "label": v} for k, v in strategy_lab.ENTRY_SOURCES.items()],
         "stack_gaps": list(strategy_lab.STACK_GAPS),

@@ -68,6 +68,33 @@ def calculate_charges(buy_price: float, sell_price: float, qty: int) -> dict:
     }
 
 
+#: Delivery (CNC) charges, for the Strategy lab's "hold for N days" (a trade carried overnight is a delivery trade):
+#: STT 0.1 % on both legs, stamp duty 0.015 % on the buy, the depository's charge on the sell day.
+DELIVERY_STT_PCT = 0.001
+DELIVERY_STAMP_PCT = 0.00015
+DP_CHARGE = 13.5
+
+
+def delivery_charges(buy_price: float, sell_price: float, qty: int) -> dict:
+    """A delivery round trip's charges (same brokerage, exchange and SEBI fees as intraday; delivery STT, stamp and the
+    DP charge, GST on brokerage + exchange + SEBI + DP)."""
+    qty = int(qty)
+    buy_turnover = float(buy_price) * qty
+    sell_turnover = float(sell_price) * qty
+    total_turnover = buy_turnover + sell_turnover
+    brokerage = leg_brokerage(buy_turnover) + leg_brokerage(sell_turnover)
+    stt = DELIVERY_STT_PCT * total_turnover
+    exchange_charge = EXCHANGE_PCT * total_turnover
+    sebi_fee = 0.000001 * total_turnover
+    stamp_duty = DELIVERY_STAMP_PCT * buy_turnover
+    dp = DP_CHARGE if sell_turnover > 0 else 0.0
+    gst = 0.18 * (brokerage + exchange_charge + sebi_fee + dp)
+    total = brokerage + stt + exchange_charge + sebi_fee + stamp_duty + dp + gst
+    return {"brokerage": brokerage, "stt": stt, "exchange_charge": exchange_charge, "sebi_fee": sebi_fee,
+            "stamp_duty": stamp_duty, "dp_charge": dp, "gst": gst, "total_charges": total,
+            "net_pnl": (float(sell_price) - float(buy_price)) * qty - total}
+
+
 def legs_for(direction: str, entry_price: float, exit_price: float) -> tuple[float, float]:
     """Return (buy_price, sell_price) for a closed long or short."""
     if direction == "LONG":

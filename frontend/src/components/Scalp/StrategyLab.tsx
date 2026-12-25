@@ -50,7 +50,7 @@ const TIMES = [
   ...Array.from({ length: 15 }, (_, k) => 9 * 60 + 20 + k * 5),
   ...Array.from({ length: 20 }, (_, k) => 10 * 60 + 45 + k * 15),
 ].map((m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`);
-const EMPTY: StrategyLabChoice = { entries: [], exits: ["cross"], stop: "ATR", targets: [], entry_from: "09:20", entry_to: "15:30", qty: 0, symbols: [], margin_pct: 20, source: "CROSS", stack_gap: 0.05, stack_fresh: 0, trade_loss_rs: 0, fib_pull: false };
+const EMPTY: StrategyLabChoice = { entries: [], exits: ["cross"], stop: "ATR", targets: [], entry_from: "09:20", entry_to: "15:30", qty: 0, symbols: [], margin_pct: 20, source: "CROSS", stack_gap: 0.05, stack_fresh: 0, trade_loss_rs: 0, fib_pull: false, hold_days: 0 };
 const STACK_GAPS = [0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5];
 /** Sent as the stock list when every stock is unticked: matches no stock, so nothing is traded. */
 const NO_STOCK = "-";
@@ -76,8 +76,8 @@ function lastNyWeekdays(n: number): string[] {
 }
 
 const sameChoice = (a: StrategyLabChoice, b: StrategyLabChoice) =>
-  JSON.stringify([a.entries, a.exits, a.stop, a.targets, a.entry_from, a.entry_to, a.qty, a.symbols ?? [], a.margin_pct ?? 20, a.source ?? "CROSS", a.stack_gap ?? 0.05, a.stack_fresh ?? 0, a.trade_loss_rs ?? 0, a.stack_widen ?? null, Boolean(a.fib_pull)]) ===
-  JSON.stringify([b.entries, b.exits, b.stop, b.targets, b.entry_from, b.entry_to, b.qty, b.symbols ?? [], b.margin_pct ?? 20, b.source ?? "CROSS", b.stack_gap ?? 0.05, b.stack_fresh ?? 0, b.trade_loss_rs ?? 0, b.stack_widen ?? null, Boolean(b.fib_pull)]);
+  JSON.stringify([a.entries, a.exits, a.stop, a.targets, a.entry_from, a.entry_to, a.qty, a.symbols ?? [], a.margin_pct ?? 20, a.source ?? "CROSS", a.stack_gap ?? 0.05, a.stack_fresh ?? 0, a.trade_loss_rs ?? 0, a.stack_widen ?? null, Boolean(a.fib_pull), a.hold_days ?? 0]) ===
+  JSON.stringify([b.entries, b.exits, b.stop, b.targets, b.entry_from, b.entry_to, b.qty, b.symbols ?? [], b.margin_pct ?? 20, b.source ?? "CROSS", b.stack_gap ?? 0.05, b.stack_fresh ?? 0, b.trade_loss_rs ?? 0, b.stack_widen ?? null, Boolean(b.fib_pull), b.hold_days ?? 0]);
 
 const hhmm = (ts: number) => labTime(ts);
 
@@ -807,6 +807,7 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
                   <span className="ml-1 text-slate-500">0 = off</span>
                   {missingRules.has("loss_limit") ? <span className="block text-amber-300/90">read the days again to test it</span> : null}
                 </label>
+                <HoldPick choice={choice} rules={rules} missing={missingRules.has("hold")} onChange={change} />
               </div>
               <div>
                 <div className="mb-1 font-semibold text-slate-200">Targets</div>
@@ -1086,9 +1087,56 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
   );
 }
 
+/** Hold a buy for N trading days (delivery) instead of squaring it off the same day (backend strategy_lab HOLD_DAYS). */
+function HoldPick({
+  choice,
+  rules,
+  missing,
+  onChange,
+}: {
+  choice: StrategyLabChoice;
+  rules: StrategyLabRules;
+  missing: boolean;
+  onChange: (c: StrategyLabChoice) => void;
+}) {
+  const holds = rules.holds ?? [];
+  if (!holds.length) return null;
+  const n = choice.hold_days ?? 0;
+  return (
+    <label
+      className="mt-3 block text-slate-300"
+      title="Delivery instead of intraday: a buy that nothing closed by the square-off is kept and sold at the close of the Nth trading day after its entry day, unless the ATR stop from the entry (with a stop picked) or the opposite SMA cross (with the SMA cross exit ticked) comes first. On the entry day every ticked exit, stop and target still works. Sells are never held (a cash short cannot be carried overnight). A held buy pays delivery charges and blocks its whole value, not the intraday margin. Its P&L counts on its entry day. The bots and backtests still square off the same day: this is for testing the idea."
+    >
+      <span className="flex items-center gap-1 font-semibold text-slate-200">
+        Hold for <NewTag id="lab-hold-days" />
+      </span>
+      <select
+        value={String(n)}
+        disabled={missing && !n}
+        onChange={(e) => onChange({ ...choice, hold_days: Number(e.target.value) || 0 })}
+        className={"mt-0.5 w-full rounded border border-slate-700 bg-base px-1.5 py-1 text-xs text-slate-200"}
+        aria-label="Hold for"
+      >
+        {holds.map((h) => (
+          <option key={h.name} value={h.name}>
+            {h.label}
+          </option>
+        ))}
+      </select>
+      {missing ? (
+        <span className="block text-amber-300/90">read the days again to test it</span>
+      ) : n ? (
+        <span className="mt-0.5 block text-slate-500">
+          Buys only, sold at the day&apos;s close; the stop overnight is the ATR stop from the entry. Lab only: the bots still square off the same day.
+        </span>
+      ) : null}
+    </label>
+  );
+}
+
 function ruleLabel(rules: StrategyLabRules, kind: string, name: string): string {
   const list =
-    kind === "entry" ? rules.entries : kind === "exit" ? rules.exits : kind === "target" ? rules.targets : kind === "pull" ? (rules.pulls ?? []) : rules.stops;
+    kind === "entry" ? rules.entries : kind === "exit" ? rules.exits : kind === "target" ? rules.targets : kind === "pull" ? (rules.pulls ?? []) : kind === "hold" ? (rules.holds ?? []) : rules.stops;
   return list.find((r) => r.name === name)?.label ?? name;
 }
 
@@ -1727,9 +1775,13 @@ function TradeTable({ rows, cut }: { rows: StrategyLabResult["trades"] & {}; cut
                   {hhmm(t.entry_ts)} @ {t.entry_price.toFixed(2)}
                 </td>
                 <td className="px-2 py-1 tabular-nums text-slate-300">
+                  {t.held_days ? `${new Date(t.exit_ts * 1000).toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: "Asia/Kolkata" })} ` : ""}
                   {hhmm(t.exit_ts)} @ {t.exit_price.toFixed(2)}
                 </td>
-                <td className="px-2 py-1 text-slate-400">{t.reason}</td>
+                <td className="px-2 py-1 text-slate-400">
+                  {t.reason}
+                  {t.held_days ? <span className="ml-1 text-amber-300">· held {t.held_days} day{t.held_days > 1 ? "s" : ""}</span> : null}
+                </td>
                 <td className="px-2 py-1 text-right tabular-nums text-slate-300">{t.qty}</td>
                 <td className={clsx("px-2 py-1 text-right tabular-nums", t.gross >= 0 ? "text-emerald-300" : "text-rose-300")}>{money(t.gross, true)}</td>
                 <td className={clsx("px-2 py-1 text-right tabular-nums", t.net >= 0 ? "text-emerald-300" : "text-rose-300")}>{money(t.net, true)}</td>
