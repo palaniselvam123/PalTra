@@ -2,7 +2,9 @@
 
 Alpaca is the US broker behind Groww's US stocks. Its free account gives an API key
 pair that reads US prices: 1-minute bars and the latest trade from the IEX feed
-(`feed=iex`, real time on the free plan; the full-market SIP feed needs a paid plan).
+(`feed=iex`, real time on the free plan). The full-market SIP feed (`feed=sip`) is paid for the newest
+15 minutes; Alpaca's docs say the free plan may read SIP bars older than that, which the read-only US scans
+try first (`us_tape.Reader.feed`), falling back to IEX when the key is refused.
 
 This module only reads. It has **no order endpoint**: the US desk fills its practice
 trades locally (`us_desk.py`), and nothing here can send an order, not even to Alpaca's
@@ -23,12 +25,24 @@ import httpx
 DATA_URL = "https://data.alpaca.markets"
 PAPER_URL = "https://paper-api.alpaca.markets"  # key check only; never a live-trading host
 FEED = "iex"
+SIP = "sip"
+#: How old a SIP bar must be for the free plan (Alpaca: "latest 15 minutes" are paid), with a minute to spare.
+SIP_DELAY = dt.timedelta(minutes=16)
 TIMEOUT = 15.0
 MAX_PAGES = 20
 
 
 class AlpacaError(RuntimeError):
-    """A refusal or failure with a reason the page shows as is."""
+    """A refusal or failure with a reason the page shows as is (`status`: Alpaca's HTTP status, 0 = not reached)."""
+
+    def __init__(self, message: str, status: int = 0):
+        super().__init__(message)
+        self.status = status
+
+    @property
+    def not_permitted(self) -> bool:
+        """The key may not read what was asked (a feed its plan does not cover), not a bad key or an outage."""
+        return self.status in (403, 422)
 
 
 class Keys:
@@ -86,7 +100,7 @@ class AlpacaData:
         except httpx.HTTPError as exc:
             raise AlpacaError(f"Alpaca not reachable: {type(exc).__name__}") from exc
         if resp.status_code != 200:
-            raise AlpacaError(_why(resp))
+            raise AlpacaError(_why(resp), resp.status_code)
         return resp.json()
 
     async def account(self) -> dict:
@@ -94,8 +108,10 @@ class AlpacaData:
         body = await self._get(f"{PAPER_URL}/v2/account", {})
         return {"status": body.get("status"), "currency": body.get("currency"), "account": "paper"}
 
-    async def bars(self, symbols: list[str], start: dt.datetime, end: dt.datetime | None = None) -> dict[str, list[dict]]:
-        """1-minute bars per symbol, oldest first: {ts (epoch s), open, high, low, close, volume}."""
+    async def bars(
+        self, symbols: list[str], start: dt.datetime, end: dt.datetime | None = None, feed: str = FEED
+    ) -> dict[str, list[dict]]:
+        """1-minute bars per symbol, oldest first: {ts (epoch s), open, high, low, close, volume}. `feed` iex | sip."""
         out: dict[str, list[dict]] = {s: [] for s in symbols}
         if not symbols:
             return out
@@ -104,7 +120,7 @@ class AlpacaData:
             "timeframe": "1Min",
             "start": _iso(start),
             "limit": 10000,
-            "feed": FEED,
+            "feed": feed,
             "adjustment": "raw",
             "sort": "asc",
         }

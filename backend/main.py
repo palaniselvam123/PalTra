@@ -6243,7 +6243,8 @@ async def us_chop_scan_status():
         "paused": _scans_paused,
         "us_market": us_market.status(),
         "lists": {"sp100": len(us_tape.SP100), "funds": len(us_tape.INDEX_FUNDS), "desk": await _us_desk_symbols()},
-        "feed_note": us_tape.FEED_NOTE,
+        "feed_note": us_tape.reader.note(),
+        "feed": us_tape.reader.current_feed(),
     }
 
 

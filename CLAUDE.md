@@ -3813,7 +3813,12 @@ spinning top), body and range) / Matched / Call columns
   started with `asyncio.to_thread` inherit it) reads New York days. `us_tape`: lists (`SP100`, `INDEX_FUNDS`, the US desk's
   stocks), `Reader` (Alpaca's 1-minute bars with the US desk's free key, `us_desk.keys()`, paced `CALL_GAP_SEC`; no key =
   `NoKey`), `to_session_frame` (regular session only, volume as a running day total like Groww's), cached in the shared day
-  cache under `US-<SYMBOL>`. IEX-only volume reads low. Terminal `us_chop_scanner` (`ChopScanner(session=US,
+  cache under `US-<FEED>~<SYMBOL>`. **Feed** (`Reader.feed`, once per key, kept 6 h): the key is tried on SIP bars two
+  days old (`alpaca.SIP`; Alpaca's docs say the free plan limits only the latest 15 minutes of SIP); allowed = bars older
+  than `alpaca.SIP_DELAY` (16 min) are whole-market SIP and the newest minutes IEX with their volume scaled by SIP ÷ IEX
+  over the hour before (`scale_ratio`, `_live_tail`; never cached, today is not), so today's volume compares with
+  full-market history; refused (403 / 422, `AlpacaError.not_permitted`) = IEX for everything (volume reads low). A bad
+  key or an outage is raised, not taken as "IEX". `GET /api/chop-scan/us` carries `feed` and `feed_note`. Terminal `us_chop_scanner` (`ChopScanner(session=US,
   index_symbol="SPY")`: no alerts, no quiet / first-seen bookkeeping), `POST /api/chop-scan/us/start` (lists, symbols,
   minutes, SMA periods, third SMA, candles, skip; 409 without a key, refused while scans are paused),
   `GET /api/chop-scan/us` (with `us_market` status and `feed_note`), stop `POST /api/scan-stop/chopus`. UI: the Trend

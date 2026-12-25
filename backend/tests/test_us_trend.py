@@ -188,3 +188,95 @@ def test_us_tape_cache_lives_apart(tmp_path, monkeypatch):
     assert len(tape) == 390 and calls and calls[0][0].tzinfo == ET
     again = asyncio.run(run())
     assert len(again) == 390 and len(calls) == 1  # read from the cache
+
+
+class _FakeAlpaca:
+    """Alpaca's bars per feed: SIP = 20x the IEX volume; `sip_ok` False refuses SIP like a plan without it."""
+
+    def __init__(self, sip_ok: bool = True):
+        self.sip_ok = sip_ok
+        self.calls: list[tuple[str, int, int]] = []
+
+    async def bars(self, symbols, start, end, feed="iex"):
+        from app.services import alpaca
+
+        self.calls.append((feed, int(start.timestamp()), int(end.timestamp())))
+        if feed == "sip" and not self.sip_ok:
+            raise alpaca.AlpacaError("Alpaca refused the key (403): subscription does not permit SIP", 403)
+        first = (int(start.timestamp()) // 60 + 1) * 60
+        rows = []
+        for ts in range(first, int(end.timestamp()) + 1, 60):
+            vol = 100.0 * (20 if feed == "sip" else 1)
+            rows.append({"ts": ts, "open": 10.0, "high": 10.1, "low": 9.9, "close": 10.0, "volume": vol})
+        return {symbols[0]: rows}
+
+
+def _reader(client) -> us_tape.Reader:
+    from app.services import alpaca
+
+    async def keys():
+        return alpaca.Keys("id", "secret", "env")
+
+    return us_tape.Reader(keys_fn=keys, client_fn=lambda _k: client)
+
+
+def test_feed_probe_picks_sip_or_falls_back_to_iex():
+    sip = _reader(_FakeAlpaca(sip_ok=True))
+    assert sip.note() == us_tape.UNKNOWN_NOTE
+    assert asyncio.run(sip.feed()) == "sip" and sip.note() == us_tape.SIP_NOTE
+
+    refused = _reader(_FakeAlpaca(sip_ok=False))
+    assert asyncio.run(refused.feed()) == "iex" and refused.note() == us_tape.FEED_NOTE
+
+
+def test_feed_probe_does_not_hide_a_bad_key():
+    from app.services import alpaca
+
+    class Bad(_FakeAlpaca):
+        async def bars(self, symbols, start, end, feed="iex"):
+            raise alpaca.AlpacaError("Alpaca refused the key (401): bad key", 401)
+
+    reader = _reader(Bad())
+    with pytest.raises(alpaca.AlpacaError):
+        asyncio.run(reader.feed())
+    assert reader.current_feed() is None  # asked again next time
+
+
+def test_sip_fetch_scales_the_newest_iex_minutes_to_the_whole_market(monkeypatch):
+    # Live: 11:00 New York; SIP serves up to 10:44, the rest is IEX scaled by the hour before (20x here).
+    now = dt.datetime(2026, 12, 15, 11, 0, tzinfo=ET)
+
+    class Clock(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz else now.replace(tzinfo=None)
+
+    monkeypatch.setattr(us_tape.dt, "datetime", Clock)
+    client = _FakeAlpaca()
+    reader = _reader(client)
+    frame = asyncio.run(reader.fetch("SIP~AAPL", dt.datetime(2026, 12, 15, 9, 30, tzinfo=ET), now))
+    feeds = [c[0] for c in client.calls]
+    assert feeds == ["sip", "iex"]
+    per_minute = frame["volume"].diff().dropna()
+    assert len(frame) == 90  # 09:31 .. 11:00
+    assert (per_minute == 2000.0).all()  # every minute reads like the whole market, IEX tail included
+
+
+def test_tape_cache_is_kept_apart_per_feed(tmp_path, monkeypatch):
+    import strategy_lab
+
+    monkeypatch.setenv("STRATEGY_LAB_DIR", str(tmp_path))
+    day = dt.date(2026, 12, 14)
+    for ok, folder in ((True, "US-SIP~AAPL"), (False, "US-IEX~AAPL")):
+        reader = _reader(_FakeAlpaca(sip_ok=ok))
+        asyncio.run(reader.tape("AAPL", day, day))
+        with session_clock.use(session_clock.US):
+            path = strategy_lab._cache_file(f"{reader.current_feed().upper()}~AAPL", day)
+        assert path.parent.name == folder and path.exists()
+
+
+def test_scale_ratio_needs_both_feeds():
+    sip = [{"ts": 60, "volume": 400.0}, {"ts": 120, "volume": 600.0}]
+    iex = [{"ts": 60, "volume": 20.0}, {"ts": 120, "volume": 30.0}, {"ts": 180, "volume": 99.0}]
+    assert us_tape.scale_ratio(sip, iex, 0, 200) == 20.0
+    assert us_tape.scale_ratio([], iex, 0, 200) is None

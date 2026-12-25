@@ -1,9 +1,17 @@
 """US stocks' 1-minute candles for the read-only US scans and research (Trend quality, Strategy lab).
 
-Prices come from Alpaca's market data (`app.services.alpaca`, the free IEX feed, read-only), with the key the US
-practice desk already uses (saved on the /us page, or `ALPACA_API_KEY_ID` / `ALPACA_API_SECRET_KEY`). Only the
-regular session (09:30 to the close, New York time) is kept, and each day's volume is turned into a running session
-total, the shape Groww's candles have, so `indicators.derive_minute_volume` and every reader work unchanged.
+Prices come from Alpaca's market data (`app.services.alpaca`, read-only), with the key the US practice desk
+already uses (saved on the /us page, or `ALPACA_API_KEY_ID` / `ALPACA_API_SECRET_KEY`). Only the regular session
+(09:30 to the close, New York time) is kept, and each day's volume is turned into a running session total, the shape
+Groww's candles have, so `indicators.derive_minute_volume` and every reader work unchanged.
+
+**Which feed** (`Reader.feed`, asked once per key and kept `FEED_RECHECK_SEC`): Alpaca's docs say the free plan
+limits only the latest 15 minutes of the full-market SIP feed, so the key is tried on SIP bars of a few days ago
+(`probe`). Allowed: every bar older than `alpaca.SIP_DELAY` is SIP (whole-market volume); the newest minutes, which
+only IEX serves free, are IEX bars whose volume is scaled by the SIP / IEX ratio of the hour before (`_live_tail`),
+so today's running total still compares with full-market history (an estimate for those minutes only, never
+cached: the day cache keeps days before today). Refused (403 / 422): IEX for everything, as before. The day cache is
+kept apart per feed (`SIP~<ticker>` / `IEX~<ticker>`), so the two kinds of volume never mix in one history.
 
 Days are read through `strategy_lab.load_tape` inside `session_clock.use(session_clock.US)`, so past days are kept in
 the same day cache under `US-<ticker>` and only new days are downloaded.
@@ -24,6 +32,17 @@ import session_clock
 #: The free IEX feed reports only that exchange's trades: volume is a few % of the whole market's, so volume vs
 #: usual still compares like with like, but shares and money traded read low.
 FEED_NOTE = "US volume is the IEX exchange's share only (Alpaca's free feed), so shares traded read low."
+SIP_NOTE = (
+    "US volume is the whole market's (Alpaca's SIP feed). The newest 15 minutes come from IEX, scaled to the "
+    "whole market by the hour before, so their volume is an estimate."
+)
+UNKNOWN_NOTE = "US feed not checked yet: the first scan tries the whole-market (SIP) feed, else IEX."
+#: Seconds the probe's answer is kept (a plan change is noticed within this).
+FEED_RECHECK_SEC = 6 * 3600
+#: Minutes of overlap (both feeds) used to scale the newest IEX minutes to the whole market.
+SCALE_MINUTES = 60
+#: Cache names: the feed goes in front of the ticker (`~` never appears in a ticker).
+_SEP = "~"
 
 #: Large US stocks (S&P 100 members, December 2026 copy). Edit when the index changes.
 SP100 = (
@@ -102,6 +121,9 @@ class Reader:
         self._sig = None
         self._gate = asyncio.Lock()
         self._last = 0.0
+        self._feed: str | None = None
+        self._feed_at = 0.0
+        self._ratios: dict[str, float] = {}
 
     async def _keys(self):
         if self._keys_fn is not None:
@@ -125,28 +147,104 @@ class Reader:
 
                 self._client = alpaca.AlpacaData(keys)
             self._sig = sig
+            self._feed = None  # a new key: ask which feed it may read
         return self._client
 
-    async def fetch(self, symbol: str, start: dt.datetime, end: dt.datetime) -> pd.DataFrame:
-        """`strategy_lab.load_tape`'s download: one stock's bars from `start` to `end` (aware, or New York time)."""
-        client = await self.client()
-        zone = session_clock.US.tz
-        start = start if start.tzinfo else start.replace(tzinfo=zone)
-        end = end if end.tzinfo else end.replace(tzinfo=zone)
+    async def _pace(self) -> None:
         async with self._gate:
             wait = CALL_GAP_SEC - (time.monotonic() - self._last)
             if wait > 0:
                 await asyncio.sleep(wait)
             self._last = time.monotonic()
-        got = await client.bars([symbol], start.astimezone(dt.timezone.utc), end.astimezone(dt.timezone.utc))
-        return to_session_frame(got.get(symbol) or [])
+
+    async def _bars(self, client, symbol: str, start: dt.datetime, end: dt.datetime, feed: str) -> list[dict]:
+        await self._pace()
+        got = await client.bars([symbol], start.astimezone(dt.timezone.utc), end.astimezone(dt.timezone.utc), feed=feed)
+        return list(got.get(symbol) or [])
+
+    async def feed(self) -> str:
+        """`sip` when this key may read full-market bars older than 15 minutes, else `iex` (kept FEED_RECHECK_SEC)."""
+        client = await self.client()
+        if self._feed is not None and time.monotonic() - self._feed_at < FEED_RECHECK_SEC:
+            return self._feed
+        from app.services import alpaca
+
+        end = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=2)
+        try:
+            await self._bars(client, "SPY", end - dt.timedelta(hours=2), end, alpaca.SIP)
+            found = alpaca.SIP
+        except alpaca.AlpacaError as exc:
+            if not exc.not_permitted:
+                raise  # a bad key or an outage: say so, ask again next time
+            found = alpaca.FEED
+        self._feed, self._feed_at = found, time.monotonic()
+        return found
+
+    def current_feed(self) -> str | None:
+        """The feed found for the saved key (`sip` | `iex`), None until a scan has asked."""
+        return self._feed
+
+    def note(self) -> str:
+        if self._feed is None:
+            return UNKNOWN_NOTE
+        return SIP_NOTE if self._feed == "sip" else FEED_NOTE
+
+    async def fetch(self, symbol: str, start: dt.datetime, end: dt.datetime) -> pd.DataFrame:
+        """`strategy_lab.load_tape`'s download: one stock's bars from `start` to `end` (aware, or New York time).
+
+        `symbol` carries the feed (`SIP~AAPL`); a bare ticker reads IEX."""
+        from app.services import alpaca
+
+        feed, _, ticker = symbol.rpartition(_SEP)
+        feed = (feed or alpaca.FEED).lower()
+        client = await self.client()
+        zone = session_clock.US.tz
+        start = start if start.tzinfo else start.replace(tzinfo=zone)
+        end = end if end.tzinfo else end.replace(tzinfo=zone)
+        if feed != alpaca.SIP:
+            return to_session_frame(await self._bars(client, ticker, start, end, alpaca.FEED))
+        cut = min(end, dt.datetime.now(dt.timezone.utc) - alpaca.SIP_DELAY)
+        rows = await self._bars(client, ticker, start, cut, alpaca.SIP) if start < cut else []
+        if end > cut:
+            rows = rows + await self._live_tail(client, ticker, rows, max(start, cut), end)
+        return to_session_frame(rows)
+
+    async def _live_tail(self, client, ticker: str, sip_rows: list[dict], cut: dt.datetime, end: dt.datetime) -> list[dict]:
+        """The minutes after `cut` from IEX, their volume scaled by SIP ÷ IEX over the SCALE_MINUTES before it."""
+        from app.services import alpaca
+
+        iex = await self._bars(client, ticker, cut - dt.timedelta(minutes=SCALE_MINUTES), end, alpaca.FEED)
+        edge = int(cut.timestamp())
+        ratio = scale_ratio(sip_rows, iex, edge - SCALE_MINUTES * 60, edge)
+        if ratio is None:
+            ratio = self._ratios.get(ticker)  # no overlap this time: the stock's last ratio, if any
+        else:
+            self._ratios[ticker] = ratio
+        last_sip = max((r["ts"] for r in sip_rows), default=0)
+        tail = [dict(r) for r in iex if r["ts"] > last_sip and r["ts"] >= edge]
+        if ratio is not None:
+            for r in tail:
+                r["volume"] = float(r.get("volume") or 0) * ratio
+        return tail
 
     async def tape(self, symbol: str, first: dt.date, last: dt.date) -> pd.DataFrame:
-        """[first, last] (New York dates) from the day cache, the missing days downloaded once."""
+        """[first, last] (New York dates) from the day cache (kept per feed), the missing days downloaded once."""
         import strategy_lab
 
+        feed = await self.feed()
         with session_clock.use(session_clock.US):
-            return await strategy_lab.load_tape(symbol, first, last, self.fetch)
+            return await strategy_lab.load_tape(f"{feed.upper()}{_SEP}{symbol}", first, last, self.fetch)
+
+
+def scale_ratio(sip: list[dict], iex: list[dict], start: int, end: int) -> float | None:
+    """Whole-market ÷ IEX volume over the minutes both feeds have in [start, end); None when either is empty."""
+    sip_vol = {r["ts"]: float(r.get("volume") or 0) for r in sip if start <= r["ts"] < end}
+    both = [r for r in iex if r["ts"] in sip_vol]
+    a = sum(sip_vol[r["ts"]] for r in both)
+    b = sum(float(r.get("volume") or 0) for r in both)
+    if a <= 0 or b <= 0:
+        return None
+    return max(1.0, a / b)
 
 
 reader = Reader()

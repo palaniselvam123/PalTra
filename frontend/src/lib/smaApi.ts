@@ -941,6 +941,8 @@ export type UsChopScan = ChopScan & {
   us_market?: { open: boolean; et: string; ist: string; trading_day: boolean; close_et: string; close_ist: string; next_open_et: string; next_open_ist: string };
   lists?: { sp100: number; funds: number; desk: string[] };
   feed_note?: string;
+  /** The feed the saved Alpaca key reads: "sip" = whole-market volume, "iex" = IEX only, null = not asked yet. */
+  feed?: "sip" | "iex" | null;
 };
 
 /** One minute of a desk's open P&L (the Stocks bar's "Open" figure), from the open P&L log. */
