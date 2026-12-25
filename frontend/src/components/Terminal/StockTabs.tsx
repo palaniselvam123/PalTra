@@ -1,7 +1,8 @@
 "use client";
 
 import clsx from "clsx";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, LayoutGrid } from "lucide-react";
+import { NewTag } from "@/components/ui/NewTag";
 import { inr } from "@/lib/smaApi";
 
 export type StockTab = {
@@ -22,16 +23,30 @@ export function StockTabs({
   active,
   hrefFor,
   label,
+  wallHref,
 }: {
   tabs: StockTab[];
   active: string | null;
   hrefFor: (symbol: string) => string;
   label: string;
+  /** The page that shows all these charts on one screen. */
+  wallHref?: string;
 }) {
   if (tabs.length < 2) return null;
   return (
     <nav aria-label={label} className="mb-2 flex min-w-0 items-stretch gap-1.5 overflow-x-auto pb-1">
       <span className="shrink-0 self-center pr-1 text-xs uppercase tracking-wider text-slate-400">{label}</span>
+      {wallHref ? (
+        <a
+          href={wallHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          title="Open all these charts on one screen, in a new tab"
+          className="flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold text-accentSky ring-1 ring-inset ring-sky-400/40 hover:bg-sky-500/10"
+        >
+          <LayoutGrid size={14} aria-hidden /> All charts <NewTag id="chart-wall" link={false} />
+        </a>
+      ) : null}
       {tabs.map((tab) => {
         const on = active != null && tab.symbol.toUpperCase() === active.toUpperCase();
         const net = tab.net ?? null;

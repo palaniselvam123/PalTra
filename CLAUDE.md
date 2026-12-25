@@ -781,6 +781,17 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   (`&date=&run=` for a replay, `&desk=research`) in a new tab, a read-only
   chart that follows the replay while it plays and shows the replayed day
   afterwards. "Hold view" on the chart keeps its zoom, scroll and stock.
+  **All charts on one screen** (`/terminal/charts/`, `app/terminal/charts/page.tsx`, `components/Terminal/ChartWallCell.tsx`,
+  `lib/chartWall.ts`; read-only, no order path; owner's request): a full-window grid of 1-16 charts (`WALL_COUNTS`, the Show
+  menu; `wallColumns`: one column on phones, at most two under 1100 px), each the terminal's own `StrategyChart` in its
+  `cell` mode (fills its box, toolbar folded behind "Tools", nothing it hides or picks is saved for the single chart; its own
+  full screen). `wallSlots`: the desk's held then armed stocks (or the address's `symbols=`), paged; a stock picked by hand swaps
+  places with the one in that box. A desk menu (`?desk=`), one candle size for all with each box's own on top, a Day box (`?date=`
+  with `&run=`: every box pinned to that day, the run's trades and candle sizes). Follows the desk's backtest while one plays
+  ("Show live instead"). Polling: state every 2 s, the charts on screen in turn two at a time, each at most every
+  max(2 s, 0.5 s × charts), the last price put into the forming candle in between (`withLastPrice`); a stock the desk does not
+  watch is read from `/api/history` (4 days) once a minute. Kept per browser (`sma.chartwall.v1`). Linked from the stock tabs
+  ("All charts") and the menu.
   **Hide what came after** (`frontend/src/lib/chartCut.ts`, display only; the chart toolbar's button, owner's request: on a
   finished backtest the later candles and lines give the answer away): press it and click a candle (`cutPick` → `cutAt`, the
   start of the last candle shown); `StrategyChart` then reads cut copies of the live payload, the past range and the trades

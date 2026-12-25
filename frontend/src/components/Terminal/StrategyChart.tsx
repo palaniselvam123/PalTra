@@ -67,6 +67,21 @@ type Props = {
   startFull?: boolean;
   /** Where "exit full screen" goes when the chart was opened full (a page link); none = back to the normal layout. */
   exitHref?: string;
+  /**
+   * One chart of many on one screen (/terminal/charts): it fills its box, its toolbar folds to one row ("Tools" opens
+   * the rest) and what it hides or picks stays its own, so the other charts are not changed.
+   */
+  cell?: ChartCellOptions;
+};
+
+export type ChartCellOptions = {
+  /** Names this box (element ids). */
+  id: string;
+  /** Shown in the toolbar instead of the stock's name (the box's stock picker). */
+  title: ReactNode;
+  /** The candle size of this box; 0 = the bot's own. */
+  bar: number;
+  onBar: (minutes: number) => void;
 };
 
 export const BAR_MINUTES = [1, 3, 5, 15, 30, 60, 240] as const;
@@ -1174,7 +1189,7 @@ function livePnl(state: SmaState | null): { gross: number; pct: number; points: 
   };
 }
 
-export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO_TRADES, allTrades: liveAllTrades, closing, onClose, onReverse, onLiveBars, pin, onHoldChange, startFull = false, exitHref }: Props) {
+export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO_TRADES, allTrades: liveAllTrades, closing, onClose, onReverse, onLiveBars, pin, onHoldChange, startFull = false, exitHref, cell }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const apiRef = useRef<IChartApi | null>(null);
   const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -1257,12 +1272,14 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
   const [look, setLook, resetLook] = useChartStyle();
   const [showLook, setShowLook] = useState(false);
   const [showNews, setShowNews] = useState(false);
-  const [boxSmall, setBoxSmall] = useState(false);
+  const [boxSmall, setBoxSmall] = useState(cell != null);
   const [boxPos, setBoxPos] = useState<{ x: number; y: number } | null>(null);
   const boxDrag = useRef<{ dx: number; dy: number } | null>(null);
   const plotRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
+  const inCell = cell != null;
   useEffect(() => {
+    if (inCell) return; // one of many charts: it starts plain, whatever the single chart hides or shows
     try {
       if (localStorage.getItem(CHART_HIDDEN_KEY) === "1") setChartHidden(true);
       if (localStorage.getItem(TABLE_KEY) === "1") setShowTable(true);
@@ -1276,8 +1293,9 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
     } catch {
       /* private mode */
     }
-  }, []);
+  }, [inCell]);
   const remember = (key: string, value: string) => {
+    if (inCell) return;
     try {
       localStorage.setItem(key, value);
     } catch {
@@ -1350,7 +1368,11 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
   // Phones: the toolbar folds to one row in full screen; "Tools" opens the rest.
   const [toolsOpen, setToolsOpen] = useState(false);
   // 0 = nothing picked yet: the chart opens on the bot's own candle.
-  const [pickedBar, setBar] = useState<number>(0);
+  const [pickedBar, setBar] = useState<number>(cell?.bar ?? 0);
+  const cellBar = cell?.bar;
+  useEffect(() => {
+    if (cellBar != null) setBar(cellBar);
+  }, [cellBar]);
   // The size of the candles in the payload, and the bot's own candle. Live candles
   // come at the bot's size and bigger sizes are merged from them here; a smaller size
   // (1 or 3 minutes for a 5-minute bot) or one the bot's candle does not divide into
@@ -1379,13 +1401,14 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
   snapCloseRef.current = snapClose;
   const [measure, setMeasure] = useState<Measure>(NO_MEASURE);
   useEffect(() => {
+    if (inCell) return;
     try {
       const saved = Number(localStorage.getItem(BAR_KEY));
       if ((BAR_MINUTES as readonly number[]).includes(saved)) setBar(saved);
     } catch {
       /* private mode */
     }
-  }, []);
+  }, [inCell]);
   useEffect(() => {
     onLiveBars?.(liveBarsFor(bar), serverInterval);
   }, [bar, serverInterval, onLiveBars]);
@@ -1467,17 +1490,18 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
   const [drillBefore, setDrillBefore] = useState(true);
   const [drillLoading, setDrillLoading] = useState(false);
   const [drillError, setDrillError] = useState<string | null>(null);
-  const [drillOn, setDrillOn] = useState(true);
+  const [drillOn, setDrillOn] = useState(cell == null);
   const drillOnRef = useRef(true);
   drillOnRef.current = drillOn && drillSizes(bar).length > 0;
   const drillSeq = useRef(0);
   useEffect(() => {
+    if (inCell) return;
     try {
       if (localStorage.getItem(DRILL_KEY) === "off") setDrillOn(false);
     } catch {
       /* private mode */
     }
-  }, []);
+  }, [inCell]);
   const clearDrill = useCallback(() => {
     drillSeq.current += 1;
     setDrill(null);
@@ -1532,11 +1556,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
   };
   const toggleDrillOn = () => {
     setDrillOn((on) => {
-      try {
-        localStorage.setItem(DRILL_KEY, on ? "off" : "on");
-      } catch {
-        /* private mode */
-      }
+      remember(DRILL_KEY, on ? "off" : "on");
       if (on) setDrillAsk(null);
       return !on;
     });
@@ -1544,21 +1564,18 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
 
   // Volume profile of the latest session on screen, from the candles as sent
   // (1-minute live; the chosen size on a past range).
-  const [showProfile, setShowProfile] = useState(true);
+  const [showProfile, setShowProfile] = useState(cell == null);
   useEffect(() => {
+    if (inCell) return;
     try {
       if (localStorage.getItem(PROFILE_KEY) === "off") setShowProfile(false);
     } catch {
       /* private mode */
     }
-  }, []);
+  }, [inCell]);
   const toggleProfile = () => {
     setShowProfile((on) => {
-      try {
-        localStorage.setItem(PROFILE_KEY, on ? "off" : "on");
-      } catch {
-        /* private mode */
-      }
+      remember(PROFILE_KEY, on ? "off" : "on");
       return !on;
     });
   };
@@ -1659,11 +1676,8 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
 
   const pickBar = (next: number) => {
     setBar(next);
-    try {
-      localStorage.setItem(BAR_KEY, String(next));
-    } catch {
-      /* private mode */
-    }
+    cell?.onBar(next);
+    remember(BAR_KEY, String(next));
     if (past) loadPast({ from: past.from.replace(" ", "T"), to: past.to.replace(" ", "T") }, next, pastRunRef.current);
   };
 
@@ -1707,7 +1721,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
   // the page fits from where it stands (no scroll); one further down fits once scrolled to its own toolbar.
   const [fitH, setFitH] = useState<number | null>(null);
   useEffect(() => {
-    if (full) return;
+    if (full || inCell) return;
     const fit = () => {
       const plot = plotRef.current;
       const sec = sectionRef.current;
@@ -1732,7 +1746,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
       window.removeEventListener("resize", fit);
       window.removeEventListener("orientationchange", fit);
     };
-  }, [full, measuring, chartHidden]);
+  }, [full, inCell, measuring, chartHidden]);
   // The chart redraws to its new box when the layout switches (the ResizeObserver catches most cases; this covers
   // a phone rotating while the box keeps its CSS size for a frame).
   useEffect(() => {
@@ -2788,36 +2802,45 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
     }
   };
 
+  // A box of the many-charts page fills its box; folded, only its first toolbar row and the candles show.
+  const boxed = inCell && !full;
+  const folded = boxed && !toolsOpen;
+  const fills = full || boxed;
+  const bodyId = cell ? `sma-chart-body-${cell.id}` : "sma-chart-body";
+
   return (
     <section
       ref={sectionRef}
-      aria-label="Price chart"
+      aria-label={cell ? `${shownSymbol || "Empty"} price chart` : "Price chart"}
       className={clsx(
         "min-w-0 max-w-full overflow-hidden border-white/5 bg-[#1E222D]",
-        full ? "chart-full fixed inset-0 z-[60] flex h-[100dvh] flex-col overflow-hidden" : "rounded-xl border"
+        full ? "chart-full fixed inset-0 z-[60] flex h-[100dvh] flex-col overflow-hidden" : boxed ? "chart-cell flex h-full flex-col rounded border" : "rounded-xl border"
       )}
-      data-tools={full ? (toolsOpen ? "open" : "closed") : undefined}
+      data-tools={fills ? (toolsOpen ? "open" : "closed") : undefined}
     >
       <div
         className={clsx(
-          "flex flex-col gap-1.5 px-3 py-2 sm:px-4",
-          headPinned && !full && "sticky top-0 z-20 bg-[#1E222D]",
+          "flex flex-col gap-1.5",
+          boxed ? "max-h-[55%] shrink-0 overflow-y-auto px-1.5 py-1" : "px-3 py-2 sm:px-4",
+          headPinned && !fills && "sticky top-0 z-20 bg-[#1E222D]",
           full && "chart-full-head max-h-[45dvh] shrink-0 overflow-y-auto"
         )}
       >
         <h2 className="chart-toolbar flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm font-semibold text-slate-100">
-          <span className="chart-full-spare contents">
-            <PinToggle pinned={headPinned} onChange={setHeadPinned} what="the chart's toolbar and readings" />
-          </span>
-          {shownSymbol ? <span className="text-amber-300">{shownSymbol}</span> : null}
+          {boxed ? null : (
+            <span className="chart-full-spare contents">
+              <PinToggle pinned={headPinned} onChange={setHeadPinned} what="the chart's toolbar and readings" />
+            </span>
+          )}
+          {cell ? <span className="chart-cell-keep min-w-0">{cell.title}</span> : shownSymbol ? <span className="text-amber-300">{shownSymbol}</span> : null}
           <span className="chart-full-spare font-normal text-slate-300">{barWords(bar)}</span>
           <select
-            aria-label="Candle size"
+            aria-label={cell ? `${shownSymbol} candle size` : "Candle size"}
             title="Candle size. The bot still trades on its own candle."
             value={bar}
             disabled={loadingPast}
             onChange={(e) => pickBar(Number(e.target.value))}
-            className="ml-1 min-h-10 rounded-md border border-white/15 bg-black/30 px-2 font-mono text-xs font-semibold text-sky-100 disabled:opacity-50 sm:min-h-9"
+            className="chart-cell-keep ml-1 min-h-10 rounded-md border border-white/15 bg-black/30 px-2 font-mono text-xs font-semibold text-sky-100 disabled:opacity-50 sm:min-h-9"
           >
             {barChoices.map((m) => (
               <option key={m} value={m}>
@@ -2830,17 +2853,17 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
             type="button"
             onClick={toggleFull}
             aria-label={full ? "Exit full screen" : "Full screen"}
-            title={full ? "Exit full screen (Esc)" : "Full screen"}
-            className="flex min-h-10 min-w-10 items-center justify-center rounded-md text-slate-300 ring-1 ring-inset ring-white/10 hover:bg-white/5"
+            title={full ? "Exit full screen (Esc)" : cell ? "Only this chart, full screen" : "Full screen"}
+            className="chart-cell-keep flex min-h-10 min-w-10 items-center justify-center rounded-md text-slate-300 ring-1 ring-inset ring-white/10 hover:bg-white/5"
           >
             {full ? <Minimize2 size={15} aria-hidden /> : <Maximize2 size={15} aria-hidden />}
           </button>
-          {full ? (
+          {fills ? (
             <button
               type="button"
               onClick={() => setToolsOpen((on) => !on)}
               aria-expanded={toolsOpen}
-              className="chart-tools-toggle min-h-10 items-center gap-1 rounded-md px-2.5 text-xs font-medium text-slate-300 ring-1 ring-inset ring-white/10 hover:bg-white/5"
+              className="chart-cell-keep chart-tools-toggle min-h-10 items-center gap-1 rounded-md px-2.5 text-xs font-medium text-slate-300 ring-1 ring-inset ring-white/10 hover:bg-white/5"
             >
               {toolsOpen ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
               {toolsOpen ? "Less" : "Tools"}
@@ -2930,7 +2953,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
             type="button"
             onClick={toggleChart}
             aria-pressed={chartHidden}
-            aria-controls="sma-chart-body"
+            aria-controls={bodyId}
             title={chartHidden ? "Show the chart" : "Hide the chart (the header stays)"}
             className="flex min-h-9 items-center gap-1 rounded-md px-2 text-xs text-slate-300 ring-1 ring-inset ring-white/10 hover:bg-white/5"
           >
@@ -3010,7 +3033,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
             </span>
           ) : null}
         </h2>
-        <ul aria-label="Chart legend" className={clsx("flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-300", (chartHidden || detailsHidden) && "hidden")}>
+        <ul aria-label="Chart legend" className={clsx("flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-300", (chartHidden || detailsHidden || folded) && "hidden")}>
           {showProfile ? (
             profile ? (
               <>
@@ -3105,7 +3128,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
             </LegendItem>
           ) : null}
         </ul>
-      {detailsHidden ? null : (
+      {detailsHidden || folded ? null : (
       <div className="-mx-3 sm:-mx-4">
       <SteadyHeight resetKey={`${shownSymbol}|${bar}|${past ? "past" : "live"}`}>
       <OhlcLine
@@ -3188,7 +3211,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
           floating={false}
         />
       ) : null}
-      <div id="sma-chart-body" className={clsx(chartHidden && "hidden", full && !chartHidden && "flex min-h-0 flex-1 flex-col")}>
+      <div id={bodyId} className={clsx(chartHidden && "hidden", fills && !chartHidden && "flex min-h-0 flex-1 flex-col")}>
       {measuring ? (
         <MeasureBar
           measure={measure}
@@ -3200,7 +3223,7 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
           onClose={toggleMeasure}
         />
       ) : null}
-      <div ref={plotRef} className={clsx("relative", full && "min-h-[200px] flex-1")}>
+      <div ref={plotRef} className={clsx("relative", full && "min-h-[200px] flex-1", boxed && "min-h-[80px] flex-1")}>
         {showLook && !chartHidden ? (
           // Floats over the candles (a bottom sheet on phones), so the chart and its dates never move.
           <ChartIndicators
@@ -3214,9 +3237,9 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
         <div
           ref={rootRef}
           // On a movable board the chart panel's bottom edge sets this height (see Layout/Board).
-          data-panel-sized={full ? undefined : ""}
-          className={clsx("w-full", full ? "absolute inset-0" : "h-[62svh] min-h-[300px] sm:h-[460px] lg:h-[520px]", measuring && "cursor-crosshair")}
-          style={full || fitH == null ? undefined : { height: fitH }}
+          data-panel-sized={fills ? undefined : ""}
+          className={clsx("w-full", fills ? "absolute inset-0" : "h-[62svh] min-h-[300px] sm:h-[460px] lg:h-[520px]", measuring && "cursor-crosshair")}
+          style={fills || fitH == null ? undefined : { height: fitH }}
         />
         {drillAsk ? (
           <DrillAsk
@@ -3230,6 +3253,15 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
         ) : null}
         {tradeTipAt ? (
           <TradeTipCard at={tradeTipAt} width={rootRef.current?.clientWidth ?? 0} height={rootRef.current?.clientHeight ?? 0} />
+        ) : null}
+        {folded && hoverOhlc && ohlc ? (
+          // The folded box hides the reading lines: the candle under the mouse is read here instead.
+          <div className="pointer-events-none absolute left-1 top-0 z-[6] rounded bg-[#131722]/85 px-1.5 py-0.5 font-mono text-[11px] text-slate-200">
+            {istClock(ohlc.time)} O {px(ohlc.open)} H {px(ohlc.high)} L {px(ohlc.low)} C{" "}
+            <span className={ohlc.close >= ohlc.open ? "text-emerald-300" : "text-rose-300"}>{px(ohlc.close)}</span>
+            {sma9 != null ? ` · SMA ${filters?.sma_fast ?? 9} ${px(sma9)}` : ""}
+            {sma21 != null ? ` · SMA ${filters?.sma_slow ?? 21} ${px(sma21)}` : ""}
+          </div>
         ) : null}
         {!view && (
           <div aria-busy="true" aria-label="Loading chart" className="absolute inset-0 z-[5] flex flex-col justify-end gap-2 bg-[#1E222D] p-4">
@@ -3425,6 +3457,9 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
       ) : null}
       <DrillPanel drill={drill} loading={drillLoading} error={drillError} onClear={clearDrill} />
       {/* Under the dates, like Groww's range buttons. */}
+      {folded ? (
+        pastError ? <p role="status" className="shrink-0 px-1.5 py-0.5 text-xs text-amber-200">{pastError}</p> : null
+      ) : (
       <RangeBar
         range={range}
         past={past}
@@ -3434,9 +3469,10 @@ export function StrategyChart({ chart: liveChart, state, trades: liveTrades = NO
         onLoad={loadPast}
         onLive={backToLive}
       />
+      )}
       </div>
       {showTable ? (
-        <div className={clsx(full && "max-h-[40dvh] shrink-0 overflow-auto")}>
+        <div className={clsx(boxed ? "max-h-[45%] shrink-0 overflow-auto" : full && "max-h-[40dvh] shrink-0 overflow-auto")}>
         <ChartDataTable
           candles={rows}
           markers={view?.markers ?? NO_MARKERS}

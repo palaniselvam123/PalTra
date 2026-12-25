@@ -867,6 +867,13 @@ html {
   overscroll-behavior: contain;
 }
 .chart-tools-toggle { display: none; }
+/* One chart of many (/terminal/charts): a folded box shows its stock, candle size, full screen and Tools only. */
+.chart-cell .chart-tools-toggle { display: inline-flex; }
+.chart-cell[data-tools="closed"] .chart-toolbar { flex-wrap: nowrap; }
+.chart-cell[data-tools="closed"] .chart-toolbar > :not(.chart-cell-keep) { display: none; }
+.chart-cell .chart-toolbar svg { flex-shrink: 0; }
+.chart-cell .chart-toolbar :is(button, select) { min-height: 1.75rem; }
+.chart-cell .chart-toolbar .chart-cell-keep:is(button) { min-width: 1.75rem; }
 /* Phones (and phones turned sideways): one toolbar row that scrolls sideways; "Tools" opens the rest. */
 @media (max-width: 639px), (max-height: 520px) {
   .chart-tools-toggle { display: inline-flex; }
