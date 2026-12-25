@@ -4503,7 +4503,7 @@ export const smaApi = {
   regimeStudyStop: () => request<RegimeStudy>("/api/regime-study/stop", { method: "POST" }, 20000, false),
   /** Strategy lab (backend strategy_lab.py): base trades with every rule's answer, any choice evaluated in seconds. */
   strategyLab: () => request<StrategyLabView>("/api/strategy-lab", undefined, undefined, false),
-  strategyLabStart: (body: { symbols: string[]; date: string; end_date?: string; bot: number; label?: string; minutes?: number; auto_arm?: LabAutoArmBody; numbers?: Record<string, StrategyLabNumberValue> }) =>
+  strategyLabStart: (body: { symbols: string[]; date: string; end_date?: string; bot: number; label?: string; minutes?: number; auto_arm?: LabAutoArmBody; numbers?: Record<string, StrategyLabNumberValue>; market?: "NSE" | "US"; dollars?: number; us_lists?: UsScanList[] }) =>
     request<StrategyLabView & { job: StrategyLabJob }>("/api/strategy-lab/start", { method: "POST", body: JSON.stringify(body) }, 20000, false),
   strategyLabResume: (id: string, force = false) =>
     request<StrategyLabView & { job: StrategyLabJob }>(`/api/strategy-lab/${encodeURIComponent(id)}/resume`, { method: "POST", body: JSON.stringify({ force }) }, 30000, false),
@@ -5302,6 +5302,10 @@ export type StrategyLabJob = {
   id: string;
   status: "RUNNING" | "DONE" | "STOPPED" | "FAILED" | "INTERRUPTED";
   label: string;
+  /** NSE stocks (default, missing on older runs) or US stocks (New York's clock, dollars; read-only). */
+  market?: "NSE" | "US";
+  /** A US run's money per trade (whole shares of this many dollars). */
+  us_dollars?: number;
   bot: number;
   /** The candle the run read every stock on (null = the bot's own). */
   minutes?: number | null;
@@ -5398,6 +5402,10 @@ export type StrategyLabTrade = {
 export type StrategyLabResult = {
   /** Rules ("entry:fresh", "stop:SMART"…) the run was read without (read before the lab knew them). */
   missing?: string[];
+  /** A US run: its market, its currency and the rules the lab cannot answer for US stocks (part of `missing`). */
+  market?: "US";
+  currency?: "USD";
+  us_off?: string[];
   /** True when the run was read before the three-SMA source existed (read the days again for it). */
   stack_missing?: boolean;
   /** The three SMA lengths the STACK source read, and the widening candles it needed. */

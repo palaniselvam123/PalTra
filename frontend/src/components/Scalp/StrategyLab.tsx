@@ -5,7 +5,8 @@ import { Check, FlaskConical, Loader2, Play, RotateCcw, Square, Trash2, Wand2 } 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ScanListPicker, resolveScanSymbols, useScanLists, type ScanList } from "@/components/Scalp/ScanLists";
 import { SortTh, useSort } from "@/components/Terminal/sortable";
-import { money, num, pct } from "@/lib/format";
+import { num, pct } from "@/lib/format";
+import { labEntryTime, labIsUs, labMoney as money, labTime, setLabMarket } from "@/lib/labCurrency";
 import {
   ApiError,
   smaApi,
@@ -20,6 +21,7 @@ import {
   type StrategyLabRules,
   type StrategyLabStop,
   type StrategyLabView,
+  type UsScanList,
 } from "@/lib/smaApi";
 import { gateBacktest, gateNote } from "@/lib/backtestGate";
 import { lastClosedWeekdays } from "@/lib/tradingDays";
@@ -52,12 +54,32 @@ const EMPTY: StrategyLabChoice = { entries: [], exits: ["cross"], stop: "ATR", t
 const STACK_GAPS = [0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5];
 /** Sent as the stock list when every stock is unticked: matches no stock, so nothing is traded. */
 const NO_STOCK = "-";
+const US_STORE = "sma.lab.us.v1";
+const US_LAB_LISTS: readonly [UsScanList, string][] = [
+  ["sp100", "S&P 100"],
+  ["funds", "Index funds (SPY, QQQ, DIA, IWM)"],
+  ["desk", "US desk's stocks"],
+];
+const parseUsTickers = (text: string) =>
+  Array.from(new Set(text.toUpperCase().split(/[\s,;]+/).map((x) => x.trim()).filter((x) => /^[A-Z][A-Z0-9.\-]{0,9}$/.test(x))));
+/** The last `n` weekdays before today in New York (a US day is read once it has closed; today never counts). */
+function lastNyWeekdays(n: number): string[] {
+  const ny = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const d = new Date(`${ny}T12:00:00Z`);
+  const out: string[] = [];
+  while (out.length < n) {
+    d.setUTCDate(d.getUTCDate() - 1);
+    const wd = d.getUTCDay();
+    if (wd !== 0 && wd !== 6) out.unshift(d.toISOString().slice(0, 10));
+  }
+  return out;
+}
 
 const sameChoice = (a: StrategyLabChoice, b: StrategyLabChoice) =>
   JSON.stringify([a.entries, a.exits, a.stop, a.targets, a.entry_from, a.entry_to, a.qty, a.symbols ?? [], a.margin_pct ?? 20, a.source ?? "CROSS", a.stack_gap ?? 0.05, a.stack_fresh ?? 0, a.trade_loss_rs ?? 0, a.stack_widen ?? null, Boolean(a.fib_pull)]) ===
   JSON.stringify([b.entries, b.exits, b.stop, b.targets, b.entry_from, b.entry_to, b.qty, b.symbols ?? [], b.margin_pct ?? 20, b.source ?? "CROSS", b.stack_gap ?? 0.05, b.stack_fresh ?? 0, b.trade_loss_rs ?? 0, b.stack_widen ?? null, Boolean(b.fib_pull)]);
 
-const hhmm = (ts: number) => new Date(ts * 1000).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" });
+const hhmm = (ts: number) => labTime(ts);
 
 export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>; onArmMany?: (symbols: string[]) => void }) {
   const [lists, setLists] = useScanLists("sma.lab.lists", ["armed"]);
@@ -67,6 +89,29 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
   const [minutes, setMinutes] = useState(0);
   // Which stocks: the picked lists all day, or each day only the Trend quality auto-arm's picks (the lists = what it reads).
   const [pickBy, setPickBy] = useState<"LISTS" | "AUTOARM">("LISTS");
+  // NSE stocks or US stocks (Alpaca's prices, New York's clock, dollars; read-only), kept per browser.
+  const [market, setMarket] = useState<"NSE" | "US">("NSE");
+  const [usLists, setUsLists] = useState<UsScanList[]>(["sp100"]);
+  const [usTyped, setUsTyped] = useState("");
+  const [usDollars, setUsDollars] = useState(1000);
+  useEffect(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(US_STORE) || "{}");
+      if (raw.market === "US") setMarket("US");
+      if (Array.isArray(raw.lists)) setUsLists(raw.lists.filter((x: unknown) => US_LAB_LISTS.some(([k]) => k === x)));
+      if (typeof raw.typed === "string") setUsTyped(raw.typed);
+      if (Number(raw.dollars) >= 10) setUsDollars(Number(raw.dollars));
+    } catch {
+      /* private mode */
+    }
+  }, []);
+  useEffect(() => {
+    try {
+      localStorage.setItem(US_STORE, JSON.stringify({ market, lists: usLists, typed: usTyped, dollars: usDollars }));
+    } catch {
+      /* private mode */
+    }
+  }, [market, usLists, usTyped, usDollars]);
   const [armRule, setArmRule] = useState<LabAutoArmBody>(DEFAULT_LAB_ARM);
   const [view, setView] = useState<StrategyLabView | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -191,6 +236,7 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
   const setAll = (kind: "entries" | "exits" | "targets", names: string[]) => change({ ...choice, [kind]: names });
 
   const run = async () => {
+    if (market === "US") return runUs();
     const range = lastClosedWeekdays(days);
     setBusy(true);
     setNote(null);
@@ -208,6 +254,32 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
       setNote({
         ok: true,
         text: `${auto ? `Finding each day's auto-arm picks among ${symbols.length} stock(s), then reading their trades from the arm minute; ` : "Reading "}${auto ? "" : `${symbols.length} stock(s), `}${range[0]} → ${range[range.length - 1]}, with Bot ${bot}'s numbers${minutes ? ` on ${minutes}-minute candles` : ""}. The first read of a day downloads its candles (a second or two a stock); days read before come from the cache.`,
+      });
+    } catch (e: unknown) {
+      setNote({ ok: false, text: e instanceof Error ? e.message : "Could not start" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  /** A US read: the ticked US lists and typed tickers, the last N New York weekdays before today, whole shares of the
+   * dollar amount. The server drops US holidays. */
+  const runUs = async () => {
+    const range = lastNyWeekdays(days);
+    setBusy(true);
+    setNote(null);
+    try {
+      const typed = parseUsTickers(usTyped);
+      if (!typed.length && !usLists.length) throw new Error("Tick a US list or type some tickers (for example AAPL, MSFT).");
+      const v = await smaApi.strategyLabStart({
+        symbols: typed, us_lists: usLists, market: "US", dollars: usDollars,
+        date: range[0], end_date: range[range.length - 1], bot, label, minutes: minutes || undefined,
+      });
+      setView(v);
+      setOpenId(null);
+      lastDone.current = null;
+      setNote({
+        ok: true,
+        text: `Reading ${v.job.symbols.length} US stock(s), ${range[0]} → ${range[range.length - 1]} (New York dates), with Bot ${bot}'s strategy${minutes ? ` on ${minutes}-minute candles` : ""} and $${usDollars.toLocaleString("en-US")} a trade. The first read of a day downloads its bars from Alpaca; days read before come from the cache.`,
       });
     } catch (e: unknown) {
       setNote({ ok: false, text: e instanceof Error ? e.message : "Could not start" });
@@ -235,6 +307,7 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
         minutes: job.minutes || undefined,
         auto_arm: job.arm_body ?? undefined,
         numbers,
+        ...(job.market === "US" ? { market: "US" as const, dollars: job.us_dollars } : {}),
       });
       keepChoice.current = choice;
       setView(v);
@@ -421,6 +494,8 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
   };
 
   const select = "rounded border border-slate-700 bg-base px-1.5 py-1 text-xs text-slate-200";
+  setLabMarket(job?.market); // every number and time below in the open run's currency and clock
+  const usRun = labIsUs();
   const current = view?.current;
   const running = Boolean(view?.running);
   const recStale = rec && recFor && !sameChoice(recFor, choice);
@@ -441,7 +516,71 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
       </div>
 
       {/* Run */}
+      <div className="flex flex-wrap items-center gap-2 text-xs" role="radiogroup" aria-label="Market to read">
+        <span className="text-slate-400">Market</span>
+        {(["NSE", "US"] as const).map((m) => (
+          <button
+            key={m}
+            type="button"
+            role="radio"
+            aria-checked={market === m}
+            disabled={running}
+            onClick={() => setMarket(m)}
+            className={clsx(
+              "min-h-9 rounded-md px-3 font-semibold ring-1 ring-inset",
+              market === m ? "bg-accentSky text-on-accent ring-accentSky" : "text-slate-300 ring-slate-600 hover:bg-slate-800"
+            )}
+          >
+            {m === "NSE" ? "NSE stocks" : "US stocks"}
+          </button>
+        ))}
+        <NewTag id="lab-us-stocks" />
+        {market === "US" && (
+          <span className="max-w-xl text-slate-500">
+            The bot&apos;s strategy on US stocks: Alpaca&apos;s 1-minute bars (the key saved on the US desk page), New York time,
+            dollars and US charges. For reading only: a US run cannot be put on a bot or replayed.
+          </span>
+        )}
+      </div>
       <div className="flex flex-wrap items-end gap-3 text-xs text-slate-400">
+        {market === "US" ? (
+          <>
+            <div className="flex flex-col gap-1">
+              <span>US stocks</span>
+              <span className="flex flex-wrap gap-2">
+                {US_LAB_LISTS.map(([k, text]) => (
+                  <label key={k} className="inline-flex items-center gap-1 text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={usLists.includes(k)}
+                      disabled={running}
+                      onChange={(e) => setUsLists((cur) => (e.target.checked ? [...cur, k] : cur.filter((x) => x !== k)))}
+                    />
+                    {text}
+                  </label>
+                ))}
+              </span>
+            </div>
+            <label className="flex flex-col gap-1">
+              Tickers (optional)
+              <input value={usTyped} onChange={(e) => setUsTyped(e.target.value)} className={clsx(select, "w-48")} placeholder="AAPL, MSFT, NVDA" disabled={running} />
+            </label>
+            <label className="flex flex-col gap-1">
+              $ a trade
+              <input
+                type="number"
+                min={10}
+                step={100}
+                value={usDollars}
+                onChange={(e) => setUsDollars(Math.max(10, Number(e.target.value) || 1000))}
+                className={clsx(select, "w-24")}
+                disabled={running}
+                title="Each trade buys or sells whole shares of this many dollars."
+              />
+            </label>
+          </>
+        ) : (
+        <>
         <div className="flex flex-col gap-1">
           <span>
             Which stocks <NewTag id="lab-auto-arm" />
@@ -470,6 +609,8 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
           {pickBy === "AUTOARM" ? "Stocks the rule reads" : "Stocks"}
           <ScanListPicker value={lists as ScanList[]} onChange={setLists} disabled={running} />
         </label>
+        </>
+        )}
         <label className="flex flex-col gap-1">
           Last
           <select value={days} onChange={(e) => setDays(Number(e.target.value))} className={select} disabled={running}>
@@ -481,7 +622,7 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
           </select>
         </label>
         <label className="flex flex-col gap-1">
-          Numbers from
+          {market === "US" ? "Strategy from" : "Numbers from"}
           <select value={bot} onChange={(e) => setBot(Number(e.target.value))} className={select} disabled={running}>
             {BOTS.map((b) => (
               <option key={b} value={b}>
@@ -525,7 +666,7 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
           </span>
         )}
       </div>
-      {pickBy === "AUTOARM" && <LabAutoArmPick value={armRule} onChange={setArmRule} disabled={running} />}
+      {pickBy === "AUTOARM" && market === "NSE" && <LabAutoArmPick value={armRule} onChange={setArmRule} disabled={running} />}
       {note && <p className={clsx("text-xs", note.ok ? "text-accentSky" : "text-amber-300")}>{note.text}</p>}
 
       {/* Runs */}
@@ -538,6 +679,7 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
                 {j.label || `${j.symbols.length} stocks`} · {j.first === j.last ? j.first : `${j.first} → ${j.last}`} · Bot {j.bot}
                 {j.minutes ? ` · ${j.minutes}-min` : ""}
                 {j.pick ? " · auto-arm picks" : ""}
+                {j.market === "US" ? " · US" : ""}
                 {j.status !== "DONE" && (
                   <span className={clsx("ml-1", j.status === "INTERRUPTED" ? "text-amber-300" : "text-slate-500")} title={j.why ?? undefined}>
                     ({j.status.toLowerCase()}{j.resumable && j.left ? `, ${j.left} left` : ""})
@@ -588,7 +730,15 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
             onUse={useBest}
           />
           <NotPlayed job={job} />
-          {missingRules.size ? (
+          {usRun ? (
+            <p className="rounded-md bg-sky-500/10 px-3 py-2 text-xs text-sky-200 ring-1 ring-inset ring-sky-400/30">
+              US stocks: times are New York time, money is dollars ({money(job.us_dollars ?? 1000)} a trade, whole shares) and the
+              charges are the SEC fee and FINRA&apos;s fee on the sell. {result?.us_off?.length ?? 0} rules read NSE&apos;s own clock
+              or Groww&apos;s executed volume (the opening range, fresh trend, executed volume, smart stop, staged stop plan, day
+              high / low target), so they are greyed below. Entries start 09:35; the cut-off and square-off sit as far before the
+              16:00 close as the bot&apos;s are before 15:30. &quot;Enter between&quot; shows New York times.
+            </p>
+          ) : missingRules.size ? (
             <p className="rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-200 ring-1 ring-inset ring-amber-400/30">
               This run was read before the lab knew {missingRules.size} of its rules (greyed below), so they are left out of
               &quot;What does each rule add?&quot;. Press &quot;Read the days&quot; again with the same stocks and days to
@@ -696,7 +846,7 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
                   <select value={choice.entry_from} onChange={(e) => change({ ...choice, entry_from: e.target.value })} className={select}>
                     {TIMES.map((t) => (
                       <option key={t} value={t}>
-                        {t}
+                        {labEntryTime(t)}
                       </option>
                     ))}
                   </select>
@@ -704,7 +854,7 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
                   <select value={choice.entry_to} onChange={(e) => change({ ...choice, entry_to: e.target.value })} className={select}>
                     {TIMES.map((t) => (
                       <option key={t} value={t}>
-                        {t}
+                        {labEntryTime(t)}
                       </option>
                     ))}
                   </select>
@@ -761,6 +911,8 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
                 <button type="button" onClick={recommend} disabled={recBusy} className="inline-flex min-h-9 items-center gap-1.5 rounded-md px-3 text-xs font-semibold text-accentSky ring-1 ring-inset ring-sky-400/40 hover:bg-sky-500/10 disabled:opacity-50">
                   {recBusy ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />} What does each rule add?
                 </button>
+                {!usRun && (
+                <>
                 <button type="button" onClick={backtest} disabled={busy} className="inline-flex min-h-9 items-center gap-1.5 rounded-md px-3 text-xs font-semibold text-emerald-300 ring-1 ring-inset ring-emerald-400/40 hover:bg-emerald-500/10 disabled:opacity-50">
                   <Play size={13} /> Backtest this in the replay
                 </button>
@@ -813,6 +965,8 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
                   <input type="checkbox" checked={resetFirst} onChange={(e) => setResetFirst(e.target.checked)} disabled={busy} />
                   Reset the bot&apos;s other settings first <NewTag id="lab-replay-reset" />
                 </label>
+                </>
+                )}
                 <button type="button" onClick={exportCsv} disabled={!result.trades?.length} className="min-h-9 rounded-md px-3 text-xs text-slate-300 ring-1 ring-inset ring-slate-700 hover:bg-slate-800 disabled:opacity-50">
                   CSV
                 </button>
@@ -914,7 +1068,7 @@ export function StrategyLab({ armed, onArmMany }: { armed: Map<string, string[]>
                   picked={choice.symbols ?? []}
                   armed={armed}
                   onChange={(symbols) => change({ ...choice, symbols })}
-                  onArmMany={onArmMany}
+                  onArmMany={usRun ? undefined : onArmMany}
                 />
               )}
               {show === "stocks" && <StockTable rows={result.per_stock} pairs={result.per_stock_day ?? []} />}

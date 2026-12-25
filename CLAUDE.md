@@ -3837,6 +3837,16 @@ spinning top), body and range) / Matched / Call columns
   quality tab's Market switch (`components/Scalp/TrendMarketSwitch.tsx`) and `ChopScan market="US"` (own lists and typed
   tickers, $, "vs SPY", no arm / tick bar / buyers / first seen / alerts / server re-scan; "Scan again by itself" every N
   minutes while the page is open and New York is open; columns key `scalp.cols.trend.us`). Tests: `tests/test_us_trend.py`.
+  **Strategy lab for US stocks** (read-only, practice arithmetic, no order path): `POST /api/strategy-lab/start` with
+  `market: "US"`, `us_lists` / `symbols` (`us_tape.universe`), `dollars` (whole shares of that many $ a trade) →
+  `main._strategy_lab_start_us` (finished New York days only, 409 without the Alpaca key, no auto-arm picks);
+  `StrategyLab.start(..., market="US", tape_of=us_tape.reader.tape)` reads under `session_clock.use(US)` (`job.market`).
+  `strategy_lab`: days and minutes from `session_clock`, entries from 09:35, cut-off / square-off as far before 16:00 as
+  the bot's are before 15:30 (`_session_times`), prices to the cent (`_round`), qty from `us_dollars`, charges
+  `us_desk.charges` (`_fees`), `entry_from` / `entry_to` shifted 15 min (`entry_shift`; "15:30" = the close); rules that
+  read NSE's clock or Groww's executed volume are not answered (`US_OFF`, listed in `missing` / `us_off`). A US run's
+  apply returns 400; the page (`StrategyLab.tsx`, Market switch, `lib/labCurrency.ts`: $ and New York times) hides
+  Backtest this, Apply to bot, Test walk-forward and Arm ticked for it. Tests: `tests/test_us_strategy_lab.py`.
 - `backend/app/services/mcx_desk.py` – **MCX commodities desk** (desk `/mcx`, `app/api/routes_mcx.py`, `components/MCX/`;
   owner's request: auto-trade gold, silver and crude oil like a pro). **Practice fills only, no order path**: every fill is
   a local `McxPaperTrade` row (₹, MCX charges estimated by `mcx_strategy.charges`); nothing calls Groww's order API

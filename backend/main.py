@@ -8310,6 +8310,12 @@ class StrategyLabStart(BaseModel):
     #: Pick the stocks the way the Trend quality auto-arm would have (`symbols` = the stocks the rule reads): each day
     #: only the stocks it armed count, and only their trades after the arm minute, as live. None = every stock, all day.
     auto_arm: LabAutoArm | None = None
+    #: NSE stocks (default) or US stocks: Alpaca's 1-minute bars on New York's clock, dollars, US charges. Read-only.
+    market: Literal["NSE", "US"] = "NSE"
+    #: A US read's money per trade: whole shares of this many dollars.
+    dollars: float = Field(default=strategy_lab.US_DOLLARS, ge=10, le=10_000_000)
+    #: A US read's lists (us_tape.universe: sp100, funds, desk), added to `symbols`.
+    us_lists: list[str] = Field(default_factory=list, max_length=5)
 
 
 def _lab_numbers(raw: dict | None) -> dict:
@@ -8430,6 +8436,8 @@ async def strategy_lab_start(body: StrategyLabStart):
     On the main desk in market hours it is refused unless the desk runs backtests at any hour (the bots' Groww
     limit); the backtest server runs it any time on its own login."""
     _refuse_when_paused()
+    if body.market == "US":
+        return await _strategy_lab_start_us(body)
     if server_role.is_desk() and market_is_open() and not desk_market_hours_free():
         raise HTTPException(409, "During market hours run the Strategy lab on the backtest server, so it never shares the bots' Groww limit.")
     try:
@@ -8480,6 +8488,62 @@ async def strategy_lab_start(body: StrategyLabStart):
     return {**strategy_lab.lab().view(), "job": job, "rules": _lab_rules()}
 
 
+def _lab_us_cfg_for(cfg, numbers: dict, dollars: float):
+    """A US read's settings for each stock: the bot's strategy (its own per-stock settings are NSE names, so not read),
+    the Numbers panel on top, and the money per trade."""
+
+    def cfg_for(symbol: str):
+        return strategy_lab._Over(strategy_lab.apply_numbers(cfg, numbers), us_dollars=dollars)
+
+    return cfg_for
+
+
+async def _strategy_lab_start_us(body: StrategyLabStart):
+    """The Strategy lab on US stocks: the bot's strategy read on Alpaca's 1-minute bars (us_tape, the US Trend quality
+    scan's reader and cache), New York's session, whole shares of `dollars`, US charges. Read-only: no order, nothing
+    armed; a US run cannot be put on a bot or replayed (those are NSE bots)."""
+    from app.services import us_market
+
+    if body.auto_arm is not None:
+        raise HTTPException(400, "Auto-armed picks are for NSE stocks only.")
+    try:
+        first = dt.date.fromisoformat(body.date)
+        last = dt.date.fromisoformat(body.end_date) if body.end_date else first
+    except ValueError as exc:
+        raise HTTPException(400, "Dates must be YYYY-MM-DD.") from exc
+    now_et = us_market.et_now()
+    closed = now_et.time() >= us_market.close_time(now_et.date())
+    if last > now_et.date() or (last == now_et.date() and not closed):
+        raise HTTPException(400, "The lab reads finished days only: a US day counts once New York closes (16:00 New York time).")
+    desk = await _us_desk_symbols() if "desk" in [x.lower() for x in body.us_lists] else None
+    names = us_tape.universe(body.us_lists, body.symbols, desk)
+    if not names:
+        raise HTTPException(400, "Type some US tickers or pick a US list (for example AAPL, MSFT).")
+    bot_engine = _bots_by_number().get(body.bot)
+    if bot_engine is None:
+        raise HTTPException(400, "Bot must be 1-4.")
+    try:
+        await us_tape.reader.client()  # no key: say so at once, not once per stock
+    except us_tape.NoKey as exc:
+        raise HTTPException(409, str(exc)) from exc
+    cfg = bot_engine.load_config()
+    numbers = _lab_numbers(body.numbers)
+    try:
+        job = strategy_lab.lab().start(
+            names, first, last, body.bot, _lab_us_cfg_for(cfg, numbers, body.dollars), None, wait=None,
+            label=body.label, minutes=body.minutes or None, not_played=_lab_not_played(cfg, []), numbers=numbers,
+            fields=strategy_lab.numbers_of(strategy_lab.apply_numbers(cfg, numbers)), market="US",
+            tape_of=us_tape.reader.tape,
+        )
+        job["us_dollars"] = body.dollars
+        job["cfg_sig"] = _lab_sig(cfg, [])
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {**strategy_lab.lab().view(), "job": job, "rules": _lab_rules()}
+
+
 def _lab_sig(cfg, symbols: list[str]) -> str:
     """A short fingerprint of the bot's strategy settings and the picked stocks' own, so a resumed read can tell
     whether the bot's settings changed since the run started (the stocks read then and now would differ)."""
@@ -8502,17 +8566,18 @@ async def strategy_lab_resume(job_id: str, body: StrategyLabResume | None = None
     yet are read (read-only, cached candles, no order). Same days, bot, candle and numbers as the run."""
     body = body or StrategyLabResume()
     _refuse_when_paused()
-    if server_role.is_desk() and market_is_open() and not desk_market_hours_free():
-        raise HTTPException(409, "During market hours run the Strategy lab on the backtest server, so it never shares the bots' Groww limit.")
     lab = strategy_lab.lab()
     job = lab.job(job_id)
     if job is None:
         raise HTTPException(404, "No such run.")
+    us = job.get("market") == "US"
+    if not us and server_role.is_desk() and market_is_open() and not desk_market_hours_free():
+        raise HTTPException(409, "During market hours run the Strategy lab on the backtest server, so it never shares the bots' Groww limit.")
     bot_engine = _bots_by_number().get(int(job.get("bot") or 1))
     if bot_engine is None:
         raise HTTPException(400, "The run's bot is not here.")
     cfg = bot_engine.load_config()
-    if job.get("read") and job.get("cfg_sig") and job["cfg_sig"] != _lab_sig(cfg, job.get("symbols") or []) and not body.force:
+    if job.get("read") and job.get("cfg_sig") and job["cfg_sig"] != _lab_sig(cfg, [] if us else job.get("symbols") or []) and not body.force:
         raise HTTPException(
             409,
             f"Bot {job.get('bot')}'s settings changed since this run started, so the stocks still to read would be read "
@@ -8536,7 +8601,14 @@ async def strategy_lab_resume(job_id: str, body: StrategyLabResume | None = None
         alerts = await asyncio.to_thread(scalp_alerts.load)
         rule = _auto_arm_rule(arm, "TREND", arm_first, arm_last, None, alerts, engine.load_config())
     try:
-        job = lab.resume(job_id, cfg_for, fetch, wait=groww_pressure.wait_for_bots, pick_rule=rule)
+        if us:
+            await us_tape.reader.client()
+            job = lab.resume(job_id, _lab_us_cfg_for(cfg, numbers, float(job.get("us_dollars") or strategy_lab.US_DOLLARS)),
+                             None, wait=None, tape_of=us_tape.reader.tape)
+        else:
+            job = lab.resume(job_id, cfg_for, fetch, wait=groww_pressure.wait_for_bots, pick_rule=rule)
+    except us_tape.NoKey as exc:
+        raise HTTPException(409, str(exc)) from exc
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except RuntimeError as exc:
@@ -8633,6 +8705,8 @@ async def strategy_lab_apply(job_id: str, body: StrategyLabApply):
     and, with `reset`, every other strategy field back at its default with the lab's numbers on top. One write, checked
     like Save (dry run first). The Trade list, PAPER/LIVE, name and per-stock settings stay. No order is placed."""
     job = _lab_saved_or_404(job_id)
+    if job.get("market") == "US":
+        raise HTTPException(400, "A US run is for reading only: the bots trade NSE stocks, so it cannot be put on a bot.")
     bot = int(body.to_bot or job.get("bot") or 1)
     desk = str(bot)
     eng = _desk_engine(desk)
