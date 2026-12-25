@@ -3,6 +3,7 @@
 import DayCapTick from "@/components/Terminal/DayCapTick";
 import { SKIP_FIRST_CHOICES, SKIP_FIRST_HELP, skipFirstLabel } from "@/lib/skipFirst";
 import { NewTag } from "@/components/ui/NewTag";
+import { ClampedNumber } from "@/components/ui/ClampedNumber";
 import { DAY_CLOSE, PICK_TIMES, fitUntil, untilAfter } from "@/lib/pickWindow";
 import { Bot, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -586,13 +587,13 @@ function RulesBox({
             {th.basis !== "EXECUTED" ? (
               <label className="flex flex-col gap-1">
                 waiting at least %
-                <input type="number" min={50} max={99} value={th.pct} onChange={(e) => set("pct", num(e.target.value, 50, 99))} className={box} />
+                <ClampedNumber min={50} max={99} value={th.pct} onValue={(v) => set("pct", v)} className={box} />
               </label>
             ) : null}
             {th.basis !== "WAITING" ? (
               <label className="flex flex-col gap-1">
                 executed at least %
-                <input type="number" min={50} max={95} value={th.flow_pct} onChange={(e) => set("flow_pct", num(e.target.value, 50, 95))} className={box} />
+                <ClampedNumber min={50} max={95} value={th.flow_pct} onValue={(v) => set("flow_pct", v)} className={box} />
               </label>
             ) : null}
             <label className="flex flex-col gap-1">
@@ -605,25 +606,25 @@ function RulesBox({
             </label>
             <label className="flex flex-col gap-1">
               ₹ cr traded at least
-              <input type="number" min={0} step={1} value={th.min_value_cr} onChange={(e) => set("min_value_cr", num(e.target.value, 0, 100000))} className={box} />
+              <ClampedNumber min={0} max={100000} step={1} value={th.min_value_cr} onValue={(v) => set("min_value_cr", v)} className={box} />
             </label>
             <label className="flex flex-col gap-1">
               Vol vs usual at least ×
-              <input type="number" min={0} step={0.1} value={th.min_rvol} onChange={(e) => set("min_rvol", num(e.target.value, 0, 100))} className={box} />
+              <ClampedNumber min={0} max={100} step={0.1} value={th.min_rvol} onValue={(v) => set("min_rvol", v)} className={box} />
             </label>
           </>
         ) : null}
         <label className="flex flex-col gap-1">
           At most a day
-          <input type="number" min={1} max={50} value={th.max_day} onChange={(e) => set("max_day", num(e.target.value, 1, 50) || 1)} className={box} />
+          <ClampedNumber min={1} max={50} value={th.max_day} onValue={(v) => set("max_day", v)} className={box} />
         </label>
         <label className="flex flex-col gap-1">
           Price from ₹
-          <input type="number" min={0} value={th.price_min} onChange={(e) => set("price_min", num(e.target.value, 0, 1000000))} className={box} />
+          <ClampedNumber min={0} max={1000000} value={th.price_min} onValue={(v) => set("price_min", v)} className={box} />
         </label>
         <label className="flex flex-col gap-1">
           to ₹ (0 = any)
-          <input type="number" min={0} value={th.price_max} onChange={(e) => set("price_max", num(e.target.value, 0, 1000000))} className={box} />
+          <ClampedNumber min={0} max={1000000} value={th.price_max} onValue={(v) => set("price_max", v)} className={box} />
         </label>
         <label
           className="flex min-h-9 items-center gap-2 text-xs text-slate-200"
