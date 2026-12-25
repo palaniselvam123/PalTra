@@ -5252,6 +5252,8 @@ export type StrategyLabRules = {
   targets: StrategyLabRule[];
   /** Entry waits (fib = wait for a Fibonacci pullback). */
   pulls?: StrategyLabRule[];
+  /** Hold choices ("0" = same day, "N" = hold a buy N trading days, delivery). */
+  holds?: StrategyLabRule[];
   /** What can open trades (CROSS = SMA cross, STACK = 3 SMAs stacked, gaps widening) and the gap levels read. */
   sources?: StrategyLabRule[];
   stack_gaps?: number[];
@@ -5284,6 +5286,8 @@ export type StrategyLabChoice = {
   trade_loss_rs?: number;
   /** Wait for a Fibonacci pullback (backend fibonacci.py): the entry waits at the level instead of the next open. */
   fib_pull?: boolean;
+  /** Hold a buy for N trading days (delivery) instead of squaring it off the same day; 0 = intraday. Lab only. */
+  hold_days?: number;
 };
 /** The money the kept trades needed (strategy_lab.capital). */
 export type StrategyLabCapital = {
@@ -5398,6 +5402,8 @@ export type StrategyLabTrade = {
   charges: number;
   best: number;
   worst: number;
+  /** Held past its entry day ("hold for N days"): sold on this trading day after the entry day. */
+  held_days?: number;
 };
 export type StrategyLabResult = {
   /** Rules ("entry:fresh", "stop:SMART"…) the run was read without (read before the lab knew them). */

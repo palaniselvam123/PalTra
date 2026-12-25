@@ -138,7 +138,7 @@ def test_the_combiner_applies_checks_exits_stops_and_the_in_position_rule():
     assert lab.clean_choice({"entries": ["nope", "rsi"], "exits": ["x"], "stop": "weird"}) == {
         "entries": ["rsi"], "exits": [], "stop": "NONE", "targets": [], "entry_from": "09:20", "entry_to": "15:30", "qty": 0,
         "symbols": [], "margin_pct": 20.0, "source": "CROSS", "stack_gap": 0.05,
-        "stack_widen": None, "stack_fresh": 0, "trade_loss_rs": 0.0, "fib_pull": False,
+        "stack_widen": None, "stack_fresh": 0, "trade_loss_rs": 0.0, "fib_pull": False, "hold_days": 0,
     }
     # the settings the replay needs for this choice ride along
     assert stop["settings"]["use_stop"] and stop["settings"]["stop_type"] == "ATR" and stop["settings"]["cross_exit"]
@@ -947,7 +947,7 @@ async def test_a_run_cut_short_by_a_restart_resumes_where_it_stopped(tmp_path, m
         if not after.running:
             break
         await asyncio.sleep(0.05)
-    assert again["status"] == "DONE" and asked == ["C"]  # only the stock left was read
+    assert again["status"] == "DONE" and set(asked) == {"C"}  # only the stock left was read (its days and the days after, for holding)
     rows = after.trades_of(job["id"])
     assert {r["symbol"] for r in rows} == {"A", "B", "C"} and len(rows) == 3 * per_stock == again["trades"]
     assert again["done"] == again["total"] == 3 and not lab._part_path(job["id"]).exists()

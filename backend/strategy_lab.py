@@ -86,7 +86,7 @@ import trade_flow
 import triple_exit
 import tsl as tsl_mod
 from candles import CANDLE_MINUTES, candle_minutes, resample, sessions_need
-from charges import calculate_charges, legs_for
+from charges import calculate_charges, delivery_charges, legs_for
 from decel_guard import early_warning
 from indicators import _direction_reason, _rsi_reason, bollinger, minute_volume_stats, rsi_wilder, session_vwap_series
 from tick_sizes import round_price
@@ -305,6 +305,13 @@ STACK_GAPS = (0.0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5)
 STACK_WIDENS = (1, 2, 3, 4, 5)
 #: The exit candle the lab reads when the bot has none set: the next size up from the bot's candle.
 EXIT_CANDLE_DEFAULTS = (5, 15, 30, 60)
+#: Hold for N trading days instead of squaring off the same day (owner's request: a delivery trade). 0 = intraday.
+#: Only buys are held (a cash short cannot be carried overnight); sells still close the same day.
+HOLD_DAYS = (0, 1, 2, 3, 5, 10)
+HOLD_MAX = max(HOLD_DAYS)
+#: Calendar days of candles read after the last day of a run, so a trade on its last days can be held.
+HOLD_TAPE_DAYS = 16
+HOLD_LABELS = {0: "Same day (intraday)", **{n: f"Hold {n} day{'s' if n > 1 else ''} (delivery)" for n in HOLD_DAYS if n}}
 #: The ATR target multiple the lab reads when the bot has none set.
 DEFAULT_ATR_TARGET = 3.0
 EXIT_REASONS = {
@@ -339,6 +346,10 @@ EXIT_REASONS = {
     "target:pivot_r1": "PIVOT_TARGET",
     "target:pivot_r2": "PIVOT_TARGET",
     "square": "EOD_SQUARE_OFF",
+    "hold:close": "HELD_CLOSE",
+    "hold:stop": "HELD_STOP",
+    "hold:cross": "HELD_MA_CROSS",
+    "hold:none": "EOD_SQUARE_OFF",
 }
 EXIT_REASONS.update({name: indicator_lib.REASON for name in EXIT_RULES if name.startswith(IND)})
 
@@ -1720,6 +1731,7 @@ def _base_trade(symbol, cfg, s, tape, rich, x, i, e, side, source, gap_steps, ag
     hit = _target_walk(t_ts, t_high, t_low, m0, m_sq, side, _round(symbol, goal[0])) if goal else None
     targets["fib"] = list(hit) if hit else None
     targets["net"] = _net_target(cfg, t_ts, t_high, t_low, m0, m_sq, side, entry, float(atr), s["qty"], symbol)
+    carry = _carry(x, t_ts, t_open, t_low, t_close, t_day, day_list, day_key, m_sq, e, atr_stop) if side == "LONG" else None
     held = t_high[m0:m_sq] if side == "LONG" else t_low[m0:m_sq]
     worst = t_low[m0:m_sq] if side == "LONG" else t_high[m0:m_sq]
     return (
@@ -1746,10 +1758,54 @@ def _base_trade(symbol, cfg, s, tape, rich, x, i, e, side, source, gap_steps, ag
             "targets": targets,
             "loss_steps": _loss_steps(t_ts, t_open, t_high, t_low, m0, m_sq, side, entry),
             "square": [square_ts, square_price],
+            # Held past the day (a buy only; "hold for N days"): each later day's close, the ATR stop and the next
+            # opposite SMA cross after the entry day's square-off.
+            **({"carry": carry} if carry is not None else {}),
             "best": float(sign * (float(held.max() if side == "LONG" else held.min()) - entry)) if len(held) else 0.0,
             "worst": float(sign * (float(worst.min() if side == "LONG" else worst.max()) - entry)) if len(worst) else 0.0,
         }
     )
+
+
+def _carry(x, t_ts, t_open, t_low, t_close, t_day, day_list, day_key: int, m_sq: int, e: int, atr_stop: float) -> dict:
+    """A buy held past its entry day (the lab's "hold for N days"), from the entry day's square-off minute on:
+    `closes` = [close ts, close price] of each of the next HOLD_MAX trading days in the tape (fewer near its end);
+    `stop` = the first minute at or under the ATR stop placed at entry ([ts, price]: a minute opening under it fills at
+    its open, an overnight gap included); `cross` = the next SMA cross against the trade on the bot's candles, filled at
+    the next candle's open. Stop and cross are walked up to the last of those days."""
+    pos = int(np.searchsorted(day_list, day_key))
+    later = [int(k) for k in day_list[pos + 1 : pos + 1 + HOLD_MAX]]
+    closes: list[list] = []
+    m_end = m_sq
+    for key in later:
+        lo = int(np.searchsorted(t_day, key, side="left"))
+        hi = int(np.searchsorted(t_day, key, side="right"))
+        if hi <= lo:
+            continue
+        closes.append([int(t_ts[hi - 1]) + 60, float(t_close[hi - 1])])
+        m_end = hi
+    stop = None
+    for m in range(m_sq, m_end):
+        if t_open[m] <= atr_stop:
+            stop = [int(t_ts[m]), float(t_open[m])]
+            break
+        if t_low[m] <= atr_stop:
+            stop = [int(t_ts[m]), float(atr_stop)]
+            break
+    cross = None
+    if closes:
+        diff = x.fast - x.slow
+        start_ts = int(t_ts[m_sq]) if m_sq < len(t_ts) else int(t_ts[-1]) + 60
+        last_ts = closes[-1][0]
+        for j in range(e, len(x.ts) - 1):
+            fill_ts = int(x.ts[j + 1])
+            if fill_ts > last_ts:
+                break
+            a, b = diff[j - 1], diff[j]
+            if fill_ts >= start_ts and np.isfinite(a) and np.isfinite(b) and a >= 0 > b:
+                cross = [fill_ts, float(x.open[j + 1])]
+                break
+    return {"closes": closes, "stop": stop, "cross": cross}
 
 
 def _day_highs_lows(t_ts, t_high, t_low, t_day) -> dict[int, tuple[float, float]]:
@@ -2055,7 +2111,17 @@ def clean_choice(raw: dict | None) -> dict:
         "trade_loss_rs": _loss_rs(raw.get("trade_loss_rs")),
         # Wait for a Fibonacci pullback (fibonacci.py): trades enter at the level instead of the next open.
         "fib_pull": bool(raw.get("fib_pull")),
+        # Hold for N trading days (delivery) instead of squaring off the same day; 0 = intraday (HOLD_DAYS).
+        "hold_days": _hold(raw.get("hold_days")),
     }
+
+
+def _hold(value) -> int:
+    try:
+        n = int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+    return n if n in HOLD_DAYS else 0
 
 
 def _widen(value) -> int | None:
@@ -2085,17 +2151,22 @@ def capital(kept: list[dict], margin_pct: float = DEFAULT_MARGIN_PCT) -> dict:
         return {"peak_value": 0.0, "peak_margin": 0.0, "peak_at": None, "peak_open": 0, "max_trade_value": 0.0,
                 "avg_trade_value": 0.0, "margin_pct": margin_pct, "return_pct": None, "return_on_margin_pct": None,
                 "per_day": []}
-    events: list[tuple[int, int, float]] = []
+    events: list[tuple[int, int, float, float]] = []
     for k in kept:
         value = float(k["qty"]) * float(k["entry_price"])
-        events.append((int(k["entry_ts"]), 1, value))
-        events.append((int(k["exit_ts"]), 0, -value))
+        # a trade held overnight is a delivery buy: its whole value is paid, not the intraday margin
+        blocked = value if k.get("held_days") else value * margin_pct / 100.0
+        events.append((int(k["entry_ts"]), 1, value, blocked))
+        events.append((int(k["exit_ts"]), 0, -value, -blocked))
     events.sort()
     used = peak = 0.0
+    blocked_now = peak_blocked = 0.0
     open_now = peak_open = 0
     peak_at = None
     day_peak: dict[str, float] = {}
-    for ts, kind, value in events:
+    for ts, kind, value, block in events:
+        blocked_now += block
+        peak_blocked = max(peak_blocked, blocked_now)
         used += value
         open_now += 1 if kind else -1
         day = session_clock.local_date(ts).isoformat()
@@ -2104,7 +2175,7 @@ def capital(kept: list[dict], margin_pct: float = DEFAULT_MARGIN_PCT) -> dict:
             peak, peak_at, peak_open = used, ts, open_now
     values = [float(k["qty"]) * float(k["entry_price"]) for k in kept]
     gross = sum(k["gross"] for k in kept)
-    margin = peak * margin_pct / 100.0
+    margin = peak_blocked
     return {
         "peak_value": round(peak, 2),
         "peak_margin": round(margin, 2),
@@ -2151,6 +2222,26 @@ def _trade_result(t: dict, choice: dict, qty: int = 0) -> dict | None:
     for c in candidates:
         if c[0] < best[0] or (c[0] == best[0] and order.get(c[2].split(":")[0], 2) < order.get(best[2].split(":")[0], 2)):
             best = c
+    hold = int(choice.get("hold_days") or 0)
+    carry = t.get("carry") if t.get("side") == "LONG" else None
+    if hold and carry is not None and best[2] == "square":
+        # Held past the day: nothing closed it before the square-off, so it carries until the close of the hold's last
+        # day, unless the ATR stop (with a stop chosen) or the opposite SMA cross (with the cross exit) comes first.
+        closes = carry.get("closes") or []
+        if not closes:
+            return {"exit_ts": best[0], "exit_price": best[1], "reason": EXIT_REASONS["hold:none"], "rule": "hold:none",
+                    "held_days": 0}
+        n = min(hold, len(closes))
+        end_ts, end_price = closes[n - 1]
+        got = (int(end_ts), float(end_price), "hold:close")
+        if stop != "NONE" and carry.get("stop") and int(carry["stop"][0]) <= got[0]:
+            got = (int(carry["stop"][0]), float(carry["stop"][1]), "hold:stop")
+        if "cross" in choice["exits"] and carry.get("cross") and int(carry["cross"][0]) < got[0]:
+            got = (int(carry["cross"][0]), float(carry["cross"][1]), "hold:cross")
+        # the trading day of the exit, counted from the day after the entry (1 = sold on the next day)
+        days = next((i + 1 for i, c in enumerate(closes[:n]) if got[0] <= int(c[0])), n)
+        return {"exit_ts": got[0], "exit_price": got[1], "reason": EXIT_REASONS[got[2]], "rule": got[2],
+                "held_days": max(1, days)}
     rule = best[2]
     reason = EXIT_REASONS.get("loss_limit") if rule == "stop:loss_limit" else EXIT_REASONS.get(rule, rule)
     return {"exit_ts": best[0], "exit_price": best[1], "reason": reason, "rule": rule}
@@ -2170,7 +2261,7 @@ def evaluate(trades: list[dict], choice: dict, settings: dict | None = None, wit
     return out
 
 
-def _fees(side: str, entry: float, exit_price: float, qty: int) -> float:
+def _fees(side: str, entry: float, exit_price: float, qty: int, delivery: bool = False) -> float:
     """Round-trip charges: Groww's intraday charges for an NSE stock; for a US stock the SEC fee and FINRA's TAF on
     the sell (the US desk's arithmetic; no commission)."""
     buy, sell = legs_for(side, entry, exit_price)
@@ -2178,6 +2269,8 @@ def _fees(side: str, entry: float, exit_price: float, qty: int) -> float:
         from app.services import us_desk
 
         return float(us_desk.charges(qty, sell))
+    if delivery:
+        return delivery_charges(buy, sell, qty)["total_charges"]
     return calculate_charges(buy, sell, qty)["total_charges"]
 
 
@@ -2238,7 +2331,8 @@ def _evaluate(trades: list[dict], choice: dict, settings: dict | None, with_trad
                 continue
             sign = 1.0 if t["side"] == "LONG" else -1.0
             gross = sign * (res["exit_price"] - t["entry_price"]) * qty
-            fees = _fees(t["side"], t["entry_price"], res["exit_price"], qty)
+            held_days = int(res.get("held_days") or 0)
+            fees = _fees(t["side"], t["entry_price"], res["exit_price"], qty, delivery=held_days > 0)
             kept.append(
                 {
                     "symbol": symbol,
@@ -2255,6 +2349,7 @@ def _evaluate(trades: list[dict], choice: dict, settings: dict | None, with_trad
                     "charges": round(fees, 2),
                     "best": round(float(t.get("best") or 0.0) * qty, 2),
                     "worst": round(float(t.get("worst") or 0.0) * qty, 2),
+                    **({"held_days": held_days} if held_days else {}),
                 }
             )
             busy_until = res["exit_ts"]
@@ -2394,6 +2489,8 @@ def rule_label(kind: str, name: str) -> str:
         return TARGETS.get(name, name)
     if kind == "pull":
         return PULLS.get(name, name)
+    if kind == "hold":
+        return HOLD_LABELS.get(int(name) if str(name).isdigit() else 0, str(name))
     return STOP_LABELS.get(name, name)
 
 
@@ -2417,6 +2514,8 @@ def missing_rules(trades: list[dict]) -> list[str]:
         out.append("loss_limit")
     if not any("fib_role" in r for r in trades[:50]):
         out.append("pull:fib")
+    if not any("carry" in r for r in trades[:200]) and any(r.get("side") == "LONG" for r in trades[:200]):
+        out.append("hold")  # read before "hold for N days": no later days' answers
     return out
 
 
@@ -2446,6 +2545,10 @@ def _toggles(choice: dict, skip: set[str] | frozenset = frozenset()) -> list[tup
         out.append(("target", name, {**choice, "targets": sorted(targets)}))
     if "pull:fib" not in skip:
         out.append(("pull", "fib", {**choice, "fib_pull": not choice.get("fib_pull")}))
+    if "hold" not in skip:
+        for n in HOLD_DAYS:
+            if n != int(choice.get("hold_days") or 0):
+                out.append(("hold", str(n), {**choice, "hold_days": n}))
     return out
 
 
@@ -2485,7 +2588,7 @@ def recommend(trades: list[dict], choice: dict, settings: dict | None = None, ju
     for kind, name, changed in _toggles(choice, skip):
         got = _brief(evaluate(trades, changed, settings, with_trades=False))
         on_now = (
-            name in choice["entries"] if kind == "entry" else name in choice["exits"] if kind == "exit" else name in choice["targets"] if kind == "target" else bool(choice.get("fib_pull")) if kind == "pull" else False
+            name in choice["entries"] if kind == "entry" else name in choice["exits"] if kind == "exit" else name in choice["targets"] if kind == "target" else bool(choice.get("fib_pull")) if kind == "pull" else str(int(choice.get("hold_days") or 0)) == name if kind == "hold" else False
         )
         label = rule_label(kind, name)
         rows.append(
@@ -2639,6 +2742,34 @@ def indicator_combos(trades: list[dict], choice: dict, settings: dict | None = N
 # ----------------------------------------------------------------------------------------------------------------
 # Jobs
 # ----------------------------------------------------------------------------------------------------------------
+
+
+def hold_tape_end(last: dt.date, today: dt.date | None = None) -> dt.date:
+    """The last day of candles a run reads: HOLD_TAPE_DAYS past its last day (so its last days can be held), not
+    past today."""
+    today = today or session_clock.local_date(int(time.time()))
+    return max(last, min(today, last + dt.timedelta(days=HOLD_TAPE_DAYS)))
+
+
+async def with_later_days(tape: pd.DataFrame, name: str, last: dt.date, fetch) -> pd.DataFrame:
+    """The run's tape plus the candles of the days after its last day (hold_tape_end), so its last days can be held.
+    Those days are read on their own: when Groww cannot send them the run's own days are used as they are."""
+    end = hold_tape_end(last)
+    if end <= last or tape is None:
+        return tape
+    first = last + dt.timedelta(days=1)
+    try:
+        later = await load_tape(name, first, end, fetch)
+    except Exception as exc:  # noqa: BLE001 - holding past the run's end is a bonus, never a failure
+        # Groww could not send the days not cached yet: the cached ones still count.
+        log.info("strategy lab: no candles after %s for %s (%s): the cached days only", last, name, exc)
+        wanted = [first + dt.timedelta(days=i) for i in range((end - first).days + 1)]
+        today = session_clock.local_date(int(time.time()))
+        parts, _ = await asyncio.to_thread(_read_cached_days, name, wanted, today)
+        later = await asyncio.to_thread(_join_days, parts, [d for d in wanted if d in parts]) if parts else None
+    if later is None or later.empty:
+        return tape
+    return pd.concat([tape, later], ignore_index=True).drop_duplicates("ts").sort_values("ts").reset_index(drop=True)
 
 
 def trading_days_between(first: dt.date, last: dt.date) -> list[dt.date]:
@@ -2996,7 +3127,7 @@ class StrategyLab:
             try:
                 if wait is not None:
                     await wait()
-                tape = await load_tape(name, first, days[-1], fetch)
+                tape = await with_later_days(await load_tape(name, first, days[-1], fetch), name, days[-1], fetch)
                 if tape is not None and not tape.empty:
                     tapes[name] = tape
             except Exception as exc:  # noqa: BLE001 - one stock never stops the run
@@ -3068,7 +3199,7 @@ class StrategyLab:
                         if tape_of is not None:  # a US stock: its own reader (us_tape), cached the same way
                             tape = await tape_of(name, first, last)
                         else:
-                            tape = await load_tape(name, first, last, fetch)
+                            tape = await with_later_days(await load_tape(name, first, last, fetch), name, last, fetch)
                         got, s = await asyncio.to_thread(analyze_stock, name, tape, cfg, days)
                     rows.extend(await asyncio.to_thread(share.rows, got))
                     if settings is None:
