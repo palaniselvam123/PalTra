@@ -66,6 +66,7 @@ import memory_guard
 import replay_worker
 import strategy_lab
 import auto_arm
+import cross_picks
 import saved_picks
 import run_source
 from scalp_picks import PickRule, picks_for_day, resumable as pick_resumable, rule_from_dict
@@ -993,6 +994,8 @@ def pick_sources(rule, picked: list[dict]) -> dict[str, str]:
             out[name] = "Most active pick"
         elif kind == saved_picks.KIND:
             out[name] = "Most active pick"
+        elif kind == cross_picks.KIND:
+            out[name] = cross_picks.SOURCE_LABEL
         elif kind == auto_arm.KIND and p.get("source") == auto_arm.READY_SOURCE:
             out[name] = auto_arm.READY_SOURCE
         elif kind == auto_arm.KIND and p.get("source"):
@@ -2011,7 +2014,11 @@ class ReplaySession:
         self._loaded_at = dt.datetime.now(IST)
         self.index_frame = None
         frames: dict[str, pd.DataFrame] = {}
-        first = dt.datetime.combine(first_day - dt.timedelta(days=warmup_days(settings)), dt.time(9, 0))
+        warm = warmup_days(settings)
+        if getattr(self.rule, "kind", None) == cross_picks.KIND:
+            # The scan's own slow SMA needs its days too when a day is worked out from the candles (cross_picks.py).
+            warm = max(warm, cross_picks.warmup_days(self.rule))
+        first = dt.datetime.combine(first_day - dt.timedelta(days=warm), dt.time(9, 0))
         last = dt.datetime.combine(last_day, SESSION_END)
         range_start = int(dt.datetime.combine(first_day, dt.time(0, 0), tzinfo=IST).timestamp())
         range_end = int(dt.datetime.combine(last_day, dt.time(0, 0), tzinfo=IST).timestamp()) + 86_400
@@ -2222,13 +2229,13 @@ class ReplaySession:
                 # Pick as the live Scalp page would have at the pick time, then
                 # trade only those stocks from that minute on.
                 # In a worker thread: a strong-trend pick reads every stock of the universe.
-                if getattr(self.rule, "kind", None) == auto_arm.KIND:
+                if getattr(self.rule, "kind", None) in (auto_arm.KIND, cross_picks.KIND):
                     # The replay bar shows how far the arm-minute reads have got (auto_arm.picks_for_day).
                     label = f"day {index + 1} of {len(days)} ({day.isoformat()})"
                     # Stocks found so far (Trend quality as the reads reach them; Most active from the saved scans):
                     # the day plays only once every arm minute is known, so the bar names them while it reads.
                     got: list[str] = []
-                    if getattr(self.rule, "source", "") in ("ACTIVE", "BOTH"):
+                    if self.rule.kind == auto_arm.KIND and getattr(self.rule, "source", "") in ("ACTIVE", "BOTH"):
                         hits = sorted(self.rule.active_hits.get(day.isoformat(), []))
                         got = [f"{sym} {at_} {'↑' if s_ == 'BUY' else '↓'} (Most active)" for at_, sym, s_, _p in hits
                                if sym in frames]
@@ -2265,6 +2272,11 @@ class ReplaySession:
                     auto_windows = auto_arm.arm_windows(day, picked)
                     auto_force = auto_arm.force_symbols(self.rule, picked)
                     ready_gate = auto_arm.ready_gate(day, picked, self.rule)
+                    first = min(p["at"] for p in picked)
+                    start = dt.time(int(first[:2]), int(first[3:5]))
+                elif getattr(self.rule, "kind", None) == cross_picks.KIND and picked:
+                    # Cross scan backtest: each stock from the minute its scan listed it (cross_picks.py).
+                    auto_windows = auto_arm.arm_windows(day, picked)
                     first = min(p["at"] for p in picked)
                     start = dt.time(int(first[:2]), int(first[3:5]))
                 elif getattr(self.rule, "kind", None) == saved_picks.KIND and picked:

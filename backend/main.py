@@ -42,6 +42,7 @@ import order_gate as order_gate_mod
 import auto_start
 import scalp_alerts
 import auto_arm
+import cross_picks
 import saved_picks
 import run_source
 import scan_trade_test
@@ -4053,6 +4054,96 @@ async def replay_saved_scans(body: SavedScanStart):
     return {**info, "notes": notes, "days_with_picks": len(rule.chosen)}
 
 
+class CrossPickStart(BaseModel):
+    date: str
+    end_date: str | None = None
+    #: The stocks a day without a saved Cross scan is worked out on (the card's scan lists).
+    universe: list[str] = Field(default_factory=list)
+    #: BOTH = the day's saved Cross scans, else worked out from its candles; SAVED = saved ones only; CANDLES = always
+    #: worked out.
+    source: Literal["BOTH", "SAVED", "CANDLES"] = "BOTH"
+    first: str = "09:30"
+    last: str = "14:30"
+    every_min: Literal[5, 10, 15, 30, 60] = 30
+    state: Literal["APPROACHING", "CROSSED", "ANY"] = "APPROACHING"
+    side: Literal["BOTH", "BULLISH", "BEARISH"] = "BOTH"
+    #: Minutes to the cross at most, 0 = any.
+    within_min: int = Field(default=0, ge=0, le=240)
+    minutes: Literal[1, 2, 3, 5, 10, 15] = 5
+    top_n: int = Field(default=10, ge=1, le=cross_picks.MAX_TOP_N)
+    #: Shares per picked stock, 0 = the bot's own quantity.
+    qty: int = Field(default=0, ge=0, le=1_000_000)
+    price_min: float = Field(default=0.0, ge=0, le=1_000_000)
+    price_max: float = Field(default=0.0, ge=0, le=1_000_000)
+    bot: int = Field(default=1, ge=1, le=4)
+    speed: int = 300
+    play_handoffs: bool = True
+    #: Stop each day at the bot's "Max trades / day", as live (replay.day_cap_part). Off = no such limit in this run.
+    day_cap: bool = True
+    #: Where it was started (run_source.ORIGINS), saved on the run for the Backtests tab's source tag; display only.
+    origin: str | None = Field(default=None, max_length=32)
+
+
+async def _cross_scan_picks(day: dt.date, rule: "cross_picks.CrossPickRule") -> list[str]:
+    """Put one day's saved Cross scan picks and its note on the rule; the stocks picked."""
+    key = day.isoformat()
+    if rule.source == "CANDLES":
+        rule.notes[key] = "worked out from the candles"
+        return []
+    scans = await asyncio.to_thread(cross_picks.saved_scans, day)
+    picks, note = cross_picks.from_scans(scans, rule)
+    if picks is None:
+        rule.notes[key] = note + ("" if rule.source == "SAVED" else ", so worked out from the candles")
+        return []
+    rule.chosen[key], rule.notes[key] = picks, note
+    return [p["symbol"] for p in picks]
+
+
+@app.post("/api/replay/cross-scans")
+async def replay_cross_scans(body: CrossPickStart):
+    """Cross scan backtest (cross_picks.py): each day's saved Cross scans (else the same scan worked out from that
+    day's candles), every stock traded by the bot only from the minute it was listed. Practice money; never sends an
+    order, never changes a Trade list."""
+    _refuse_desk_replay_in_market()
+    if body.speed not in SPEEDS:
+        raise HTTPException(400, f"Speed must be one of {', '.join(str(s) for s in SPEEDS)}.")
+    try:
+        day, end_day = parse_replay_range(body.date, body.end_date, allow_today=_replay_today_ok())
+        first, last = parse_start(body.first), parse_start(body.last)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not (dt.time(9, 15) <= first <= last <= cross_picks.LATEST):
+        raise HTTPException(400, "Scan between 09:15 and 15:00 IST, the first time before the last.")
+    lo, hi = trend_picks.price_range(body.price_min, body.price_max)
+    scan_cfg = engine.load_config()
+    rule = cross_picks.CrossPickRule(
+        pick_time=first, last=last, every_min=body.every_min, source=body.source, state=body.state, side=body.side,
+        within_min=body.within_min, minutes=body.minutes, sma_fast=int(scan_cfg.sma_fast), sma_slow=int(scan_cfg.sma_slow),
+        top_n=body.top_n, qty=body.qty, price_min=lo, price_max=hi,
+        scan_list=cross_scan.clean_symbols(body.universe),
+    )
+    names: list[str] = []
+    days = [day + dt.timedelta(days=i) for i in range((end_day - day).days + 1)]
+    days = [d for d in days if d.weekday() < 5]
+    for d in days:
+        names += [s for s in await _cross_scan_picks(d, rule) if s not in names]
+    notes = [f"{k}: {v}" for k, v in rule.notes.items()]
+    if body.source == "SAVED":
+        if not names:
+            raise HTTPException(400, " · ".join(notes[:5]) or "No saved Cross scans for those days.")
+    elif len(rule.chosen) < len(days):
+        if not rule.scan_list:
+            raise HTTPException(400, "Pick the stocks to scan (the scan lists) for the days without a saved scan.")
+        names += [s for s in rule.scan_list if s not in names]
+    elif not names:
+        raise HTTPException(400, "No stock in the saved Cross scans passes these filters. " + " · ".join(notes[:5]))
+    info = await _start_trend_picks(
+        body.bot, names, day, end_day, first, body.top_n, "BOTH", body.minutes, body.speed,
+        play_handoffs=body.play_handoffs, day_cap=body.day_cap, rule=rule, cap=cross_picks.MAX_UNIVERSE, origin=body.origin,
+    )
+    return {**info, "notes": notes, "saved_days": len(rule.chosen), "candle_days": len(days) - len(rule.chosen) if body.source != "SAVED" else 0}
+
+
 # ---- Backtest queue and schedule (backtest_queue.py): auto-arm backtests one after another, practice money ----
 
 _backtest_queue_task: asyncio.Task | None = None
@@ -4084,6 +4175,7 @@ def _queue_route_model(path: str):
         "/api/replay/trend-picks": TrendPickStart,
         "/api/replay/active-picks": ActivePickStart,
         "/api/replay/saved-scans": SavedScanStart,
+        "/api/replay/cross-scans": CrossPickStart,
         "/api/replay/scalp-picks": ScalpPickStart,
         "/api/replay/resume": ReplayResume,
         "/api/replay/extend": ReplayExtend,
@@ -4116,6 +4208,8 @@ async def _queued_route(path: str, payload: dict, bot: int, origin: str | None =
         await replay_active_picks(body)
     elif path == "/api/replay/saved-scans":
         await replay_saved_scans(body)
+    elif path == "/api/replay/cross-scans":
+        await replay_cross_scans(body)
     elif path == "/api/replay/scalp-picks":
         await replay_scalp_picks(body)
     elif path == "/api/replay/resume":
@@ -5365,7 +5459,7 @@ async def replay_extend(body: ReplayExtend):
         saved = json.loads(row.settings or "{}") if row is not None and row.settings else {}
     pick = saved.get("scalp_pick") if isinstance(saved.get("scalp_pick"), dict) else None
     kind = str((pick or {}).get("kind") or "").upper()
-    if pick is not None and kind in ("AUTOARM", "SAVED"):
+    if pick is not None and kind in ("AUTOARM", "SAVED", "CROSS"):
         from scalp_picks import rule_from_dict
 
         pick = dict(pick)
@@ -5395,6 +5489,14 @@ async def replay_extend(body: ReplayExtend):
                     universe += [p["symbol"] for p in picks if p["symbol"] not in universe]
             pick["chosen"], pick["notes"] = chosen, day_notes
             notes += [f"{k}: {v}" for k, v in day_notes.items() if k in {d.isoformat() for d in added} and v]
+        elif kind == "CROSS":
+            rule = rule_from_dict(pick, int(saved.get("sma_fast") or 9), int(saved.get("sma_slow") or 21))
+            for d in added:
+                universe += [x for x in await _cross_scan_picks(d, rule) if x not in universe]
+                notes.append(f"{d.isoformat()}: {rule.notes[d.isoformat()]}")
+                if d.isoformat() not in rule.chosen and rule.source != "SAVED":
+                    universe += [x for x in rule.scan_list if x not in universe]
+            pick["chosen"], pick["notes"] = rule.chosen, rule.notes
         pick["universe_symbols"] = universe[: auto_arm.MAX_UNIVERSE]
         await asyncio.to_thread(replay_add_to_run, body.run_id, pick=pick)
     elif found.get("as_armed"):

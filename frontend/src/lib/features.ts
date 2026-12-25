@@ -44,6 +44,8 @@ const TERM = "/terminal/";
 const S = (anchor: string) => `/settings/#${anchor}`;
 
 export const FEATURES: Feature[] = [
+  { id: "cross-scan-backtest", area: "trend", added: "2026-12-25", pr: 719, href: "/scalp/#cross", where: "Scalp → Cross scan → Backtest the Cross scan on past days (under the table)", title: "Backtest the Cross scan in one click",
+    purpose: "Tests the stocks the Cross scan listed over many past days on a bot's own settings. Each stock is traded only from the minute it was listed, so the result does not know the future. Days without a saved scan are worked out from that day's candles. Practice money only; nothing is armed." },
   { id: "lab-us-stocks", area: "trend", added: "2026-12-25", pr: 718, href: "/scalp/#lab", where: "Scalp → Strategy lab → Market: US stocks", title: "Strategy lab for US stocks",
     purpose: "Test which checks and exits make money on US stocks with a bot's strategy: the S&P 100, the index funds, the US desk's stocks or tickers you type, on New York's session (entries from 09:35), whole shares of a dollar amount per trade and US charges, results in $. Prices from Alpaca with the key saved on the US desk page. For reading only: a US run cannot be applied to a bot, replayed or armed, and the rules that read NSE's own clock or Groww's executed volume are greyed out." },
   { id: "tq-us-stocks", area: "trend", added: "2026-12-24", pr: 717, href: "/scalp/#trend", where: "Scalp → Trend quality → Market: US stocks", title: "Trend quality for US stocks",
