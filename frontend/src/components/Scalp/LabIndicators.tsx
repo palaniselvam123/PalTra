@@ -4,7 +4,8 @@ import clsx from "clsx";
 import { Loader2, Wand2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { NewTag } from "@/components/ui/NewTag";
-import { money, pct } from "@/lib/format";
+import { pct } from "@/lib/format";
+import { labMoney as money } from "@/lib/labCurrency";
 import type { ChartIndicator, LabIndicatorRow, LabIndicators as LabIndicatorsResult } from "@/lib/smaApi";
 
 /** The lab's rule name of an indicator (backend indicator_lib.PREFIX). */

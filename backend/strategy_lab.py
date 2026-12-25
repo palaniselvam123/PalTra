@@ -1042,11 +1042,58 @@ def _join_days(parts: dict, wanted: list[dt.date]) -> pd.DataFrame:
 
 
 def _day_of(ts: np.ndarray) -> np.ndarray:
-    return (ts + 19800) // 86400
+    return session_clock.day_of(ts)
 
 
 def _minute_of_day(ts: int) -> int:
-    return int(((ts + 19800) % 86400) // 60)
+    return int(((ts + session_clock.offset(int(ts))) % 86400) // 60)
+
+
+#: A US read's money per trade when none is given: whole shares of this many dollars (the US desk's own default).
+US_DOLLARS = 1000.0
+
+
+def is_us() -> bool:
+    return session_clock.current() is session_clock.US
+
+
+#: Rules the lab cannot answer for US stocks: they read NSE's own clock (the 09:15-09:30 opening range, the smart stop's
+#: and the day level's IST sessions, the fresh trend's opening volume) or Groww's executed volume. Their answers are left
+#: out of a US run's trades, so the page greys them and the search skips them.
+US_OFF = frozenset({
+    "entry:fresh", "entry:or_volume", "entry:or_vwap", "entry:or_spread", "entry:or_break", "entry:flow",
+    "exit:flow_exit", "stop:SMART", "stop:PLAN", "target:day_level",
+})
+
+
+def _round(symbol: str, price: float) -> float:
+    """The nearest order price: Groww's tick for an NSE stock, a cent for a US stock."""
+    if is_us():
+        return round(float(price), 2) if price is not None and np.isfinite(price) else float("nan")
+    return round_price(symbol, price)
+
+
+def _session_times(s: dict) -> tuple[int, int, int]:
+    """(first entry, entry cut-off, square-off) in minutes of the session's day. NSE: 09:20 and the bot's own times. A
+    US read keeps the same distances: five minutes after the open, and the cut-off / square-off as far before the 16:00
+    close as the bot's are before 15:30 (15:00 / 15:15 → 15:30 / 15:45 New York time)."""
+    first = _time_minutes(FIRST_ENTRY)
+    cutoff = _time_minutes(_hhmm(s["entry_cutoff"], "15:00"))
+    square = _time_minutes(_hhmm(s["square_off"], "15:15"))
+    clock = session_clock.current()
+    if clock is session_clock.NSE:
+        return first, cutoff, square
+    nse = session_clock.NSE
+    to_open = (clock.open_sec - nse.open_sec) // 60
+    to_close = (clock.close_sec - nse.close_sec) // 60
+    return first + to_open, cutoff + to_close, square + to_close
+
+
+def entry_shift() -> int:
+    """Minutes the Strategy lab's "Enter between" times move for the session (they are NSE times; a US read moves them
+    by the gap between the two opens, 09:20 → 09:35 New York time)."""
+    clock = session_clock.current()
+    return (clock.open_sec - session_clock.NSE.open_sec) // 60
 
 
 def _time_minutes(value: dt.time) -> int:
@@ -1479,10 +1526,9 @@ def analyze_stock(symbol: str, tape: pd.DataFrame | None, cfg, days: list[dt.dat
     t_low = tape["low"].to_numpy(dtype=float)
     t_close = tape["close"].to_numpy(dtype=float)
     t_day = _day_of(t_ts)
-    wanted = {int((dt.datetime.combine(d, dt.time(0, 0), tzinfo=IST).timestamp() + 19800) // 86400) for d in days}
-    first_entry = _time_minutes(FIRST_ENTRY)
-    cutoff = _time_minutes(_hhmm(s["entry_cutoff"], "15:00"))
-    square = _time_minutes(_hhmm(s["square_off"], "15:15"))
+    zone = session_clock.tz()
+    wanted = {int(_day_of(int(dt.datetime.combine(d, dt.time(12, 0), tzinfo=zone).timestamp()))) for d in days}
+    first_entry, cutoff, square = _session_times(s)
     diff = x.fast - x.slow
     trades: list[dict] = []
     pivot_cache: dict[int, dict | None] = {}
@@ -1520,7 +1566,7 @@ def analyze_stock(symbol: str, tape: pd.DataFrame | None, cfg, days: list[dt.dat
         entry_ts = int(x.ts[e])
         entry = float(x.open[e])
         day_key = int(x.day[i])
-        day_date = dt.datetime.fromtimestamp(entry_ts, IST).date()
+        day_date = session_clock.local_date(entry_ts)
         if day_key not in pivot_cache:
             pivot_cache[day_key] = pivots.levels(tape, day_date)
         lv = pivot_cache[day_key]
@@ -1547,7 +1593,22 @@ def analyze_stock(symbol: str, tape: pd.DataFrame | None, cfg, days: list[dt.dat
             if got is not None:
                 got["fib_role"] = fib_role
                 trades.append(got)
+    if is_us():
+        s["market"] = "US"
+        dollars = float(getattr(cfg, "us_dollars", None) or US_DOLLARS)
+        s["us_dollars"] = dollars
+        for t in trades:
+            _drop_us_off(t)
+            t["qty"] = max(1, int(dollars // float(t["entry_price"]))) if t["entry_price"] > 0 else 1
     return trades, s
+
+
+def _drop_us_off(t: dict) -> None:
+    """Leave the answers the lab cannot give for a US stock out of its base trade (US_OFF), and size it in dollars."""
+    for rule in US_OFF:
+        kind, name = rule.split(":", 1)
+        box = {"entry": "checks", "exit": "exits", "stop": "stops", "target": "targets"}[kind]
+        (t.get(box) or {}).pop(name, None)
 
 
 def _square_minute(t_ts, t_day, m0: int, day_key: int, square: int) -> int:
@@ -1564,7 +1625,7 @@ def _fib_fill(plan, x, diff, e: int, side: str, symbol: str, t_ts, t_open, t_hig
     (fill ts, fill price, index of the bot candle it filled in), or None when it was dropped: the price broke the
     swing's start, the SMAs crossed against the signal on a candle closed after it, `fib_pull_candles` more candles
     closed, or the entry cut-off came. A minute that opens past the level fills at its open."""
-    limit = round_price(symbol, plan[0])
+    limit = _round(symbol, plan[0])
     invalid = float(plan[1])
     long = side == "LONG"
     signal_ts = int(x.ts[e - 1])
@@ -1615,7 +1676,7 @@ def _base_trade(symbol, cfg, s, tape, rich, x, i, e, side, source, gap_steps, ag
     flow_pts = trade_flow.minutes(symbol, tape, flow_exit.first_minute(entry_ts), square_ts)
     exits["flow_exit"] = _flow_exit_hit(flow_pts, s, side, entry_ts, square_ts, t_ts, t_open, minutes)
     # Stops on the 1-minute candles.
-    atr_stop = round_price(symbol, entry - sign * s["atr_multiplier"] * atr)
+    atr_stop = _round(symbol, entry - sign * s["atr_multiplier"] * atr)
     stops: dict[str, list | None] = {}
     hit = _stop_walk(t_ts, t_high, t_low, m0, m_sq, side, lambda m: atr_stop)
     stops["ATR"] = list(hit) if hit else None
@@ -1626,7 +1687,7 @@ def _base_trade(symbol, cfg, s, tape, rich, x, i, e, side, source, gap_steps, ag
         # the stop in force at the start of minute m: the best price up to the minute before
         level = tsl_mod.tsl_stop(side, entry, sl_pts, step, best[0])
         best[0] = max(best[0], t_high[m]) if side == "LONG" else min(best[0], t_low[m])
-        return round_price(symbol, level)
+        return _round(symbol, level)
 
     hit = _stop_walk(t_ts, t_high, t_low, m0, m_sq, side, tsl_level)
     stops["TSL"] = list(hit) if hit else None
@@ -1642,7 +1703,7 @@ def _base_trade(symbol, cfg, s, tape, rich, x, i, e, side, source, gap_steps, ag
     targets: dict[str, list | None] = {"tsl": None, "pivot_r1": None, "pivot_r2": None}
     if target_pts > 0:
         goal = entry + sign * target_pts
-        hit = _target_walk(t_ts, t_high, t_low, m0, m_sq, side, round_price(symbol, goal))
+        hit = _target_walk(t_ts, t_high, t_low, m0, m_sq, side, _round(symbol, goal))
         targets["tsl"] = list(hit) if hit else None
     for mode, key in (("R1", "pivot_r1"), ("R2", "pivot_r2")):
         goal = pivots.target_for(side, entry, lv, mode)
@@ -1650,13 +1711,13 @@ def _base_trade(symbol, cfg, s, tape, rich, x, i, e, side, source, gap_steps, ag
             hit = _target_walk(t_ts, t_high, t_low, m0, m_sq, side, float(goal[1]))
             targets[key] = list(hit) if hit else None
     goal = entry + sign * s["atr_target_mult"] * float(atr)
-    hit = _target_walk(t_ts, t_high, t_low, m0, m_sq, side, round_price(symbol, goal))
+    hit = _target_walk(t_ts, t_high, t_low, m0, m_sq, side, _round(symbol, goal))
     targets["atr"] = list(hit) if hit else None
     day_goal = day_target.target_for(side, entry, _day_levels(day_hl, t_ts, t_high, t_low, t_day, day_key, entry_ts, day_target.skip_min(cfg)), cfg)
-    hit = _target_walk(t_ts, t_high, t_low, m0, m_sq, side, round_price(symbol, day_goal[2])) if day_goal else None
+    hit = _target_walk(t_ts, t_high, t_low, m0, m_sq, side, _round(symbol, day_goal[2])) if day_goal else None
     targets["day_level"] = list(hit) if hit else None
     goal = fibonacci.target_for(rich.iloc[:e], side, entry, cfg)
-    hit = _target_walk(t_ts, t_high, t_low, m0, m_sq, side, round_price(symbol, goal[0])) if goal else None
+    hit = _target_walk(t_ts, t_high, t_low, m0, m_sq, side, _round(symbol, goal[0])) if goal else None
     targets["fib"] = list(hit) if hit else None
     targets["net"] = _net_target(cfg, t_ts, t_high, t_low, m0, m_sq, side, entry, float(atr), s["qty"], symbol)
     held = t_high[m0:m_sq] if side == "LONG" else t_low[m0:m_sq]
@@ -1706,7 +1767,7 @@ def _day_levels(day_hl: dict, t_ts, t_high, t_low, t_day, day_key: int, entry_ts
     minute = int(entry_ts) // 60 * 60
     sel = (t_day == day_key) & (t_ts < minute)
     if skip > 0:
-        sel &= t_ts >= (day_key * 86400 - 19800) + (9 * 60 + 15 + skip) * 60
+        sel &= t_ts >= int(session_clock.day_start(day_key)) + session_clock.current().open_sec + skip * 60
     out = {"today_high": None, "today_low": None, "prev_high": None, "prev_low": None, "prev_day": None}
     if sel.any():
         out["today_high"] = float(np.nanmax(t_high[sel]))
@@ -1736,13 +1797,14 @@ def _extra_checks(symbol: str, cfg, s: dict, tape: pd.DataFrame, rich: pd.DataFr
     the candles closed at the signal candle's close; `rich.iloc[: e + 1]` keeps the entry candle as the forming one, as
     the bot sees it."""
     out: dict[str, bool] = {}
-    days = np.unique(rich_days := ((rich["ts"].to_numpy(dtype="int64")[: e + 1] + 19800) // 86400))
+    days = np.unique(rich_days := _day_of(rich["ts"].to_numpy(dtype="int64")[: e + 1]))
     since = days[max(0, len(days) - 1 - CHECK_SESSIONS)]
     frame = rich.iloc[int(np.searchsorted(rich_days, since, side="left")) : e + 1]
     got = fresh_entry.read(frame, side, _Over(cfg, fresh_rvol=s["fresh_rvol"]))
     out["fresh"] = bool(got and all(got[0].values()))
-    day = int((entry_ts + 19800) // 86400)
-    ready_at = day * 86400 - 19800 + (9 * 60 + 30 + minutes) * 60  # the first candle from 09:30 has closed
+    day = int(_day_of(int(entry_ts)))
+    # the first candle from 15 minutes after the open (NSE 09:30) has closed
+    ready_at = int(session_clock.day_start(day)) + session_clock.current().open_sec + (15 + minutes) * 60
     for name in opening_range.CHECKS:
         key = (day, side, name)
         if or_cache is not None and name in _OR_DAY_CHECKS and entry_ts >= ready_at and key in or_cache:
@@ -1837,11 +1899,11 @@ def _smart_stop(cfg, tape, t_ts, t_high, t_low, m0, m_sq, side, entry, entry_ts,
         return None
     long = side == "LONG"
     follow = bool(s["smart"].get("follow", True))
-    current = [round_price(symbol, entry - room_rs if long else entry + room_rs)]
+    current = [_round(symbol, entry - room_rs if long else entry + room_rs)]
     best = [entry]
 
     def level_at(m: int) -> float:
-        want = round_price(symbol, smart_stop.want(side, entry, best[0], room_rs, breakeven, follow))
+        want = _round(symbol, smart_stop.want(side, entry, best[0], room_rs, breakeven, follow))
         tighter = want > current[0] if long else want < current[0]
         if tighter and smart_stop.worth_moving(current[0], want, room_rs):
             current[0] = want
@@ -1875,7 +1937,7 @@ def _plan_stop(cfg, x, t_ts, t_high, t_low, m0, m_sq, side, entry, atr_stop, sig
             want = breakeven
         if stage[0] >= 2 and line[0] is not None:
             want = max(breakeven, line[0]) if long else min(breakeven, line[0])
-        want = round_price(symbol, want)
+        want = _round(symbol, want)
         if (long and want > current[0]) or (not long and want < current[0]):
             current[0] = want
         best[0] = max(best[0], t_high[m]) if long else min(best[0], t_low[m])
@@ -1897,7 +1959,7 @@ def _net_target(cfg, t_ts, t_high, t_low, m0, m_sq, side, entry, atr, qty, symbo
     for m in range(m0, m_sq):
         got = target_net.floor(side, entry, begin[1], best, cfg)
         if got is not None:
-            level = round_price(symbol, got[0])
+            level = _round(symbol, got[0])
             if (long and t_low[m] <= level) or (not long and t_high[m] >= level):
                 return [int(t_ts[m]), float(level)]
         best = max(best, t_high[m]) if long else min(best, t_low[m])
@@ -1930,7 +1992,7 @@ def _line_stop(x, t_ts, t_high, t_low, m0, m_sq, side, entry, atr_stop, signal_i
         return level < entry if long else level > entry
 
     level0 = guard(signal_i)
-    current = [round_price(symbol, level0) if level0 is not None and beyond(level0) else atr_stop]
+    current = [_round(symbol, level0) if level0 is not None and beyond(level0) else atr_stop]
     next_j = [signal_i + 1]
 
     def level_at(m: int) -> float:
@@ -1938,7 +2000,7 @@ def _line_stop(x, t_ts, t_high, t_low, m0, m_sq, side, entry, atr_stop, signal_i
         while next_j[0] < len(x.ts) and x.ts[next_j[0]] + span <= t_ts[m]:
             line = guard(next_j[0])
             if line is not None and beyond(line):
-                proposed = round_price(symbol, line)
+                proposed = _round(symbol, line)
                 if (long and proposed > current[0]) or (not long and proposed < current[0]):
                     current[0] = proposed
             next_j[0] += 1
@@ -2036,7 +2098,7 @@ def capital(kept: list[dict], margin_pct: float = DEFAULT_MARGIN_PCT) -> dict:
     for ts, kind, value in events:
         used += value
         open_now += 1 if kind else -1
-        day = dt.datetime.fromtimestamp(ts, IST).date().isoformat()
+        day = session_clock.local_date(ts).isoformat()
         day_peak[day] = max(day_peak.get(day, 0.0), used)
         if used > peak + 1e-9:
             peak, peak_at, peak_open = used, ts, open_now
@@ -2046,7 +2108,7 @@ def capital(kept: list[dict], margin_pct: float = DEFAULT_MARGIN_PCT) -> dict:
     return {
         "peak_value": round(peak, 2),
         "peak_margin": round(margin, 2),
-        "peak_at": dt.datetime.fromtimestamp(peak_at, IST).isoformat(timespec="minutes") if peak_at else None,
+        "peak_at": dt.datetime.fromtimestamp(peak_at, session_clock.tz()).isoformat(timespec="minutes") if peak_at else None,
         "peak_open": peak_open,
         "max_trade_value": round(max(values), 2),
         "avg_trade_value": round(sum(values) / len(values), 2),
@@ -2095,10 +2157,37 @@ def _trade_result(t: dict, choice: dict, qty: int = 0) -> dict | None:
 
 
 def evaluate(trades: list[dict], choice: dict, settings: dict | None = None, with_trades: bool = True) -> dict:
-    """Apply one choice to the base trades: totals, per stock, per day, by exit reason, equity line, trades."""
+    """Apply one choice to the base trades: totals, per stock, per day, by exit reason, equity line, trades.
+
+    A US run (its settings say `market` US) is judged on New York's clock, in dollars, with US charges."""
+    session = session_clock.of((settings or {}).get("market"))
+    with session_clock.use(session):
+        out = _evaluate(trades, choice, settings, with_trades)
+    if session is not session_clock.NSE:
+        out["market"] = session.name
+        out["currency"] = session.currency
+        out["us_off"] = sorted(US_OFF)
+    return out
+
+
+def _fees(side: str, entry: float, exit_price: float, qty: int) -> float:
+    """Round-trip charges: Groww's intraday charges for an NSE stock; for a US stock the SEC fee and FINRA's TAF on
+    the sell (the US desk's arithmetic; no commission)."""
+    buy, sell = legs_for(side, entry, exit_price)
+    if is_us():
+        from app.services import us_desk
+
+        return float(us_desk.charges(qty, sell))
+    return calculate_charges(buy, sell, qty)["total_charges"]
+
+
+def _evaluate(trades: list[dict], choice: dict, settings: dict | None, with_trades: bool) -> dict:
     choice = clean_choice(choice)
-    from_min = _time_minutes(_hhmm(choice["entry_from"], "09:20"))
-    to_min = _time_minutes(_hhmm(choice["entry_to"], "15:30"))
+    shift = entry_shift()
+    from_min = _time_minutes(_hhmm(choice["entry_from"], "09:20")) + shift
+    to_min = _time_minutes(_hhmm(choice["entry_to"], "15:30")) + shift
+    if shift and choice["entry_to"] == "15:30":  # "to the close": a US day ends at 16:00
+        to_min = _time_minutes(session_clock.current().close)
     cap = int((settings or {}).get("max_trades_per_stock") or 0)
     wanted = set(choice["symbols"])
     by_symbol: dict[str, list[dict]] = {}
@@ -2149,8 +2238,7 @@ def evaluate(trades: list[dict], choice: dict, settings: dict | None = None, wit
                 continue
             sign = 1.0 if t["side"] == "LONG" else -1.0
             gross = sign * (res["exit_price"] - t["entry_price"]) * qty
-            buy, sell = legs_for(t["side"], t["entry_price"], res["exit_price"])
-            fees = calculate_charges(buy, sell, qty)["total_charges"]
+            fees = _fees(t["side"], t["entry_price"], res["exit_price"], qty)
             kept.append(
                 {
                     "symbol": symbol,
@@ -2766,7 +2854,7 @@ class StrategyLab:
             log.warning("strategy lab: could not save the progress: %s", exc)
         self._save()
 
-    def resume(self, job_id: str, cfg_for, fetch, wait=None, pick_rule=None) -> dict:
+    def resume(self, job_id: str, cfg_for, fetch, wait=None, pick_rule=None, tape_of=None) -> dict:
         """Carry on a run cut short (a deploy, a restart, Stop, a failure): only the stocks not read yet are read
         (stocks that failed are tried again); the trades already kept stay. Same days, bot and numbers."""
         if self.running:
@@ -2794,7 +2882,8 @@ class StrategyLab:
         self._stop = False
         self._save()
         names = list(job.get("symbols") or [])
-        self._task = asyncio.create_task(self._run(job, names, days, cfg_for, fetch, wait, pick_rule, part=part))
+        with session_clock.use(session_clock.of(job.get("market"))):  # the task keeps the run's market
+            self._task = asyncio.create_task(self._run(job, names, days, cfg_for, fetch, wait, pick_rule, part=part, tape_of=tape_of))
         return job
 
     def delete(self, job_id: str) -> bool:
@@ -2813,7 +2902,7 @@ class StrategyLab:
     def start(
         self, symbols: list[str], first: dt.date, last: dt.date, bot: int, cfg_for, fetch, wait=None, label: str = "",
         minutes: int | None = None, pick_rule=None, not_played: list[dict] | None = None,
-        numbers: dict | None = None, fields: dict | None = None,
+        numbers: dict | None = None, fields: dict | None = None, market: str = "NSE", tape_of=None,
     ) -> dict:
         """`minutes` (1/2/3/5/10/15) reads every stock on that candle instead of the bot's own (None = the bot's).
 
@@ -2821,6 +2910,9 @@ class StrategyLab:
         stocks it would have armed are traded, from their arm minute on (`armed_trades`)."""
         if self.running:
             raise RuntimeError("A Strategy lab run is already going. Stop it or wait for it to finish.")
+        session = session_clock.of(market)
+        if session is not session_clock.NSE and pick_rule is not None:
+            raise ValueError("Auto-armed picks are for NSE stocks only.")
         if minutes is not None and int(minutes) not in CANDLE_MINUTES:
             raise ValueError(f"The candle must be one of {', '.join(str(m) for m in CANDLE_MINUTES)} minutes.")
         names = list(dict.fromkeys(s.strip().upper() for s in symbols if s and s.strip()))[:MAX_STOCKS]
@@ -2831,12 +2923,18 @@ class StrategyLab:
         if (last - first).days > MAX_RANGE_DAYS:
             raise ValueError(f"At most {MAX_RANGE_DAYS} calendar days a run.")
         days = trading_days_between(first, last)
+        if session is not session_clock.NSE:
+            from app.services import us_market
+
+            days = [d for d in days if us_market.is_trading_day(d)]
         if not days:
             raise ValueError("No trading days in that range.")
         job = {
             "id": uuid.uuid4().hex[:12],
             "status": "RUNNING",
             "label": label[:60],
+            # NSE stocks (default) or US stocks (New York's clock, dollars, US charges; read-only, never armed or ordered).
+            "market": session.name,
             "bot": bot,
             "minutes": int(minutes) if minutes is not None else None,
             # The Numbers panel's changes for this read (every stock) and the bot's numbers with them on.
@@ -2871,7 +2969,8 @@ class StrategyLab:
         self.current = job
         self._stop = False
         self._save()
-        self._task = asyncio.create_task(self._run(job, names, days, cfg_for, fetch, wait, pick_rule))
+        with session_clock.use(session):  # the task (and its worker threads) read the run's market
+            self._task = asyncio.create_task(self._run(job, names, days, cfg_for, fetch, wait, pick_rule, tape_of=tape_of))
         return job
 
     def stop(self) -> dict:
@@ -2922,6 +3021,7 @@ class StrategyLab:
 
     async def _run(
         self, job: dict, names: list[str], days: list[dt.date], cfg_for, fetch, wait, rule=None, part: bool = False,
+        tape_of=None,
     ) -> None:
         first = days[0] - dt.timedelta(days=TAPE_DAYS)
         last = days[-1]
@@ -2965,7 +3065,10 @@ class StrategyLab:
                         got, s = await asyncio.to_thread(analyze_stock, name, tape, cfg, on)
                         got = armed_trades(got, picks)
                     else:
-                        tape = await load_tape(name, first, last, fetch)
+                        if tape_of is not None:  # a US stock: its own reader (us_tape), cached the same way
+                            tape = await tape_of(name, first, last)
+                        else:
+                            tape = await load_tape(name, first, last, fetch)
                         got, s = await asyncio.to_thread(analyze_stock, name, tape, cfg, days)
                     rows.extend(await asyncio.to_thread(share.rows, got))
                     if settings is None:

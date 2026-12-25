@@ -44,6 +44,8 @@ const TERM = "/terminal/";
 const S = (anchor: string) => `/settings/#${anchor}`;
 
 export const FEATURES: Feature[] = [
+  { id: "lab-us-stocks", area: "trend", added: "2026-12-25", pr: 718, href: "/scalp/#lab", where: "Scalp → Strategy lab → Market: US stocks", title: "Strategy lab for US stocks",
+    purpose: "Test which checks and exits make money on US stocks with a bot's strategy: the S&P 100, the index funds, the US desk's stocks or tickers you type, on New York's session (entries from 09:35), whole shares of a dollar amount per trade and US charges, results in $. Prices from Alpaca with the key saved on the US desk page. For reading only: a US run cannot be applied to a bot, replayed or armed, and the rules that read NSE's own clock or Groww's executed volume are greyed out." },
   { id: "tq-us-stocks", area: "trend", added: "2026-12-24", pr: 717, href: "/scalp/#trend", where: "Scalp → Trend quality → Market: US stocks", title: "Trend quality for US stocks",
     purpose: "The same trend read (crosses, score, strong trend, phase, 3 SMAs, vs the market) on US stocks: the S&P 100, the big index funds, the US desk's stocks or tickers you type, on New York's 09:30 to 16:00 session with prices in $ and SPY as the market. Prices come from Alpaca with the free key saved on the US desk page. Information only: no alert, no arming and no order; it can scan again by itself every few minutes while the page is open." },
   { id: "arm-checks-from-1", area: "trend", added: "2026-12-23", pr: 713, href: "/scalp/#backtest", where: "Scalp → Backtest → Auto-arm replay → Picking rules → Strong trend: checks that must pass (also the Strategy lab's \"Stocks auto-armed each day\" → Checks passed)", title: "Auto-arm backtest: pick stocks from 1 of 7 checks",
