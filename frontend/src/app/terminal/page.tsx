@@ -17,6 +17,7 @@ import { NewTag } from "@/components/ui/NewTag";
 import { FastFollow } from "@/components/Terminal/FastFollow";
 import { BacktestServerBar } from "@/components/Terminal/BacktestServerBar";
 import { Board } from "@/components/Layout/Board";
+import { wallHref } from "@/lib/chartWall";
 import { StockTabs, chartHref, tradeTotals, type StockTab } from "@/components/Terminal/StockTabs";
 import {
   SMA_API,
@@ -504,7 +505,7 @@ export default function TerminalPage() {
 
   // Stock tabs above the chart: the replay's stocks (playing or just ended),
   // otherwise the armed or held stocks. Each opens its chart in a new tab.
-  const stockTabs = useMemo((): { tabs: StockTab[]; label: string; href: (s: string) => string } => {
+  const stockTabs = useMemo((): { tabs: StockTab[]; label: string; href: (s: string) => string; wall: string } => {
     const books = state?.books ?? [];
     const side = (name: string) => {
       const book = books.find((b) => b.symbol.toUpperCase() === name);
@@ -529,6 +530,7 @@ export default function TerminalPage() {
         tabs: runTabs(names, replay.run_id ?? null, true),
         label: "Replay stocks",
         href: (name) => chartHref(name, { date: replay.date, runId: replay.run_id ?? null, desk: mcx ? "mcx" : undefined }),
+        wall: wallHref({ desk }), // the page follows this desk's backtest while it plays
       };
     }
     if (endedRun && endedRun.symbols.length) {
@@ -536,6 +538,7 @@ export default function TerminalPage() {
         tabs: runTabs(endedRun.symbols, endedRun.runId, false),
         label: "Replay stocks",
         href: (name) => chartHref(name, { date: endedRun.date, runId: endedRun.runId, desk: mcx ? "mcx" : undefined }),
+        wall: wallHref({ desk, date: endedRun.date, runId: endedRun.runId, symbols: endedRun.symbols }),
       };
     }
     const armed = new Set((state?.trade_symbols ?? []).map((n) => n.toUpperCase()));
@@ -550,6 +553,7 @@ export default function TerminalPage() {
         })),
       label: mcx ? "Commodities" : research ? "Research stocks" : "Stocks",
       href: (name) => chartHref(name, { desk }),
+      wall: wallHref({ desk }),
     };
   }, [state?.books, state?.trade_symbols, trades, routed, replay, endedRun, research, desk]);
   const viewState = useMemo(() => stateForSymbol(state, held), [state, held]);
@@ -698,7 +702,7 @@ export default function TerminalPage() {
               hideable: false,
               node: (
                 <div className="min-w-0">
-                  <StockTabs tabs={stockTabs.tabs} active={activeTab} hrefFor={stockTabs.href} label={stockTabs.label} />
+                  <StockTabs tabs={stockTabs.tabs} active={activeTab} hrefFor={stockTabs.href} label={stockTabs.label} wallHref={stockTabs.wall} />
                   <StrategyChart
                     chart={chart}
                     state={viewState}

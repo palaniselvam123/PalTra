@@ -51,6 +51,7 @@ export const MAIN_PAGES: SitePage[] = [
     parts: [
       { href: "/terminal/?desk=research", label: "Research desk", about: "A second practice bot that runs next to the live one." },
       { href: "/terminal/?desk=mcx", label: "MCX desk", about: "The same bot, strategies and chart on MCX commodity futures. Practice money only." },
+      { href: "/terminal/charts", label: "All charts", about: "Many stocks' charts on one screen, as many as you pick." },
       { href: "/terminal/compare", label: "Compare backtests", about: "Up to 8 backtest runs side by side." },
       { href: "/terminal/best-stocks", label: "Best stocks across backtests", about: "The stocks that made money on every day and strategy." },
     ],
