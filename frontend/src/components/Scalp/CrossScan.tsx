@@ -19,6 +19,7 @@ import { useFirstSeen } from "@/components/Scalp/useFirstSeen";
 import { ScanListPicker, listsLabel, resolveScanSymbols, useScanLists } from "@/components/Scalp/ScanLists";
 import { TickBar, TickCell, TickHead, useTicks } from "@/components/Scalp/TickArm";
 import { GuideBar } from "./GuideBar";
+import { CrossScanBacktest } from "./CrossScanBacktest";
 
 const CANDLE_CHOICES: CrossScanMinutes[] = [...SCAN_SIZES];
 const SMA_STORE = "scalp.cross.sma";
@@ -377,6 +378,7 @@ export function CrossScan({ armed, arming, onArm, onArmMany, paused = false, onS
           <Pager p={paged} className="mt-2" />
         </div>
       )}
+      {!saved ? <CrossScanBacktest armed={armed} /> : null}
     </section>
   );
 }

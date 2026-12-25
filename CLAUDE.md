@@ -2528,6 +2528,18 @@ spinning top), body and range) / Matched / Call columns
   the minute after the latest `read_at` among them (kind `SAVED`, `SavedScanRule.chosen` saved in the run's `scalp_pick`
   with each day's `notes`, so Resume plays the same; picks read as Most active, `pick_sources`). The run detail / PDF
   list the scan used each day.
+- `backend/cross_picks.py` – **Cross scan backtest, one click** (practice money, no order path, nothing armed; under the
+  Cross scan table, `components/Scalp/CrossScanBacktest.tsx`): `POST /api/replay/cross-scans` (`CrossPickStart`: date /
+  end_date, `source` `BOTH` default | `SAVED` | `CANDLES`, `first` / `last` 09:15-15:00, `every_min`, `state` APPROACHING /
+  CROSSED / ANY, `side`, `within_min`, candle `minutes`, price range, `top_n` stocks a day, `qty` 0 = the bot's own, bot
+  1-4). Per weekday `from_scans` reads this server's saved Cross scans on that candle taken inside the times; a stock is
+  listed from the minute after its scan **finished** (`finished_at`; the page showed nothing before) and counts once a day,
+  from the first scan that passed it. A day without a usable one (a Cross scan runs only by hand) is worked out from the
+  candles (`from_candles` → `cross_scan.scan_one` on the candles closed before each read time, Bot 1's SMA periods, only
+  the scan lists' stocks, `scan_list`; a stock with no candle in the last `STALE_MIN` 15 min is not read); a day whose saved
+  scans had no passing stock stays empty (`chosen[day] = []`). Kind `CROSS`: each stock trades only inside its own window
+  (`auto_arm.arm_windows`) and waits for a fresh signal; `chosen`, `notes` and `scan_list` are saved in the run's
+  `scalp_pick` (Resume, add days, the queue). Run source "Cross scan picks".
 - `backend/strategy_lab.py` – **Strategy lab: which checks and exits make money?** (practice money, no order path,
   nothing armed; the Scalp page's "Strategy lab" tab, `components/Scalp/StrategyLab.tsx`): the owner's filter lab. One
   run (`StrategyLab.start`, one at a time, `POST /api/strategy-lab/start` with symbols / date / end_date / bot 1-4 /

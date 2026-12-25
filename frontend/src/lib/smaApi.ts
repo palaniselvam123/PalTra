@@ -3178,8 +3178,32 @@ export type SavedScanColumn =
   | "rvol" | "value" | "buyers" | "sellers" | "imbalance" | "exec_buyers" | "exec_sellers"
   | "move" | "up" | "down" | "speed" | "vwap" | "range";
 
+/** A Cross scan backtest's start (backend cross_picks.py, main.CrossPickStart). */
+export type CrossPickBody = {
+  date: string;
+  end_date: string;
+  /** The stocks a day without a saved scan is worked out on. */
+  universe: string[];
+  source: "BOTH" | "SAVED" | "CANDLES";
+  first: string;
+  last: string;
+  every_min: 5 | 10 | 15 | 30 | 60;
+  state: "APPROACHING" | "CROSSED" | "ANY";
+  side: "BOTH" | "BULLISH" | "BEARISH";
+  within_min: number;
+  minutes: 1 | 2 | 3 | 5 | 10 | 15;
+  top_n: number;
+  qty: number;
+  price_min: number;
+  price_max: number;
+  bot: number;
+  play_handoffs: boolean;
+  day_cap: boolean;
+  speed?: number;
+};
+
 export type ScalpPickRule = {
-  kind?: "TREND" | "ACTIVE" | "AUTOARM" | "SAVED";
+  kind?: "TREND" | "ACTIVE" | "AUTOARM" | "SAVED" | "CROSS";
   pick_time: string;
   /** The run saved the stocks it picks from, so a run cut short can be resumed (runs started since this was added). */
   resumable?: boolean;
@@ -3741,7 +3765,7 @@ export type ResumableRun = {
   next_day: string | null;
   symbols: string[];
   /** Which Scalp-page backtest it is (TREND / ACTIVE / AUTOARM / SCALP); null for a plain replay. */
-  kind?: "TREND" | "ACTIVE" | "AUTOARM" | "SAVED" | "SCALP" | null;
+  kind?: "TREND" | "ACTIVE" | "AUTOARM" | "SAVED" | "CROSS" | "SCALP" | null;
 };
 
 export function replayActive(info: ReplayInfo | null | undefined): boolean {
@@ -4874,6 +4898,10 @@ export const smaApi = {
     day_cap?: boolean;
     speed?: number;
   }) => request<ReplayInfo & { notes?: string[]; days_with_picks?: number }>("/api/replay/saved-scans", { method: "POST", body: JSON.stringify({ speed: 300, ...body }) }, 120000),
+  /** Cross scan backtest (backend cross_picks.py): each day's saved Cross scans, else the same scan worked out from that
+   * day's candles; `bot` trades each stock from the minute it was listed. Practice money; nothing is armed. */
+  replayCrossScans: (body: CrossPickBody) =>
+    request<ReplayInfo & { notes?: string[]; saved_days?: number; candle_days?: number }>("/api/replay/cross-scans", { method: "POST", body: JSON.stringify({ speed: 300, ...body }) }, 120000),
   /** Stock ranking: backtest a bot's strategy on many stocks in batches, then rank the stocks (stock_rank.py). */
   stockRankStart: (body: {
     date: string;
