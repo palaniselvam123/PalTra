@@ -3804,6 +3804,27 @@ spinning top), body and range) / Matched / Call columns
   `exchange="US"` on the desk's Groww session (the SDK has the constant; the API serves NSE / BSE / MCX today), every
   6 h and on demand (`POST /api/us/groww-check`); one Telegram the first time it answers (`groww_alerted`).
   `GET /api/us/state|chart|trades|keys`, `PUT /api/us/config|keys`, `POST /api/us/run|close-all|trades/{id}/close`.
+- `backend/session_clock.py`, `backend/us_tape.py` – **Trend quality for US stocks** (owner's request; read-only, no
+  order path, no alert, nothing armed or read by the strategy). `session_clock` is a context variable naming the session the
+  candle arithmetic reads (`NSE` default: 09:15-15:30 IST, fixed offset 19,800 s, the very same arithmetic as before; `US`:
+  09:30-16:00 America/New_York with daylight saving from an offset table, `offset` / `day_of` / `day_start`); `candles`,
+  `indicators` (minute volume, session VWAP), `cross_scan`, `chop_scan`, `trend_strength`, `ha_trend`, `pivots`,
+  `index_check` and `strategy_lab.load_tape` read it, so code run inside `with session_clock.use(session_clock.US)` (threads
+  started with `asyncio.to_thread` inherit it) reads New York days. `us_tape`: lists (`SP100`, `INDEX_FUNDS`, the US desk's
+  stocks), `Reader` (Alpaca's 1-minute bars with the US desk's free key, `us_desk.keys()`, paced `CALL_GAP_SEC`; no key =
+  `NoKey`), `to_session_frame` (regular session only, volume as a running day total like Groww's), cached in the shared day
+  cache under `US-<FEED>~<SYMBOL>`. **Feed** (`Reader.feed`, once per key, kept 6 h): the key is tried on SIP bars two
+  days old (`alpaca.SIP`; Alpaca's docs say the free plan limits only the latest 15 minutes of SIP); allowed = bars older
+  than `alpaca.SIP_DELAY` (16 min) are whole-market SIP and the newest minutes IEX with their volume scaled by SIP ÷ IEX
+  over the hour before (`scale_ratio`, `_live_tail`; never cached, today is not), so today's volume compares with
+  full-market history; refused (403 / 422, `AlpacaError.not_permitted`) = IEX for everything (volume reads low). A bad
+  key or an outage is raised, not taken as "IEX". `GET /api/chop-scan/us` carries `feed` and `feed_note`. Terminal `us_chop_scanner` (`ChopScanner(session=US,
+  index_symbol="SPY")`: no alerts, no quiet / first-seen bookkeeping), `POST /api/chop-scan/us/start` (lists, symbols,
+  minutes, SMA periods, third SMA, candles, skip; 409 without a key, refused while scans are paused),
+  `GET /api/chop-scan/us` (with `us_market` status and `feed_note`), stop `POST /api/scan-stop/chopus`. UI: the Trend
+  quality tab's Market switch (`components/Scalp/TrendMarketSwitch.tsx`) and `ChopScan market="US"` (own lists and typed
+  tickers, $, "vs SPY", no arm / tick bar / buyers / first seen / alerts / server re-scan; "Scan again by itself" every N
+  minutes while the page is open and New York is open; columns key `scalp.cols.trend.us`). Tests: `tests/test_us_trend.py`.
 - `backend/app/services/mcx_desk.py` – **MCX commodities desk** (desk `/mcx`, `app/api/routes_mcx.py`, `components/MCX/`;
   owner's request: auto-trade gold, silver and crude oil like a pro). **Practice fills only, no order path**: every fill is
   a local `McxPaperTrade` row (₹, MCX charges estimated by `mcx_strategy.charges`); nothing calls Groww's order API

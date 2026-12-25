@@ -37,6 +37,8 @@ import datetime as dt
 import numpy as np
 import pandas as pd
 
+import session_clock
+
 import trend_phases
 import trend_strength
 
@@ -109,7 +111,7 @@ def flips(bars: pd.DataFrame, today: int) -> list[dict]:
     for i, v in enumerate(col):
         if not v:
             continue
-        if last and v != last and (int(ts[i]) + 19_800) // 86_400 == today:
+        if last and v != last and session_clock.day_of(int(ts[i])) == today:
             out.append({"ts": int(ts[i]), "close": float(close[i]), "side": "BULLISH" if v > 0 else "BEARISH"})
         last = v
     return out
@@ -140,7 +142,7 @@ def run_read(bars: pd.DataFrame, today: int | None = None):
     ts = bars["ts"].astype("int64").to_numpy()
     carried = False
     if today is not None:
-        day0 = (ts >= int(today) * 86_400 - 19_800).nonzero()[0]
+        day0 = (ts >= session_clock.day_start(int(today))).nonzero()[0]
         if len(day0) and int(day0[0]) > first:
             first, carried = int(day0[0]), True
     o, c = _arr(bars, "open"), _arr(bars, "close")

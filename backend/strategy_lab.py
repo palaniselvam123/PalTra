@@ -90,6 +90,7 @@ from charges import calculate_charges, legs_for
 from decel_guard import early_warning
 from indicators import _direction_reason, _rsi_reason, bollinger, minute_volume_stats, rsi_wilder, session_vwap_series
 from tick_sizes import round_price
+import session_clock
 
 log = logging.getLogger(__name__)
 IST = ZoneInfo("Asia/Kolkata")
@@ -925,7 +926,9 @@ def _cache_dir() -> Path:
 
 
 def _cache_file(symbol: str, day: dt.date) -> Path:
-    return _cache_dir() / symbol.upper() / f"{day.isoformat()}.json.gz"
+    # A US stock's days (session_clock.US, New York dates) sit under "US-<ticker>", apart from any NSE name.
+    folder = symbol.upper() if session_clock.is_nse() else f"{session_clock.current().name}-{symbol.upper()}"
+    return _cache_dir() / folder / f"{day.isoformat()}.json.gz"
 
 
 _COLUMNS = ("ts", "open", "high", "low", "close", "volume")
@@ -951,7 +954,7 @@ def _read_day(path: Path) -> pd.DataFrame:
 def _split_days(frame: pd.DataFrame) -> dict[dt.date, pd.DataFrame]:
     if frame is None or getattr(frame, "empty", True) or "ts" not in frame.columns:
         return {}
-    days = pd.to_datetime(frame["ts"], unit="s", utc=True).dt.tz_convert(IST).dt.date
+    days = pd.to_datetime(frame["ts"], unit="s", utc=True).dt.tz_convert(session_clock.tz()).dt.date
     return {day: part.reset_index(drop=True) for day, part in frame.groupby(days.values)}
 
 
@@ -959,16 +962,21 @@ async def load_tape(symbol: str, first: dt.date, last: dt.date, fetch, today: dt
     """The stock's 1-minute candles for [first, last], from the day cache; the missing days downloaded once.
 
     `fetch(symbol, start, end)` downloads (candle_history.fetch_frame). Only days before `today` are cached."""
-    today = today or dt.datetime.now(IST).date()
+    clock = session_clock.current()
+    zone = clock.tz
+    today = today or dt.datetime.now(zone).date()
     wanted = [first + dt.timedelta(days=i) for i in range((last - first).days + 1)]
     # Reading, writing and joining the gzip day files runs in a worker thread, so a long test never stalls the
     # event loop the bots and every page share.
     parts, missing = await asyncio.to_thread(_read_cached_days, symbol, wanted, today)
     if missing:
-        start = dt.datetime.combine(missing[0], dt.time(9, 0), tzinfo=IST)
+        # NSE: 09:00 to 15:30 IST; a US read (session_clock.US): 09:15 to 16:00 New York time.
+        first_at = dt.time(9, 0) if clock is session_clock.NSE else (
+            dt.datetime.combine(missing[0], clock.open) - dt.timedelta(minutes=15)).time()
+        start = dt.datetime.combine(missing[0], first_at, tzinfo=zone)
         # Never ask Groww for minutes that have not happened yet (today during the session).
-        end = dt.datetime.combine(missing[-1], SESSION_END, tzinfo=IST)
-        now = dt.datetime.now(IST).replace(second=0, microsecond=0)
+        end = dt.datetime.combine(missing[-1], SESSION_END if clock is session_clock.NSE else clock.close, tzinfo=zone)
+        now = dt.datetime.now(zone).replace(second=0, microsecond=0)
         if missing[-1] == now.date():
             end = min(end, now)
         if end <= start:

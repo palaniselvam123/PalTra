@@ -27,6 +27,7 @@ import pandas as pd
 
 from candles import bucket_start, resample
 from groww_client import IST, market_is_open
+import session_clock
 from indicators import enrich, sma_gap_pct
 
 log = logging.getLogger("sma.crossscan")
@@ -146,6 +147,11 @@ def outlook(closed: pd.DataFrame, minutes: int, symbol: str = "", ltp: float | N
     return None
 
 
+def _close_sec() -> int:
+    """The session's close in seconds after local midnight (15:30 IST; 16:00 New York time in a US read)."""
+    return SESSION_CLOSE_SEC if session_clock.is_nse() else session_clock.current().close_sec
+
+
 def closed_bars(frame_1m: pd.DataFrame, minutes: int, now: dt.datetime) -> pd.DataFrame:
     """The stock's N-minute candles with the one still forming dropped."""
     bars = resample(frame_1m, minutes)
@@ -155,7 +161,7 @@ def closed_bars(frame_1m: pd.DataFrame, minutes: int, now: dt.datetime) -> pd.Da
     # A bar is closed once its whole span is in the past, or the session it is in has ended: the day's last candle of
     # a size that does not divide the session (the 15:15 candle of 30 minutes or 1 hour) closes at 15:30.
     ts = bars["ts"].astype("int64")
-    day_close = (ts + 19_800) // 86_400 * 86_400 - 19_800 + SESSION_CLOSE_SEC
+    day_close = session_clock.day_start(session_clock.day_of(ts)) + _close_sec()
     ends = (ts + minutes * 60).where(ts + minutes * 60 <= day_close, day_close)
     bars = bars[ends <= now_ts]
     return bars.reset_index(drop=True)
@@ -175,7 +181,7 @@ def activity(frame_1m: pd.DataFrame, window: int = ACTIVITY_WINDOW_MIN) -> dict:
         return none
     df = frame_1m.sort_values("ts")
     last_ts = int(df["ts"].iloc[-1])
-    today = df[(df["ts"].astype("int64") + 19_800) // 86_400 == (last_ts + 19_800) // 86_400]
+    today = df[session_clock.day_of(df["ts"].astype("int64")) == session_clock.day_of(last_ts)]
     if len(today) < 2:
         return none
     last = today.iloc[-1]
@@ -245,7 +251,7 @@ def window_days(minutes: int, sma_slow: int) -> int:
 
     Never under WARMUP_DAYS (so SMA 21 on candles up to 15 minutes reads the same days as always) and never over
     MAX_WINDOW_DAYS: an hour candle has 7 a session, so SMA 21 needs 4 sessions and SMA 50 needs 8."""
-    per_session = -(-SESSION_MINUTES // max(1, int(minutes)))
+    per_session = -(-(SESSION_MINUTES if session_clock.is_nse() else session_clock.current().minutes) // max(1, int(minutes)))
     sessions = -(-(max(2, int(sma_slow)) + 1) // per_session)
     days = -(-sessions * 7 // 5) + 2  # weekends, and a holiday to spare
     return max(WARMUP_DAYS, min(MAX_WINDOW_DAYS, days))
@@ -267,7 +273,7 @@ def cut_window(frame_1m: pd.DataFrame, now: dt.datetime, days: int) -> pd.DataFr
     """`frame_1m` from `window_start(now, days)` on: a longer download read as a scan with that window would have."""
     if frame_1m is None or getattr(frame_1m, "empty", True) or "ts" not in frame_1m.columns:
         return frame_1m
-    start = window_start(now, days).replace(tzinfo=IST)
+    start = window_start(now, days).replace(tzinfo=session_clock.tz())
     cut = int(start.timestamp())
     ts = frame_1m["ts"].astype("int64")
     if int(ts.iloc[0]) >= cut:
@@ -277,7 +283,7 @@ def cut_window(frame_1m: pd.DataFrame, now: dt.datetime, days: int) -> pd.DataFr
 
 def cache_key(now: dt.datetime, minutes: int) -> int:
     """Changes when a new candle closes; constant after the close and on weekends."""
-    if not market_is_open(now):
+    if not (market_is_open(now) if session_clock.is_nse() else session_clock.is_open(now)):
         return -1
     return bucket_start(int(now.timestamp()), minutes)
 

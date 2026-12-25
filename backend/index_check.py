@@ -42,7 +42,12 @@ def day_move(tape: pd.DataFrame | None) -> float | None:
     if tape is None or getattr(tape, "empty", True) or not {"ts", "open", "close"} <= set(tape.columns):
         return None
     ts = tape["ts"].astype("int64")
-    today = tape[(ts + IST_OFFSET) // 86_400 == (int(ts.iloc[-1]) + IST_OFFSET) // 86_400]
+    import session_clock
+
+    if session_clock.is_nse():
+        today = tape[(ts + IST_OFFSET) // 86_400 == (int(ts.iloc[-1]) + IST_OFFSET) // 86_400]
+    else:  # a US read: New York days
+        today = tape[session_clock.day_of(ts) == session_clock.day_of(int(ts.iloc[-1]))]
     first = float(today["open"].iloc[0]) if len(today) else 0.0
     return (float(today["close"].iloc[-1]) / first - 1) * 100 if first > 0 else None
 

@@ -62,6 +62,7 @@ from cross_scan import (
     window_start,
 )
 from groww_client import IST, market_is_open
+import session_clock
 from indicators import _session_vwap, derive_minute_volume, enrich, sma_gap_pct
 import heikin_ashi
 import ha_trend
@@ -275,8 +276,14 @@ class ChopRow:
 
 
 def _ist_day(ts: int) -> int:
-    """IST day index (midnight to midnight), from a UTC epoch second."""
-    return (ts + 19_800) // 86_400
+    """Session day index (midnight to midnight; IST, or New York time in a US read), from a UTC epoch second."""
+    return session_clock.day_of(ts)
+
+
+def _day_open(today: int) -> int:
+    """Epoch second of the session's open on day `today` (09:15 IST; 09:30 New York time in a US read)."""
+    s = session_clock.current()
+    return session_clock.day_start(today) + (SESSION_OPEN_SEC if s is session_clock.NSE else s.open_sec)
 
 
 def _crosses(closed: pd.DataFrame, today: int) -> list[dict]:
@@ -297,7 +304,7 @@ def _crosses(closed: pd.DataFrame, today: int) -> list[dict]:
     g = gap[valid]
     prev = g.shift(1)
     ts = closed["ts"][valid].astype("int64")
-    flip = prev.notna() & (prev != 0) & (g != 0) & ((prev < 0) != (g < 0)) & ((ts + 19_800) // 86_400 == today)
+    flip = prev.notna() & (prev != 0) & (g != 0) & ((prev < 0) != (g < 0)) & (session_clock.day_of(ts) == today)
     if not flip.any():
         return []
     close = pd.to_numeric(closed["close"][valid], errors="coerce").fillna(0.0)
@@ -352,7 +359,7 @@ WIDEN_MAX = 30  # candles the three-SMA read looks back for the stack's age and 
 def day_levels(frame_1m: pd.DataFrame, ltp: float | None) -> dict:
     """The row's CPR and previous-day reads (pivots.levels on the latest session in the download). {} when unknown."""
     try:
-        day = dt.datetime.fromtimestamp(int(frame_1m["ts"].iloc[-1]), IST).date()
+        day = session_clock.local_date(int(frame_1m["ts"].iloc[-1]))
         lv = pivots.levels(frame_1m, day)
     except Exception:  # noqa: BLE001
         lv = None
@@ -493,12 +500,12 @@ def analyze(frame_1m: pd.DataFrame, sma_fast: int, sma_slow: int, minutes: int, 
     # crosses, because the calendar day had no candles). Minutes since a cross then count to that session's last candle.
     today = _ist_day(int(enriched.iloc[-1]["ts"]))
     clock = now if today == _ist_day(int(now.timestamp())) else dt.datetime.fromtimestamp(
-        int(enriched.iloc[-1]["ts"]) + int(minutes) * 60, IST)
+        int(enriched.iloc[-1]["ts"]) + int(minutes) * 60, session_clock.tz())
     by_colour = bool(ha or colour)
     # Heikin Ashi: the trend is read from the candles (colour runs, flips, wicks; ha_trend.py), never the SMA cross.
     hits = ha_trend.flips(enriched, today) if by_colour else _crosses(enriched, today)
     if skip:
-        cut = today * 86_400 - 19_800 + SESSION_OPEN_SEC + int(skip) * 60
+        cut = _day_open(today) + int(skip) * 60
         hits = [h for h in hits if int(h["ts"]) >= cut]
     ltp = float(frame_1m["close"].iloc[-1]) if len(frame_1m) else None
     minutes_since: float | None = None
@@ -533,7 +540,7 @@ def analyze(frame_1m: pd.DataFrame, sma_fast: int, sma_slow: int, minutes: int, 
         ltp=round(ltp, 2) if ltp is not None else None,
         candle_ts=int(enriched.iloc[-1]["ts"]),
     )
-    today_start = today * 86_400 - 19_800 + SESSION_OPEN_SEC
+    today_start = _day_open(today)
     skip_from = today_start + max(0, int(skip or 0)) * 60
     vwap = _vwap_today(frame_1m, now, skip_from if skip else None)
     view = _skipped(enriched, today_start, skip_from) if skip else enriched
@@ -624,7 +631,7 @@ def _crosses_on(frame_1m: pd.DataFrame, minutes: int, now: dt.datetime, sma_fast
     enriched = enrich(bars.drop(columns=["volume"], errors="ignore"), sma_fast, sma_slow)
     view = enriched
     if skip_from is not None:
-        view = _skipped(enriched, today * 86_400 - 19_800 + SESSION_OPEN_SEC, skip_from)
+        view = _skipped(enriched, _day_open(today), skip_from)
         if len(view) < 2:
             view = enriched
 
@@ -635,11 +642,11 @@ def _crosses_on(frame_1m: pd.DataFrame, minutes: int, now: dt.datetime, sma_fast
         price = float(frame_1m["close"].iloc[-1]) if len(frame_1m) else None
         strong = ha_trend.checks(view, vwap, price)["trend"]
         if skip_from is not None:
-            strong = _moved_since_skip(enriched, today * 86_400 - 19_800 + SESSION_OPEN_SEC, skip_from, strong)[0]
+            strong = _moved_since_skip(enriched, _day_open(today), skip_from, strong)[0]
         return (*_cross_read(after(ha_trend.flips(enriched, today)), enriched, True, today), strong)
     strong = trend_strength.read(view, vwap, now=now, tape=frame_1m)["trend"]
     if skip_from is not None:
-        strong = _moved_since_skip(enriched, today * 86_400 - 19_800 + SESSION_OPEN_SEC, skip_from, strong)[0]
+        strong = _moved_since_skip(enriched, _day_open(today), skip_from, strong)[0]
     return (*_cross_read(after(_crosses(enriched, today)), enriched, False, today), strong)
 
 
@@ -687,7 +694,7 @@ def _first_today(ts: pd.Series, today: int | None) -> int | None:
     """The position of `today`'s first candle in `ts` (epoch seconds, oldest first), or None (no `today`, no candle)."""
     if today is None or ts is None or len(ts) == 0:
         return None
-    hit = (pd.Series(ts).astype("int64").to_numpy() >= int(today) * 86_400 - 19_800).nonzero()[0]
+    hit = (pd.Series(ts).astype("int64").to_numpy() >= session_clock.day_start(int(today))).nonzero()[0]
     return int(hit[0]) if len(hit) else None
 
 
@@ -723,7 +730,7 @@ def _run_read(enriched: pd.DataFrame, today: int | None = None):
 
 def _today_1m(frame_1m: pd.DataFrame) -> pd.DataFrame:
     last_ts = int(frame_1m["ts"].iloc[-1])
-    return frame_1m[(frame_1m["ts"].astype("int64") + 19_800) // 86_400 == (last_ts + 19_800) // 86_400]
+    return frame_1m[session_clock.day_of(frame_1m["ts"].astype("int64")) == session_clock.day_of(last_ts)]
 
 
 def _vwap_today(frame_1m: pd.DataFrame, now: dt.datetime, start_ts: int | None = None) -> float | None:
@@ -736,9 +743,9 @@ def _vwap_today(frame_1m: pd.DataFrame, now: dt.datetime, start_ts: int | None =
                 # weighted with the whole skipped morning.
                 bars = bars.assign(minute_volume=derive_minute_volume(bars))
             ts = bars["ts"].astype("int64")
-            last_day = (int(ts.iloc[-1]) + 19_800) // 86_400
-            kept = bars[(ts >= start_ts) | ((ts + 19_800) // 86_400 != last_day)]
-            if len(kept) and (int(kept["ts"].iloc[-1]) + 19_800) // 86_400 == last_day:
+            last_day = session_clock.day_of(int(ts.iloc[-1]))
+            kept = bars[(ts >= start_ts) | (session_clock.day_of(ts) != last_day)]
+            if len(kept) and session_clock.day_of(int(kept["ts"].iloc[-1])) == last_day:
                 bars = kept
         return _session_vwap(bars)
     except Exception:  # noqa: BLE001
@@ -788,7 +795,11 @@ class Status:
 class ChopScanner:
     """One scan at a time; the last finished result is kept until the next candle closes."""
 
-    def __init__(self) -> None:
+    def __init__(self, session: "session_clock.Session | None" = None, index_symbol: str | None = None) -> None:
+        # The market read (session_clock): NSE for the Scalp page's scan, US for its US twin. A US scanner sends no
+        # alerts and reads its own index (`index_symbol`, e.g. SPY) for the "vs market" column.
+        self.session = session or session_clock.NSE
+        self.index_symbol = index_symbol or index_check.INDEX
         self.status = Status()
         self._task: asyncio.Task | None = None
         self._key: tuple | None = None
@@ -826,10 +837,15 @@ class ChopScanner:
             "skip_candles": s.skip_candles,
             "as_of": s.as_of,
             "market_open": s.market_open,
+            "market": self.session.name,
             "rows": s.rows,
         }
 
-    def start(
+    def start(self, symbols: list[str], fetch: "Fetch", **kw) -> dict:
+        with session_clock.use(self.session):  # the pass's task inherits this market
+            return self._start(symbols, fetch, **kw)
+
+    def _start(
         self,
         symbols: list[str],
         fetch: Fetch,
@@ -859,7 +875,7 @@ class ChopScanner:
         names = clean_symbols(symbols)
         if not names:
             raise ValueError("No stocks to scan")
-        now = now or dt.datetime.now(IST)
+        now = now or dt.datetime.now(self.session.tz)
         key = (cache_key(now, minutes), minutes, sma_fast, sma_slow, tuple(names), candles, skip_candles, sma_third)
         if self.status.running:
             return self.snapshot()
@@ -953,7 +969,7 @@ class ChopScanner:
         if rows:
             # Nifty once per pass, for each row's move against the market. A failed read leaves the column empty.
             try:
-                index_tape = await fetch(index_check.INDEX, window_start(now, WARMUP_DAYS), end)
+                index_tape = await fetch(self.index_symbol, window_start(now, WARMUP_DAYS), end)
                 with_index(rows, index_check.day_move(index_tape))
             except Exception:  # noqa: BLE001
                 log.info("chop scan: Nifty could not be read for the vs-Nifty column")
@@ -967,9 +983,11 @@ class ChopScanner:
             )
         )
         self.status.as_of = now.isoformat(timespec="seconds")
-        self.status.market_open = market_is_open(now)
-        # One alert per quiet runner per day. Nothing is traded here.
-        if alert_on_quiet and alert_cb is not None and market_is_open(now):
+        is_nse = self.session is session_clock.NSE
+        open_now = market_is_open(now) if is_nse else session_clock.is_open(now)
+        self.status.market_open = open_now
+        # One alert per quiet runner per day (NSE only). Nothing is traded here.
+        if is_nse and alert_on_quiet and alert_cb is not None and open_now:
             # Only stocks inside the chosen price range are alerted (0 = no bound).
             fresh = [
                 row for row in rows
@@ -993,10 +1011,10 @@ class ChopScanner:
         first_quiet = _today_only(_FIRST_QUIET, now)
         alerted = _today_only(_ALERTED_TODAY, now)
         for row in rows:
-            if row.quiet_runner and market_is_open(now):
+            if is_nse and row.quiet_runner and open_now:
                 _note_first_quiet(row.symbol, now)
-            row.first_quiet_at = first_quiet.get(row.symbol)
-            row.alerted_at = alerted.get(row.symbol)
+            row.first_quiet_at = first_quiet.get(row.symbol) if is_nse else None
+            row.alerted_at = alerted.get(row.symbol) if is_nse else None
         self.status.rows = [r.as_dict() for r in rows]
         if ok == 0 and errors:
             self.status.error = max(errors, key=errors.get)
@@ -1004,7 +1022,7 @@ class ChopScanner:
         else:
             self.status.error = None if not errors else f"{self.status.failed} stock(s) could not be read ({max(errors, key=errors.get)})"
             self._key = key
-        self.status.finished_at = dt.datetime.now(IST).isoformat(timespec="seconds")
+        self.status.finished_at = dt.datetime.now(self.session.tz).isoformat(timespec="seconds")
         self.status.running = False
         if self.on_done is not None and ok > 0:
             try:

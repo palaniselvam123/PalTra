@@ -32,7 +32,9 @@ def target_mode(cfg) -> str:
 
 
 def _days(frame: pd.DataFrame) -> pd.Series:
-    return pd.to_datetime(frame["ts"], unit="s", utc=True).dt.tz_convert(IST).dt.date
+    import session_clock
+
+    return pd.to_datetime(frame["ts"], unit="s", utc=True).dt.tz_convert(session_clock.tz()).dt.date
 
 
 def levels(frame: pd.DataFrame | None, day: dt.date) -> dict | None:
