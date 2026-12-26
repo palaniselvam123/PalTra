@@ -2919,6 +2919,21 @@ spinning top), body and range) / Matched / Call columns
   way (unknown when the next trading day was not covered); plain-words `answer`. **Live** `GET /api/scalp/one-way?min_move=&
   max_back=`: the same so far today (at least `LIVE_FROM_MIN` 45 minutes and `MIN_READS` 6 scans). Prices between scans are not
   seen. Series are cached per day (`_days`), and a new scan reads only itself (`_runs`).
+- `backend/one_way_entry.py` – **Entry time test** (read-only research; the Scalp page's "Entry time" tab, group 3 Test an idea,
+  `components/Scalp/OneWayEntry.tsx`; no order path, nothing armed or read by the strategy; owner's request: enter at a time or
+  after N candles, on the averages or Heikin Ashi, does it catch the one-way days and what does it earn?). Past days (at most
+  `MAX_RANGE_DAYS` 120 calendar days, before today) of up to 250 stocks on the cached 1-minute candles (`strategy_lab` day
+  files; only missing days are downloaded, on `_history_broker()`), crunched per stock in one spawn process (`_job`, nice 10;
+  `LAB_WORKER=off` = a thread). Each entry reads only candles closed by then and fills at the next minute's open. Time rules
+  (`points`: HH:MM or N candles after 09:15): `MOVE` (baseline), `WAY` (moved `way_move` % one way, gave back ≤ `back` %), `MA2`,
+  `MA3`, `HA` (last `ha_count` of one colour), `ALL`; after rules (`after`: N candles after the turn while it holds): `CROSS`,
+  `FLIP`. Exit: `stop_pct` (optionally trailing; the open when gapped) or `square_off`. Kept: the `KEEP` 15 strongest per rule,
+  entry, day and side (biggest move so far; after rules the day's first ones, since a later cross is not known yet), as a numpy
+  table in `one_way_entry.npz` next to the SMA DB (`ONE_WAY_ENTRY_FILE`, last run). `evaluate` (stocks a day, side, ₹ or shares a
+  trade, slippage, charges) gives per rule × entry: how often the day finished one way (`day_move` %), wins, ₹ a trade / total,
+  first half vs unseen half, green days, best 3 days; `_best` picks on the first half only and `verdict` is `PROMISING` only when
+  the unseen half still paid, the total survives without its 3 best days and t ≥ 2. `GET /api/one-way-entry`,
+  `POST /api/one-way-entry/start` (same hours rule as the Trend hold test), `POST …/stop`, `GET …/result`.
 - `backend/wait_agree.py` – **Waiting orders vs executed volume** (read-only research; the Most active card's Buyers / sellers
   test view, `components/Scalp/WaitAgreement.tsx`; no order path, nothing in the strategy reads it; owner's request: no Most
   active scans were saved before 2 Nov and Groww keeps no order-book history, so can the executed split stand in?). On the

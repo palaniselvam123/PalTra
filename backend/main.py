@@ -64,6 +64,7 @@ import fill_model
 import tsl_calc as tsl_calc_mod
 import regime_study
 import second_candle
+import one_way_entry
 import trend_hold
 import walk_forward
 import miss_follow
@@ -667,6 +668,7 @@ def _boot_backtest_server() -> asyncio.Task:
     backtest_server.add_busy_check(lambda: strategy_lab.lab().running)
     backtest_server.add_busy_check(lambda: second_candle.test().running)
     backtest_server.add_busy_check(lambda: trend_hold.test().running)
+    backtest_server.add_busy_check(lambda: one_way_entry.test().running)
     backtest_server.add_busy_check(lambda: walk_forward.runner().running)
     backtest_server.add_busy_check(lambda: own_exit.learner().running)
     backtest_server.add_busy_check(lambda: wait_agree.test().running)
@@ -9031,6 +9033,79 @@ async def trend_hold_start(body: TrendHoldStart):
         raise HTTPException(400, str(exc)) from exc
     out["params"]["bot_name"] = getattr(cfg, "bot_name", None) or f"Bot {body.bot}"
     return out
+
+
+class OneWayEntryStart(BaseModel):
+    symbols: list[str] = Field(default_factory=list, max_length=one_way_entry.MAX_STOCKS)
+    date: dt.date
+    end_date: dt.date
+    minutes: Literal[1, 3, 5, 10, 15, 30] = 5
+    #: Entry times (10:00) or candles after 09:15 (5, 10), mixed as typed.
+    points: str = Field(default=one_way_entry.DEFAULT_POINTS, max_length=300)
+    #: Candles after a moving average cross / Heikin Ashi colour change ("" = not tested).
+    after: str = Field(default=one_way_entry.DEFAULT_AFTER, max_length=200)
+    fast: int = Field(default=9, ge=1, le=198)
+    slow: int = Field(default=21, ge=2, le=199)
+    third: int = Field(default=50, ge=3, le=200)
+    way_move: float = Field(default=1.0, ge=0.1, le=20)
+    back: float = Field(default=33, ge=0, le=100)
+    day_move: float = Field(default=1.5, ge=0.1, le=20)
+    ha_count: int = Field(default=3, ge=1, le=6)
+    stop_pct: float = Field(default=1.0, ge=0, le=20)
+    trail: bool = False
+    square_off: str = "15:15"
+
+
+@app.get("/api/one-way-entry")
+async def one_way_entry_get():
+    """One-way entry test (one_way_entry.py): progress and what the last result covers. Read-only."""
+    return one_way_entry.test().view()
+
+
+@app.post("/api/one-way-entry/start")
+async def one_way_entry_start(body: OneWayEntryStart):
+    """When to enter a one-way day: every rule at every entry point on past days' cached 1-minute candles, each read
+    only on the candles closed by then. Arithmetic only: no order, nothing armed. Same hours rule as the Trend hold test."""
+    _refuse_when_paused()
+    if server_role.is_desk() and market_is_open() and not desk_market_hours_free():
+        raise HTTPException(409, "During market hours run the entry test on the backtest server, so it never shares the bots' Groww limit.")
+    close = _hhmm_time(body.square_off, "Square-off")
+    square_off = close.hour * 60 + close.minute
+
+    async def fetch(name, start, end):
+        return await fetch_frame(_history_broker(), name, start, end)
+
+    try:
+        spec = one_way_entry.check(one_way_entry.Spec(
+            minutes=body.minutes, points=one_way_entry.parse_points(body.points, body.minutes, square_off),
+            after=one_way_entry.parse_after(body.after), fast=body.fast, slow=body.slow, third=body.third,
+            way_move=body.way_move, back=body.back, day_move=body.day_move, ha_count=body.ha_count, stop_pct=body.stop_pct,
+            trail=body.trail, square_off=square_off))
+        return one_way_entry.test().start(body.symbols, fetch, body.date, body.end_date, spec, wait=groww_pressure.wait_for_bots)
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/one-way-entry/stop")
+async def one_way_entry_stop():
+    """Stop after the stock being read; the result covers the stocks read so far."""
+    return one_way_entry.test().stop()
+
+
+@app.get("/api/one-way-entry/result")
+async def one_way_entry_result(
+    top_n: int = Query(5, ge=1, le=one_way_entry.KEEP), side: Literal["BOTH", "UP", "DOWN"] = "BOTH",
+    unit: Literal["RS", "QTY"] = "RS", amount: float = Query(100000, ge=1, le=1e9), slip: float = Query(0.05, ge=0, le=2),
+    rule: str | None = None, point: int | None = None,
+):
+    """The last test in money: per rule and entry point, the unseen-days check, and one set-up's days and trades."""
+    try:
+        return await asyncio.to_thread(lambda: one_way_entry.test().evaluate(
+            top_n=top_n, side=side, unit=unit, amount=amount, slip=slip, rule=rule, point=point))
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
 class WalkForwardParam(BaseModel):

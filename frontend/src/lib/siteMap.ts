@@ -72,6 +72,7 @@ export const MAIN_PAGES: SitePage[] = [
       { href: "/scalp/#high52", label: "52-week high" },
       { href: "/scalp/#monitor", label: "Monitor" },
       { href: "/scalp/#second", label: "Second candle" },
+      { href: "/scalp/#entrytime", label: "Entry time" },
       { href: "/scalp/#trendhold", label: "Trend hold" },
       { href: "/scalp/#backtest", label: "Backtest" },
       { href: "/scalp/#lab", label: "Strategy lab" },

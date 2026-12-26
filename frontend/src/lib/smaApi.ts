@@ -1252,6 +1252,35 @@ export type SecondCandleReport = {
   stopped?: boolean;
 };
 export type SecondCandleStock = { symbol: string; best_trail_pct: number | null; best_trail_total: number | null } & SecondCandleGroup;
+/** One-way entry test (backend one_way_entry.py): which entry time or candle catches a one-way day. */
+export type EntryRule = "MOVE" | "WAY" | "MA2" | "MA3" | "HA" | "ALL" | "CROSS" | "FLIP";
+export type EntryTestStart = {
+  symbols: string[]; date: string; end_date: string; minutes: number; points: string; after: string; fast: number; slow: number;
+  third: number; way_move: number; back: number; day_move: number; ha_count: number; stop_pct: number; trail: boolean; square_off: string;
+};
+export type EntryTestParams = {
+  stocks: number; from: string; to: string; minutes: number; points: string[]; after: number[]; fast: number; slow: number; third: number;
+  way_move: number; back: number; day_move: number; ha_count: number; stop_pct: number; trail: boolean; square_off: string; stopped?: boolean;
+};
+export type EntryTestView = {
+  status: "IDLE" | "RUNNING" | "DONE" | "FAILED"; note: string | null; done: number; total: number; failed: number;
+  errors: { symbol: string; error: string }[]; finished_at: string | null;
+  result: { params: EntryTestParams; days: number; stocks: number; first_day: string; last_day: string } | null;
+};
+export type EntryCell = {
+  rule: EntryRule; point: number; label: string; trades: number; days: number; one_way_pct: number; win_pct: number; avg: number; total: number;
+  first_avg: number | null; later_avg: number | null; green_pct: number; worst_day: number; best_day: number; best3: number; t: number | null;
+};
+export type EntryTrade = {
+  day: string; symbol: string; side: "BUY" | "SELL"; at: string; out: string; entry: number; exit: number; move: number; stopped: boolean;
+  one_way: boolean; qty: number; net: number;
+};
+export type EntryResult = {
+  names: Record<EntryRule, string>; cells: EntryCell[]; best: EntryCell | null; split_day: string | null;
+  verdict: "PROMISING" | "WEAK" | "NO" | "FEW" | "NONE"; answer: string[];
+  detail: { rule: EntryRule; point: number; trades: EntryTrade[]; days: { day: string; trades: number; one_way: number; net: number; total: number; unseen: boolean }[] } | null;
+};
+
 /** Trend hold test (backend trend_hold.py): does a strong trend / phase keep going to the end of the day? */
 export type WaitAgreePair = { symbol: string; day: string; at: string; wait: number; exec: number };
 export type WaitAgreeVerdict = "strong" | "some" | "weak" | "few";
@@ -4479,6 +4508,13 @@ export const smaApi = {
   waitAgree: (rows = true) => request<WaitAgreeView>(`/api/wait-agree${rows ? "" : "?rows=false"}`, undefined, 30000, false),
   waitAgreeStart: (body: WaitAgreeRule) => request<WaitAgreeView>("/api/wait-agree/start", { method: "POST", body: JSON.stringify(body) }, 20000, false),
   waitAgreeStop: () => request<WaitAgreeView>("/api/wait-agree/stop", { method: "POST" }, 20000, false),
+  /** One-way entry test (one_way_entry.py; arithmetic on real candles, no order). */
+  entryTest: () => request<EntryTestView>("/api/one-way-entry", undefined, 20000, false),
+  entryTestStart: (body: EntryTestStart) => request<EntryTestView>("/api/one-way-entry/start", { method: "POST", body: JSON.stringify(body) }, 20000, false),
+  entryTestStop: () => request<EntryTestView>("/api/one-way-entry/stop", { method: "POST" }, 20000, false),
+  entryResult: (q: { top_n: number; side: string; unit: string; amount: number; slip: number; rule?: EntryRule; point?: number }) =>
+    request<EntryResult>(
+      `/api/one-way-entry/result?${new URLSearchParams(Object.entries(q).filter(([, v]) => v != null).map(([k, v]) => [k, String(v)]))}`, undefined, 30000, false),
   /** Trend hold test (trend_hold.py; arithmetic on real candles, no order). */
   trendHold: (rows = true) => request<TrendHoldView>(`/api/trend-hold${rows ? "" : "?rows=false"}`, undefined, 30000, false),
   trendHoldStart: (body: TrendHoldStart) => request<TrendHoldView>("/api/trend-hold/start", { method: "POST", body: JSON.stringify(body) }, 20000, false),
