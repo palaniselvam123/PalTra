@@ -11,6 +11,7 @@ import { Pager, usePaged } from "@/components/ui/pagination";
 import { GrowwLink } from "@/components/ui/growwLink";
 import { TickBar, TickCell, TickHead, useTicks } from "@/components/Scalp/TickArm";
 import { GuideBar } from "./GuideBar";
+import { NewTag } from "@/components/ui/NewTag";
 import { ArmCell, csv, pct, tone } from "./oneSidedParts";
 
 const POLL_MS = 30_000;
@@ -19,7 +20,7 @@ const DEFAULT_MOVE = 1.5;
 const DEFAULT_BACK = 33;
 
 type Side = "ALL" | "UP" | "DOWN";
-type Key = "day" | "symbol" | "side" | "move" | "back" | "share" | "first" | "last" | "value" | "rvol" | "next";
+type Key = "day" | "symbol" | "side" | "move" | "back" | "share" | "first" | "last" | "value" | "rvol" | "next" | "turn";
 type Row = OneWayRow & Partial<Pick<OneWayPastRow, "day" | "next_day" | "next_day_pct">>;
 
 /** The day's price as a small line, so the shape can be checked at a glance. */
@@ -40,6 +41,54 @@ function PathLine({ row }: { row: Row }) {
     </svg>
   );
 }
+
+/** Past days: after waiting N candles, how many one-way stocks still reversed. The candle the market is on now is marked. */
+function WaitTable({ wait, now }: { wait: NonNullable<OneWayLive["wait"]>; now: string | null }) {
+  const at = now ? wait.rows.filter((r) => r.at <= now).at(-1)?.candles : undefined;
+  return (
+    <section className="mb-3 rounded-lg border border-slate-800 p-3" aria-label="How many candles should I wait?">
+      <h3 className="mb-1 flex items-center gap-2 text-sm font-semibold text-slate-100">
+        How many candles should I wait? <NewTag id="one-way-wait" />
+      </h3>
+      <p className="mb-2 max-w-3xl text-xs text-slate-400">
+        Of the stocks that had gone one way until then, how many still reversed later (lost half of their move before 15:15). From{" "}
+        {wait.days} past days of {wait.stocks} stocks, 5-minute candles, moved 1.5% or more and gave back at most a third.
+      </p>
+      <div className="overflow-x-auto">
+        <table className="text-sm" data-no-resize>
+          <tbody className="whitespace-nowrap [&_td]:px-2.5 [&_td]:py-1 [&_td]:text-center [&_td]:tabular-nums [&_th]:pr-3 [&_th]:text-left [&_th]:text-xs [&_th]:font-medium [&_th]:text-slate-400">
+            <tr>
+              <th scope="row">Candles waited</th>
+              {wait.rows.map((r) => (
+                <td key={r.candles} className={clsx("font-semibold text-slate-100", r.candles === at && "rounded-t bg-accentSky/15")}>
+                  {r.candles}
+                  <div className="text-[11px] font-normal text-slate-500">{r.at}</div>
+                </td>
+              ))}
+            </tr>
+            <tr>
+              <th scope="row">Reversed later</th>
+              {wait.rows.map((r) => (
+                <td key={r.candles} className={clsx("font-semibold", turnTone(r.reversed_pct), r.candles === at && "bg-accentSky/15")}>{r.reversed_pct}%</td>
+              ))}
+            </tr>
+            <tr>
+              <th scope="row">Average move still left</th>
+              {wait.rows.map((r) => (
+                <td key={r.candles} className={clsx("text-slate-300", r.candles === at && "rounded-b bg-accentSky/15")}>{r.left_pct.toFixed(2)}%</td>
+              ))}
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 max-w-3xl text-xs text-slate-400">
+        Fewer reversals is not more profit: charges and slippage take about 0.18% a trade, about as much as the average move still left.
+      </p>
+    </section>
+  );
+}
+
+const turnTone = (p: number) => (p <= 20 ? "text-profit" : p >= 35 ? "text-loss" : "text-amber-300");
 
 /**
  * Stocks whose price keeps going one way (one_way.py): so far today, or all day on past days. Read from the prices in
@@ -62,6 +111,7 @@ export function OneWay({
   const [move, setMove] = useState(DEFAULT_MOVE);
   const [back, setBack] = useState(DEFAULT_BACK);
   const [side, setSide] = useState<Side>("ALL");
+  const [maxTurn, setMaxTurn] = useState(100); // live: reversal chance at most, 100 = any
   const [query, setQuery] = useState("");
   const [day, setDay] = useState("");
   const [liveData, setLiveData] = useState<OneWayLive | null>(null);
@@ -76,6 +126,7 @@ export function OneWay({
       const saved = JSON.parse(localStorage.getItem(STORE) || "null");
       if (typeof saved?.move === "number") setMove(saved.move);
       if (typeof saved?.back === "number") setBack(saved.back);
+      if (typeof saved?.maxTurn === "number") setMaxTurn(saved.maxTurn);
     } catch {
       /* private mode or an old value */
     }
@@ -84,11 +135,11 @@ export function OneWay({
   useEffect(() => {
     if (!ready) return;
     try {
-      localStorage.setItem(STORE, JSON.stringify({ move, back }));
+      localStorage.setItem(STORE, JSON.stringify({ move, back, maxTurn }));
     } catch {
       /* private mode */
     }
-  }, [ready, move, back]);
+  }, [ready, move, back, maxTurn]);
 
   const moveQ = Math.max(0.1, Math.min(20, move || DEFAULT_MOVE));
   const backQ = Math.max(0, Math.min(100, Number.isFinite(back) ? back : DEFAULT_BACK));
@@ -143,9 +194,9 @@ export function OneWay({
   const all: Row[] | undefined = past ? pastData?.rows : liveData?.rows;
   const ticks = useTicks();
   const filtered = useMemo(
-    () => (all ?? []).filter((r) => (side === "ALL" || r.side === side) && matchesText(query, r.symbol) && ticks.shows(r.symbol)),
+    () => (all ?? []).filter((r) => (side === "ALL" || r.side === side) && (past || maxTurn >= 100 || (r.turn_pct != null && r.turn_pct <= maxTurn)) && matchesText(query, r.symbol) && ticks.shows(r.symbol)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [all, side, query, ticks.only, ticks.ticked]
+    [all, side, query, past, maxTurn, ticks.only, ticks.ticked]
   );
   const { sorted: rows, sort, onSort } = useSort<Row, Key>(filtered, (r, k) => {
     switch (k) {
@@ -159,6 +210,7 @@ export function OneWay({
       case "last": return r.last_price;
       case "value": return r.value_cr;
       case "rvol": return r.rvol;
+      case "turn": return r.turn_pct ?? null;
       case "next": return r.next_day_pct ?? null;
     }
   });
@@ -168,8 +220,8 @@ export function OneWay({
   const download = () =>
     csv(
       `one-way-${past ? day || `last-${days}-days` : liveData?.day ?? "today"}.csv`,
-      ["day", "symbol", "direction", "move_pct", "biggest_move_back_pct", "share_of_move_given_back_pct", "back_at", "from", "to", "first_price", "last_price", "money_cr", "vol_vs_usual", "next_day", "next_day_pct_same_way"],
-      rows.map((r) => [r.day ?? liveData?.day, r.symbol, r.side, r.move_pct, r.back_pct, r.back_share, r.back_at, r.from_at, r.to_at, r.first_price, r.last_price, r.value_cr, r.rvol, r.next_day, r.next_day_pct])
+      ["day", "symbol", "direction", "move_pct", "biggest_move_back_pct", "share_of_move_given_back_pct", "back_at", "from", "to", "first_price", "last_price", "money_cr", "vol_vs_usual", "next_day", "next_day_pct_same_way", "reversal_chance_pct"],
+      rows.map((r) => [r.day ?? liveData?.day, r.symbol, r.side, r.move_pct, r.back_pct, r.back_share, r.back_at, r.from_at, r.to_at, r.first_price, r.last_price, r.value_cr, r.rvol, r.next_day, r.next_day_pct, r.turn_pct])
     );
 
   return (
@@ -180,7 +232,7 @@ export function OneWay({
         lead={
           past
             ? "Stocks whose price kept going up, or kept going down, for the whole day without turning back far."
-            : "Stocks whose price has only gone one way so far today. A stock can still turn later, so this is not a forecast."
+            : "Stocks whose price has only gone one way so far today. A stock can still turn later, so look at the reversal chance."
         }
       >
         A stock is listed when the price moved at least the % you set from the day&apos;s first scan to its last, and its biggest
@@ -191,6 +243,7 @@ export function OneWay({
         day&apos;s, + = it kept going the same way. Arm puts a stock on a bot&apos;s Trade list; it orders only on that bot&apos;s signal.
       </Explain>
 
+      {!past && liveData?.wait ? <WaitTable wait={liveData.wait} now={liveData.market_open ? liveData.to_at : null} /> : null}
       <FilterRow status={null}>
         <SelectFilter
           label="Direction"
@@ -216,6 +269,9 @@ export function OneWay({
             options={dayChoices.map((d) => ({ value: String(d), label: `Last ${d} saved days` }))}
             className="w-40"
           />
+        ) : null}
+        {!past ? (
+          <NumberFilter label="Reversal chance at most (100 = any)" value={maxTurn} onChange={(v) => setMaxTurn(Math.max(0, Math.min(100, Math.round(v))))} suffix="%" step={5} min={0} max={100} className="w-56" />
         ) : null}
         <TextFilter value={query} onChange={setQuery} />
       </FilterRow>
@@ -310,6 +366,9 @@ export function OneWay({
                 <SortTh label="Move" k="move" sort={sort} onSort={onSort} num title="From the first scan's price to the last scan's" />
                 <SortTh label="Biggest move back" k="back" sort={sort} onSort={onSort} num title="The furthest the price turned back from its best so far, % of the first price" />
                 <SortTh label="Given back" k="share" sort={sort} onSort={onSort} num title="The biggest move back as a share of the whole move: smaller = cleaner" />
+                {!past ? (
+                  <SortTh label="Reversal chance" k="turn" sort={sort} onSort={onSort} num title="How often stocks like this one, at this time, lost half of their move before 15:15 on past days: smaller = safer" />
+                ) : null}
                 <SortTh label="First price" k="first" sort={sort} onSort={onSort} num />
                 <SortTh label={past ? "Last price" : "Price now"} k="last" sort={sort} onSort={onSort} num />
                 <SortTh label="Money ₹ cr" k="value" sort={sort} onSort={onSort} num />
@@ -335,6 +394,11 @@ export function OneWay({
                     {r.back_pct.toFixed(2)}%{r.back_at ? <span className="ml-1 text-[11px] text-slate-500">{r.back_at}</span> : null}
                   </td>
                   <td className="py-1.5 text-right tabular-nums">{r.back_share.toFixed(0)}%</td>
+                  {!past ? (
+                    <td className={clsx("py-1.5 text-right font-semibold tabular-nums", r.turn_pct == null ? "text-slate-500" : turnTone(r.turn_pct))} title={r.turn_pct == null ? "Known from 09:30 to 14:50, when the scans began near the open" : undefined}>
+                      {r.turn_pct == null ? "—" : `${r.turn_pct}%`}
+                    </td>
+                  ) : null}
                   <td className="py-1.5 text-right tabular-nums" title={`At ${r.from_at}`}>{r.first_price.toFixed(2)}</td>
                   <td className="py-1.5 text-right tabular-nums" title={`At ${r.to_at}`}>{r.last_price.toFixed(2)}</td>
                   <td className="py-1.5 text-right tabular-nums">{r.value_cr == null ? "—" : r.value_cr.toFixed(1)}</td>
