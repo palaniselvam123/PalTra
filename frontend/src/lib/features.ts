@@ -48,7 +48,7 @@ const TERM = "/terminal/";
 const S = (anchor: string) => `/settings/#${anchor}`;
 
 export const FEATURES: Feature[] = [
-  { id: "past-trend-scores", area: "trend", added: "2026-12-27", href: "/scalp/#history", where: "Scalp → History → pick a Trend quality scan → Scores & what happened", title: "Holds 1 hour and Reversal chance on past scans",
+  { id: "past-trend-scores", area: "trend", added: "2026-12-27", pr: 731, href: "/scalp/#history", where: "Scalp → History → pick a Trend quality scan → Scores & what happened", title: "Holds 1 hour and Reversal chance on past scans",
     purpose: "Open any saved Trend quality scan and see the Holds 1 hour and Reversal chance each stock would have had at that time, next to what really happened: did the trend hold the hour, did the stock reverse and when, and how far the price went by 15:15. A summary adds it up: of the stocks scoring 80% or more, how many held. Only candles closed by the scan's time are used for the scores. Read-only." },
   { id: "scalp-one-sided-backtest", area: "active", added: "2026-12-26", pr: 730, href: "/scalp/#onesided", where: "Scalp → 2. During the day → One-sided → Waiting orders → Past days → Backtest the one-sided stocks on past days", title: "Backtest the one-sided stocks",
     purpose: "Trades each past day's one-sided stocks (locked at a circuit, only buyers or sellers waiting, near a circuit, one side heavy) with a bot's own settings, from the minute after the saved scan read them, so the result does not know the future. Pick the groups, the side, how many a day, and whether the bot waits for its own signal or enters at once with the orders (or against them, to fade the crowd). Practice money only; nothing is armed and no order is sent." },
