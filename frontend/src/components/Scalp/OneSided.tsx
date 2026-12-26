@@ -12,6 +12,8 @@ import { GrowwLink } from "@/components/ui/growwLink";
 import { NewTag } from "@/components/ui/NewTag";
 import { TickBar, TickCell, TickHead, useTicks } from "@/components/Scalp/TickArm";
 import { GuideBar } from "./GuideBar";
+import { OneWay } from "./OneWay";
+import { ArmCell, clock, csv, pct, tone } from "./oneSidedParts";
 
 const POLL_MS = 30_000;
 const STORE = "scalp.onesided.v1";
@@ -26,6 +28,8 @@ type Props = {
 };
 
 type View = "live" | "past";
+/** What "one-sided" means: the price keeps going one way, or one side holds the waiting orders. */
+type What = "price" | "orders";
 type Group = "ALL" | "LOCKED" | "ONLY" | "NEAR" | "HEAVY";
 type Side = "ALL" | "BUY" | "SELL";
 
@@ -41,16 +45,8 @@ const GROUPS: { value: Group; label: string }[] = [
   { value: "HEAVY", label: "One side heavy" },
 ];
 
-const pct = (v: number | null | undefined, d = 2) => (v == null ? "—" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(d)}%`);
-const tone = (v: number | null | undefined) => (v == null || v === 0 ? "text-slate-300" : v > 0 ? "text-profit" : "text-loss");
 const qty = (v: number | null | undefined) =>
   v == null ? "—" : v >= 1e7 ? `${(v / 1e7).toFixed(2)}Cr` : v >= 1e5 ? `${(v / 1e5).toFixed(2)}L` : v.toLocaleString("en-IN");
-const clock = (iso: string | null | undefined) => {
-  if (!iso) return null;
-  const m = /T(\d{2}:\d{2})/.exec(iso) ?? /^(\d{2}:\d{2})/.exec(iso);
-  return m ? m[1] : iso;
-};
-
 function KindChip({ kind, label }: { kind: OneSidedKind; label: string }) {
   const up = kind.endsWith("UP") || kind.endsWith("BUYERS") || kind === "HEAVY_BUY";
   const group = GROUP_OF[kind];
@@ -72,50 +68,13 @@ function KindChip({ kind, label }: { kind: OneSidedKind; label: string }) {
   );
 }
 
-function ArmCell({ symbol, armedOn, arming, onArm }: { symbol: string; armedOn: string[]; arming: boolean; onArm: () => void }) {
-  return (
-    <td className="py-1.5 text-right">
-      <span className="inline-flex items-center justify-end gap-1.5">
-        {armedOn.length ? (
-          <span className="text-[11px] font-semibold text-profit" title={`Armed on ${armedOn.join(", ")}`}>
-            {armedOn.join(" · ")}
-          </span>
-        ) : null}
-        <button
-          type="button"
-          disabled={arming}
-          onClick={onArm}
-          aria-label={`Arm ${symbol} on a bot`}
-          title="Arm on a bot (asks which)"
-          className="min-h-9 rounded-md px-2.5 text-xs font-semibold text-accentSky ring-1 ring-inset ring-accentSky/40 hover:bg-accentSky/10 disabled:opacity-50"
-        >
-          {arming ? "…" : "Arm"}
-        </button>
-      </span>
-    </td>
-  );
-}
-
-function csv(name: string, head: string[], rows: (string | number | null | undefined)[][]) {
-  const cell = (v: string | number | null | undefined) => {
-    const t = v == null ? "" : String(v);
-    return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
-  };
-  const text = [head, ...rows].map((r) => r.map(cell).join(",")).join("\n");
-  const url = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
 /**
- * One-sided stocks: locked at or near a circuit, only buyers (sellers) waiting, or one side holding most of the
- * waiting orders. Live from the Most active scan's last pass, and past days from its saved scans with what the price
+ * One-sided stocks, two meanings: the price moves one way all day (OneWay.tsx, shown first), or the waiting orders are
+ * on one side: locked at or near a circuit, only buyers (sellers) waiting, or one side holding most of them. Live from the Most active scan's last pass, and past days from its saved scans with what the price
  * did after. Read-only; Arm only puts a stock on a bot's Trade list.
  */
 export function OneSided({ armed, arming, onArm, onArmMany, paused = false }: Props) {
+  const [what, setWhat] = useState<What>("price");
   const [view, setView] = useState<View>("live");
   const [heavy, setHeavy] = useState(90);
   const [near, setNear] = useState(2);
@@ -128,6 +87,7 @@ export function OneSided({ armed, arming, onArm, onArmMany, paused = false }: Pr
   useEffect(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(STORE) || "null");
+      if (saved?.what === "orders") setWhat("orders");
       if (saved?.view === "live" || saved?.view === "past") setView(saved.view);
       if (typeof saved?.heavy === "number") setHeavy(saved.heavy);
       if (typeof saved?.near === "number") setNear(saved.near);
@@ -138,11 +98,11 @@ export function OneSided({ armed, arming, onArm, onArmMany, paused = false }: Pr
   }, []);
   useEffect(() => {
     try {
-      localStorage.setItem(STORE, JSON.stringify({ view, heavy, near, days }));
+      localStorage.setItem(STORE, JSON.stringify({ what, view, heavy, near, days }));
     } catch {
       /* private mode */
     }
-  }, [view, heavy, near, days]);
+  }, [what, view, heavy, near, days]);
 
   const heavyQ = Math.max(55, Math.min(100, heavy || 90));
   const nearQ = Math.max(0.1, Math.min(20, near || 2));
@@ -156,8 +116,9 @@ export function OneSided({ armed, arming, onArm, onArmMany, paused = false }: Pr
     <section className="rounded-xl border border-slate-800 bg-card p-4">
       <div className="mb-1 flex flex-wrap items-center gap-2">
         <h2 className="flex items-center gap-2 text-sm font-semibold">
-          <Scale size={15} className="text-accentSky" /> One-sided stocks: locked at a circuit, or one side holding the orders
-          <NewTag id="scalp-one-sided" />
+          <Scale size={15} className="text-accentSky" />
+          {what === "price" ? "One-sided stocks: the price moves one way all day" : "One-sided orders: locked at a circuit, or one side holding the orders"}
+          <NewTag id={what === "price" ? "scalp-one-way" : "scalp-one-sided"} />
         </h2>
         <div className="ml-auto inline-flex rounded-md ring-1 ring-inset ring-slate-700" role="group" aria-label="Live or past days">
           {(["live", "past"] as View[]).map((v) => (
@@ -173,6 +134,31 @@ export function OneSided({ armed, arming, onArm, onArmMany, paused = false }: Pr
           ))}
         </div>
       </div>
+      <div className="mb-2 flex flex-wrap items-center gap-2" role="group" aria-label="What one-sided means">
+        {(
+          [
+            ["price", "Price moves one way"],
+            ["orders", "Waiting orders"],
+          ] as [What, string][]
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={what === id}
+            onClick={() => setWhat(id)}
+            className={clsx(
+              "min-h-9 rounded-md px-3 text-xs font-semibold ring-1 ring-inset",
+              what === id ? "bg-accentSky/15 text-accentSky ring-accentSky/50" : "text-slate-300 ring-slate-700 hover:bg-white/5"
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {what === "price" ? (
+        <OneWay view={view} days={days} setDays={setDays} dayChoices={DAY_CHOICES} armed={armed} arming={arming} onArm={onArm} onArmMany={onArmMany} paused={paused} />
+      ) : (
+        <>
       <GuideBar lesson="buyers-sellers" terms={["one_sided", "circuit", "orders_waiting", "arm"]} className="mb-2" />
       <Explain
         className="mb-3"
@@ -226,6 +212,8 @@ export function OneSided({ armed, arming, onArm, onArmMany, paused = false }: Pr
         <LiveView heavy={heavyQ} near={nearQ} keep={keep} armed={armed} arming={arming} onArm={onArm} onArmMany={onArmMany} paused={paused} />
       ) : (
         <PastView heavy={heavyQ} near={nearQ} days={days} day={day} setDay={setDay} keep={keep} armed={armed} arming={arming} onArm={onArm} onArmMany={onArmMany} />
+      )}
+        </>
       )}
     </section>
   );
@@ -326,7 +314,12 @@ function LiveView({
           {busy || data?.running ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />} Scan now
         </button>
       </div>
-      {data && data.scanned > 0 && data.with_circuit === 0 ? (
+      {data?.closed_day ? (
+        <p className="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+          No stock&apos;s price changed on the day of this scan, so the market was closed (a holiday). Its leftover orders are not shown.
+        </p>
+      ) : null}
+      {data && !data.closed_day && data.scanned > 0 && data.with_circuit === 0 ? (
         <p className="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
           Groww&apos;s quote gave no circuit prices in this scan, so a locked stock shows as &quot;Only buyers / sellers waiting&quot; and
           nothing shows as near a circuit.
@@ -493,6 +486,11 @@ function PastView({
         <ul className="mb-3 list-disc space-y-0.5 pl-5 text-xs text-slate-300">
           {data.answer.map((a) => (
             <li key={a}>{a}</li>
+          ))}
+          {(data.left_out ?? []).map((d) => (
+            <li key={d.day} className="text-slate-500">
+              {d.day} left out: {d.why}.
+            </li>
           ))}
         </ul>
       ) : null}

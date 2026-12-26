@@ -2906,6 +2906,19 @@ spinning top), body and range) / Matched / Call columns
   scans it lasted, and the saved price move after signed the orders' way: 30 / 60 min, the day's last scan from
   `CLOSE_FROM`, the next saved day's last scan; per-group `summary`, plain-words `answer`; scans saved before the circuit
   fields have none). The tab: Live now / Past days, group / side / % filters, sortable tables, CSV, Arm / Arm ticked.
+  A holiday (`pressure_study.frozen`; the auto scan saves Groww's leftover books, which all look one-sided) is left out:
+  past `left_out`, live `closed_day` with no rows.
+- `backend/one_way.py` – **Price moves one way** (read-only; the One-sided tab's first half, "Price moves one way" / "Waiting
+  orders" switch, `components/Scalp/OneWay.tsx`, shared pieces in `oneSidedParts.tsx`; no Groww call, no order, nothing in
+  the strategy reads it; owner's request: his meaning of a one-sided market is the price going one way all day, not the
+  orders). From the prices in the saved Most active scans, one about every `STEP_MIN` 4 minutes (`thin`): a stock passes when
+  the move from its first scan to its last is at least `min_move` % (1.5) and the biggest move back from the best price so
+  far is at most `max_back` % (33) of that move (`read`). **Past** `GET /api/scalp/one-way/past?days=&min_move=&max_back=&day=`:
+  whole days only (first scan by 09:45, last from `CLOSE_FROM`; others and holidays in `left_out` with why), per row the
+  move, the biggest move back and when, a `path` of prices, and the next judged day's close to close move signed the same
+  way (unknown when the next trading day was not covered); plain-words `answer`. **Live** `GET /api/scalp/one-way?min_move=&
+  max_back=`: the same so far today (at least `LIVE_FROM_MIN` 45 minutes and `MIN_READS` 6 scans). Prices between scans are not
+  seen. Series are cached per day (`_days`), and a new scan reads only itself (`_runs`).
 - `backend/wait_agree.py` – **Waiting orders vs executed volume** (read-only research; the Most active card's Buyers / sellers
   test view, `components/Scalp/WaitAgreement.tsx`; no order path, nothing in the strategy reads it; owner's request: no Most
   active scans were saved before 2 Nov and Groww keeps no order-book history, so can the executed split stand in?). On the
