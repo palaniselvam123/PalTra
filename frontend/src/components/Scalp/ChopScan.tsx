@@ -77,11 +77,11 @@ const parseTickers = (text: string) =>
 
 const fmtGap = (v: number | null | undefined) => (v == null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`);
 
-type SortKey = "symbol" | "ltp" | "score" | "first" | "rank" | "age" | "gap" | "three" | "vsIndex" | "cpr" | "trend" | "phase" | "dayMove" | "buyers" | "crosses" | "since" | "avgGap" | "avgMove" | "speed" | "volume";
+type SortKey = "symbol" | "ltp" | "score" | "first" | "rank" | "age" | "gap" | "three" | "vsIndex" | "cpr" | "trend" | "holds" | "phase" | "dayMove" | "buyers" | "crosses" | "since" | "avgGap" | "avgMove" | "speed" | "volume";
 type Col = SortKey | "sizes" | "arm";
-const COLUMNS: readonly Col[] = ["symbol", "ltp", "score", "first", "rank", "age", "gap", "three", "trend", "phase", "dayMove", "vsIndex", "cpr", "buyers", "sizes", "crosses", "since", "avgGap", "avgMove", "speed", "volume", "arm"];
-/** The US card: no first seen, buyers waiting or arming (NSE-only parts). */
-const US_COLUMNS: readonly Col[] = COLUMNS.filter((c) => c !== "first" && c !== "buyers" && c !== "arm");
+const COLUMNS: readonly Col[] = ["symbol", "ltp", "score", "first", "rank", "age", "gap", "three", "trend", "holds", "phase", "dayMove", "vsIndex", "cpr", "buyers", "sizes", "crosses", "since", "avgGap", "avgMove", "speed", "volume", "arm"];
+/** The US card: no first seen, hold chance (trained on NSE stocks), buyers waiting or arming (NSE-only parts). */
+const US_COLUMNS: readonly Col[] = COLUMNS.filter((c) => c !== "first" && c !== "holds" && c !== "buyers" && c !== "arm");
 
 const SCORE_LABEL: Record<ChopScore, string> = { TRENDING: "Trending", MIXED: "Mixed", CHOPPY: "Choppy" };
 const SCORE_CLASS: Record<ChopScore, string> = {
@@ -243,6 +243,8 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
   // and whether to hide a trend whose gap has shrunk to under half its widest (fading).
   const [maxAge, setMaxAge] = useState(0);
   const [minGap, setMinGap] = useState(0);
+  // Hold chance at least (backend trend_life.py): will the trend last another hour. 0 = any.
+  const [minHold, setMinHold] = useState(0);
   const [hideFading, setHideFading] = useState(false);
   // The server's trend-rank alert (Telegram / call for the top ranks after each pass).
   const [trendAlert, setTrendAlert] = useState<TrendAlerts | null>(null);
@@ -275,6 +277,7 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
         if (TREND_KINDS.some(([v]) => v === saved.trendKind)) setTrendKind(saved.trendKind as TrendKind);
         if (typeof saved.maxAge === "number") setMaxAge(saved.maxAge);
         if (typeof saved.minGap === "number") setMinGap(saved.minGap);
+        if (typeof saved.minHold === "number") setMinHold(saved.minHold);
         if (typeof saved.hideFading === "boolean") setHideFading(saved.hideFading);
       }
     } catch {
@@ -284,12 +287,12 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
   useEffect(() => {
     if (saved) return; // a saved scan's view never changes the live card's settings
     try {
-      localStorage.setItem(QUIET_STORE, JSON.stringify({ lists, armedOnly, quietMin, alertOnQuiet, minSpeed, score, noCrossOn, crossCount, priceMin, priceMax, trendOn, trendDir, trendKind, maxAge, minGap, hideFading })
+      localStorage.setItem(QUIET_STORE, JSON.stringify({ lists, armedOnly, quietMin, alertOnQuiet, minSpeed, score, noCrossOn, crossCount, priceMin, priceMax, trendOn, trendDir, trendKind, maxAge, minGap, minHold, hideFading })
       );
     } catch {
       /* private mode */
     }
-  }, [saved, lists, armedOnly, quietMin, alertOnQuiet, minSpeed, score, noCrossOn, crossCount, priceMin, priceMax, trendOn, trendDir, trendKind, maxAge, minGap, hideFading]);
+  }, [saved, lists, armedOnly, quietMin, alertOnQuiet, minSpeed, score, noCrossOn, crossCount, priceMin, priceMax, trendOn, trendDir, trendKind, maxAge, minGap, minHold, hideFading]);
 
   useEffect(() => {
     if (saved || us) return;
@@ -507,8 +510,8 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
   // Every filter but the stock search: what decides whether a stock is "in the list".
   const passes = useCallback(
     (r: ChopScanRow) =>
-      chopPasses(r, { score, minSpeed, priceMin, priceMax, crossCount, noCrossOn, trendOn, trendDir, trendKind, maxAge, minGap, hideFading, stack3: thirdRead ? stack3 : "ANY", minWiden: thirdRead ? minWiden : 0, vsIndex, minVsIndex, maxCpr, dayLevel }),
-    [score, minSpeed, noCrossOn, crossCount, priceMin, priceMax, trendOn, trendDir, trendKind, maxAge, minGap, hideFading, stack3, minWiden, thirdRead, vsIndex, minVsIndex, maxCpr, dayLevel]
+      chopPasses(r, { score, minSpeed, priceMin, priceMax, crossCount, noCrossOn, trendOn, trendDir, trendKind, maxAge, minGap, minHold: us ? 0 : minHold, hideFading, stack3: thirdRead ? stack3 : "ANY", minWiden: thirdRead ? minWiden : 0, vsIndex, minVsIndex, maxCpr, dayLevel }),
+    [score, minSpeed, noCrossOn, crossCount, priceMin, priceMax, trendOn, trendDir, trendKind, maxAge, minGap, minHold, us, hideFading, stack3, minWiden, thirdRead, vsIndex, minVsIndex, maxCpr, dayLevel]
   );
   const shownRows = useMemo(() => (scannedThisCandle ? (data?.rows ?? []) : []), [data?.rows, scannedThisCandle]);
   const ticks = useTicks();
@@ -565,6 +568,8 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
         return r.score === "TRENDING" ? 0 : r.score === "MIXED" ? 1 : 2;
       case "trend":
         return (isStrong(r) ? 1000 : 0) + (r.fresh ? 500 : 0) + (r.trend_score ?? 0);
+      case "holds":
+        return r.hold_pct ?? null;
       case "phase":
         // Strong phases first, longest-running first; then choppy; too early to tell last.
         return r.phase == null || r.phase_early ? null : (r.phase === "CHOP" ? 0 : 1000) + (r.phase_candles ?? 0);
@@ -629,7 +634,7 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
         </>
         )}
       </div>
-      <GuideBar lesson="scalp-trend-quality" terms={["cross", "chop", "trend", "strong_trend", "fresh_trend", "phase", "vwap", "gap_pct", "speed", "rvol", "arm", "handoff"]} className="mb-2" />
+      <GuideBar lesson="scalp-trend-quality" terms={["cross", "chop", "trend", "strong_trend", "hold_chance", "fresh_trend", "phase", "vwap", "gap_pct", "speed", "rvol", "arm", "handoff"]} className="mb-2" />
       <Explain
         className="mb-3"
         lead={
@@ -886,6 +891,26 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
             </>
           )}
         </FilterGroup>
+        {!us && (
+          <FilterGroup title="Will the trend last?">
+            <NumberFilter
+              label="Hold chance at least (0 = any)"
+              value={minHold}
+              onChange={(v) => setMinHold(Math.min(95, Math.max(0, Math.round(v))))}
+              min={0}
+              max={95}
+              step={5}
+              suffix="%"
+              className="w-52"
+            />
+            <p className="max-w-sm self-center text-xs text-slate-400">
+              Learnt from past days: how often a trend like this lasted one more hour. It is not a chance of profit.
+            </p>
+            <span className="self-end pb-2">
+              <NewTag id="tq-hold-chance" />
+            </span>
+          </FilterGroup>
+        )}
         <FilterGroup title="Market & levels">
           <SelectFilter
             label={`Against ${indexName} today`}
@@ -1237,6 +1262,17 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
                   trend: (
                     <SortTh label="Trend" k="trend" sort={sort} onSort={onSort} text title="Strong trend label and how many of the 7 checks pass" drag={cols.dragProps("trend")} />
                   ),
+                  holds: (
+                    <SortTh
+                      label="Holds 1 hour"
+                      k="holds"
+                      sort={sort}
+                      onSort={onSort}
+                      num
+                      title="Learnt from past days: how likely this trend is to last another hour (SMA 9 staying on its side of SMA 21 on 5-minute candles). Not a chance of profit."
+                      drag={cols.dragProps("holds")}
+                    />
+                  ),
                   phase: (
                     <SortTh
                       label="Phase"
@@ -1524,6 +1560,22 @@ function Row({
               <TrendChip row={r} />
               <FreshChip row={r} />
             </span>
+          </td>
+        ),
+        holds: (
+          <td className="py-1.5 text-right tabular-nums">
+            {r.hold_pct == null ? (
+              <span className="text-xs text-slate-500" title={r.hold_note ?? "This scan was made before the hold chance was added"}>
+                {r.hold_note?.startsWith("already") ? "turned" : "—"}
+              </span>
+            ) : (
+              <span
+                className={clsx("font-semibold", r.hold_pct >= 80 ? "text-profit" : r.hold_pct < 60 ? "text-amber-300" : "text-slate-200")}
+                title={`Trends like this lasted another hour about ${r.hold_pct} times in 100 on past days. Not a chance of profit.`}
+              >
+                {r.hold_pct}%
+              </span>
+            )}
           </td>
         ),
         phase: (

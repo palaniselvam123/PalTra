@@ -66,6 +66,7 @@ import session_clock
 from indicators import _session_vwap, derive_minute_volume, enrich, sma_gap_pct
 import heikin_ashi
 import ha_trend
+import trend_life
 import trend_phases
 import trend_strength
 import index_check
@@ -226,6 +227,10 @@ class ChopRow:
     gap_pct_by_minutes: dict = field(default_factory=dict)
     gap_peak_pct_by_minutes: dict = field(default_factory=dict)
     run_carried_by_minutes: dict = field(default_factory=dict)
+    # Hold chance (`trend_life.read`, a small trained model; NSE scans only): how likely, in %, SMA 9 / 21 on 5-minute
+    # candles stays on this trend's side for the next hour, or a note why there is none. Display only.
+    hold_pct: int | None = None
+    hold_note: str | None = None
     # Three SMAs (`three_read`, only when the scan was given a third, longer SMA): `stack3` BULLISH (fast above slow
     # above third) / BEARISH (the mirror) / None (not lined up, or the third SMA not formed), the signed gaps in %
     # (fast vs slow, slow vs third), for how many closed candles the lines have been stacked, and for how many candles
@@ -577,8 +582,11 @@ def analyze(frame_1m: pd.DataFrame, sma_fast: int, sma_slow: int, minutes: int, 
         else:
             bars3 = bars
         three = three_read(bars3, sma_fast, sma_slow, third)
+    # Only a scan's own pass reads it (it hands the whole download over as `wide`), not the pick backtests.
+    hold = trend_life.read(wide, now, trend.get("trend_side")) if wide is not None else {}
     return replace(
         base,
+        **hold,
         **day_levels(frame_1m, ltp),
         **three,
         **activity(frame_1m),

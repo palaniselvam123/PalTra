@@ -119,6 +119,12 @@ export const PLAIN_WORDS: Record<string, PlainWord> = {
       "A stock passes most of seven simple checks: price above both averages (for an up trend), above the day's average price (VWAP), both averages rising, the gap wide enough, most recent closes on the right side, higher highs and lows, and no cross for a while. 6 of 7 is a strong trend.",
     why: "It is a stricter test than \"the lines have crossed\": it picks the stocks that are moving cleanly, not just the ones that twitched.",
   },
+  hold_chance: {
+    term: "Hold chance (Holds 1 hour)",
+    means:
+      "How likely the trend is to still be on in one hour. The app learnt it from about 80 past days of 220 stocks: it looked at how stretched, fast and steady each trend was at that moment, and whether it had turned an hour later. 80% means trends like this one lasted about 80 times in 100.",
+    why: "The 7 checks say the trend is clean now, not how long it will last: about 3 in 10 stocks with 7 of 7 turn within an hour. This helps to leave those out. It is not a chance of profit: the price can still go nowhere.",
+  },
   fresh_trend: {
     term: "Fresh trend",
     means:

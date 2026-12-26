@@ -169,6 +169,8 @@ export type ChopFilter = {
   hideFading: boolean;
   /** Trend score (0-100) at least; 0 = any. */
   minTrendScore?: number;
+  /** Hold chance (will the trend last an hour) at least this %; 0 = any. */
+  minHold?: number;
   /** Strong-trend checks passed at least (of 7); 0 = any. */
   minChecks?: number;
   /** Phase now: ANY, BULL, BEAR, STRONG (either), CHOP. */
@@ -259,6 +261,7 @@ export function chopPasses(r: ChopScanRow, f: ChopFilter): boolean {
   if (score === "PHASE_BEAR" && r.phase !== "BEAR") return false;
   if (score === "PHASE_CHOP" && (r.phase !== "CHOP" || r.phase_early)) return false;
   if ((f.minTrendScore ?? 0) > 0 && (r.trend_score ?? -1) < (f.minTrendScore ?? 0)) return false;
+  if ((f.minHold ?? 0) > 0 && (r.hold_pct ?? -1) < (f.minHold ?? 0)) return false;
   if ((f.minChecks ?? 0) > 0 && (checksPassed(r) ?? -1) < (f.minChecks ?? 0)) return false;
   const ph = f.phase ?? "ANY";
   if (ph === "BULL" && r.phase !== "BULL") return false;

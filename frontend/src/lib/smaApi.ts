@@ -770,6 +770,9 @@ export type ChopScanRow = {
   /** Share of the seven trend checks that passed, 0-100. */
   trend_score?: number;
   trend_checks?: Partial<Record<ChopTrendCheck, boolean>>;
+  /** Hold chance (backend trend_life.py): how likely the trend lasts another hour, %; or why there is none. */
+  hold_pct?: number | null;
+  hold_note?: string | null;
   /** MORNING before 10:00 IST (today's candles), MIDDAY from 10:00. */
   trend_mode?: "MORNING" | "MIDDAY" | "HEIKIN_ASHI" | "COLOUR";
   /** The server's one-line reading of each check (names the morning / midday rule used). */
