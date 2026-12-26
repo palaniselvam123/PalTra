@@ -2919,6 +2919,19 @@ spinning top), body and range) / Matched / Call columns
   way (unknown when the next trading day was not covered); plain-words `answer`. **Live** `GET /api/scalp/one-way?min_move=&
   max_back=`: the same so far today (at least `LIVE_FROM_MIN` 45 minutes and `MIN_READS` 6 scans). Prices between scans are not
   seen. Series are cached per day (`_days`), and a new scan reads only itself (`_runs`).
+- `backend/trend_life.py`, `backend/trend_life_model.json` – **Hold chance** (Trend quality's "Holds 1 hour" column and "Will the
+  trend last?" filter, NSE card and saved scans; display only: nothing in the strategy, an alert, auto-arm, Scan & arm or a
+  backtest reads it; owner's case: 7 of 7 stocks whose trend changed at once). A logistic regression (numpy only, `fit` /
+  `chance`: each of the `FEATURES` through its learnt quantile scale, plus its square) giving the chance in % that SMA 9 does
+  not cross SMA 21 against the trend within the next `AHEAD` 12 five-minute candles; always 5-minute SMA 9 / 21, whatever the
+  scan reads. `table` works every feature out from a candle and the ones before it (one function for training and live;
+  `tests/test_trend_life.py` checks no look-ahead); `read(wide, now, trend_side)` in `chop_scan.analyze`, only when the
+  pass hands over its whole download (`wide`), gives `hold_pct` or a `hold_note` (before 09:45, under an hour left, already
+  turned when 9 / 21 points the other way, too few candles; none on US stocks). Retrain by hand: `python trend_life.py train
+  <folder of day-cache folders>` (the Strategy lab's `strategy_lab/candles`; it also learns quirks of the days given, so
+  retrain now and then); the file carries its walk-forward `report` (47 unseen days: AUC 0.795 against 0.70 for the number of
+  checks passed, said vs held per band within 4 points). Boosted trees, extra trees and a neural network were no better. It
+  does not find profit: on the unseen days every band lost after charges, so do not use it as an entry by itself.
 - `backend/one_way_entry.py` – **Entry time test** (read-only research; the Scalp page's "Entry time" tab, group 3 Test an idea,
   `components/Scalp/OneWayEntry.tsx`; no order path, nothing armed or read by the strategy; owner's request: enter at a time or
   after N candles, on the averages or Heikin Ashi, does it catch the one-way days and what does it earn?). Past days (at most
