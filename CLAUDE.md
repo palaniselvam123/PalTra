@@ -2919,6 +2919,12 @@ spinning top), body and range) / Matched / Call columns
   way (unknown when the next trading day was not covered); plain-words `answer`. **Live** `GET /api/scalp/one-way?min_move=&
   max_back=`: the same so far today (at least `LIVE_FROM_MIN` 45 minutes and `MIN_READS` 6 scans). Prices between scans are not
   seen. Series are cached per day (`_days`), and a new scan reads only itself (`_runs`).
+  **How many candles to wait** (owner's question; display only): live answers carry `wait` (`WAIT`: after N five-minute candles,
+  the % of one-way stocks that still reversed before 15:15 and the average move left, measured on 80 days of 220 stocks'
+  real candles) and each live row `turn_pct` (`turn_chance`: a logistic fit `TURN` on the move, the share given back and the
+  hours left, right on the unseen half of the days; None before 09:30, after 14:50 or when the scans began late). A reversal =
+  half of the move since the open lost. The tab shows the table (`OneWay.WaitTable`), a "Reversal chance" column and a
+  "Reversal chance at most" filter. The numbers are constants: measure again on newer days now and then.
 - `backend/trend_life.py`, `backend/trend_life_model.json` – **Hold chance** (Trend quality's "Holds 1 hour" column and "Will the
   trend last?" filter, NSE card and saved scans; display only: nothing in the strategy, an alert, auto-arm, Scan & arm or a
   backtest reads it; owner's case: 7 of 7 stocks whose trend changed at once). A logistic regression (numpy only, `fit` /

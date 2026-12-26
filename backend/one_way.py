@@ -15,6 +15,7 @@ is left out. No Groww call, no order, nothing in the strategy reads it.
 from __future__ import annotations
 
 import datetime as dt
+import math
 import threading
 
 from active_study import CLOSE_FROM, IST, MAX_DAYS, MIN_DAYS, _clock, _f
@@ -30,6 +31,19 @@ LIVE_FROM_MIN = 45        # live: at least this many minutes of prices before a 
 MIN_READS = 6
 PATH_POINTS = 40          # points of the small price line sent per row
 KEEP_DAYS = MAX_DAYS + 2
+
+# "How long should I wait?" (owner's question): measured on 80 days of 220 stocks' real candles (28 Aug to 24 Dec 2026),
+# prices every 5 minutes, for stocks one way so far by the page's own rule (1.5 %, 33 % given back). A reversal = the
+# price later loses half of the move it had made since the open, before 15:15.
+# (candles waited, % that reversed later, average % the price still went the same way to 15:15)
+WAIT = ((3, 48, 0.11), (6, 42, 0.16), (9, 37, 0.18), (12, 33, 0.15), (15, 29, 0.16), (18, 26, 0.19), (21, 24, 0.16),
+        (24, 21, 0.17), (27, 18, 0.16), (31, 16, 0.13), (36, 13, 0.10), (45, 9, 0.03), (57, 3, 0.04))
+WAIT_DAYS, WAIT_STOCKS = 80, 220
+# The same reversal for one stock: a logistic fit on its move, the share given back and the hours left. Fitted on the
+# first half of those days, it was right on the second half (said 25 %, 25.5 % reversed; said 12 %, 13 %).
+TURN = (-2.1529, -1.7564, 1.0815, 0.7683, 0.3428, 0.4177)
+TURN_FROM, TURN_TO = 9 * 60 + 30, 14 * 60 + 50
+
 _lock = threading.Lock()
 _days: dict[str, tuple[tuple, dict]] = {}   # day -> (run ids read, series)
 _runs: dict[int, list[tuple]] = {}          # the newest day's scans already read (run id -> rows cut down)
@@ -134,6 +148,22 @@ def read(times: list[int], prices: list[float]) -> dict | None:
     }
 
 
+def turn_chance(move_pct: float, back_share: float, minute: int) -> int | None:
+    """How likely (%) a stock that has gone one way so far reverses before 15:15: loses half of its move since the
+    open. None outside the times and moves it was measured on."""
+    move = abs(move_pct)
+    if not TURN_FROM <= minute <= TURN_TO or move < 0.5 or not 0 <= back_share <= 60:
+        return None
+    m, left = math.log(min(move, 6.0)), math.log((15 * 60 + 15 - minute) / 60)
+    z = sum(w * x for w, x in zip(TURN, (1.0, m, back_share / 100, left, left * left, m * left)))
+    return round(100 / (1 + math.exp(-z)))
+
+
+def wait_table() -> dict:
+    return {"days": WAIT_DAYS, "stocks": WAIT_STOCKS,
+            "rows": [{"candles": n, "at": _hhmm(9 * 60 + 15 + 5 * n), "reversed_pct": r, "left_pct": left} for n, r, left in WAIT]}
+
+
 def _passes(got: dict | None, min_move: float, max_back: float) -> bool:
     return got is not None and abs(got["move_pct"]) >= min_move and got["back_share"] <= max_back
 
@@ -165,7 +195,7 @@ def live(day: str | None = None, min_move: float = DEFAULT_MOVE, max_back: float
     day = day or dt.datetime.now(IST).date().isoformat()
     series = day_series(day, history, newest=True)
     out = {"day": day, "min_move": min_move, "max_back": max_back, "rows": [], "stocks": 0, "from_at": None,
-           "to_at": None, "late_start": False, "note": None}
+           "to_at": None, "late_start": False, "note": None, "wait": wait_table()}
     if not series:
         out["note"] = "No Most active scan is saved for today yet, so there are no prices to follow."
         return out
@@ -185,7 +215,9 @@ def live(day: str | None = None, min_move: float = DEFAULT_MOVE, max_back: float
     for symbol, seq in judged.items():
         got = read(seq["t"], seq["p"])
         if _passes(got, min_move, max_back):
-            out["rows"].append(_row(symbol, seq, got))
+            # Counted from the first scan: when that was late, the move since the open is not known.
+            chance = None if out["late_start"] else turn_chance(got["move_pct"], got["back_share"], seq["t"][-1])
+            out["rows"].append({**_row(symbol, seq, got), "turn_pct": chance})
     out["rows"].sort(key=lambda r: -abs(r["move_pct"]))
     return out
 

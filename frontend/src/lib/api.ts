@@ -2282,6 +2282,8 @@ export type OneWayRow = {
   value_cr: number | null;
   rvol: number | null;
   path: number[];
+  /** Live only: how likely (%) it loses half of its move before 15:15, from past days; null when not known. */
+  turn_pct?: number | null;
 };
 
 export type OneWayLive = {
@@ -2292,6 +2294,8 @@ export type OneWayLive = {
   to_at: string | null;
   late_start: boolean;
   note: string | null;
+  /** What waiting N five-minute candles did on past days (one_way.WAIT). */
+  wait?: { days: number; stocks: number; rows: { candles: number; at: string; reversed_pct: number; left_pct: number }[] };
   running: boolean;
   error: string | null;
   connected: boolean;

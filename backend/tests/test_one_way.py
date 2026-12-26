@@ -133,3 +133,19 @@ def test_routes(monkeypatch, tmp_path):
     past = client.get("/api/scalp/one-way/past", params={"days": 3}).json()
     assert past["rows"] == [] and past["answer"]
     assert client.get("/api/scalp/one-way", params={"min_move": 0}).status_code == 422
+
+
+def test_reversal_chance_falls_with_time_and_a_bigger_cleaner_move():
+    at = lambda n: 9 * 60 + 15 + 5 * n  # noqa: E731
+    waits = [one_way.turn_chance(2.0, 20, at(n)) for n in (3, 9, 15, 21, 31, 45, 57)]
+    assert waits == sorted(waits, reverse=True) and waits[0] > 35 and waits[-1] < 10
+    assert one_way.turn_chance(4, 20, at(15)) < one_way.turn_chance(1.5, 20, at(15))
+    assert one_way.turn_chance(2, 5, at(15)) < one_way.turn_chance(2, 33, at(15))
+    assert one_way.turn_chance(-2, 20, at(15)) == one_way.turn_chance(2, 20, at(15))
+    assert one_way.turn_chance(2, 20, at(1)) is None and one_way.turn_chance(2, 20, 15 * 60) is None and one_way.turn_chance(2, 90, at(15)) is None
+
+
+def test_the_wait_table_only_gets_safer():
+    rows = one_way.wait_table()["rows"]
+    assert [r["reversed_pct"] for r in rows] == sorted((r["reversed_pct"] for r in rows), reverse=True)
+    assert next(r for r in rows if r["candles"] == 21)["at"] == "11:00"
