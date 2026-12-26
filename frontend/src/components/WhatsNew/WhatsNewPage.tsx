@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AREAS, FEATURES, NEW_DAY_CHOICES, PR_URL, isNew, type Feature, type FeatureArea } from "@/lib/features";
 import { markSeen, useNewDays, useToday } from "@/components/WhatsNew/useWhatsNew";
+import { api } from "@/lib/api";
 
 /**
  * What's new: every feature of Trend quality, Most active, the SMA terminal and Settings (lib/features.ts), newest
@@ -28,6 +29,14 @@ function longDay(day: string): string {
   return d.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 }
 
+/** "26 Dec, 21:21 IST" from an IST "YYYY-MM-DD HH:MM". */
+function liveAt(stamp: string): string {
+  const [day, time] = stamp.split(" ");
+  const d = new Date(`${day}T00:00:00Z`);
+  const date = d.toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
+  return time ? `${date}, ${time} IST` : date;
+}
+
 function matches(f: Feature, q: string): boolean {
   if (!q) return true;
   const text = `${f.title} ${f.purpose} ${f.where} ${AREA_LABEL[f.area]} ${f.pr ? `#${f.pr}` : ""}`.toLowerCase();
@@ -46,6 +55,14 @@ export function WhatsNewPage() {
   const [query, setQuery] = useState("");
   const [lit, setLit] = useState<string | null>(null);
   const seenOnce = useRef(false);
+  // When each feature went live on this server; features from before the desk kept this use lib/features.ts' time.
+  const [liveMap, setLiveMap] = useState<Record<string, string>>({});
+  useEffect(() => {
+    api
+      .whatsNewDeployed()
+      .then((d) => setLiveMap(d.features ?? {}))
+      .catch(() => undefined);
+  }, []);
 
   const fresh = (f: Feature) => (today ? isNew(f, days, today) : false);
   const newOnes = useMemo(() => (today ? FEATURES.filter((f) => isNew(f, days, today)) : []), [today, days]);
@@ -219,6 +236,11 @@ export function WhatsNewPage() {
                         Open: {f.where}
                       </Link>
                       <span>Added {longDay(f.added)}</span>
+                      {liveMap[f.id] ?? f.deployed ? (
+                        <span title="When it went live on the desk (the first deploy that carried it), IST">
+                          Live {liveAt((liveMap[f.id] ?? f.deployed) as string)}
+                        </span>
+                      ) : null}
                       {f.pr ? (
                         <a
                           href={`${PR_URL}${f.pr}`}

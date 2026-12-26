@@ -1642,6 +1642,9 @@ export type AutoLoginView = {
 };
 
 export const api = {
+  /** When each feature went live on this server (backend app/services/deploy_log.py): id → IST "YYYY-MM-DD HH:MM". */
+  whatsNewDeployed: () =>
+    request<{ features: Record<string, string>; tracked_from: string | null }>("/api/whats-new/deployed"),
   health: () => request<{ status: string; mode: string }>("/api/health"),
 
   getMode: () => request<{ mode: string; kill_switch_active: boolean }>("/api/orders/mode"),
