@@ -4632,6 +4632,9 @@ export const smaApi = {
   scanHistoryPull: (days = 14) =>
     request<{ copied: number; checks: number; already: number; errors: string[] }>(`/api/scan-history/pull?days=${days}`, { method: "POST" }, 120000, false),
   /** Check how a saved scan turned out (after its day closed). Returns at once; poll scanHistoryRun. */
+  /** Hold and reversal chances of a saved Trend quality scan and what happened after it (read-only). */
+  scanScores: (id: number) => request<ScanScores>(`/api/scan-history/${id}/scores`),
+  scanScoresStart: (id: number) => request<ScanScores>(`/api/scan-history/${id}/scores`, { method: "POST" }),
   scanHistoryCheck: (id: number) =>
     request<ScanCheckStatus>(`/api/scan-history/${id}/check`, { method: "POST" }, undefined, false),
   /** Turn the server's Trend quality re-scan on/off, how often, and the choices it scans with. */
@@ -6022,3 +6025,40 @@ export type RunSkips = {
   answer: string[];
 };
 export type LiveSkips = RunSkips & { desk: string; day: string; mode: "LIVE" | "PAPER" | "RESEARCH"; saved_days: string[] };
+
+/** One stock of a saved Trend quality scan (backend past_scores.py): its scores at the scan's time and what happened. */
+export type ScanScoreRow = {
+  symbol: string;
+  trend_side: "BULLISH" | "BEARISH" | null;
+  strong: boolean;
+  passed: number;
+  of: number;
+  price: number | null;
+  hold_pct: number | null;
+  hold_note: string | null;
+  /** SMA 9 stayed on its side of SMA 21 for the next hour; crossed_at when it did not. */
+  held: boolean | null;
+  crossed_at: string | null;
+  day_move_pct: number | null;
+  turn_pct: number | null;
+  turn_note: string | null;
+  /** Half of the move since the open was lost before 15:15. */
+  reversed: boolean | null;
+  reversed_at: string | null;
+  /** Move from the scan to 15:15, + = the trend's way. */
+  after_pct: number | null;
+};
+export type ScoreShare = { stocks: number; yes: number };
+export type ScanScores = {
+  run_id: number;
+  status: "IDLE" | "RUNNING" | "DONE";
+  busy?: boolean;
+  done?: number;
+  total?: number;
+  rows?: ScanScoreRow[];
+  errors?: { symbol: string; error: string }[];
+  summary?: { hold: (ScoreShare & { label: string })[]; turn: (ScoreShare & { label: string })[]; full: ScoreShare; turned_already: number } | null;
+  /** The scan's day is one the hold chance was learnt from. */
+  taught?: boolean;
+  taught_to?: string | null;
+};

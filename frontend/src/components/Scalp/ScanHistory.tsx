@@ -24,6 +24,8 @@ import { SortTh, useSort } from "@/components/Terminal/sortable";
 import { TextFilter, matchesText } from "@/components/ui/tableTools";
 import { Pager, usePaged } from "@/components/ui/pagination";
 import { ChopScan } from "@/components/Scalp/ChopScan";
+import { PastScores } from "@/components/Scalp/PastScores";
+import { NewTag } from "@/components/ui/NewTag";
 import { ChopAcrossDays } from "@/components/Scalp/ChopAcrossDays";
 import { CrossScan } from "@/components/Scalp/CrossScan";
 import { GrowwLink } from "@/components/ui/growwLink";
@@ -219,7 +221,7 @@ export function ScanHistory({
   onArmMany?: (symbols: string[]) => void;
 }) {
   // "page": the saved scan exactly as its tab showed it; "accuracy": the check table.
-  const [view, setView] = useState<"page" | "accuracy">("page");
+  const [view, setView] = useState<"page" | "scores" | "accuracy">("page");
   const [hist, setHist] = useState<ScanHistoryData | null>(null);
   const [day, setDay] = useState<string>("");
   const [kind, setKind] = useState<ScanKind | "">("");
@@ -551,7 +553,7 @@ export function ScanHistory({
           )}
 
           <div className="mb-3 flex overflow-hidden rounded-md border border-border text-xs" role="group" aria-label="How to show this scan">
-            {(["page", "accuracy"] as const).map((k) => (
+            {(run.kind === "chop" ? (["page", "scores", "accuracy"] as const) : (["page", "accuracy"] as const)).map((k) => (
               <button
                 key={k}
                 type="button"
@@ -559,11 +561,13 @@ export function ScanHistory({
                 onClick={() => setView(k)}
                 className={clsx("h-8 px-3", view === k ? "bg-accentSky/15 font-semibold text-accentSky" : "text-slate-300 hover:bg-white/5")}
               >
-                {k === "page" ? `${run.label} as it looked` : run.check ? "Accuracy (what happened next)" : "Accuracy table"}
+                {k === "page" ? `${run.label} as it looked` : k === "scores" ? <>Scores &amp; what happened <NewTag id="past-trend-scores" link={false} /></> : run.check ? "Accuracy (what happened next)" : "Accuracy table"}
               </button>
             ))}
           </div>
-          {view === "page" ? (
+          {view === "scores" && run.kind === "chop" ? (
+            <PastScores key={run.id} runId={run.id} ready={run.can_check} title={runTitle(run)} fileBase={fileBase} armed={armed} arming={arming} onArm={onArm} />
+          ) : view === "page" ? (
             run.kind === "chop" ? (
               <ChopScan armed={armed} arming={arming} onArm={onArm} onArmMany={onArmMany} saved={savedChop ?? undefined} savedTitle={savedTitle} />
             ) : (

@@ -72,6 +72,7 @@ import walk_forward
 import miss_follow
 import miss_tune
 import wait_agree
+import past_scores
 import strategy_lab
 import skip_log
 import trend_log
@@ -674,6 +675,7 @@ def _boot_backtest_server() -> asyncio.Task:
     backtest_server.add_busy_check(lambda: walk_forward.runner().running)
     backtest_server.add_busy_check(lambda: own_exit.learner().running)
     backtest_server.add_busy_check(lambda: wait_agree.test().running)
+    backtest_server.add_busy_check(lambda: past_scores.scores().running)
     backtest_server.add_busy_check(lambda: morning_study.study().running)
     backtest_server.add_busy_check(lambda: trend_compare.comparer().running)
     backtest_server.add_busy_check(lambda: stock_rank.jobs().running)
@@ -7809,6 +7811,35 @@ async def scan_history_check(run_id: int):
         raise HTTPException(400, str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+@app.get("/api/scan-history/{run_id}/scores")
+async def scan_history_scores(run_id: int):
+    """Hold and reversal chances of one saved Trend quality scan and what happened after it (past_scores.py), or how
+    far working them out is. Read-only."""
+    return past_scores.scores().view(run_id)
+
+
+@app.post("/api/scan-history/{run_id}/scores")
+async def scan_history_scores_start(run_id: int):
+    """Work those out in the background from past candles. In market hours the desk reads only the candles it already
+    has, so it never shares the bots' Groww limit. No order, nothing armed."""
+    run = await asyncio.to_thread(scan_history.get, run_id)
+    if run is None:
+        raise HTTPException(404, "No such saved scan.")
+    if not scan_accuracy.day_closed(run["as_of"]):
+        raise HTTPException(409, "What happened next is known after 15:30 on the scan's day.")
+
+    async def fetch(name, start, end):
+        return await fetch_frame(_history_broker(), name, start, end)
+
+    download = not (server_role.is_desk() and market_is_open() and not desk_market_hours_free())
+    try:
+        return past_scores.scores().start(run, fetch, wait=groww_pressure.wait_for_bots, download=download)
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @app.get("/api/stall")
