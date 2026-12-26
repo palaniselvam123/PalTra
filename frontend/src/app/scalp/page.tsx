@@ -33,6 +33,7 @@ import { SecondCandle } from "@/components/Scalp/SecondCandle";
 import { TrendHold } from "@/components/Scalp/TrendHold";
 import { WalkForward } from "@/components/Scalp/WalkForward";
 import { High52Scan } from "@/components/Scalp/High52Scan";
+import { OneSided } from "@/components/Scalp/OneSided";
 import { RegimeStudy } from "@/components/Scalp/RegimeStudy";
 import type { ScanStatus } from "@/components/Scalp/scanStatus";
 import { Pager, usePaged } from "@/components/ui/pagination";
@@ -98,6 +99,7 @@ const TABS = [
   { id: "active", group: "now", label: "Most active", ask: "Where is the money and the volume right now?", use: "The busiest stocks today: most money traded, volume far above normal. Scans by itself every few minutes.", next: "Tick the busy ones that also trend, then Arm ticked." },
   { id: "botready", group: "now", label: "Bot-ready", ask: "Which stocks would my bot trade right now?", use: "Reads the bot's own saved settings (its entry and every check you ticked) and lists the stocks that pass them all at this moment. No conditions are set here.", next: "Arm the ready ones, or let it arm them by itself." },
   { id: "trend", group: "now", label: "Trend quality", ask: "Is this stock trending cleanly or just chopping around?", use: "Marks each stock Trending, Mixed or Choppy and flags a strong up or down trend.", next: "Trade the trending ones; skip or hand off the choppy ones." },
+  { id: "onesided", group: "now", label: "One-sided", ask: "Which stocks have nearly all the orders on one side, or are locked at a circuit?", use: "From the Most active scan: stocks locked at or near their upper / lower circuit, with only buyers (or sellers) waiting, or with one side holding most of the waiting orders. Past days shows what the price did after.", next: "Strong one-way pressure can mean a strong move, but a locked stock may not fill. Arm only the ones you would trade." },
   { id: "cross", group: "now", label: "Cross scan", ask: "Which stocks are about to give the bot a signal?", use: "Lists stocks whose two average lines are about to cross (the bot's entry signal), soonest first.", next: "Arm them before the cross so the bot catches it." },
   { id: "turning", group: "now", label: "Turning", ask: "Which stocks are starting to reverse?", use: "Finds candles going against the current trend before the averages cross: an early warning.", next: "Watch them; arm if you trade reversals." },
   { id: "high52", group: "now", label: "52-week high", ask: "Which stocks are at their highest price of the year?", use: "Stocks breaking, or close to, their 52-week high or low.", next: "A new high with volume is a strong-trend candidate to arm." },
@@ -409,6 +411,7 @@ export default function ScalpPage() {
     trend: trendStatus,
     high52: high52Status,
     active: activeStatus,
+    onesided: activeStatus,
     backtest: null,
     lab: null,
     sideways: sidewaysStatus,
@@ -794,6 +797,9 @@ export default function ScalpPage() {
             nse={<ChopScan armed={armed} arming={arming} onArm={(s) => arm(s, "Trend quality")} onArmMany={(list) => armSeveral(list, "Trend quality")} paused={paused} onStatus={onTrendStatus} />}
             us={<ChopScan key="us" market="US" armed={armed} arming={arming} onArm={() => undefined} paused={paused} />}
           />
+        </div>
+        <div hidden={tab !== "onesided"}>
+          <OneSided armed={armed} arming={arming} onArm={(s) => arm(s, "One-sided")} onArmMany={(list) => armSeveral(list, "One-sided")} paused={paused} />
         </div>
         <div hidden={tab !== "high52"}>
           <High52Scan armed={armed} arming={arming} onArm={(s) => arm(s, "52-week high")} onArmMany={(list) => armSeveral(list, "52-week high")} paused={paused} onStatus={onHigh52Status} />

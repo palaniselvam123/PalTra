@@ -81,6 +81,8 @@ class ActiveRow:
     flow_src: str | None = None         # "ticks" / "candles" / "ticks + candles" (trade_flow.source_word)
     flow_from: str | None = None        # HH:MM the window starts
     flow_to: str | None = None          # HH:MM it ends (the last closed minute's end)
+    upper_circuit: float | None = None  # the day's upper / lower circuit price, when Groww's quote gives it
+    lower_circuit: float | None = None  # (one_sided.py: locked / near a circuit)
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -135,6 +137,8 @@ def row_from_quote(symbol: str, data: dict, avg_daily_volume: float | None, frac
     # A one-sided book (no buy or no sell orders waiting) is a bad quote, not a 0 % / 100 % read: unknown.
     share = buy / (buy + sell) if buy and sell and buy > 0 and sell > 0 else None
     range_pct = (high - low) / day_open * 100 if high and low and day_open else None
+    upper = _num(_pick(data, "upper_circuit_limit", "upper_circuit", "upper_circuit_price", "upper_limit"))
+    lower = _num(_pick(data, "lower_circuit_limit", "lower_circuit", "lower_circuit_price", "lower_limit"))
 
     bias = "NONE"
     if vwap_dist is not None and change is not None:
@@ -157,6 +161,8 @@ def row_from_quote(symbol: str, data: dict, avg_daily_volume: float | None, frac
         buy_share=share,
         range_pct=range_pct,
         bias=bias,
+        upper_circuit=round(upper, 2) if upper and upper > 0 else None,
+        lower_circuit=round(lower, 2) if lower and lower > 0 else None,
     )
 
 
