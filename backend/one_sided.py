@@ -1,4 +1,4 @@
-"""One-sided stocks (read-only; the Scalp page's "One-sided" tab).
+"""One-sided stocks (read-only; the Scalp page's "One-sided" tab, "Waiting orders"; the price half is `one_way.py`).
 
 A one-sided market is one where nearly everyone wants the same side: buy orders waiting and almost no sell orders (or
 the reverse). The extreme case is a stock locked at its upper or lower circuit, where only buy (or only sell) orders
@@ -135,6 +135,13 @@ def _series(metas: list[dict], rows_of) -> dict[str, list[tuple[int, str, dict]]
     return out
 
 
+def _frozen(series: dict) -> bool:
+    """A day on which hardly any stock's price changed (`pressure_study.frozen`'s rule)."""
+    from pressure_study import frozen  # noqa: PLC0415
+
+    return frozen({k: (None, [_f(r.get("ltp")) for _, _, r in seq]) for k, seq in series.items()})
+
+
 def _after(seq: list[tuple[int, str, dict]], i: int, minutes: int) -> float | None:
     times = [m for m, _, _ in seq]
     want = seq[i][0] + minutes
@@ -226,14 +233,20 @@ def past(days: int = 10, heavy: float = DEFAULT_HEAVY, near: float = DEFAULT_NEA
         return (history.get(meta["id"]) or {}).get("rows") or []
 
     series: dict[str, dict] = {}
-    for d in sorted(set(wanted) | {listed[i + 1] for i, x in enumerate(listed[:-1]) if x in wanted}):
+    # The days after the last one too: the next day may itself be a holiday.
+    after = [d for d in listed if wanted and d > wanted[-1]][:3]
+    for d in wanted + after:
         series[d] = _series(history.runs(d, "active"), rows_of)
+    # A holiday: the auto scan keeps saving Groww's leftover order books, which all look one-sided.
+    closed = {d for d, s in series.items() if _frozen(s)}
+    left_out = [{"day": d, "why": "the market was closed"} for d in wanted if d in closed]
+    wanted = [d for d in wanted if d not in closed]
 
     rows: list[dict] = []
     used = []
     for d in wanted:
         got = day_rows(series.get(d) or {}, d, heavy, near)
-        nxt_day = next((x for x in listed if x > d), None)
+        nxt_day = next((x for x in listed if x > d and x not in closed), None)
         nxt = series.get(nxt_day) or {}
         for r in got:
             seq = nxt.get(r["symbol"])
@@ -258,7 +271,7 @@ def past(days: int = 10, heavy: float = DEFAULT_HEAVY, near: float = DEFAULT_NEA
     if used and not any(u["with_circuit"] for u in used):
         answer.append("These saved scans have no circuit prices (saved before they were read), so locked stocks show "
                       "as \"Only buyers / sellers waiting\" and nothing shows as near a circuit.")
-    out = {"days": used, "heavy": heavy, "near": near, "rows": rows, "summary": summary, "answer": answer}
+    out = {"days": used, "left_out": left_out, "heavy": heavy, "near": near, "rows": rows, "summary": summary, "answer": answer}
     with _lock:
         if len(_cache) > 20:
             _cache.clear()

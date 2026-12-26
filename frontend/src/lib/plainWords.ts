@@ -22,8 +22,15 @@ export const PLAIN_WORDS: Record<string, PlainWord> = {
     example: "Yesterday's close ₹100 with a 10% band: the upper circuit is ₹110 and the lower ₹90.",
     why: "A stock locked at its circuit cannot be bought (upper) or sold (lower) until someone takes the other side, so an order there may never fill.",
   },
+  one_way: {
+    term: "Price moves one way",
+    means:
+      "The price keeps going up, or keeps going down, through the day, and never turns back far. The move back is measured from the best price so far.",
+    example: "A stock goes from ₹100 to ₹104 and its biggest dip on the way is ₹1: up 4%, with 25% of the move given back at worst.",
+    why: "These are the days a trend trade works best. It is only certain after the close: a stock that has gone one way until noon can still turn.",
+  },
   one_sided: {
-    term: "One-sided stock",
+    term: "Orders on one side",
     means:
       "Nearly every waiting order is on one side: plenty of buy orders and almost no sell orders, or the reverse. The extreme is a stock locked at its circuit.",
     example: "95,000 shares of buy orders waiting and 2,000 of sell orders: buyers hold 98% of the waiting quantity.",

@@ -374,15 +374,19 @@ async def one_sided_live(
     circuit, with only buyers / sellers waiting, or with one side holding at least `heavy` % of the waiting
     quantity. Read-only: no Groww call of its own, no order."""
     import one_sided
+    import one_way
 
     rows = [r.as_dict() for r in active_scanner.rows]
+    scan_day = active_scanner.as_of.astimezone(IST).date().isoformat() if active_scanner.as_of else None
+    closed = bool(scan_day and await asyncio.to_thread(one_way.is_holiday, scan_day))
     return {
+        "closed_day": closed,  # a holiday's leftover order books all look one-sided: nothing to show
         "as_of": active_scanner.as_of.astimezone(IST).isoformat() if active_scanner.as_of else None,
         "scanned": len(rows),
         "running": active_scanner.running,
         "error": active_scanner.error,
         "with_circuit": sum(1 for r in rows if r.get("upper_circuit")),
-        "rows": one_sided.live(rows, heavy, near),
+        "rows": [] if closed else one_sided.live(rows, heavy, near),
         "connected": _groww_session() is not None,
         "paused": scans_paused(),
         "market_open": is_market_open(),
@@ -403,6 +407,34 @@ async def one_sided_past(
     import one_sided
 
     return await asyncio.to_thread(one_sided.past, days, heavy, near, day)
+
+
+@router.get("/one-way")
+async def one_way_live(
+    min_move: float = Query(1.5, ge=0.1, le=20),
+    max_back: float = Query(33, ge=0, le=100),
+):
+    """Stocks whose price has gone one way so far today (one_way.live), from today's saved Most active scans.
+    Read-only: no Groww call, no order."""
+    import one_way
+
+    out = await asyncio.to_thread(one_way.live, None, min_move, max_back)
+    return {**out, "running": active_scanner.running, "error": active_scanner.error,
+            "connected": _groww_session() is not None, "market_open": is_market_open(),
+            "auto": active_scanner.auto_view()}
+
+
+@router.get("/one-way/past")
+async def one_way_past(
+    days: int = Query(10, ge=1, le=60),
+    min_move: float = Query(1.5, ge=0.1, le=20),
+    max_back: float = Query(33, ge=0, le=100),
+    day: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+):
+    """Stocks whose price went one way all day on past days (one_way.past), and the next day. Read-only."""
+    import one_way
+
+    return await asyncio.to_thread(one_way.past, days, min_move, max_back, day)
 
 
 @router.get("/active/history/{run_id}")

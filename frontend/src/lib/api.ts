@@ -1797,6 +1797,14 @@ export const api = {
   /** One-sided stocks now, from the Most active scan's last pass (one_sided.py; read-only). */
   oneSided: (params: { heavy: number; near: number }) =>
     request<OneSidedLive>(`/api/scalp/one-sided?heavy=${params.heavy}&near=${params.near}`),
+  /** Stocks whose price has gone one way so far today (one_way.py; read-only, today's saved scans). */
+  oneWay: (params: { move: number; back: number }) =>
+    request<OneWayLive>(`/api/scalp/one-way?min_move=${params.move}&max_back=${params.back}`),
+  /** Stocks whose price went one way all day on past days, and the next day (read-only). */
+  oneWayPast: (params: { days: number; move: number; back: number; day?: string }) =>
+    request<OneWayPast>(
+      `/api/scalp/one-way/past?days=${params.days}&min_move=${params.move}&max_back=${params.back}${params.day ? `&day=${params.day}` : ""}`,
+    ),
   /** Stocks that went one-sided in the saved Most active scans, and what the price did after (read-only). */
   oneSidedPast: (params: { days: number; heavy: number; near: number; day?: string }) =>
     request<OneSidedPast>(
@@ -2254,6 +2262,49 @@ export type PressureDay = {
   total_rows: number;
 };
 
+/** A stock whose price kept going one way (one_way.py). */
+export type OneWayRow = {
+  symbol: string;
+  side: "UP" | "DOWN";
+  /** Signed move from the first scan to the last, % of the first price. */
+  move_pct: number;
+  /** The biggest move back against it on the way, % of the first price, and as a share of the move. */
+  back_pct: number;
+  back_share: number;
+  back_at: string | null;
+  from_at: string;
+  to_at: string;
+  first_price: number;
+  last_price: number;
+  value_cr: number | null;
+  rvol: number | null;
+  path: number[];
+};
+
+export type OneWayLive = {
+  day: string;
+  rows: OneWayRow[];
+  stocks: number;
+  from_at: string | null;
+  to_at: string | null;
+  late_start: boolean;
+  note: string | null;
+  running: boolean;
+  error: string | null;
+  connected: boolean;
+  market_open: boolean;
+  auto: { on: boolean; every_min: number } & Record<string, unknown>;
+};
+
+export type OneWayPastRow = OneWayRow & { day: string; next_day: string | null; next_day_pct: number | null };
+
+export type OneWayPast = {
+  days: { day: string; stocks: number; up: number; down: number }[];
+  left_out: { day: string; why: string }[];
+  rows: OneWayPastRow[];
+  answer: string[];
+};
+
 /** One-sided groups (one_sided.py), strongest first on each side. */
 export type OneSidedKind =
   | "LOCKED_UP" | "ONLY_BUYERS" | "NEAR_UP" | "HEAVY_BUY"
@@ -2284,6 +2335,8 @@ export type OneSidedLive = {
   running: boolean;
   error: string | null;
   with_circuit: number;
+  /** The scan's day was a market holiday: its leftover orders are not listed. */
+  closed_day?: boolean;
   rows: OneSidedRow[];
   connected: boolean;
   paused: boolean;
@@ -2328,6 +2381,7 @@ export type OneSidedSummary = {
 
 export type OneSidedPast = {
   days: { day: string; stocks: number; with_circuit: boolean }[];
+  left_out?: { day: string; why: string }[];
   heavy: number;
   near: number;
   rows: OneSidedPastRow[];
