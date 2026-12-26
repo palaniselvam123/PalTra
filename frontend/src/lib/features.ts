@@ -44,7 +44,7 @@ const TERM = "/terminal/";
 const S = (anchor: string) => `/settings/#${anchor}`;
 
 export const FEATURES: Feature[] = [
-  { id: "scalp-one-way", area: "active", added: "2026-12-26", href: "/scalp/#onesided", where: "Scalp page → 2. During the day → One-sided → Price moves one way", title: "One-sided stocks: the price moves one way all day",
+  { id: "scalp-one-way", area: "active", added: "2026-12-26", pr: 725, href: "/scalp/#onesided", where: "Scalp page → 2. During the day → One-sided → Price moves one way", title: "One-sided stocks: the price moves one way all day",
     purpose: "Finds the stocks whose price kept going up, or kept going down, and never turned back far. You set the smallest move and how much of it may be given back on the way. Live now shows the stocks that have gone one way so far today; Past days shows the ones that did it all day, with a small price line and what they did the next day. The waiting-orders view is still there under its own name. Market holidays are left out of both. Read-only: Arm only puts a stock on a bot's Trade list." },
   { id: "cross-scan-backtest", area: "trend", added: "2026-12-25", pr: 719, href: "/scalp/#cross", where: "Scalp → Cross scan → Backtest the Cross scan on past days (under the table)", title: "Backtest the Cross scan in one click",
     purpose: "Tests the stocks the Cross scan listed over many past days on a bot's own settings. Each stock is traded only from the minute it was listed, so the result does not know the future. Days without a saved scan are worked out from that day's candles. Practice money only; nothing is armed." },
