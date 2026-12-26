@@ -118,6 +118,10 @@ def picks_for_day(frames: dict[str, pd.DataFrame], day: dt.date, rule: PickRule)
         import cross_picks
 
         return cross_picks.picks_for_day(frames, day, rule)
+    if getattr(rule, "kind", None) == "ONESIDED":
+        import one_sided_picks
+
+        return one_sided_picks.picks_for_day(frames, day, rule)
     scored = []
     for symbol, frame in frames.items():
         bars = bars_known_at(frame, day, rule.pick_time)
@@ -197,6 +201,10 @@ def rule_from_dict(data: dict, sma_fast: int = 9, sma_slow: int = 21):
         import cross_picks
 
         return cross_picks.rule_from_dict(data, sma_fast, sma_slow)
+    if kind == "ONESIDED":
+        import one_sided_picks
+
+        return one_sided_picks.rule_from_dict(data)
     if kind == "AUTOARM":
         import auto_arm
 

@@ -17,7 +17,7 @@ import { gateBacktest, gateNote } from "@/lib/backtestGate";
 const HIDE_KEY = "scalp.resume.hidden";
 const BOTS = [1, 2, 3, 4];
 
-export type PickKind = "TREND" | "ACTIVE" | "AUTOARM" | "SAVED" | "CROSS" | "SCALP";
+export type PickKind = "TREND" | "ACTIVE" | "AUTOARM" | "SAVED" | "CROSS" | "ONESIDED" | "SCALP";
 
 function shortDay(iso: string): string {
   const d = new Date(`${iso}T00:00:00+05:30`);

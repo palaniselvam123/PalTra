@@ -3234,8 +3234,32 @@ export type CrossPickBody = {
   speed?: number;
 };
 
+/** One-sided backtest (backend one_sided_picks.py): each day's stocks that went one-sided in the saved Most active scans. */
+export type OneSidedPickBody = {
+  date: string;
+  end_date: string;
+  first: string;
+  last: string;
+  /** One-sided groups that count; empty = all of them. */
+  groups: string[];
+  side: "BOTH" | "BUY" | "SELL";
+  heavy: number;
+  near: number;
+  top_n: number;
+  qty: number;
+  min_value_cr: number;
+  price_min: number;
+  price_max: number;
+  /** WAIT = armed for the bot's own signal; WITH / AGAINST = entered at once the orders' way / the other way. */
+  enter: "WAIT" | "WITH" | "AGAINST";
+  bot: number;
+  play_handoffs: boolean;
+  day_cap: boolean;
+  speed?: number;
+};
+
 export type ScalpPickRule = {
-  kind?: "TREND" | "ACTIVE" | "AUTOARM" | "SAVED" | "CROSS";
+  kind?: "TREND" | "ACTIVE" | "AUTOARM" | "SAVED" | "CROSS" | "ONESIDED";
   pick_time: string;
   /** The run saved the stocks it picks from, so a run cut short can be resumed (runs started since this was added). */
   resumable?: boolean;
@@ -3797,7 +3821,7 @@ export type ResumableRun = {
   next_day: string | null;
   symbols: string[];
   /** Which Scalp-page backtest it is (TREND / ACTIVE / AUTOARM / SCALP); null for a plain replay. */
-  kind?: "TREND" | "ACTIVE" | "AUTOARM" | "SAVED" | "CROSS" | "SCALP" | null;
+  kind?: "TREND" | "ACTIVE" | "AUTOARM" | "SAVED" | "CROSS" | "ONESIDED" | "SCALP" | null;
 };
 
 export function replayActive(info: ReplayInfo | null | undefined): boolean {
@@ -4941,6 +4965,8 @@ export const smaApi = {
    * day's candles; `bot` trades each stock from the minute it was listed. Practice money; nothing is armed. */
   replayCrossScans: (body: CrossPickBody) =>
     request<ReplayInfo & { notes?: string[]; saved_days?: number; candle_days?: number }>("/api/replay/cross-scans", { method: "POST", body: JSON.stringify({ speed: 300, ...body }) }, 120000),
+  replayOneSided: (body: OneSidedPickBody) =>
+    request<ReplayInfo & { notes?: string[]; days_with_picks?: number }>("/api/replay/one-sided", { method: "POST", body: JSON.stringify({ speed: 300, ...body }) }, 120000),
   /** Stock ranking: backtest a bot's strategy on many stocks in batches, then rank the stocks (stock_rank.py). */
   stockRankStart: (body: {
     date: string;

@@ -13,6 +13,7 @@ import { NewTag } from "@/components/ui/NewTag";
 import { TickBar, TickCell, TickHead, useTicks } from "@/components/Scalp/TickArm";
 import { GuideBar } from "./GuideBar";
 import { OneWay } from "./OneWay";
+import { OneSidedBacktest } from "./OneSidedBacktest";
 import { ArmCell, clock, csv, pct, tone } from "./oneSidedParts";
 
 const POLL_MS = 30_000;
@@ -211,7 +212,10 @@ export function OneSided({ armed, arming, onArm, onArmMany, paused = false }: Pr
       {view === "live" ? (
         <LiveView heavy={heavyQ} near={nearQ} keep={keep} armed={armed} arming={arming} onArm={onArm} onArmMany={onArmMany} paused={paused} />
       ) : (
-        <PastView heavy={heavyQ} near={nearQ} days={days} day={day} setDay={setDay} keep={keep} armed={armed} arming={arming} onArm={onArm} onArmMany={onArmMany} />
+        <>
+          <PastView heavy={heavyQ} near={nearQ} days={days} day={day} setDay={setDay} keep={keep} armed={armed} arming={arming} onArm={onArm} onArmMany={onArmMany} />
+          <OneSidedBacktest heavy={heavyQ} near={nearQ} />
+        </>
       )}
         </>
       )}
