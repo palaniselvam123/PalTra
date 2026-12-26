@@ -198,6 +198,10 @@ export default function StockChartPage() {
     if (p.book && p.date) {
       // A past day of a bot's own book: its trades are read once (the whole book, filtered below).
       if (n === 0) smaApi.tradeBook(p.book).then((b) => setTrades(b.rows)).catch(() => {});
+    } else if (p.date && p.runId != null) {
+      // A backtest's day: that run's own trades, however many it has. The newest-200 list used to lose them once the
+      // run (or any other book) had traded on past that day, so the entry / exit marks were missing.
+      if (n % 3 === 0) smaApi.tradeBook("REPLAY", p.runId).then((b) => setTrades(b.rows)).catch(() => {});
     } else if (n % 3 === 0) smaApi.trades().then(setTrades).catch(() => {});
   }, []);
 
