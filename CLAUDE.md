@@ -2551,6 +2551,19 @@ spinning top), body and range) / Matched / Call columns
   scans had no passing stock stays empty (`chosen[day] = []`). Kind `CROSS`: each stock trades only inside its own window
   (`auto_arm.arm_windows`) and waits for a fresh signal; `chosen`, `notes` and `scan_list` are saved in the run's
   `scalp_pick` (Resume, add days, the queue). Run source "Cross scan picks".
+- `backend/one_sided_picks.py` – **One-sided backtest** (practice money, no order path, nothing armed; the Scalp page's
+  One-sided tab → Waiting orders → Past days, `components/Scalp/OneSidedBacktest.tsx`; owner's request: trade the one-sided
+  stocks on past days): `POST /api/replay/one-sided` (`OneSidedPickStart`: date / end_date, `first` / `last` 09:15-15:00,
+  `groups` (`one_sided.KINDS`, empty = all), `side` BOTH / BUY / SELL, `heavy` / `near` (the tab's filters), `top_n`, `qty`,
+  `min_value_cr`, price range, `enter` `WAIT` default | `WITH` | `AGAINST`, `until`, bot 1-4). Per weekday `choose_for_day`
+  reads the day's saved Most active scans (this server's, else the desk's over `/api/link/backtest/one-sided-picks`;
+  holidays left out, `one_sided._frozen`): each stock once, at its first read inside the times in a ticked group and side,
+  traded from the minute after it (strongest group then most money first within a minute, at most `top_n`). Kind
+  `ONESIDED`: `auto_arm.arm_windows` from each pick's minute; `WAIT` = the bot waits for its own signal, `WITH` /
+  `AGAINST` = `ReplayEngine.side_on_arm` enters once at the arm minute through `direct_order` the orders' way / the other
+  way (`ONE_SIDED` / `ONE_SIDED_FADE`, in `trend_trade.PASS_REASONS`; a stock already held is left). Picks read as Most
+  active (`pick_sources` "One-sided (Most active)"); `chosen` / `notes` saved for Resume and Carry on. Run source
+  "One-sided picks".
 - `backend/strategy_lab.py` – **Strategy lab: which checks and exits make money?** (practice money, no order path,
   nothing armed; the Scalp page's "Strategy lab" tab, `components/Scalp/StrategyLab.tsx`): the owner's filter lab. One
   run (`StrategyLab.start`, one at a time, `POST /api/strategy-lab/start` with symbols / date / end_date / bot 1-4 /
@@ -3833,6 +3846,12 @@ spinning top), body and range) / Matched / Call columns
   (`useUnseenCount`; opening the page marks them seen, `whatsnew.seen`). Links: Scalp tabs by hash (`/scalp/#trend`),
   Most active views by `?view=` (`MostActive` reads it), Settings by section or `#sma-…` anchor (the strategy form opens
   the group and, when the style picker hides the setting, shows every setting first).
+  **Live time** (owner's request): each entry also shows when it went live on the desk ("Live 26 Dec, 21:21 IST"). The
+  desk records it itself (`backend/app/services/deploy_log.py`): the build writes `public/features.json` (the feature ids,
+  `frontend/scripts/features-json.mjs`, run by `npm run build`), and at start-up `note_boot` gives every id this server had
+  not seen the start time (a restart of the same version adds nothing; `deploy_log.json` next to the desk DB,
+  `DEPLOY_LOG_FILE`; `GET /api/whats-new/deployed`). Entries from before carry `deployed` in `features.ts`, worked out from
+  the GitHub deploy history (the first desk deploy whose commit held the PR's merge). A new entry needs no `deployed`.
 - **Learn page** (desk `/learn`, `components/Learn/LearnPage.tsx`, nav "Learn"; display only): the app's own guides read
   inside the portal. Lessons are listed in `frontend/src/lib/lessons.ts` (title, topic, pages, a link to the setting it
   explains) and their files kept in `frontend/public/guides/` (served with the static site); add a lesson by dropping the

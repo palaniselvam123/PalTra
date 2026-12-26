@@ -232,6 +232,8 @@ ENTRY_REASONS = (
     "FORCE_ORDER",
     "AUTO_ARM_FORCE",
     "BOT_READY",
+    "ONE_SIDED",
+    "ONE_SIDED_FADE",
     "NEWS",
     "HANDOFF",
     "SMA9_TURN",

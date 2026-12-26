@@ -67,6 +67,7 @@ import replay_worker
 import strategy_lab
 import auto_arm
 import cross_picks
+import one_sided_picks
 import saved_picks
 import run_source
 from scalp_picks import PickRule, picks_for_day, resumable as pick_resumable, rule_from_dict
@@ -476,8 +477,13 @@ class ReplayEngine(StrategyEngine):
         ready_enter: bool = False,
         ready_cross: int = 0,
         day_trade_cap: int = 0,
+        side_on_arm: dict[str, tuple[str, str]] | None = None,
     ):
         self.feed = feed
+        # One-sided backtest's "enter at once" (one_sided_picks.py): {symbol: (LONG/SHORT, entry reason)} entered at
+        # their arm minute through direct_order (no signal read, no flip), once each.
+        self.side_on_arm = dict(side_on_arm or {})
+        self._sided: set[str] = set()
         # Auto-arm replay's "only when the bot would trade it now" (auto_arm.ready_gate): each pick is armed only once
         # this bot would trade it at once (ready_refusal), asked every `ready_every` minutes from its pick minute, at
         # most `ready_max` a day in the order they became ready. None = armed at the pick minute (the old way).
@@ -627,6 +633,20 @@ class ReplayEngine(StrategyEngine):
                 except ForceRefused as exc:
                     result = f"not ordered: {exc}"
                 self._signals[name] = f"{name} auto-arm force order — {result}"
+        if self.side_on_arm and self.arm_windows is not None and self.status == "RUNNING":
+            for name in sorted(set(self._armed_now()) & set(self.side_on_arm) - self._sided):
+                self._sided.add(name)
+                if name in self.positions:
+                    continue
+                direction, why = self.side_on_arm[name]
+                try:
+                    opened = await self.direct_order(
+                        name, "BULLISH" if direction == "LONG" else "BEARISH", why=why,
+                        note="one-sided order book", flip=False,
+                    )
+                except ForceRefused as exc:
+                    opened = f"not ordered: {exc}"
+                self._signals[name] = f"{name} one-sided, entered at once — {opened}"
         if self.status != "RUNNING" and self.status != "STOPPED":
             self._ready_orders.clear()  # paused or halted: the stock stays armed for the bot's own signal
         while self._ready_orders and self.status == "RUNNING":
@@ -996,6 +1016,8 @@ def pick_sources(rule, picked: list[dict]) -> dict[str, str]:
             out[name] = "Most active pick"
         elif kind == cross_picks.KIND:
             out[name] = cross_picks.SOURCE_LABEL
+        elif kind == one_sided_picks.KIND:
+            out[name] = one_sided_picks.SOURCE_LABEL
         elif kind == auto_arm.KIND and p.get("source") == auto_arm.READY_SOURCE:
             out[name] = auto_arm.READY_SOURCE
         elif kind == auto_arm.KIND and p.get("source"):
@@ -2223,6 +2245,7 @@ class ReplaySession:
             symbols = self.universe
             auto_windows = None
             auto_force: set[str] = set()
+            side_now: dict[str, tuple[str, str]] = {}
             ready_gate = None
             day_sources: dict[str, str] = {}
             if self.rule is not None:
@@ -2279,6 +2302,13 @@ class ReplaySession:
                     auto_windows = auto_arm.arm_windows(day, picked)
                     first = min(p["at"] for p in picked)
                     start = dt.time(int(first[:2]), int(first[3:5]))
+                elif getattr(self.rule, "kind", None) == one_sided_picks.KIND and picked:
+                    # One-sided backtest: each stock from the minute after its one-sided read (one_sided_picks.py),
+                    # entered at once with "enter" WITH / AGAINST.
+                    auto_windows = auto_arm.arm_windows(day, picked)
+                    side_now = one_sided_picks.orders_on_arm(self.rule, picked)
+                    first = min(p["at"] for p in picked)
+                    start = dt.time(int(first[:2]), int(first[3:5]))
                 elif getattr(self.rule, "kind", None) == saved_picks.KIND and picked:
                     # Saved-scan backtest: from the minute after the scan read the picked stocks (saved_picks.py).
                     first = min(p["at"] for p in picked)
@@ -2320,6 +2350,7 @@ class ReplaySession:
                     ready_every=int(getattr(self.rule, "every_min", 5) or 5),
                     ready_enter=bool(getattr(self.rule, "ready_enter", False)),
                     ready_cross=int(getattr(self.rule, "ready_cross", 0) or 0),
+                    side_on_arm=side_now if auto_windows is not None else None,
                 )
                 if engine.ready_gate is not None:
                     engine.on_ready = lambda name, at, day=day, engine=engine: self._note_ready(
