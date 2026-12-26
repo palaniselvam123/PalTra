@@ -38,6 +38,7 @@ _PICKS = {
     "ACTIVE": ("ACTIVE_PICKS", "Most active picks"),
     "SAVED": ("SAVED_SCAN", "Most active saved scan"),
     "CROSS": ("CROSS_SCAN", "Cross scan picks"),
+    "ONESIDED": ("ONE_SIDED", "One-sided picks"),
 }
 
 

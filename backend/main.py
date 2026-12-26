@@ -43,6 +43,8 @@ import auto_start
 import scalp_alerts
 import auto_arm
 import cross_picks
+import one_sided
+import one_sided_picks
 import saved_picks
 import run_source
 import scan_trade_test
@@ -4146,6 +4148,96 @@ async def replay_cross_scans(body: CrossPickStart):
     return {**info, "notes": notes, "saved_days": len(rule.chosen), "candle_days": len(days) - len(rule.chosen) if body.source != "SAVED" else 0}
 
 
+class OneSidedPickStart(BaseModel):
+    date: str
+    end_date: str | None = None
+    #: Read the day's saved Most active scans from / to (IST).
+    first: str = "09:15"
+    last: str = "14:30"
+    #: The one-sided groups that count (one_sided.KINDS); empty = all of them.
+    groups: list[str] = Field(default_factory=list)
+    side: Literal["BOTH", "BUY", "SELL"] = "BOTH"
+    heavy: float = Field(default=one_sided.DEFAULT_HEAVY, ge=55, le=100)
+    near: float = Field(default=one_sided.DEFAULT_NEAR, ge=0.1, le=20)
+    top_n: int = Field(default=10, ge=1, le=one_sided_picks.MAX_TOP_N)
+    #: Shares per picked stock, 0 = the bot's own quantity.
+    qty: int = Field(default=0, ge=0, le=1_000_000)
+    min_value_cr: float = Field(default=0.0, ge=0, le=100000)
+    price_min: float = Field(default=0.0, ge=0, le=1_000_000)
+    price_max: float = Field(default=0.0, ge=0, le=1_000_000)
+    #: WAIT = armed, the bot waits for its own signal; WITH = entered at once the orders' way; AGAINST = the other way.
+    enter: Literal["WAIT", "WITH", "AGAINST"] = "WAIT"
+    until: str | None = None
+    bot: int = Field(default=1, ge=1, le=4)
+    speed: int = 300
+    play_handoffs: bool = True
+    #: Stop each day at the bot's "Max trades / day", as live (replay.day_cap_part). Off = no such limit in this run.
+    day_cap: bool = True
+    #: Where it was started (run_source.ORIGINS), saved on the run for the Backtests tab's source tag; display only.
+    origin: str | None = Field(default=None, max_length=32)
+
+
+async def _one_sided_picks(day: dt.date, rule: "one_sided_picks.OneSidedRule") -> tuple[list[dict], str]:
+    """One day's one-sided picks: this server's saved Most active scans, else (on the backtest server) the desk's."""
+    scans = await asyncio.to_thread(auto_arm.saved_scans, day)
+    if scans:
+        return await asyncio.to_thread(one_sided_picks.choose_for_day, scans, rule)
+    if server_role.is_backtest() and server_role.backtest_link_token():
+        from urllib.parse import urlencode
+
+        query = urlencode({"day": day.isoformat(), "rule": json.dumps(rule.query())})
+        try:
+            body = await backtest_server._desk_get(f"/api/link/backtest/one-sided-picks?{query}")
+        except Exception as exc:  # noqa: BLE001
+            return [], f"the desk's saved Most active scans could not be read ({exc})"
+        return [p for p in body.get("picks") or [] if isinstance(p, dict)], str(body.get("note") or "")
+    return [], "no saved Most active scans"
+
+
+@app.post("/api/replay/one-sided")
+async def replay_one_sided(body: OneSidedPickStart):
+    """One-sided backtest (one_sided_picks.py): each day's stocks that went one-sided in the saved Most active scans
+    (locked at a circuit, only buyers / sellers waiting, near a circuit, one side heavy), traded by the bot from the
+    minute after that read: armed for its own signal, or entered at once with or against the orders. Practice money;
+    never sends an order, never changes a Trade list."""
+    _refuse_desk_replay_in_market()
+    if body.speed not in SPEEDS:
+        raise HTTPException(400, f"Speed must be one of {', '.join(str(s) for s in SPEEDS)}.")
+    try:
+        day, end_day = parse_replay_range(body.date, body.end_date, allow_today=_replay_today_ok())
+        first, last = parse_start(body.first), parse_start(body.last)
+        _, until = trend_picks.parse_window(body.first, body.until)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not (dt.time(9, 15) <= first <= last <= one_sided_picks.LATEST):
+        raise HTTPException(400, "Read the scans between 09:15 and 15:00 IST, the first time before the last.")
+    lo, hi = trend_picks.price_range(body.price_min, body.price_max)
+    rule = one_sided_picks.OneSidedRule(
+        pick_time=first, last=last, groups=one_sided_picks.clean_groups(body.groups), side=body.side,
+        heavy=body.heavy, near=body.near, top_n=body.top_n, qty=body.qty, min_value_cr=body.min_value_cr,
+        price_min=lo, price_max=hi, enter=body.enter, until=until,
+    )
+    names: list[str] = []
+    d = day
+    while d <= end_day:
+        if d.weekday() < 5:
+            picks, note = await _one_sided_picks(d, rule)
+            rule.notes[d.isoformat()] = note
+            if picks:
+                rule.chosen[d.isoformat()] = picks
+                names += [p["symbol"] for p in picks if p["symbol"] not in names]
+        d += dt.timedelta(days=1)
+    notes = [f"{k}: {v}" for k, v in rule.notes.items()]
+    if not rule.chosen:
+        raise HTTPException(400, " · ".join(notes[:5]) or "No saved Most active scans for those days.")
+    info = await _start_trend_picks(
+        body.bot, names[: one_sided_picks.MAX_UNIVERSE], day, end_day, first, body.top_n, "BOTH", 5, body.speed,
+        play_handoffs=body.play_handoffs, day_cap=body.day_cap, rule=rule, cap=one_sided_picks.MAX_UNIVERSE,
+        origin=body.origin,
+    )
+    return {**info, "notes": notes, "days_with_picks": len(rule.chosen)}
+
+
 # ---- Backtest queue and schedule (backtest_queue.py): auto-arm backtests one after another, practice money ----
 
 _backtest_queue_task: asyncio.Task | None = None
@@ -4178,6 +4270,7 @@ def _queue_route_model(path: str):
         "/api/replay/active-picks": ActivePickStart,
         "/api/replay/saved-scans": SavedScanStart,
         "/api/replay/cross-scans": CrossPickStart,
+        "/api/replay/one-sided": OneSidedPickStart,
         "/api/replay/scalp-picks": ScalpPickStart,
         "/api/replay/resume": ReplayResume,
         "/api/replay/extend": ReplayExtend,
@@ -4212,6 +4305,8 @@ async def _queued_route(path: str, payload: dict, bot: int, origin: str | None =
         await replay_saved_scans(body)
     elif path == "/api/replay/cross-scans":
         await replay_cross_scans(body)
+    elif path == "/api/replay/one-sided":
+        await replay_one_sided(body)
     elif path == "/api/replay/scalp-picks":
         await replay_scalp_picks(body)
     elif path == "/api/replay/resume":
@@ -5461,7 +5556,7 @@ async def replay_extend(body: ReplayExtend):
         saved = json.loads(row.settings or "{}") if row is not None and row.settings else {}
     pick = saved.get("scalp_pick") if isinstance(saved.get("scalp_pick"), dict) else None
     kind = str((pick or {}).get("kind") or "").upper()
-    if pick is not None and kind in ("AUTOARM", "SAVED", "CROSS"):
+    if pick is not None and kind in ("AUTOARM", "SAVED", "CROSS", "ONESIDED"):
         from scalp_picks import rule_from_dict
 
         pick = dict(pick)
@@ -5498,6 +5593,16 @@ async def replay_extend(body: ReplayExtend):
                 notes.append(f"{d.isoformat()}: {rule.notes[d.isoformat()]}")
                 if d.isoformat() not in rule.chosen and rule.source != "SAVED":
                     universe += [x for x in rule.scan_list if x not in universe]
+            pick["chosen"], pick["notes"] = rule.chosen, rule.notes
+        elif kind == "ONESIDED":
+            rule = one_sided_picks.rule_from_dict(pick)
+            for d in added:
+                picks, note = await _one_sided_picks(d, rule)
+                rule.notes[d.isoformat()] = note
+                if picks:
+                    rule.chosen[d.isoformat()] = picks
+                    universe += [p["symbol"] for p in picks if p["symbol"] not in universe]
+                notes.append(f"{d.isoformat()}: {note}")
             pick["chosen"], pick["notes"] = rule.chosen, rule.notes
         pick["universe_symbols"] = universe[: auto_arm.MAX_UNIVERSE]
         await asyncio.to_thread(replay_add_to_run, body.run_id, pick=pick)
