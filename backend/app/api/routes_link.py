@@ -54,6 +54,14 @@ async def get_role():
     return server_role.describe()
 
 
+@router.get("/api/whats-new/deployed")
+async def whats_new_deployed():
+    """When each feature went live on this server (app/services/deploy_log.py); display only."""
+    from app.services import deploy_log
+
+    return deploy_log.view()
+
+
 def _authorized(request: Request) -> bool:
     expected = server_role.link_token()
     header = request.headers.get("authorization", "")

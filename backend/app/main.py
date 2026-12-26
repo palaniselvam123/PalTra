@@ -313,6 +313,20 @@ async def lifespan(app: FastAPI):
     from app.services.auto_login import auto_login
 
     auto_login.start()
+    # What's new: the features of this build that this server had not seen go live with this start (display only).
+    try:
+        from pathlib import Path as _Path
+
+        import server_role as _role
+        from app.services import deploy_log
+
+        deploy_log.note_boot(
+            [_Path("/app/static"), _Path(__file__).resolve().parent.parent / "static"], _role.app_version()
+        )
+    except Exception:  # noqa: BLE001 - a note only
+        import logging as _logging
+
+        _logging.getLogger(__name__).exception("deploy log failed")
     # News alerts for the bots' armed and held stocks (information only, never trades).
     from app.services.news_impact import news_watcher
 
