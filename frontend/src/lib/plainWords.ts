@@ -15,6 +15,20 @@ export type PlainWord = {
 };
 
 export const PLAIN_WORDS: Record<string, PlainWord> = {
+  circuit: {
+    term: "Circuit (upper / lower)",
+    means:
+      "The highest and lowest price NSE lets a stock trade at today, set from yesterday's close (often 5%, 10% or 20% away). At the upper circuit nobody may sell any higher, so buyers queue and no sellers are left; at the lower circuit it is the reverse.",
+    example: "Yesterday's close ₹100 with a 10% band: the upper circuit is ₹110 and the lower ₹90.",
+    why: "A stock locked at its circuit cannot be bought (upper) or sold (lower) until someone takes the other side, so an order there may never fill.",
+  },
+  one_sided: {
+    term: "One-sided stock",
+    means:
+      "Nearly every waiting order is on one side: plenty of buy orders and almost no sell orders, or the reverse. The extreme is a stock locked at its circuit.",
+    example: "95,000 shares of buy orders waiting and 2,000 of sell orders: buyers hold 98% of the waiting quantity.",
+    why: "Strong one-way pressure often means a strong move, but fills are hard to get and the price can jump when the queue clears.",
+  },
   orders_waiting: {
     term: "Buy / sell orders waiting",
     means:

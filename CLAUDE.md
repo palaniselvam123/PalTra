@@ -2891,6 +2891,21 @@ spinning top), body and range) / Matched / Call columns
   and calendar days held, the dip on the way, where the misses ended, and a rough holding cost (delivery STT about 0.2 % +
   MTF interest at a typed % a year × calendar days); sellers are left out (a cash short cannot be carried overnight).
   No order path; nothing in the strategy reads it.
+- `backend/one_sided.py` – **One-sided stocks** (read-only; the Scalp page's "One-sided" tab, group 2 During the day,
+  `components/Scalp/OneSided.tsx`; no Groww call of its own, no order, nothing in the strategy reads it; owner's request:
+  find stocks locked at a circuit or with nearly all the orders on one side, live and on past days). Reads the Most active
+  scan's rows: `classify` puts each in one group per side, strongest first: `LOCKED_UP` / `LOCKED_DOWN` (only buyers /
+  sellers waiting and the price within `AT_CIRCUIT` 0.05 % of the circuit), `ONLY_BUYERS` / `ONLY_SELLERS` (one side
+  empty, circuit unknown or not at it), `NEAR_UP` / `NEAR_DOWN` (within `near` %, default 2), `HEAVY_BUY` / `HEAVY_SELL`
+  (one side ≥ `heavy` %, default 90). It reads the raw `buy_qty` / `sell_qty` (`raw_share`), so a one-sided book that
+  `pressure_exit.usable_share` calls unknown is shown here. Circuit prices: `ActiveRow.upper_circuit` / `lower_circuit`
+  from Groww's quote (`row_from_quote` reads `upper_circuit_limit` and look-alike keys; None when Groww gives none, then
+  no stock reads locked or near). **Live** `GET /api/scalp/one-sided?heavy=&near=` (the scanner's last pass; Scan now
+  starts a Most active pass). **Past** `GET /api/scalp/one-sided/past?days=&heavy=&near=&day=` (`past`: the saved scans,
+  kind `active`, in-session only; per stock, day and side the first one-sided read, the strongest group, minutes and
+  scans it lasted, and the saved price move after signed the orders' way: 30 / 60 min, the day's last scan from
+  `CLOSE_FROM`, the next saved day's last scan; per-group `summary`, plain-words `answer`; scans saved before the circuit
+  fields have none). The tab: Live now / Past days, group / side / % filters, sortable tables, CSV, Arm / Arm ticked.
 - `backend/wait_agree.py` – **Waiting orders vs executed volume** (read-only research; the Most active card's Buyers / sellers
   test view, `components/Scalp/WaitAgreement.tsx`; no order path, nothing in the strategy reads it; owner's request: no Most
   active scans were saved before 2 Nov and Groww keeps no order-book history, so can the executed split stand in?). On the

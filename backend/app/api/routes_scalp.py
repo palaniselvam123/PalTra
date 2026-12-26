@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 import groww_pressure
 import server_role
 from app import state
-from app.core.market_clock import ist_now, is_market_open
+from app.core.market_clock import IST, ist_now, is_market_open
 from app.services import delivery, index_lists
 from app.services.active_stocks import SORTS, active_scanner
 from app.services.alert_notifier import alert_notifier
@@ -363,6 +363,46 @@ async def most_active_pressure_day(
     import pressure_study
 
     return await asyncio.to_thread(pressure_study.reached, days, pct, move_pct, day)
+
+
+@router.get("/one-sided")
+async def one_sided_live(
+    heavy: float = Query(90, ge=55, le=100),
+    near: float = Query(2, ge=0.1, le=20),
+):
+    """One-sided stocks now (one_sided.py): from the Most active scan's last pass, the stocks locked at or near a
+    circuit, with only buyers / sellers waiting, or with one side holding at least `heavy` % of the waiting
+    quantity. Read-only: no Groww call of its own, no order."""
+    import one_sided
+
+    rows = [r.as_dict() for r in active_scanner.rows]
+    return {
+        "as_of": active_scanner.as_of.astimezone(IST).isoformat() if active_scanner.as_of else None,
+        "scanned": len(rows),
+        "running": active_scanner.running,
+        "error": active_scanner.error,
+        "with_circuit": sum(1 for r in rows if r.get("upper_circuit")),
+        "rows": one_sided.live(rows, heavy, near),
+        "connected": _groww_session() is not None,
+        "paused": scans_paused(),
+        "market_open": is_market_open(),
+        "auto": active_scanner.auto_view(),
+    }
+
+
+@router.get("/one-sided/past")
+async def one_sided_past(
+    days: int = Query(10, ge=1, le=60),
+    heavy: float = Query(90, ge=55, le=100),
+    near: float = Query(2, ge=0.1, le=20),
+    day: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+):
+    """Past one-sided stocks (one_sided.past): from the saved Most active scans, when each stock went one-sided, the
+    strongest group, how long, and what the price did after (30 / 60 minutes, the day's close, the next day).
+    Read-only: the saved scans only, no Groww call."""
+    import one_sided
+
+    return await asyncio.to_thread(one_sided.past, days, heavy, near, day)
 
 
 @router.get("/active/history/{run_id}")

@@ -1794,6 +1794,16 @@ export const api = {
       undefined,
       90000
     ),
+  /** One-sided stocks now, from the Most active scan's last pass (one_sided.py; read-only). */
+  oneSided: (params: { heavy: number; near: number }) =>
+    request<OneSidedLive>(`/api/scalp/one-sided?heavy=${params.heavy}&near=${params.near}`),
+  /** Stocks that went one-sided in the saved Most active scans, and what the price did after (read-only). */
+  oneSidedPast: (params: { days: number; heavy: number; near: number; day?: string }) =>
+    request<OneSidedPast>(
+      `/api/scalp/one-sided/past?days=${params.days}&heavy=${params.heavy}&near=${params.near}${params.day ? `&day=${params.day}` : ""}`,
+      undefined,
+      90000
+    ),
   scalpActiveScan: () => request<{ started: boolean }>("/api/scalp/active/scan", { method: "POST" }),
   /** Stop the Most active pass that is running; the last finished scan stays. */
   scalpActiveStop: () => request<{ stopped: boolean }>("/api/scalp/active/stop", { method: "POST" }),
@@ -2242,4 +2252,85 @@ export type PressureDay = {
   answer: string[];
   rows: PressureDayRow[];
   total_rows: number;
+};
+
+/** One-sided groups (one_sided.py), strongest first on each side. */
+export type OneSidedKind =
+  | "LOCKED_UP" | "ONLY_BUYERS" | "NEAR_UP" | "HEAVY_BUY"
+  | "LOCKED_DOWN" | "ONLY_SELLERS" | "NEAR_DOWN" | "HEAVY_SELL";
+
+export type OneSidedRow = {
+  symbol: string;
+  kind: OneSidedKind;
+  label: string;
+  side: "BUY" | "SELL";
+  ltp: number | null;
+  change_pct: number | null;
+  value_cr: number | null;
+  rvol: number | null;
+  buy_qty: number | null;
+  sell_qty: number | null;
+  buy_pct: number | null;
+  upper_circuit: number | null;
+  lower_circuit: number | null;
+  to_upper_pct: number | null;
+  to_lower_pct: number | null;
+  read_at: string | null;
+};
+
+export type OneSidedLive = {
+  as_of: string | null;
+  scanned: number;
+  running: boolean;
+  error: string | null;
+  with_circuit: number;
+  rows: OneSidedRow[];
+  connected: boolean;
+  paused: boolean;
+  market_open: boolean;
+  auto: { on: boolean; every_min: number } & Record<string, unknown>;
+};
+
+export type OneSidedPastRow = {
+  day: string;
+  symbol: string;
+  side: "BUY" | "SELL";
+  kind: OneSidedKind;
+  label: string;
+  first_kind: OneSidedKind;
+  first_at: string;
+  last_at: string;
+  minutes: number;
+  scans: number;
+  price: number;
+  buy_pct: number | null;
+  after_30: number | null;
+  after_60: number | null;
+  close_pct: number | null;
+  best_pct: number | null;
+  worst_pct: number | null;
+  last_price: number | null;
+  next_day?: string;
+  next_day_pct: number | null;
+};
+
+export type OneSidedSummary = {
+  kind: OneSidedKind;
+  label: string;
+  side: "BUY" | "SELL";
+  count: number;
+  kept_going_pct: number | null;
+  avg_close_pct: number | null;
+  avg_after_60: number | null;
+  avg_next_day_pct: number | null;
+  next_day_up_pct: number | null;
+};
+
+export type OneSidedPast = {
+  days: { day: string; stocks: number; with_circuit: boolean }[];
+  heavy: number;
+  near: number;
+  rows: OneSidedPastRow[];
+  summary: OneSidedSummary[];
+  answer: string[];
 };

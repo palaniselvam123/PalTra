@@ -65,6 +65,7 @@ export const MAIN_PAGES: SitePage[] = [
       { href: "/scalp/#morning", label: "09:30 Morning" },
       { href: "/scalp/#carry", label: "Carry-over" },
       { href: "/scalp/#active", label: "Most active" },
+      { href: "/scalp/#onesided", label: "One-sided" },
       { href: "/scalp/#trend", label: "Trend quality" },
       { href: "/scalp/#cross", label: "Cross scan" },
       { href: "/scalp/#turning", label: "Turning" },
