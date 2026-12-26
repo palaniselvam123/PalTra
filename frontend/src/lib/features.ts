@@ -44,6 +44,8 @@ const TERM = "/terminal/";
 const S = (anchor: string) => `/settings/#${anchor}`;
 
 export const FEATURES: Feature[] = [
+  { id: "past-trend-scores", area: "trend", added: "2026-12-26", href: "/scalp/#history", where: "Scalp → History → pick a Trend quality scan → Scores & what happened", title: "Holds 1 hour and Reversal chance on past scans",
+    purpose: "Open any saved Trend quality scan and see the Holds 1 hour and Reversal chance each stock would have had at that time, next to what really happened: did the trend hold the hour, did the stock reverse and when, and how far the price went by 15:15. A summary adds it up: of the stocks scoring 80% or more, how many held. Only candles closed by the scan's time are used for the scores. Read-only." },
   { id: "one-way-wait", area: "active", added: "2026-12-26", pr: 728, href: "/scalp/#onesided", where: "Scalp → 2. During the day → One-sided → Price moves one way → Live now", title: "How many candles should I wait for a one-side market?",
     purpose: "Shows, from 80 past days, how many of the stocks that had gone one way after 3, 6, 9 … 57 candles still reversed later: 48% after 3 candles, 24% after 21, 16% after 31. Each stock in the live list also gets its own reversal chance, worked out from its move, how much it gave back and the time left, and you can keep only the stocks under a level. A reversal means it lost half of its move before 15:15. It says how safe the direction is, not how much you earn. Read-only." },
   { id: "tq-hold-chance", area: "trend", added: "2026-12-26", pr: 727, href: "/scalp/#trend", where: "Scalp → Trend quality → the Holds 1 hour column, and the Will the trend last? filter", title: "Hold chance: will this trend last another hour?",

@@ -2938,6 +2938,15 @@ spinning top), body and range) / Matched / Call columns
   retrain now and then); the file carries its walk-forward `report` (47 unseen days: AUC 0.795 against 0.70 for the number of
   checks passed, said vs held per band within 4 points). Boosted trees, extra trees and a neural network were no better. It
   does not find profit: on the unseen days every band lost after charges, so do not use it as an entry by itself.
+- `backend/past_scores.py` – **Past scores** (read-only; the Scalp History tab's "Scores & what happened" view of a saved Trend
+  quality scan, `components/Scalp/PastScores.tsx`; no order, nothing in the strategy reads it): per row, from the candles
+  closed by the scan's time (`strategy_lab.load_tape`, `WARMUP_DAYS` 11), the hold chance (`trend_life.read`) and the reversal
+  chance (`one_way.turn_chance` on 5-minute prices; only when today's move is the trend's way), then `held` / `crossed_at`
+  (SMA 9 / 21 over the next 12 candles), `reversed` / `reversed_at` (half of the day's move lost before 15:15) and `after_pct`.
+  `summarize` counts them per score band and for the stocks passing every check; `taught` = the day is one the hold model was
+  fitted on. `PastScores`: one scan at a time in the background, the last `KEEP` 20 in memory. `GET /api/scan-history/{id}/scores`,
+  `POST` starts it (409 before 15:30 that day; the desk downloads no missing candles in market hours unless
+  `desk_market_hours_free`).
 - `backend/one_way_entry.py` – **Entry time test** (read-only research; the Scalp page's "Entry time" tab, group 3 Test an idea,
   `components/Scalp/OneWayEntry.tsx`; no order path, nothing armed or read by the strategy; owner's request: enter at a time or
   after N candles, on the averages or Heikin Ashi, does it catch the one-way days and what does it earn?). Past days (at most
