@@ -22,6 +22,19 @@ export const PLAIN_WORDS: Record<string, PlainWord> = {
     example: "Yesterday's close ₹100 with a 10% band: the upper circuit is ₹110 and the lower ₹90.",
     why: "A stock locked at its circuit cannot be bought (upper) or sold (lower) until someone takes the other side, so an order there may never fill.",
   },
+  unseen_days: {
+    term: "Unseen days",
+    means:
+      "Days kept aside when choosing the best setting. The setting is picked on the first half of the days, then judged on the second half, which had no part in choosing it.",
+    example: "Entering at 10:30 made ₹200 a trade on the first 38 days, but only ₹20 on the next 39: most of it was luck.",
+    why: "With enough settings, one always looks great on past days. Only the unseen days hint at what it may do next.",
+  },
+  slippage: {
+    term: "Slippage",
+    means: "The difference between the price you saw and the price you really got. It is paid on the way in and again on the way out.",
+    example: "0.05% each way on ₹1,00,000 costs about ₹100 a trade.",
+    why: "A strategy that earns ₹80 a trade on paper loses money once slippage takes ₹100.",
+  },
   one_way: {
     term: "Price moves one way",
     means:
