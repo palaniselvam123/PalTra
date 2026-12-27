@@ -3401,6 +3401,22 @@ spinning top), body and range) / Matched / Call columns
   learned). Settings → Bots, "Backtests: realistic fills" (`components/Settings/FillModel.tsx`, anchor `#fill-model`).
   Not modelled: an order that would not fill at all (live's limit sits `market_protection_pct` through the touch), and
   the size shapes are fixed textbook ones, not fitted.
+- `backend/split_adjust.py` – **Splits and bonuses in backtests: current price or old price** (practice money, no order
+  path; owner's BOSCHLTD case of 23 Dec: 1 share became 20, so a backtest across the day read a 95 % crash). NSE's
+  corporate actions (`parse`: face value splits, consolidations, equity bonuses; asked once a day, or when an earlier day
+  is needed, kept in `splits.json` in the strategy lab's folder, `SPLITS_FILE`; `SPLIT_LIST=off` in tests). Groww adjusts
+  its history from the ex date on, so the day cache is a mix of both scales (TECHM: up to 14 Oct adjusted, 15 Oct to 27 Nov
+  not): `scales` walks back from the ex date and gives each day the scale that joins it to the next day's price
+  (`load_current` reads on to the ex date for that; the cache itself is never changed). **`price_basis`** on every start
+  body (like `day_cap`): `CURRENT` (default) plays every day in today's shares (price ÷ factor, volume × factor), `OLD`
+  plays each day at the price it traded at, with the earlier candles its averages read on that day's scale
+  (`ReplaySession`'s `day_frames`, `priced`); neither shows a crash. Saved on the run with its `splits` / `splits_note`, so
+  Resume, the run's chart (`for_chart`), the worked-out trend readings and the missed entries' follow-up read the same
+  prices; a run saved before has none and plays the candles as saved. `_run_dict` gives `prices`. UI: "After a split, use"
+  next to "Follow max trades a day" on every backtest form (`components/Terminal/PriceBasisPick.tsx`, `lib/priceBasis.ts`,
+  one choice per browser), and the run detail's line with "Run again at the other price". Not covered: demergers, rights,
+  dividends; the 52-week check reads today's price (noted on an OLD run); the Strategy lab, Walk-forward and the other
+  tests still read the candles as saved.
 - `backend/stock_net.py` – **Stock-wise safety net: best numbers** (read-only; owner's request: the all-bots "Find the best
   numbers" per stock, from past backtest records; nothing in the strategy reads it, no order path). Each stock's own
   P&L per past day (closed trades + open trade per minute, before charges: the P&L dashboard's built days' `stocks`

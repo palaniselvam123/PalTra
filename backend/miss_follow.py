@@ -30,6 +30,7 @@ import numpy as np
 import pandas as pd
 
 import candles
+import split_adjust
 import supertrend
 import tsl
 
@@ -282,9 +283,16 @@ def follow_all(rows: list[dict], settings: dict, load=None) -> int:
             continue
         if tape is None or not len(tape):
             continue
-        prep = Prepared(tape, stock_cfg(settings, symbol))
+        cfg = stock_cfg(settings, symbol)
+        # A stock with a split: the prices the run played, on each miss's own day (split_adjust.py).
+        run = split_adjust.cached_for_run(settings, symbol, *window, load or cached_tape)
+        preps: dict[float, Prepared] = {}
         for r in mine:
-            got = follow(r, prep)
+            day = dt.datetime.fromtimestamp(int(r["ts"]), IST).date()
+            scale = split_adjust.factor_on(run["acts"], day) if run and run["basis"] == split_adjust.OLD else 1.0
+            if scale not in preps:
+                preps[scale] = Prepared(split_adjust.priced(run["tape"], run["acts"], run["basis"], day) if run else tape, cfg)
+            got = follow(r, preps[scale])
             if got is not None:
                 r["follow"] = got
                 done += 1

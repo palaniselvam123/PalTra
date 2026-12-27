@@ -1,6 +1,8 @@
 "use client";
 
 import DayCapTick from "@/components/Terminal/DayCapTick";
+import PriceBasisPick from "@/components/Terminal/PriceBasisPick";
+import { priceBasis } from "@/lib/priceBasis";
 import { SKIP_FIRST_CHOICES, SKIP_FIRST_HELP, skipFirstLabel } from "@/lib/skipFirst";
 import { NewTag } from "@/components/ui/NewTag";
 import { ClampedNumber } from "@/components/ui/ClampedNumber";
@@ -126,6 +128,7 @@ export function AutoArmReplay({ armed }: { armed: Map<string, string[]> }) {
       until: fitUntil(until, last),
       play_handoffs: handoffs,
       day_cap: dayCap,
+      price_basis: priceBasis(),
       min_checks: th.min_checks,
       side: th.side,
       stack: th.stack || th.widen > 0,
@@ -372,6 +375,7 @@ export function AutoArmReplay({ armed }: { armed: Map<string, string[]> }) {
           Play hand-offs (Bot 2 / Bot 3)
         </label>
         <DayCapTick on={dayCap} onChange={setDayCap} />
+        <PriceBasisPick />
         <button
           type="button"
           onClick={() => void run()}

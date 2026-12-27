@@ -1,5 +1,6 @@
 "use client";
 
+import { priceBasis } from "@/lib/priceBasis";
 import clsx from "clsx";
 import { GitCompare, Loader2, Square, Trash2, Trophy } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -193,6 +194,7 @@ export function TrendPickCompare({
         lists,
         play_handoffs: playHandoffs,
         day_cap: dayCap,
+        price_basis: priceBasis(),
         price_min: price[0],
         price_max: price[1],
         source,
