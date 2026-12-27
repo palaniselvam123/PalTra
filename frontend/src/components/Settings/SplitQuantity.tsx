@@ -87,9 +87,9 @@ export function SplitQuantity({
         <ul className="mt-2 space-y-1 text-xs">
           {rows.map((r) => (
             <li key={r.symbol}>
-              <b className="text-slate-200">{r.symbol}</b> (Bot {r.bots.join(", ")}): 1 share became {Number(r.times.toFixed(2))} on{" "}
+              <b className="text-slate-200">{r.symbol}</b> (armed on Bot {r.bots.join(", ")}): 1 share became {Number(r.times.toFixed(2))} on{" "}
               {r.ex}.{" "}
-              {mode === "OFF" ? `This bot orders ${qty}.` : `This bot orders ${shares(r.times).toLocaleString("en-IN")} instead of ${qty}.`}
+              {mode === "OFF" ? `A trade on this bot is ${qty} shares.` : `A trade on this bot becomes ${shares(r.times).toLocaleString("en-IN")} shares instead of ${qty.toLocaleString("en-IN")}.`}
             </li>
           ))}
         </ul>
