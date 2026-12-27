@@ -1,6 +1,8 @@
 "use client";
 
 import DayCapTick from "@/components/Terminal/DayCapTick";
+import PriceBasisPick from "@/components/Terminal/PriceBasisPick";
+import { priceBasis } from "@/lib/priceBasis";
 import { SKIP_FIRST_CHOICES, SKIP_FIRST_HELP, skipFirstLabel } from "@/lib/skipFirst";
 import { NewTag } from "@/components/ui/NewTag";
 import { DAY_CLOSE, PICK_TIMES, fitUntil, untilAfter } from "@/lib/pickWindow";
@@ -80,6 +82,7 @@ export function TrendPickBacktest({ armed }: { armed: Map<string, string[]> }) {
         bot,
         play_handoffs: playHandoffs,
         day_cap: dayCap,
+        price_basis: priceBasis(),
         price_min: price[0],
         price_max: price[1],
       };
@@ -234,6 +237,7 @@ export function TrendPickBacktest({ armed }: { armed: Map<string, string[]> }) {
           Play hand-offs (Bot 2 / Bot 3)
         </label>
         <DayCapTick on={dayCap} onChange={setDayCap} />
+        <PriceBasisPick />
         <button
           type="button"
           disabled={busy}

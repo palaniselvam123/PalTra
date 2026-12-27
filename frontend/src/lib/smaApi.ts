@@ -5,6 +5,7 @@ routes are mounted at `/sma` on this host, so the browser must not call
 127.0.0.1.
 */
 
+import type { PriceBasis } from "@/lib/priceBasis";
 import type { CandleNote } from "@/lib/candleNotes";
 import { runOnBasis, tradeBeforeCharges } from "./pnlBasis";
 import { onSignedOut } from "./session";
@@ -3231,6 +3232,7 @@ export type CrossPickBody = {
   bot: number;
   play_handoffs: boolean;
   day_cap: boolean;
+  price_basis?: PriceBasis;
   speed?: number;
 };
 
@@ -3255,6 +3257,7 @@ export type OneSidedPickBody = {
   bot: number;
   play_handoffs: boolean;
   day_cap: boolean;
+  price_basis?: PriceBasis;
   speed?: number;
 };
 
@@ -3437,6 +3440,12 @@ export type ReplayRun = {
   handoffs?: { bot: number; trades: number; stocks: number; gross: number; net: number; wins: number }[] | null;
   /** The fast-mover hand-off's part (fast_bot.py): trades cut on this bot, and the ones played on with Bot 5's settings. */
   fast_move?: { cut: number; cut_gross: number; trades: number; gross: number; net: number; wins: number } | null;
+  /** Splits and bonuses of the run's stocks and the price it played them at (split_adjust.py); null = none. */
+  prices?: {
+    basis: PriceBasis;
+    splits: { symbol: string; ex: string; factor: number; text: string }[];
+    note?: string | null;
+  } | null;
   /** Realistic fills (fill_model.py): set when the run paid the learned costs; `cost` = ₹ against the plain fills. */
   fills?: {
     learned_at: string | null;
@@ -4068,6 +4077,7 @@ export type AutoArmBody = {
   play_handoffs: boolean;
   /** Stop each day at the bot's max trades / day, as live (default on). */
   day_cap?: boolean;
+  price_basis?: PriceBasis;
   max_day?: number;
   /** The picking rules (backend AutoArmStart): sent with every run so it never falls back to the server's Alerts tab. */
   min_checks?: number;
@@ -4145,7 +4155,7 @@ export function replayStartBody(
   /** Where it is started from (backend run_source.ORIGINS), shown as the run's source tag. */
   origin?: ReplayOrigin,
   /** The completed run it is started from (Run again) and the person's notes on the new run. */
-  extra?: { from_run?: number; run_note?: string; day_cap?: boolean }
+  extra?: { from_run?: number; run_note?: string; day_cap?: boolean; price_basis?: PriceBasis }
 ) {
   return {
     date,
@@ -4158,6 +4168,7 @@ export function replayStartBody(
     play_handoffs: playHandoffs,
     // Stop each day at the bot's max trades / day, as live (backend replay.day_cap_part).
     day_cap: extra?.day_cap ?? true,
+    price_basis: extra?.price_basis ?? "CURRENT",
     ...(origin ? { origin } : {}),
     ...(extra?.from_run ? { from_run: extra.from_run } : {}),
     ...(extra?.run_note?.trim() ? { run_note: extra.run_note.trim() } : {}),
@@ -4180,6 +4191,7 @@ export const smaApi = {
     as_armed?: boolean;
     play_handoffs?: boolean;
     day_cap?: boolean;
+    price_basis?: PriceBasis;
     note?: string;
     /** The run it is queued again from, saved on the new run as "from run #N". */
     from_run?: number;
@@ -4914,6 +4926,7 @@ export const smaApi = {
     /** Play the bot's hand-offs to Bot 2 / Bot 3 inside the run (on by default, like the replay bar). */
     play_handoffs?: boolean;
     day_cap?: boolean;
+    price_basis?: PriceBasis;
     /** Last price (LTP) range in ₹ at the pick time; 0 = no bound. */
     price_min?: number;
     price_max?: number;
@@ -4937,6 +4950,7 @@ export const smaApi = {
     play_handoffs: boolean;
     /** Stop each day at the bot's max trades / day, as live (default on). */
     day_cap?: boolean;
+    price_basis?: PriceBasis;
     speed?: number;
     /** Last price (LTP) range in ₹ at the pick time; 0 = no bound. */
     price_min?: number;
@@ -4962,6 +4976,7 @@ export const smaApi = {
     play_handoffs: boolean;
     /** Stop each day at the bot's max trades / day, as live (default on). */
     day_cap?: boolean;
+    price_basis?: PriceBasis;
     speed?: number;
   }) => request<ReplayInfo & { notes?: string[]; days_with_picks?: number }>("/api/replay/saved-scans", { method: "POST", body: JSON.stringify({ speed: 300, ...body }) }, 120000),
   /** Cross scan backtest (backend cross_picks.py): each day's saved Cross scans, else the same scan worked out from that
@@ -5009,6 +5024,7 @@ export const smaApi = {
     lists?: string[];
     play_handoffs?: boolean;
     day_cap?: boolean;
+    price_basis?: PriceBasis;
     source?: "TREND" | "ACTIVE";
     rank?: ActivePickRank;
     bias?: ActivePickBias;

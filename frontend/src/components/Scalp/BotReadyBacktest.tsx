@@ -1,6 +1,8 @@
 "use client";
 
 import DayCapTick from "@/components/Terminal/DayCapTick";
+import PriceBasisPick from "@/components/Terminal/PriceBasisPick";
+import { priceBasis } from "@/lib/priceBasis";
 import { useState } from "react";
 import { History, Loader2 } from "lucide-react";
 import { NewTag } from "@/components/ui/NewTag";
@@ -78,6 +80,7 @@ export function BotReadyBacktest({ bot, live, lists, side, armed, crossWithin = 
         minutes: 5,
         play_handoffs: true,
         day_cap: dayCap,
+        price_basis: priceBasis(),
         max_day: maxDay,
         side: side === "LONG" ? "UP" : side === "SHORT" ? "DOWN" : "BOTH",
         bot,
@@ -192,6 +195,7 @@ export function BotReadyBacktest({ bot, live, lists, side, armed, crossWithin = 
           Enter as soon as a stock is armed <NewTag id="bot-ready-enter" />
         </label>
         <DayCapTick on={dayCap} onChange={setDayCap} />
+        <PriceBasisPick />
         <button
           type="button"
           onClick={() => void run()}

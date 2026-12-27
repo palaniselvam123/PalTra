@@ -51,6 +51,7 @@ const EXTRA_LABELS: Record<string, string> = {
   day_trade_cap: "max trades a day (0 = not used)",
   play_handoffs: "hand-offs played (Bot 2 / Bot 3)",
   fast_bot: "fast-mover hand-off to Bot 5",
+  price_basis: "price used after a split (CURRENT = today's, OLD = as traded then)",
   fill_model: "realistic fills (learned spread, size and stop costs)",
 };
 const PICK_LABELS: Record<string, string> = {

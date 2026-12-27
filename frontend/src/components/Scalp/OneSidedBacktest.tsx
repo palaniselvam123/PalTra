@@ -1,6 +1,8 @@
 "use client";
 
 import DayCapTick from "@/components/Terminal/DayCapTick";
+import PriceBasisPick from "@/components/Terminal/PriceBasisPick";
+import { priceBasis } from "@/lib/priceBasis";
 import Link from "next/link";
 import clsx from "clsx";
 import { FlaskConical, Loader2 } from "lucide-react";
@@ -85,6 +87,7 @@ export function OneSidedBacktest({ heavy, near }: { heavy: number; near: number 
         bot,
         play_handoffs: playHandoffs,
         day_cap: dayCap,
+        price_basis: priceBasis(),
       };
       const g = await gateBacktest(bot, { label: `One-sided backtest, ${from} → ${to}`, queue: { path: "/api/replay/one-sided", payload: body } });
       if (g !== "go") {
@@ -225,6 +228,7 @@ export function OneSidedBacktest({ heavy, near }: { heavy: number; near: number 
             Play hand-offs (Bot 2 / Bot 3)
           </label>
           <DayCapTick on={dayCap} onChange={setDayCap} />
+          <PriceBasisPick />
         </div>
         <p className="text-[11px] text-slate-400">
           A stock locked at a circuit can hardly be traded in real life (nobody is on the other side), so the backtest&apos;s

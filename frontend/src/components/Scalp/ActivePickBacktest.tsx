@@ -1,6 +1,8 @@
 "use client";
 
 import DayCapTick from "@/components/Terminal/DayCapTick";
+import PriceBasisPick from "@/components/Terminal/PriceBasisPick";
+import { priceBasis } from "@/lib/priceBasis";
 import Link from "next/link";
 import clsx from "clsx";
 import { Flame, Loader2 } from "lucide-react";
@@ -74,6 +76,7 @@ export function ActivePickBacktest({ armed }: { armed: Map<string, string[]> }) 
         bot,
         play_handoffs: playHandoffs,
         day_cap: dayCap,
+        price_basis: priceBasis(),
         price_min: price[0],
         price_max: price[1],
       };
@@ -209,6 +212,7 @@ export function ActivePickBacktest({ armed }: { armed: Map<string, string[]> }) 
           Play hand-offs (Bot 2 / Bot 3)
         </label>
         <DayCapTick on={dayCap} onChange={setDayCap} />
+        <PriceBasisPick />
         <button
           type="button"
           disabled={busy}

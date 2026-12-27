@@ -1,6 +1,8 @@
 "use client";
 
 import DayCapTick from "@/components/Terminal/DayCapTick";
+import PriceBasisPick from "@/components/Terminal/PriceBasisPick";
+import { priceBasis } from "@/lib/priceBasis";
 import Link from "next/link";
 import clsx from "clsx";
 import { History, Loader2 } from "lucide-react";
@@ -82,6 +84,7 @@ export function SavedScanBacktest() {
         bot,
         play_handoffs: playHandoffs,
         day_cap: dayCap,
+        price_basis: priceBasis(),
       };
       const g = await gateBacktest(bot, { label: `saved-scan backtest, ${from} → ${to}`, queue: { path: "/api/replay/saved-scans", payload: body } });
       if (g !== "go") {
@@ -192,6 +195,7 @@ export function SavedScanBacktest() {
           Play hand-offs (Bot 2 / Bot 3)
         </label>
         <DayCapTick on={dayCap} onChange={setDayCap} />
+        <PriceBasisPick />
       </div>
 
       <div className="text-xs text-slate-400">

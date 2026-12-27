@@ -15,6 +15,7 @@ import { Badge, Skeleton, pnlTone } from "./ui";
 import { REASON_SHORT } from "./TradeHistoryTable";
 import { chartHref } from "./StockTabs";
 import { runName } from "@/lib/liveBook";
+import { PRICE_WORDS, type PriceBasis } from "@/lib/priceBasis";
 import { NewTag } from "@/components/ui/NewTag";
 import { BacktestBasisSwitch, useBacktestBasis } from "@/components/ui/BacktestBasisSwitch";
 import type { BacktestBasis } from "@/lib/pnlBasis";
@@ -1267,7 +1268,7 @@ export function BacktestRuns() {
     }
   };
 
-  const runAgain = (run: ReplayRun) => {
+  const runAgain = (run: ReplayRun, basis: PriceBasis = run.settings.price_basis === "OLD" ? "OLD" : "CURRENT") => {
     const bot = Number(run.settings.bot ?? 1) || 1;
     const days = run.end_date !== run.start_date ? `${run.start_date} → ${run.end_date}` : run.start_date;
     const ask =
@@ -1289,7 +1290,7 @@ export function BacktestRuns() {
       Boolean(run.settings.play_handoffs),
       // Run again keeps where the run came from (its source tag).
       (typeof run.settings.origin === "string" ? run.settings.origin : "replay") as ReplayOrigin,
-      { from_run: run.id, run_note: note, day_cap: run.settings.day_trade_cap !== 0 },
+      { from_run: run.id, run_note: note, day_cap: run.settings.day_trade_cap !== 0, price_basis: basis },
     ] as const;
     gateBacktest(bot, {
       label: `run #${run.id} again (${days})`,
@@ -1308,6 +1309,10 @@ export function BacktestRuns() {
       .catch((err: unknown) => setError(err instanceof Error ? err.message : "Run again failed"))
       .finally(() => setStarting(null));
   };
+
+  const canRunAgain = (run: ReplayRun) =>
+    run.status !== "RUNNING" && !scalpPickOf(run.settings) && run.symbols.length > 0;
+  const otherPrice = (run: ReplayRun) => (canRunAgain(run) ? (basis: PriceBasis) => runAgain(run, basis) : undefined);
 
   // The backtest queue (backtest_queue.py): runs queued again play one after another, never next to another replay.
   const [queueKey, setQueueKey] = useState(0);
@@ -1337,6 +1342,7 @@ export function BacktestRuns() {
           as_armed: Boolean(run.settings.as_armed),
           play_handoffs: run.settings.play_handoffs == null ? true : Boolean(run.settings.play_handoffs),
           day_cap: run.settings.day_trade_cap !== 0,
+          price_basis: run.settings.price_basis === "OLD" ? "OLD" : "CURRENT",
           note: `again from run #${run.id}`,
           from_run: run.id,
         });
@@ -1905,7 +1911,7 @@ actions: <td className="px-2 py-2 text-right align-top">
                           <LineChart size={13} aria-hidden />
                           <span className="hidden lg:inline">Analysis</span>
                         </a>
-                        {run.status !== "RUNNING" && !scalpPickOf(run.settings) && run.symbols.length > 0 ? (
+                        {canRunAgain(run) ? (
                           <button
                             type="button"
                             aria-label={`Run ${run.id} again`}
@@ -1980,7 +1986,10 @@ actions: <td className="px-2 py-2 text-right align-top">
                     {on ? (
                       <tr id={`run-${run.id}-days`} className="hidden bg-white/[0.015] sm:table-row">
                         <td colSpan={10} className="p-0 whitespace-normal">
-                          <RunDetail run={detail?.id === run.id ? detail : null} />
+                          <RunDetail
+                            run={detail?.id === run.id ? detail : null}
+                            onOtherPrice={otherPrice(run)}
+                          />
                         </td>
                       </tr>
                     ) : null}
@@ -2004,7 +2013,7 @@ actions: <td className="px-2 py-2 text-right align-top">
       {/* Phones: the runs table scrolls sideways, so the breakup sits below it at full width.
           Scrolls into view on open so the user doesn't have to swipe past the runs list. */}
       {openId != null ? (
-        <MobileRunDetail runId={openId} detail={detail} />
+        <MobileRunDetail runId={openId} detail={detail} onOtherPrice={detail ? otherPrice(detail) : undefined} />
       ) : null}
     </div>
   );
@@ -2248,7 +2257,15 @@ function RunFilterBar({
   );
 }
 
-function MobileRunDetail({ runId, detail }: { runId: number; detail: ReplayRun | null }) {
+function MobileRunDetail({
+  runId,
+  detail,
+  onOtherPrice,
+}: {
+  runId: number;
+  detail: ReplayRun | null;
+  onOtherPrice?: (basis: PriceBasis) => void;
+}) {
   const ref = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -2259,7 +2276,7 @@ function MobileRunDetail({ runId, detail }: { runId: number; detail: ReplayRun |
   }, [runId]);
   return (
     <div ref={ref} className="scroll-mt-16 sm:hidden">
-      <RunDetail run={detail?.id === runId ? detail : null} />
+      <RunDetail run={detail?.id === runId ? detail : null} onOtherPrice={onOtherPrice} />
     </div>
   );
 }
@@ -2267,12 +2284,15 @@ function MobileRunDetail({ runId, detail }: { runId: number; detail: ReplayRun |
 /** One run's breakup. A trade-book summary passes its own heading and settings. */
 export function RunDetail({
   run,
+  onOtherPrice,
   heading,
   subheading,
   settingsTitle = "Settings used",
   settingsRows,
 }: {
   run: ReplayRun | null;
+  /** Play the same days again at the other price (a stock had a split); left out where a run cannot be run again. */
+  onOtherPrice?: (basis: PriceBasis) => void;
   heading?: string;
   subheading?: string;
   settingsTitle?: string;
@@ -2287,7 +2307,7 @@ export function RunDetail({
   }
   const t = run.totals;
   const days = run.days ?? [];
-  return <RunDetailBody run={run} t={t} days={days} heading={heading} subheading={subheading} settingsTitle={settingsTitle} settingsRows={settingsRows} />;
+  return <RunDetailBody onOtherPrice={onOtherPrice} run={run} t={t} days={days} heading={heading} subheading={subheading} settingsTitle={settingsTitle} settingsRows={settingsRows} />;
 }
 
 function partTitle(p: ReplayRunPart): string {
@@ -2363,6 +2383,7 @@ function stocksOnDay(stocks: ReplayStockRow[], date: string): { symbol: string; 
 
 function RunDetailBody({
   run,
+  onOtherPrice,
   t,
   days,
   heading,
@@ -2371,6 +2392,8 @@ function RunDetailBody({
   settingsRows,
 }: {
   run: ReplayRun;
+  /** Play the same days again at the other price (a stock had a split); left out where a run cannot be run again. */
+  onOtherPrice?: (basis: PriceBasis) => void;
   t: ReplayRun["totals"];
   days: ReplayDayRow[];
   heading?: string;
@@ -2432,6 +2455,33 @@ function RunDetailBody({
           <span className={clsx("font-mono font-semibold", pnlTone(run.fast_move.gross))}>{signed(run.fast_move.gross)}</span>{" "}
           before charges. Both are part of the totals; the blotter shows them as &quot;TO BOT 5&quot; and &quot;Fast mover&quot;.
         </p>
+      ) : null}
+      {run.prices ? (
+        <div className="mb-2 rounded-lg border border-sky-400/30 bg-sky-500/10 px-3 py-2 text-xs text-sky-100">
+          {run.prices.splits.length ? (
+            <p>
+              <span className="font-semibold">{PRICE_WORDS[run.prices.basis]} used for:</span>{" "}
+              {run.prices.splits
+                .map((s) => `${s.symbol} (${s.ex}: 1 share became ${Number(s.factor.toFixed(4))}, ${s.text})`)
+                .join("; ")}
+              .{" "}
+              {run.prices.basis === "CURRENT"
+                ? "Days before it were changed to today's price."
+                : "Each day was played at the price it really traded at."}{" "}
+              <NewTag id="bt-price-basis" />
+            </p>
+          ) : null}
+          {run.prices.note ? <p className="text-amber-200">{run.prices.note}</p> : null}
+          {run.prices.splits.length && onOtherPrice ? (
+            <button
+              type="button"
+              onClick={() => onOtherPrice(run.prices?.basis === "OLD" ? "CURRENT" : "OLD")}
+              className="mt-1 min-h-9 rounded-md border border-sky-400/40 px-2 font-semibold text-sky-200 hover:bg-sky-500/10"
+            >
+              Run again at the {PRICE_WORDS[run.prices.basis === "OLD" ? "CURRENT" : "OLD"].toLowerCase()}
+            </button>
+          ) : null}
+        </div>
       ) : null}
       {run.fills ? (
         <p className="mb-2 rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">

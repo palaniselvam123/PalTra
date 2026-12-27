@@ -41,7 +41,7 @@ MAX_SUGGESTIONS = 12
 SUGGEST_MIN_TRADES = 5  # a per-stock setting is only suggested from at least this many trades on that stock
 MAX_STOCK_FIELDS = 300
 # Settings that are not strategy choices, or are compared in their own way.
-SKIP_KEYS = {"stock_settings", "scalp_pick", "fast_bot", "chain", "bot_name", "fill_model", "fill_cost"}
+SKIP_KEYS = {"stock_settings", "scalp_pick", "fast_bot", "chain", "bot_name", "fill_model", "fill_cost", "splits", "splits_note"}
 PICK_SKIP = {"picks", "universe", "universe_symbols", "active_hits", "resumable", "active_days"}
 EXTRA_KEYS = ("bot", "as_armed", "play_handoffs", "day_trade_cap")
 

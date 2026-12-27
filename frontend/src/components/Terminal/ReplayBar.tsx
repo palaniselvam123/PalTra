@@ -1,6 +1,8 @@
 "use client";
 
 import DayCapTick from "./DayCapTick";
+import PriceBasisPick from "./PriceBasisPick";
+import { priceBasis } from "@/lib/priceBasis";
 import { NewTag } from "@/components/ui/NewTag";
 import { useEffect, useState, type FormEvent } from "react";
 import { ChevronsLeft, ChevronsRight, History, Loader2, Pause, Play, Plus, RotateCcw, Square } from "lucide-react";
@@ -475,7 +477,7 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
       asArmed && !mcx,
       playHandoffs && !mcx,
       "replay",
-      { day_cap: dayCap },
+      { day_cap: dayCap, price_basis: priceBasis() },
     ] as const;
     const days = endDay && endDay !== day ? `${day} → ${endDay}` : day;
     void gated(
@@ -578,6 +580,7 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
             </>
             )}
             <DayCapTick on={dayCap} onChange={setDayCap} />
+            <PriceBasisPick />
             <button
               type="submit"
               disabled={busy || live || (armedCount === 0 && !(asArmed && !mcx))}

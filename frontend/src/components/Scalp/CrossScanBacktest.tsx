@@ -1,6 +1,8 @@
 "use client";
 
 import DayCapTick from "@/components/Terminal/DayCapTick";
+import PriceBasisPick from "@/components/Terminal/PriceBasisPick";
+import { priceBasis } from "@/lib/priceBasis";
 import Link from "next/link";
 import clsx from "clsx";
 import { FlaskConical, Loader2 } from "lucide-react";
@@ -79,6 +81,7 @@ export function CrossScanBacktest({ armed }: { armed: Map<string, string[]> }) {
         bot,
         play_handoffs: playHandoffs,
         day_cap: dayCap,
+        price_basis: priceBasis(),
       };
       const g = await gateBacktest(bot, { label: `Cross scan backtest, ${from} → ${to}`, queue: { path: "/api/replay/cross-scans", payload: body } });
       if (g !== "go") {
@@ -246,6 +249,7 @@ export function CrossScanBacktest({ armed }: { armed: Map<string, string[]> }) {
             Play hand-offs (Bot 2 / Bot 3)
           </label>
           <DayCapTick on={dayCap} onChange={setDayCap} />
+          <PriceBasisPick />
         </div>
         <p className="text-[11px] text-slate-400">
           The day&apos;s list fills from the first scan on, so with a small number most stocks come from the first scan. Set

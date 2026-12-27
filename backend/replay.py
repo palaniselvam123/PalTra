@@ -53,6 +53,7 @@ from tick_sizes import round_price
 import all_bots_guard
 import fast_bot
 import fill_model
+import split_adjust
 import handoff_chain
 import paper_wallet
 import handoff_log
@@ -1561,6 +1562,8 @@ def _run_dict(run: ReplayRun, trades: list[TradeLog], with_days: bool) -> dict:
         "fast_move": _fast_move_part(trades),
         "handoffs": _handoff_part(trades),
         "fills": _fills_part(run),
+        # Splits and bonuses inside the run, and whether it played today's price or the price then (split_adjust.py).
+        "prices": split_adjust.for_page(_run_settings(run), [s for s in (run.symbols or "").split(",") if s]),
     }
     parts = run_parts(run, day_rows)
     if parts:
@@ -2059,6 +2062,19 @@ class ReplaySession:
             if self.market is not None:
                 # Groww's candles or simulated ones for the whole run; a resumed run keeps the kind it started on.
                 self.market.begin(settings.get("feed") if resume is not None else None)
+            # Splits and bonuses (split_adjust.py): today's price or the price then. A run saved before has no basis.
+            basis = settings.get("price_basis")
+            if self.market is None and basis is None and resume is None and not settings.get("tuned"):
+                basis = split_adjust.CURRENT
+            basis = split_adjust.clean(basis) if self.market is None and basis else None
+            splits: dict[str, list[dict]] = {}
+            split_notes: list[str] = []
+            if basis:
+                listed, split_note = await split_adjust.actions(first.date())
+                splits = {s: a for s, a in split_adjust.by_symbol(listed).items() if s in symbols}
+                if split_note:
+                    split_notes.append(split_note)
+                    splits = {**(settings.get("splits") or {}), **splits}
             for symbol in symbols:
                 if self._stop:
                     return
@@ -2069,9 +2085,18 @@ class ReplaySession:
                     if self.market is not None:
                         frame = await self.market.load(symbol, first.date(), last_day)
                     else:
-                        frame = await strategy_lab.load_tape(
-                            symbol, first.date(), last_day, lambda s, a, b: fetch_frame(broker, s, a, b)
-                        )
+                        def fetch(s, a, b):
+                            return fetch_frame(broker, s, a, b)
+
+                        frame = None
+                        if splits.get(symbol):
+                            # In today's price, unrounded; `day_frames` puts it on the run's basis for each day.
+                            frame = await split_adjust.load_current(symbol, first.date(), last_day, splits[symbol], fetch)
+                            if frame is None:
+                                splits.pop(symbol)
+                                split_notes.append(f"{symbol}'s split could not be matched to its candles: prices as saved.")
+                        if frame is None:
+                            frame = await strategy_lab.load_tape(symbol, first.date(), last_day, fetch)
                 except HistoryError as exc:
                     if "Log in to Groww" in str(exc):
                         raise
@@ -2181,6 +2206,15 @@ class ReplaySession:
                     settings = {**settings, "wallet_locked": True, "wallet_free": w["available"]}
             except Exception:  # noqa: BLE001 - a note only
                 pass
+        if basis:
+            splits = {s: a for s, a in splits.items() if s in frames}
+            if basis == split_adjust.OLD:
+                far = [s for s in splits if _wants_high52(settings, s) and split_adjust.factor_on(splits[s], days[0]) != 1]
+                if far:
+                    split_notes.append(f"The 52-week high check reads today's price, so it is wrong for {', '.join(far)} at the old price.")
+            settings = {k: v for k, v in settings.items() if k not in ("splits", "splits_note")}
+            settings = {**settings, "price_basis": basis, **({"splits": splits} if splits else {}),
+                        **({"splits_note": " ".join(split_notes)} if split_notes else {})}
         self._settings = settings
         if resume is not None:
             self.run_id = resume[0]
@@ -2230,8 +2264,10 @@ class ReplaySession:
             for name in frames:
                 moved = SimpleNamespace(**{**vars(settings_for(snap, name)), **fast_bot.bot5_overrides(fast_snap, name)})
                 bars[name] = max(bars[name], frame_bars(moved))
-        quoted = frames if self.index_frame is None else {**frames, index_check.INDEX: self.index_frame}
-        feed = ReplayFeed(quoted, dt.datetime.combine(days[done], self.start if done == 0 else SESSION_OPEN, tzinfo=IST), bars)
+        # Each day's candles on the run's price basis; read again only when a split changes a stock's scale.
+        day_scale: tuple | None = None
+        day_frames = frames
+        feed: ReplayFeed | None = None
         bot_paused = False
         # A resumed run, or a "best settings" test (miss_tune.py), plays its saved settings instead of the bot's row.
         saved = settings if resume is not None or settings.get("tuned") else None
@@ -2242,6 +2278,12 @@ class ReplaySession:
                 return
             self.day_index, self.day = index, day
             start = self.start if index == 0 else SESSION_OPEN
+            scale = tuple(split_adjust.factor_on(a, day) if basis == split_adjust.OLD else 1.0 for a in splits.values())
+            if feed is None or scale != day_scale:
+                day_scale = scale
+                day_frames = {s: split_adjust.priced(f, splits.get(s), basis or split_adjust.CURRENT, day) for s, f in frames.items()}
+                quoted = day_frames if self.index_frame is None else {**day_frames, index_check.INDEX: self.index_frame}
+                feed = ReplayFeed(quoted, dt.datetime.combine(day, start, tzinfo=IST), bars)
             symbols = self.universe
             auto_windows = None
             auto_force: set[str] = set()
@@ -2281,7 +2323,7 @@ class ReplaySession:
                 if hasattr(self.rule, "should_stop"):
                     self.rule.should_stop = over.is_set
                 try:
-                    picked = await asyncio.to_thread(picks_for_day, frames, day, self.rule)
+                    picked = await asyncio.to_thread(picks_for_day, day_frames, day, self.rule)
                 finally:
                     over.set()
                     self.finding = None

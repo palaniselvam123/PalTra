@@ -343,6 +343,16 @@ async def load_history(
     # 21 bars of 30 or 60 minutes need more than four days before From.
     warmup = WARMUP_DAYS if interval <= 15 else 10
     frame = await fetch_frame(broker, symbol, start - dt.timedelta(days=warmup), end)
+    if run_id is not None:
+        # The run's chart on the prices it played (split_adjust.py), so its trades sit on the candles.
+        import split_adjust
+
+        async def fetch(s, a, b):
+            return await fetch_frame(broker, s, a, b)
+
+        saved = await asyncio.to_thread(run_settings, cfg, run_id)
+        frame = await split_adjust.for_chart(saved, symbol, frame, start.date(), end.date(), fetch)
+
     def build() -> dict:
         # The stock's own settings (from the run's snapshot for a replay run).
         settings = settings_for(run_settings(cfg, run_id), symbol)
