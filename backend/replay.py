@@ -54,6 +54,7 @@ import all_bots_guard
 import fast_bot
 import fill_model
 import split_adjust
+import split_qty
 import handoff_chain
 import paper_wallet
 import handoff_log
@@ -2070,6 +2071,9 @@ class ReplaySession:
             splits: dict[str, list[dict]] = {}
             split_notes: list[str] = []
             if basis:
+                if split_qty.mode(SimpleNamespace(**settings)) != split_qty.OFF:
+                    # The special quantity reads splits from before the run's days too (split_qty.py).
+                    await split_adjust.actions(first.date() - dt.timedelta(days=split_qty.DAYS_MAX))
                 listed, split_note = await split_adjust.actions(first.date())
                 splits = {s: a for s, a in split_adjust.by_symbol(listed).items() if s in symbols}
                 if split_note:
@@ -2397,6 +2401,7 @@ class ReplaySession:
                 if engine.ready_gate is not None:
                     engine.on_ready = lambda name, at, day=day, engine=engine: self._note_ready(
                         day, name, at, engine.ready_info.get(name))
+                engine.plays_todays_price = basis == split_adjust.CURRENT
                 engine.handoff = engine._hand_off
                 engine.on_handoff = lambda name: self.handed_off.append(name)
                 fills = self._settings.get("fill_model") if self.market is None else None

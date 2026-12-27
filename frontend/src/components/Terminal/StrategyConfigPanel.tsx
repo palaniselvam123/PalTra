@@ -1,5 +1,6 @@
 "use client";
 
+import { SplitQuantity, type SplitQtyMode } from "@/components/Settings/SplitQuantity";
 import { usePinned } from "@/lib/usePinned";
 import { PinToggle } from "@/components/ui/PinToggle";
 import { InfoTip } from "@/components/ui/InfoTip";
@@ -911,6 +912,10 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
         // Pause after losses in a row (loss_guard.py): the bot's own, never a stock's.
         loss_streak_max: Math.min(10, Math.max(0, Math.round(Number(form.loss_streak_max ?? 0)) || 0)),
         loss_streak_pause_min: Math.min(240, Math.max(0, Math.round(Number(form.loss_streak_pause_min ?? 30)) || 0)),
+        // Special quantity after a split (split_qty.py): the bot's own, a stock types its own quantity instead.
+        split_qty: form.split_qty ?? "OFF",
+        split_qty_own: Math.min(1_000_000, Math.max(0, Math.round(Number(form.split_qty_own ?? 0)) || 0)),
+        split_qty_days: Math.min(180, Math.max(1, Math.round(Number(form.split_qty_days ?? 90)) || 90)),
         // Open-profit lock (open_lock.py): the bot's own, never a stock's.
         open_lock: Boolean(form.open_lock),
         open_lock_start: Math.max(0, Number(form.open_lock_start ?? 5000) || 0),
@@ -3690,6 +3695,15 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
           <div className="mt-2 grid grid-cols-2 items-end gap-2">
             <Field label="Quantity" own={isOwn("qty")} value={String(form.qty)} onChange={(v) => set("qty", v)} />
           </div>
+          {!stockScope ? (
+            <SplitQuantity
+              mode={(form.split_qty as SplitQtyMode | undefined) ?? "OFF"}
+              own={String(form.split_qty_own ?? 0)}
+              days={String(form.split_qty_days ?? 90)}
+              qty={Number(form.qty) || 0}
+              onChange={(key, v) => set(key, v)}
+            />
+          ) : null}
           {!stockScope && (
             <>
               <SectionTitle
@@ -4688,6 +4702,13 @@ export function activeRules(f: SmaConfig): Rule[] {
       key: "time_stop_candles",
       text: `Time stop: a trade that was never ${f.time_stop_atr ?? 0.5}× ATR in profit is closed ${f.time_stop_candles} candle(s) after its entry`,
       off: { time_stop_candles: "0" },
+    });
+  if (f.split_qty === "TIMES" || f.split_qty === "OWN")
+    add({
+      group: "enter",
+      key: "split_qty",
+      text: `Stocks that split in the last ${f.split_qty_days ?? 90} days order ${f.split_qty === "OWN" ? `${f.split_qty_own ?? 0} shares` : "the usual quantity × the split"}`,
+      off: { split_qty: "OFF" },
     });
   if (Number(f.loss_streak_max ?? 0) > 0)
     add({

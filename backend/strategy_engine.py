@@ -138,6 +138,7 @@ import order_gate
 import breakout
 import review
 import paper_wallet
+import split_qty
 import tick_sizes
 import tick_store
 from tick_sizes import round_price
@@ -514,6 +515,7 @@ SNAPSHOT_FIELDS = (
     "tq_entry", "tq_entry_score", "tq_entry_phase", "tq_only", "tq_exit", "tq_exit_score", "tq_exit_phase", "tq_all", "tq_skip_doji", "tq_doji_pct", "stack_entry", "stack_widen", "stack_third", "stack_min_gap", "stack_only", "stack_fresh", "stack_fresh_candles", "stack_pairs", "arm_entry", "arm_entry_wait_min",
     "setup_entry", "setup_only", "setup_side", "setup_trend", "setup_vol_mult", "setup_orb_minutes", "setup_break_candles", "setup_squeeze_candles",
     "time_stop_candles", "time_stop_atr", "loss_streak_max", "loss_streak_pause_min",
+    "split_qty", "split_qty_own", "split_qty_days",
     "own_exit", "own_exit_replace", "own_exit_profile",
     "use_stretch", "stretch_line", "stretch_max_atr", "fail_exit", "fail_level", "fail_candles", "fail_buffer_atr",
     "peak_guard", "peak_min_atr", "peak_climax_atr", "peak_stretch_atr", "peak_keep",
@@ -538,6 +540,7 @@ STOCK_FIELDS = tuple(
     name for name in SNAPSHOT_FIELDS
     if name not in ("max_daily_loss", "entry_cutoff_time", "square_off_time", "loss_streak_max", "loss_streak_pause_min")
     and not name.startswith("open_lock")  # the open-profit lock is for the whole bot
+    and not name.startswith("split_qty")  # a stock types its own quantity instead
 )
 
 
@@ -1463,8 +1466,21 @@ class StrategyEngine:
         return calculate_charges(buy_price, sell_price, qty)
 
     def _order_qty(self, cfg: BotConfig) -> int:
-        """Units a new entry orders: the saved quantity (shares). The MCX desk turns lots into units."""
-        return int(cfg.qty)
+        """Units a new entry orders: the saved quantity (shares), or the special one after a split
+        (split_qty.py). The MCX desk turns lots into units."""
+        qty = int(cfg.qty)
+        if split_qty.mode(cfg) == split_qty.OFF:
+            return qty
+        try:
+            sym = (cfg.symbol or "").upper()
+            own = "qty" in stock_overrides(cfg, sym)
+            return split_qty.quantity(qty, cfg, sym, self._now().date(), own, self.plays_todays_price, self.is_backtest)
+        except Exception:  # noqa: BLE001 - the usual quantity rather than no order
+            logger.exception("split quantity failed for %s", cfg.symbol)
+            return qty
+
+    #: A backtest that plays the days before a split at today's price (split_adjust.CURRENT); never a live bot.
+    plays_todays_price = False
 
     def __init__(self, broker: GrowwClient | None = None):
         self.broker = broker or GrowwClient(mode="PAPER")
