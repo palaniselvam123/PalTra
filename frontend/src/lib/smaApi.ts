@@ -532,6 +532,10 @@ export type SmaConfig = {
   peak_keep?: number;
   loss_streak_max?: number;
   loss_streak_pause_min?: number;
+  /** Special quantity for stocks that had a split or bonus (split_qty.py); the bot's own. */
+  split_qty?: "OFF" | "TIMES" | "OWN";
+  split_qty_own?: number;
+  split_qty_days?: number;
   /** Three SMAs stacked with widening gaps as an entry (stack_entry.py). */
   stack_entry?: boolean;
   stack_widen?: number;
@@ -4691,6 +4695,11 @@ export const smaApi = {
   pnlAlerts: () => request<PnlAlertSettings>("/api/bots/pnl-alerts"),
   /** Fast-move alerts (fast_move.py): armed / held stocks moving fast, and fast movers in the Trend quality scans. */
   /** Send handed-off stocks back to the bot they came from at the end of the day (handoff_chain.py). */
+  /** Stocks that had a split or bonus lately, and the bots that have them armed (split_qty.py). Read-only. */
+  splitQty: () =>
+    request<{ asked: string | null; rows: { symbol: string; bots: number[]; splits: { ex: string; factor: number; text: string }[] }[] }>(
+      "/api/split-qty"
+    ),
   /** Realistic fills for backtests (fill_model.py): the learned costs, learn again, and the on / off switch. */
   fillModel: () => request<FillModelView>("/api/fill-model"),
   fillModelLearn: () => request<FillModelView>("/api/fill-model/learn", { method: "POST" }),

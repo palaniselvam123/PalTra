@@ -64,6 +64,7 @@ import live_book
 import fast_bot
 import fill_model
 import split_adjust
+import split_qty as split_qty_mod
 import tsl_calc as tsl_calc_mod
 import regime_study
 import second_candle
@@ -467,6 +468,7 @@ _bot_tasks: list[asyncio.Task] = []
 _guard_task: asyncio.Task | None = None
 _pnl_alert_task: asyncio.Task | None = None
 _auto_start_task: asyncio.Task | None = None
+_split_task: asyncio.Task | None = None  # NSE's splits, kept fresh (split_qty.py)
 _handoff_return_task: asyncio.Task | None = None
 
 
@@ -558,6 +560,9 @@ def boot_engine() -> asyncio.Task | None:
         # Fast-mover hand-off (fast_bot.py): a held stock running its trade's way moves to Bot 5.
         fast_bot.watcher.start(_bots_by_number)
     _start_portfolio_risk()
+    # NSE's splits and bonuses, for the special quantity after one (split_qty.py).
+    global _split_task
+    _split_task = asyncio.create_task(split_qty_mod.refresh_loop())
     # Auto-start (auto_start.py): presses Start for a STOPPED PAPER bot with it on while NSE is open.
     global _auto_start_task, _handoff_return_task
     if not server_role.no_orders():
@@ -840,7 +845,7 @@ def stop_engine() -> None:
     mcx_engine.stop()
     for eng in bot_engines.values():
         eng.stop()
-    for task in (_task, _research_task, _mcx_task, _guard_task, _pnl_alert_task, _auto_start_task, _handoff_return_task, _bt_bot1_task, *_bot_tasks):
+    for task in (_task, _research_task, _mcx_task, _guard_task, _pnl_alert_task, _auto_start_task, _split_task, _handoff_return_task, _bt_bot1_task, *_bot_tasks):
         if task is not None and not task.done():
             task.cancel()
 
@@ -1418,6 +1423,10 @@ class ConfigUpdate(BaseModel):
     time_stop_atr: float | None = Field(default=None, ge=loss_guard.TIME_ATR_MIN, le=loss_guard.TIME_ATR_MAX)
     loss_streak_max: int | None = Field(default=None, ge=0, le=loss_guard.STREAK_MAX)
     loss_streak_pause_min: int | None = Field(default=None, ge=0, le=loss_guard.PAUSE_MAX)
+    # Special quantity for stocks that had a split or bonus (split_qty.py).
+    split_qty: Literal["OFF", "TIMES", "OWN"] | None = None
+    split_qty_own: int | None = Field(default=None, ge=0, le=split_qty_mod.QTY_MAX)
+    split_qty_days: int | None = Field(default=None, ge=1, le=split_qty_mod.DAYS_MAX)
     # Whipsaw and give-back guards (whipsaw_guard.py).
     use_stretch: bool | None = None
     stretch_line: Literal["FAST", "SLOW"] | None = None
@@ -2797,6 +2806,9 @@ def _gap_dict(row) -> dict:
         "time_stop_atr": loss_guard.time_atr(row),
         "loss_streak_max": loss_guard.streak_max(row),
         "loss_streak_pause_min": loss_guard.pause_minutes(row),
+        "split_qty": split_qty_mod.mode(row),
+        "split_qty_own": split_qty_mod.own_qty(row),
+        "split_qty_days": split_qty_mod.days(row),
         "use_stretch": whipsaw_guard.stretch_on(row),
         "stretch_line": whipsaw_guard.stretch_line(row),
         "stretch_max_atr": whipsaw_guard.stretch_max(row),
@@ -9571,6 +9583,16 @@ async def own_exit_stop():
 
 class FillModelSwitch(BaseModel):
     on: bool
+
+
+@app.get("/api/split-qty")
+async def split_qty_view():
+    """Stocks that had a split or bonus lately and the bots that have them armed (split_qty.py). Read-only."""
+    armed: dict[str, list[int]] = {}
+    for n, eng in [(1, engine), *bot_engines.items()]:
+        for name in trade_names(eng.load_config()):
+            armed.setdefault(name.upper(), []).append(n)
+    return await asyncio.to_thread(split_qty_mod.view, dt.datetime.now(IST).date(), armed)
 
 
 @app.get("/api/fill-model")

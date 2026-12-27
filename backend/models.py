@@ -838,6 +838,10 @@ class BotConfig(Base):
     peak_keep: Mapped[float | None] = mapped_column(Float, nullable=True, default=85.0)
     loss_streak_max: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)
     loss_streak_pause_min: Mapped[int | None] = mapped_column(Integer, nullable=True, default=30)
+    # Special quantity for stocks that had a split or bonus (split_qty.py): OFF | TIMES | OWN; the bot's own.
+    split_qty: Mapped[str | None] = mapped_column(String(8), nullable=True, default="OFF")
+    split_qty_own: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)
+    split_qty_days: Mapped[int | None] = mapped_column(Integer, nullable=True, default=90)
     # Opening range (opening_range.py): four checks on 09:15–09:30, each its own tick box.
     use_or_volume: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     use_or_vwap: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)

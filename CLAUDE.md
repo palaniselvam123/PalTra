@@ -3417,6 +3417,19 @@ spinning top), body and range) / Matched / Call columns
   one choice per browser), and the run detail's line with "Run again at the other price". Not covered: demergers, rights,
   dividends; the 52-week check reads today's price (noted on an OLD run); the Strategy lab, Walk-forward and the other
   tests still read the candles as saved.
+- `backend/split_qty.py` – **Special quantity for stocks that had a split or bonus** (`split_qty` `OFF` default | `TIMES` |
+  `OWN`, `split_qty_own` shares, `split_qty_days` 90, 1-180; the bot's own, not in `STOCK_FIELDS`; entries only, PAPER and
+  LIVE, replays too; Settings → 6. Size, daily limits and times, `components/Settings/SplitQuantity.tsx`, anchor
+  `#sma-split-qty`; owner's request after BOSCHLTD's 1 → 20: Bot 4's 25 shares fell from ₹14 lakh to ₹72,500).
+  `StrategyEngine._order_qty` (the one place every entry reads its quantity) orders the usual quantity × the split
+  (`TIMES`) or `split_qty_own` (`OWN`, never after a consolidation) on a stock whose split was within the days; a stock with
+  a `qty` of its own (per-stock settings, the Arm prompt, the wallet's auto quantity, a pick run's `qty`, a stock played as
+  another bot) keeps it. Portfolio risk, the wallet and Groww's margin apply to the result. Every bot but a backtest
+  counts a split only from the day after its ex date and once NSE's list was read again since (`confirmed`: a postponed
+  split must never order ×20 at the old price). NSE's list is `split_adjust.py`'s file: `refresh_loop` (desk, `boot_engine`) asks once a day, `quantity` only reads the file, no list =
+  the usual quantity. A replay reads it on its own day; at `price_basis` CURRENT (`plays_todays_price`) the days before the
+  split count too, at OLD only from the ex date. `GET /api/split-qty` (recent splits and the bots that have them armed).
+  The Strategy lab does not know it; the stock research baseline keeps it off.
 - `backend/stock_net.py` – **Stock-wise safety net: best numbers** (read-only; owner's request: the all-bots "Find the best
   numbers" per stock, from past backtest records; nothing in the strategy reads it, no order path). Each stock's own
   P&L per past day (closed trades + open trade per minute, before charges: the P&L dashboard's built days' `stocks`

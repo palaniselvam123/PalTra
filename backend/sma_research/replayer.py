@@ -106,6 +106,7 @@ BASELINE_OFF = {
     "fail_exit": False,
     "peak_guard": False,
     "loss_streak_max": 0,
+    "split_qty": "OFF",
     "stock_settings": "{}",
 }
 
