@@ -43,7 +43,7 @@ MAX_STOCK_FIELDS = 300
 # Settings that are not strategy choices, or are compared in their own way.
 SKIP_KEYS = {"stock_settings", "scalp_pick", "fast_bot", "chain", "bot_name", "fill_model", "fill_cost", "splits", "splits_note"}
 PICK_SKIP = {"picks", "universe", "universe_symbols", "active_hits", "resumable", "active_days"}
-EXTRA_KEYS = ("bot", "as_armed", "play_handoffs", "day_trade_cap")
+EXTRA_KEYS = ("bot", "as_armed", "play_handoffs", "day_trade_cap", "armed_too")
 
 
 def _r(value: float | None) -> float | None:
@@ -264,6 +264,8 @@ def _same(a, b) -> bool:
 
 
 def _setting_value(settings: dict, key: str):
+    if key == "armed_too":  # a pick run's "also trade the bot's armed stocks" (replay.armed_part)
+        return ", ".join(sorted(settings.get(key) or {})) or "none"
     if key in settings:
         return settings[key]
     if key == "bot":

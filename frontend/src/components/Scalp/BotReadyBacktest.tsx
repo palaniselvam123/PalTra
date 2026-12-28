@@ -1,6 +1,7 @@
 "use client";
 
 import DayCapTick from "@/components/Terminal/DayCapTick";
+import WithArmedTick from "@/components/Scalp/WithArmedTick";
 import PriceBasisPick from "@/components/Terminal/PriceBasisPick";
 import { priceBasis } from "@/lib/priceBasis";
 import { useState } from "react";
@@ -40,6 +41,8 @@ type Props = {
 export function BotReadyBacktest({ bot, live, lists, side, armed, crossWithin = 0, plainSma = false }: Props) {
   const [enterNow, setEnterNow] = useState(true);
   const [dayCap, setDayCap] = useState(true);
+  // Off here: an armed stock is traded as it is, not asked whether the bot is ready for it.
+  const [withArmed, setWithArmed] = useState(false);
   const [days, setDays] = useState(5);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -80,6 +83,7 @@ export function BotReadyBacktest({ bot, live, lists, side, armed, crossWithin = 
         minutes: 5,
         play_handoffs: true,
         day_cap: dayCap,
+        with_armed: withArmed,
         price_basis: priceBasis(),
         max_day: maxDay,
         side: side === "LONG" ? "UP" : side === "SHORT" ? "DOWN" : "BOTH",
@@ -194,6 +198,7 @@ export function BotReadyBacktest({ bot, live, lists, side, armed, crossWithin = 
           <input type="checkbox" checked={enterNow} onChange={(e) => setEnterNow(e.target.checked)} className="accent-[#26A69A]" />
           Enter as soon as a stock is armed <NewTag id="bot-ready-enter" />
         </label>
+        <WithArmedTick bot={bot} on={withArmed} onChange={setWithArmed} />
         <DayCapTick on={dayCap} onChange={setDayCap} />
         <PriceBasisPick />
         <button

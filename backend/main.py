@@ -181,6 +181,7 @@ from replay import (
     delete_run,
     set_run_note as replay_set_run_note,
     set_run_favorite as replay_set_run_favorite,
+    armed_part,
     day_cap_part,
     favorite_ids as replay_favorite_ids,
     get_run,
@@ -3595,6 +3596,9 @@ class ScalpPickStart(BaseModel):
     min_atr_pct: float = Field(default=0.08, ge=0, le=5)
     min_value_cr: float = Field(default=5.0, ge=0, le=100000)
     require_bias: bool = True
+    #: Also trade the stocks on the bot's Trade list when the run starts, from 09:15 each day, next to the picked ones
+    #: (replay.armed_part). False = only the picked ones.
+    with_armed: bool = False
     speed: int = 300
     #: Last price (LTP) range in ₹ at the pick time; 0 = no bound (typed the wrong way round = swapped).
     price_min: float = Field(default=0.0, ge=0, le=trend_picks.PRICE_LIMIT)
@@ -3681,7 +3685,7 @@ async def replay_scalp_picks(body: ScalpPickStart):
         pick_time,
         body.speed,
         end_day=end_day,
-        settings={**settings_snapshot(cfg), "stock_settings": stock_settings(cfg), **day_cap_part(cfg, True)},
+        settings={**settings_snapshot(cfg), "stock_settings": stock_settings(cfg), **day_cap_part(cfg, True), **armed_part(cfg, body.with_armed)},
         rule=rule,
     )
     return replay.info()
@@ -3703,6 +3707,9 @@ class TrendPickStart(BaseModel):
     #: Trade until this time each day ("HH:MM", 09:20-15:30; positions squared off there); None = 15:30.
     until: str | None = None
     bot: int = Field(default=1, ge=1, le=4)
+    #: Also trade the stocks on the bot's Trade list when the run starts, from 09:15 each day, next to the picked ones
+    #: (replay.armed_part). False = only the picked ones.
+    with_armed: bool = False
     speed: int = 300
     #: Play Bot 1's hand-offs inside the run on Bot 2's / Bot 3's settings (handoff_chain.py), like the replay bar.
     play_handoffs: bool = True
@@ -3722,7 +3729,7 @@ async def _start_trend_picks(
     minutes: int, speed: int, play_handoffs: bool = True, active: dict | None = None, rule=None,
     candles: str = "NORMAL", until: dt.time | None = None, cap: int | None = None, skip_candles: int = 0,
     origin: str | None = None, price_min: float = 0.0, price_max: float = 0.0, day_cap: bool = True,
-    price_basis: str = "CURRENT",
+    price_basis: str = "CURRENT", with_armed: bool = False,
 ) -> dict:
     """Start a strong-trend pick backtest on `bot`'s replay player, or with `active` (rank, bias, min_value_cr) a Most
     active pick backtest (active_picks.py). Raises HTTPException on a refusal."""
@@ -3774,6 +3781,7 @@ async def _start_trend_picks(
             "bot_name": bot_label,
             **({"play_handoffs": True} if play_handoffs else {}),
             **day_cap_part(cfg, day_cap),
+            **armed_part(cfg, with_armed),
             "price_basis": price_basis,
             **({"origin": run_source.clean(origin)} if run_source.clean(origin) else {}),
         },
@@ -3799,7 +3807,7 @@ async def replay_trend_picks(body: TrendPickStart):
         raise HTTPException(400, str(exc)) from exc
     return await _start_trend_picks(
         body.bot, body.universe, day, end_day, pick_time, body.top_n, body.direction, body.minutes, body.speed,
-        play_handoffs=body.play_handoffs, day_cap=body.day_cap, price_basis=body.price_basis, candles=body.candles, until=until, skip_candles=body.skip_candles,
+        play_handoffs=body.play_handoffs, day_cap=body.day_cap, price_basis=body.price_basis, with_armed=body.with_armed, candles=body.candles, until=until, skip_candles=body.skip_candles,
         origin=body.origin, price_min=body.price_min, price_max=body.price_max,
     )
 
@@ -3859,6 +3867,9 @@ class AutoArmStart(BaseModel):
     #: Trade until this time each day ("HH:MM", 09:20-15:30; positions squared off there); None = 15:30.
     until: str | None = None
     bot: int = Field(default=1, ge=1, le=4)
+    #: Also trade the stocks on the bot's Trade list when the run starts, from 09:15 each day, next to the picked ones
+    #: (replay.armed_part). False = only the picked ones.
+    with_armed: bool = False
     speed: int = 300
     play_handoffs: bool = True
     #: Stop each day at the bot's "Max trades / day", as live (replay.day_cap_part). Off = no such limit in this run.
@@ -3992,7 +4003,7 @@ async def replay_auto_arm(body: AutoArmStart):
         names = names[: auto_arm.MAX_UNIVERSE]
     info = await _start_trend_picks(
         body.bot, names, day, end_day, first, rule.max_day, "BOTH", body.minutes, body.speed,
-        play_handoffs=body.play_handoffs, day_cap=body.day_cap, price_basis=body.price_basis, rule=rule, origin=body.origin,
+        play_handoffs=body.play_handoffs, day_cap=body.day_cap, price_basis=body.price_basis, with_armed=body.with_armed, rule=rule, origin=body.origin,
     )
     return {**info, "notes": notes[:10]}
 
@@ -4014,6 +4025,9 @@ class SavedScanStart(BaseModel):
     price_max: float = Field(default=0.0, ge=0, le=1_000_000)
     until: str | None = None
     bot: int = Field(default=1, ge=1, le=4)
+    #: Also trade the stocks on the bot's Trade list when the run starts, from 09:15 each day, next to the picked ones
+    #: (replay.armed_part). False = only the picked ones.
+    with_armed: bool = False
     speed: int = 300
     play_handoffs: bool = True
     #: Stop each day at the bot's "Max trades / day", as live (replay.day_cap_part). Off = no such limit in this run.
@@ -4080,7 +4094,7 @@ async def replay_saved_scans(body: SavedScanStart):
         raise HTTPException(400, " · ".join(notes[:5]) or "No saved Most active scans for those days.")
     info = await _start_trend_picks(
         body.bot, names[: saved_picks.MAX_UNIVERSE], day, end_day, at, body.top_n, "BOTH", 5, body.speed,
-        play_handoffs=body.play_handoffs, day_cap=body.day_cap, price_basis=body.price_basis, rule=rule, cap=saved_picks.MAX_UNIVERSE, origin=body.origin,
+        play_handoffs=body.play_handoffs, day_cap=body.day_cap, price_basis=body.price_basis, with_armed=body.with_armed, rule=rule, cap=saved_picks.MAX_UNIVERSE, origin=body.origin,
     )
     return {**info, "notes": notes, "days_with_picks": len(rule.chosen)}
 
@@ -4107,6 +4121,9 @@ class CrossPickStart(BaseModel):
     price_min: float = Field(default=0.0, ge=0, le=1_000_000)
     price_max: float = Field(default=0.0, ge=0, le=1_000_000)
     bot: int = Field(default=1, ge=1, le=4)
+    #: Also trade the stocks on the bot's Trade list when the run starts, from 09:15 each day, next to the picked ones
+    #: (replay.armed_part). False = only the picked ones.
+    with_armed: bool = False
     speed: int = 300
     play_handoffs: bool = True
     #: Stop each day at the bot's "Max trades / day", as live (replay.day_cap_part). Off = no such limit in this run.
@@ -4172,7 +4189,7 @@ async def replay_cross_scans(body: CrossPickStart):
         raise HTTPException(400, "No stock in the saved Cross scans passes these filters. " + " · ".join(notes[:5]))
     info = await _start_trend_picks(
         body.bot, names, day, end_day, first, body.top_n, "BOTH", body.minutes, body.speed,
-        play_handoffs=body.play_handoffs, day_cap=body.day_cap, price_basis=body.price_basis, rule=rule, cap=cross_picks.MAX_UNIVERSE, origin=body.origin,
+        play_handoffs=body.play_handoffs, day_cap=body.day_cap, price_basis=body.price_basis, with_armed=body.with_armed, rule=rule, cap=cross_picks.MAX_UNIVERSE, origin=body.origin,
     )
     return {**info, "notes": notes, "saved_days": len(rule.chosen), "candle_days": len(days) - len(rule.chosen) if body.source != "SAVED" else 0}
 
@@ -4198,6 +4215,9 @@ class OneSidedPickStart(BaseModel):
     enter: Literal["WAIT", "WITH", "AGAINST"] = "WAIT"
     until: str | None = None
     bot: int = Field(default=1, ge=1, le=4)
+    #: Also trade the stocks on the bot's Trade list when the run starts, from 09:15 each day, next to the picked ones
+    #: (replay.armed_part). False = only the picked ones.
+    with_armed: bool = False
     speed: int = 300
     play_handoffs: bool = True
     #: Stop each day at the bot's "Max trades / day", as live (replay.day_cap_part). Off = no such limit in this run.
@@ -4263,7 +4283,7 @@ async def replay_one_sided(body: OneSidedPickStart):
         raise HTTPException(400, " · ".join(notes[:5]) or "No saved Most active scans for those days.")
     info = await _start_trend_picks(
         body.bot, names[: one_sided_picks.MAX_UNIVERSE], day, end_day, first, body.top_n, "BOTH", 5, body.speed,
-        play_handoffs=body.play_handoffs, day_cap=body.day_cap, price_basis=body.price_basis, rule=rule, cap=one_sided_picks.MAX_UNIVERSE,
+        play_handoffs=body.play_handoffs, day_cap=body.day_cap, price_basis=body.price_basis, with_armed=body.with_armed, rule=rule, cap=one_sided_picks.MAX_UNIVERSE,
         origin=body.origin,
     )
     return {**info, "notes": notes, "days_with_picks": len(rule.chosen)}
@@ -4547,6 +4567,9 @@ class ActivePickStart(BaseModel):
     #: Trade until this time each day ("HH:MM", 09:20-15:30; positions squared off there); None = 15:30.
     until: str | None = None
     bot: int = Field(default=1, ge=1, le=4)
+    #: Also trade the stocks on the bot's Trade list when the run starts, from 09:15 each day, next to the picked ones
+    #: (replay.armed_part). False = only the picked ones.
+    with_armed: bool = False
     speed: int = 300
     play_handoffs: bool = True
     #: Stop each day at the bot's "Max trades / day", as live (replay.day_cap_part). Off = no such limit in this run.
@@ -4577,7 +4600,7 @@ async def replay_active_picks(body: ActivePickStart):
         raise HTTPException(409, "A comparison or stock ranking is using the replay players. Stop it first or wait for it.")
     return await _start_trend_picks(
         body.bot, body.universe, day, end_day, pick_time, body.top_n, "BOTH", 5, body.speed,
-        play_handoffs=body.play_handoffs, day_cap=body.day_cap, price_basis=body.price_basis, until=until, origin=body.origin,
+        play_handoffs=body.play_handoffs, day_cap=body.day_cap, price_basis=body.price_basis, with_armed=body.with_armed, until=until, origin=body.origin,
         active={"rank": body.rank, "bias": body.bias, "min_value_cr": body.min_value_cr},
         price_min=body.price_min, price_max=body.price_max,
     )
@@ -4595,6 +4618,7 @@ class TrendPicksAuto(BaseModel):
     until: str | None = None
     bot: int | None = Field(default=None, ge=1, le=4)
     lists: list[Literal["armed", "fno", "nifty50", "nifty100", "niftybank"]] | None = Field(default=None, max_length=5)
+    with_armed: bool | None = None
     play_handoffs: bool | None = None
     price_min: float | None = Field(default=None, ge=0, le=trend_picks.PRICE_LIMIT)
     price_max: float | None = Field(default=None, ge=0, le=trend_picks.PRICE_LIMIT)
@@ -4628,7 +4652,7 @@ async def _trend_picks_daily(s: trend_picks.AutoSettings, day: dt.date) -> tuple
         start, until = trend_picks.parse_window(s.pick_time, s.until)
         await _start_trend_picks(
             s.bot, names, day, day, start, s.top_n, s.direction, s.minutes, max(SPEEDS),
-            play_handoffs=s.play_handoffs, candles=s.candles, until=until, skip_candles=s.skip_candles,
+            play_handoffs=s.play_handoffs, with_armed=s.with_armed, candles=s.candles, until=until, skip_candles=s.skip_candles,
             origin="daily", price_min=s.price_min, price_max=s.price_max,
         )
     except HTTPException as exc:
@@ -4654,6 +4678,9 @@ class TrendCompareStart(BaseModel):
     skip_candles: int = Field(default=0, ge=0, le=chop_scan.MAX_SKIP_CANDLES)
     bot: int = Field(default=1, ge=1, le=4)
     lists: list[str] = Field(default_factory=list, max_length=5)
+    #: Also trade the stocks on the bot's Trade list when the run starts, from 09:15 each day, next to the picked ones
+    #: (replay.armed_part). False = only the picked ones.
+    with_armed: bool = False
     play_handoffs: bool = True
     #: Stop each day at the bot's "Max trades / day", as live (replay.day_cap_part). Off = no such limit in this run.
     day_cap: bool = True
@@ -4727,7 +4754,7 @@ async def trend_compare_start(body: TrendCompareStart):
         h, m = at.split(":")
         await _start_trend_picks(
             body.bot, names, day, end_day, dt.time(int(h), int(m)), body.top_n, body.direction, body.minutes,
-            max(SPEEDS), play_handoffs=body.play_handoffs, day_cap=body.day_cap, price_basis=body.price_basis, active=active, candles=body.candles,
+            max(SPEEDS), play_handoffs=body.play_handoffs, day_cap=body.day_cap, price_basis=body.price_basis, with_armed=body.with_armed, active=active, candles=body.candles,
             until=until, skip_candles=body.skip_candles, origin="pick_compare", price_min=lo, price_max=hi,
         )
         # The run id is known once the candles are in; wait for it (or for the load to fail).

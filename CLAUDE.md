@@ -756,6 +756,15 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   **Bot 5's settings instead** (`RunApply.source` `run` default | `bot5`, `main.bot5_saved`; the card's Copy menu, shown only
   for a run with a `fast_bot` snapshot): copies the Bot 5 fields and per-stock settings the run's fast-mover hand-off
   played with (the run detail's "Bot 5 · …" rows), not the replayed bot's strategy; 400 for a run without the hand-off.
+  **Scalp-page backtests can trade the bot's armed stocks too** (`with_armed` on every pick start body, off unless sent;
+  owner's request: they traded only the picked stocks; `replay.armed_part`): the bot's Trade list when the run starts, with
+  its source chips, is saved on the run (`armed_too`, so Resume and Carry on play the same). Each day those stocks trade from
+  09:15 with the bot's own settings (also on a day without picks) and each pick from its own minute (`arm_windows`); the
+  rule still picks only from its own stocks. An auto-arm run never picks a stock already armed (it takes no place, as
+  live); a typed quantity and "enter at once" stay with the picks (`own_qty`, `side_from`); a stock handed off earlier in
+  the run is no longer the bot's. Trades / day and the daily loss limit are shared. UI: `components/Scalp/WithArmedTick.tsx`
+  "Also trade Bot N's armed stocks" (on by default; off on the Bot-ready backtest and the daily pick run), the run
+  detail's "Also traded from 09:15 each day" and the PDF. The Strategy lab's proof run leaves it off.
   **Rewind / fast-forward** (`ReplaySession.seek`, `POST /api/replay/control {action: "seek", at: "HH:MM"}`; only
   while PLAYING or PAUSED, the pause state kept; `info().seeking` while it moves): forward sets `_seek` and
   `_fast_forward` ticks the same 10-second grid as fast as its CPU share allows up to the target (same trades, only

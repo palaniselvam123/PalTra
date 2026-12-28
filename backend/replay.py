@@ -48,6 +48,7 @@ from strategy_engine import (
     settings_snapshot,
     stock_settings,
     trade_names,
+    trade_sources,
 )
 from tick_sizes import round_price
 import all_bots_guard
@@ -178,6 +179,14 @@ COLUMNS = ("ts", "open", "high", "low", "close", "volume")
 def day_cap_part(cfg, on: bool) -> dict:
     """The run's own "Max trades / day": the bot's number at the start, 0 = not used (the tick box off)."""
     return {"day_trade_cap": max(0, int(getattr(cfg, "max_trades_per_day", 0) or 0)) if on else 0}
+
+
+def armed_part(cfg, on: bool) -> dict:
+    """A pick backtest's "also trade the bot's armed stocks" (owner's request): the stocks on the bot's Trade list when
+    the run starts, each with its source chip, kept on the run so Resume and Carry on play the same ones. {} = off."""
+    names = trade_names(cfg) if on else []
+    chips = trade_sources(cfg) if names else {}
+    return {"armed_too": {n: chips.get(n, "") for n in names}} if names else {}
 
 
 def cpu_share() -> float:
@@ -481,11 +490,17 @@ class ReplayEngine(StrategyEngine):
         ready_cross: int = 0,
         day_trade_cap: int = 0,
         side_on_arm: dict[str, tuple[str, str]] | None = None,
+        side_from: dict[str, int] | None = None,
+        own_qty: set[str] | None = None,
     ):
         self.feed = feed
         # One-sided backtest's "enter at once" (one_sided_picks.py): {symbol: (LONG/SHORT, entry reason)} entered at
         # their arm minute through direct_order (no signal read, no flip), once each.
         self.side_on_arm = dict(side_on_arm or {})
+        # Not before this epoch second: a pick the bot already had armed (armed_part) is armed from the open.
+        self.side_from = dict(side_from or {})
+        # Stocks that keep the bot's own quantity under `pick_qty`: the bot's armed ones no scan picked (armed_part).
+        self.own_qty = set(own_qty or ())
         self._sided: set[str] = set()
         # Auto-arm replay's "only when the bot would trade it now" (auto_arm.ready_gate): each pick is armed only once
         # this bot would trade it at once (ready_refusal), asked every `ready_every` minutes from its pick minute, at
@@ -637,7 +652,10 @@ class ReplayEngine(StrategyEngine):
                     result = f"not ordered: {exc}"
                 self._signals[name] = f"{name} auto-arm force order — {result}"
         if self.side_on_arm and self.arm_windows is not None and self.status == "RUNNING":
+            when = int(now.timestamp())
             for name in sorted(set(self._armed_now()) & set(self.side_on_arm) - self._sided):
+                if when < self.side_from.get(name, 0):
+                    continue
                 self._sided.add(name)
                 if name in self.positions:
                     continue
@@ -954,7 +972,8 @@ class ReplayEngine(StrategyEngine):
             # Saved-scan backtest: every picked stock at the run's quantity (saved_picks.py).
             own = stock_settings(SimpleNamespace(stock_settings=data.get("stock_settings")))
             for name in self.replay_symbols:
-                own[name] = {**own.get(name, {}), "qty": self.pick_qty}
+                if name not in self.own_qty:
+                    own[name] = {**own.get(name, {}), "qty": self.pick_qty}
             data["stock_settings"] = json.dumps(own)
         if self._chain_fields:
             # A stock handed to Bot 2 / Bot 3 in this backtest plays with that bot's settings (handoff_chain.py).
@@ -2104,6 +2123,13 @@ class ReplaySession:
     ) -> None:
         assert self.day is not None and self.end_day is not None
         first_day, last_day = self.day, self.end_day
+        # A pick backtest's "also trade the bot's armed stocks" (armed_part): read next to the stocks it picks from.
+        pick_from = set(symbols)
+        armed_too: dict[str, str] = {}
+        if self.rule is not None and isinstance(settings.get("armed_too"), dict):
+            armed_too = {str(k): str(v or "") for k, v in settings["armed_too"].items()}
+            symbols = [*symbols, *(s for s in armed_too if s not in pick_from)]
+            self._want = len(symbols)
         # Today, replayed during the session, ends at the last minute closed now (session_cut).
         self._loaded_at = dt.datetime.now(IST)
         self.index_frame = None
@@ -2239,10 +2265,11 @@ class ReplaySession:
             days = all_days
         self.days = days
         if self.rule is not None and resume is None:
-            pick = {**self.rule.as_dict(), "universe": len(frames), "picks": {}}
+            pick_from &= set(frames)
+            pick = {**self.rule.as_dict(), "universe": len(pick_from), "picks": {}}
             # Kept so a run cut short (a deploy, Stop) can be resumed: the stocks it picks from, and for the auto-arm
             # replay the Most active hits it read before the run (they may not be readable again later).
-            pick["universe_symbols"] = list(frames)
+            pick["universe_symbols"] = [s for s in frames if s in pick_from]
             if getattr(self.rule, "kind", None) == auto_arm.KIND:
                 pick["active_hits"] = {k: [list(h) for h in v] for k, v in getattr(self.rule, "active_hits", {}).items()}
             settings = {**settings, "scalp_pick": pick}
@@ -2372,8 +2399,11 @@ class ReplaySession:
             auto_windows = None
             auto_force: set[str] = set()
             side_now: dict[str, tuple[str, str]] = {}
+            side_from: dict[str, int] = {}
             ready_gate = None
             day_sources: dict[str, str] = {}
+            # The bot's own armed stocks of a pick run; one handed off earlier in the run is no longer on its list.
+            mine = [s for s in armed_too if s in frames and s not in self.handed_off]
             if self.rule is not None:
                 # Pick as the live Scalp page would have at the pick time, then
                 # trade only those stocks from that minute on.
@@ -2387,7 +2417,7 @@ class ReplaySession:
                     if self.rule.kind == auto_arm.KIND and getattr(self.rule, "source", "") in ("ACTIVE", "BOTH"):
                         hits = sorted(self.rule.active_hits.get(day.isoformat(), []), key=lambda h: h[0])
                         got = [f"{sym} {at_} {'↑' if s_ == 'BUY' else '↓'} (Most active)" for at_, sym, s_, _p in hits
-                               if sym in frames]
+                               if sym in frames and sym not in mine]
 
                     def step(at, label=label, got=got):
                         seen = [g for g in got if g.split(" ")[1] <= at]
@@ -2407,7 +2437,15 @@ class ReplaySession:
                 if hasattr(self.rule, "should_stop"):
                     self.rule.should_stop = over.is_set
                 try:
-                    picked = await asyncio.to_thread(picks_for_day, day_frames, day, self.rule)
+                    # The auto-arm leaves a stock already armed alone: it takes none of the day's places (as live).
+                    taken = set(mine) if getattr(self.rule, "kind", None) == auto_arm.KIND else set()
+                    read = {s: f for s, f in day_frames.items() if s in pick_from and s not in taken}
+                    picked = await asyncio.to_thread(picks_for_day, read, day, self.rule)
+                    if mine and not any(p.get("ready_check") for p in picked):
+                        # The Trade list holds so many: with the bot's own on it, the first picks that still fit.
+                        room = max(0, MAX_TRADE_SYMBOLS - len(mine))
+                        new = [p["symbol"] for p in picked if p["symbol"] not in mine][:room]
+                        picked = [p for p in picked if p["symbol"] in mine or p["symbol"] in new]
                 finally:
                     over.set()
                     self.finding = None
@@ -2439,6 +2477,18 @@ class ReplaySession:
                     # Saved-scan backtest: from the minute after the scan read the picked stocks (saved_picks.py).
                     first = min(p["at"] for p in picked)
                     start = dt.time(int(first[:2]), int(first[3:5]))
+                if mine:
+                    # The bot's armed stocks from the open, each pick from its own minute, as on a live day.
+                    timed = [{**p, "at": p.get("at") or self.rule.pick_time.strftime("%H:%M")} for p in picked]
+                    auto_windows = auto_arm.arm_windows(day, timed)
+                    midnight = int(dt.datetime.combine(day, dt.time(0, 0), tzinfo=IST).timestamp())
+                    for name in mine:
+                        if name in side_now:
+                            side_from[name] = auto_windows[name][0][0]
+                        auto_windows[name] = [(midnight, midnight + 86_400)]
+                    day_sources = {**day_sources, **{s: armed_too[s] for s in mine}}
+                    symbols = [*mine, *(s for s in symbols if s not in mine)]
+                    start = SESSION_OPEN
                 if not symbols:
                     self._mark_run(days_done=index + 1)
                     continue
@@ -2477,6 +2527,8 @@ class ReplaySession:
                     ready_enter=bool(getattr(self.rule, "ready_enter", False)),
                     ready_cross=int(getattr(self.rule, "ready_cross", 0) or 0),
                     side_on_arm=side_now if auto_windows is not None else None,
+                    side_from=side_from,
+                    own_qty=set(mine) - {p["symbol"] for p in self.picks.get(day.isoformat(), [])},
                 )
                 if engine.ready_gate is not None:
                     engine.on_ready = lambda name, at, day=day, engine=engine: self._note_ready(
@@ -2604,7 +2656,8 @@ class ReplaySession:
         stock list is the stocks actually picked (not the whole universe)."""
         if self.run_id is None or self.rule is None:
             return
-        picked: list[str] = []
+        # The bot's own armed stocks (armed_part) trade every day, so they are the run's stocks too.
+        picked: list[str] = [s for s in self._settings.get("armed_too") or {} if s in self.universe]
         for day_picks in self.picks.values():
             for p in day_picks:
                 if p["symbol"] not in picked:
