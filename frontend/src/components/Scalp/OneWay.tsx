@@ -11,6 +11,8 @@ import { Pager, usePaged } from "@/components/ui/pagination";
 import { GrowwLink } from "@/components/ui/growwLink";
 import { TickBar, TickCell, TickHead, useTicks } from "@/components/Scalp/TickArm";
 import { GuideBar } from "./GuideBar";
+import { UsReadPanel } from "./UsReadPanel";
+import { smaApi, type UsOneWayLive, type UsOneWayPast } from "@/lib/smaApi";
 import { NewTag } from "@/components/ui/NewTag";
 import { ArmCell, csv, pct, tone } from "./oneSidedParts";
 
@@ -93,10 +95,12 @@ const turnTone = (p: number) => (p <= 20 ? "text-profit" : p >= 35 ? "text-loss"
 /**
  * Stocks whose price keeps going one way (one_way.py): so far today, or all day on past days. Read from the prices in
  * the saved Most active scans. Read-only; Arm only puts a stock on a bot's Trade list.
+ * `us`: the same for US stocks (one_way_us.py), read from Alpaca's 1-minute candles when asked; nothing can be armed.
  */
 export function OneWay({
-  view, days, setDays, dayChoices, armed, arming, onArm, onArmMany, paused,
+  view, days, setDays, dayChoices, armed, arming, onArm, onArmMany: armMany, paused, us = false,
 }: {
+  us?: boolean;
   view: "live" | "past";
   days: number;
   setDays: (d: number) => void;
@@ -108,14 +112,21 @@ export function OneWay({
   paused: boolean;
 }) {
   const past = view === "past";
+  const onArmMany = us ? undefined : armMany;
+  const money = us ? "$" : "₹";
+  const valueOf = (r: Row) => (us ? r.value_m ?? null : r.value_cr);
   const [move, setMove] = useState(DEFAULT_MOVE);
   const [back, setBack] = useState(DEFAULT_BACK);
   const [side, setSide] = useState<Side>("ALL");
   const [maxTurn, setMaxTurn] = useState(100); // live: reversal chance at most, 100 = any
   const [query, setQuery] = useState("");
   const [day, setDay] = useState("");
-  const [liveData, setLiveData] = useState<OneWayLive | null>(null);
-  const [pastData, setPastData] = useState<OneWayPast | null>(null);
+  const [nseLive, setLiveData] = useState<OneWayLive | null>(null);
+  const [nsePast, setPastData] = useState<OneWayPast | null>(null);
+  const [usLive, setUsLive] = useState<UsOneWayLive | null>(null);
+  const [usPast, setUsPast] = useState<UsOneWayPast | null>(null);
+  const liveData = us ? usLive : nseLive;
+  const pastData = us ? usPast : nsePast;
   const [dayList, setDayList] = useState<OneWayPast["days"]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -146,22 +157,41 @@ export function OneWay({
 
   const loadLive = useCallback(async () => {
     try {
-      setLiveData(await api.oneWay({ move: moveQ, back: backQ }));
+      if (us) setUsLive(await smaApi.oneWayUs({ move: moveQ, back: backQ }));
+      else setLiveData(await api.oneWay({ move: moveQ, back: backQ }));
       setError(null);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Could not read today's scans");
     }
-  }, [moveQ, backQ]);
+  }, [us, moveQ, backQ]);
+  const loadUsPast = useCallback(async () => {
+    try {
+      const d = await smaApi.oneWayUsPast({ move: moveQ, back: backQ, day: day || undefined });
+      setUsPast(d);
+      if (!day) setDayList(d.days);
+      setError(null);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Could not read the past days");
+    }
+  }, [moveQ, backQ, day]);
+  const pastRunning = !!usPast?.running;
+  useEffect(() => {
+    if (!ready || !past || !us) return;
+    void loadUsPast();
+    if (!pastRunning) return;
+    const id = setInterval(() => void loadUsPast(), 3_000);
+    return () => clearInterval(id);
+  }, [ready, past, us, loadUsPast, pastRunning]);
   const running = !!liveData?.running;
   useEffect(() => {
     if (!ready || past) return;
     void loadLive();
-    const id = setInterval(() => void loadLive(), running ? 5_000 : POLL_MS);
+    const id = setInterval(() => void loadLive(), running ? (us ? 3_000 : 5_000) : POLL_MS);
     return () => clearInterval(id);
-  }, [ready, past, loadLive, running]);
+  }, [ready, past, us, loadLive, running]);
 
   useEffect(() => {
-    if (!ready || !past) return;
+    if (!ready || !past || us) return;
     let live = true;
     setBusy(true);
     api
@@ -177,7 +207,7 @@ export function OneWay({
     return () => {
       live = false;
     };
-  }, [ready, past, days, moveQ, backQ, day]);
+  }, [ready, past, us, days, moveQ, backQ, day]);
 
   const scanNow = async () => {
     setBusy(true);
@@ -194,9 +224,9 @@ export function OneWay({
   const all: Row[] | undefined = past ? pastData?.rows : liveData?.rows;
   const ticks = useTicks();
   const filtered = useMemo(
-    () => (all ?? []).filter((r) => (side === "ALL" || r.side === side) && (past || maxTurn >= 100 || (r.turn_pct != null && r.turn_pct <= maxTurn)) && matchesText(query, r.symbol) && ticks.shows(r.symbol)),
+    () => (all ?? []).filter((r) => (side === "ALL" || r.side === side) && (past || us || maxTurn >= 100 || (r.turn_pct != null && r.turn_pct <= maxTurn)) && matchesText(query, r.symbol) && ticks.shows(r.symbol)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [all, side, query, past, maxTurn, ticks.only, ticks.ticked]
+    [all, side, query, past, us, maxTurn, ticks.only, ticks.ticked]
   );
   const { sorted: rows, sort, onSort } = useSort<Row, Key>(filtered, (r, k) => {
     switch (k) {
@@ -208,7 +238,7 @@ export function OneWay({
       case "share": return r.back_share;
       case "first": return r.first_price;
       case "last": return r.last_price;
-      case "value": return r.value_cr;
+      case "value": return valueOf(r);
       case "rvol": return r.rvol;
       case "turn": return r.turn_pct ?? null;
       case "next": return r.next_day_pct ?? null;
@@ -219,9 +249,9 @@ export function OneWay({
 
   const download = () =>
     csv(
-      `one-way-${past ? day || `last-${days}-days` : liveData?.day ?? "today"}.csv`,
-      ["day", "symbol", "direction", "move_pct", "biggest_move_back_pct", "share_of_move_given_back_pct", "back_at", "from", "to", "first_price", "last_price", "money_cr", "vol_vs_usual", "next_day", "next_day_pct_same_way", "reversal_chance_pct"],
-      rows.map((r) => [r.day ?? liveData?.day, r.symbol, r.side, r.move_pct, r.back_pct, r.back_share, r.back_at, r.from_at, r.to_at, r.first_price, r.last_price, r.value_cr, r.rvol, r.next_day, r.next_day_pct, r.turn_pct])
+      `one-way-${us ? "us-" : ""}${past ? day || (us ? "past-days" : `last-${days}-days`) : liveData?.day ?? "today"}.csv`,
+      ["day", "symbol", "direction", "move_pct", "biggest_move_back_pct", "share_of_move_given_back_pct", "back_at", "from", "to", "first_price", "last_price", us ? "money_usd_million" : "money_cr", "vol_vs_usual", "next_day", "next_day_pct_same_way", "reversal_chance_pct"],
+      rows.map((r) => [r.day ?? liveData?.day, r.symbol, r.side, r.move_pct, r.back_pct, r.back_share, r.back_at, r.from_at, r.to_at, r.first_price, r.last_price, valueOf(r), r.rvol, r.next_day, r.next_day_pct, r.turn_pct])
     );
 
   return (
@@ -232,18 +262,32 @@ export function OneWay({
         lead={
           past
             ? "Stocks whose price kept going up, or kept going down, for the whole day without turning back far."
-            : "Stocks whose price has only gone one way so far today. A stock can still turn later, so look at the reversal chance."
+            : "Stocks whose price has only gone one way so far today. A stock can still turn later" + (us ? "." : ", so look at the reversal chance.")
         }
       >
         A stock is listed when the price moved at least the % you set from the day&apos;s first scan to its last, and its biggest
         move back on the way was no more than the share you allow. Example: ₹100 to ₹104 with a worst dip of ₹1 is a 4% move with
-        25% given back. Prices come from the saved Most active scans, about one every 5 minutes, so a quick spike between two
+        25% given back.{" "}
+        {us ? (
+          <>
+            US prices come from Alpaca&apos;s 1-minute candles, one price every 5 minutes from the open, so a quick spike inside 5
+            minutes is not seen. Past days lists finished New York days; next day is the move from this day&apos;s close to the next
+            trading day&apos;s, + = it kept going the same way. The &quot;how many candles to wait&quot; table and the reversal chance were
+            measured on NSE stocks, so they are not shown here. US stocks cannot be armed on a bot.
+          </>
+        ) : (
+          <>
+        Prices come from the saved Most active scans, about one every 5 minutes, so a quick spike between two
         scans is not seen, and the first price is the first scan&apos;s, not the exact open. Past days lists only days scanned from
         the open to the close; holidays are left out. Next day is the move from this day&apos;s last scan to the next trading
         day&apos;s, + = it kept going the same way. Arm puts a stock on a bot&apos;s Trade list; it orders only on that bot&apos;s signal.
+          </>
+        )}
       </Explain>
 
-      {!past && liveData?.wait ? <WaitTable wait={liveData.wait} now={liveData.market_open ? liveData.to_at : null} /> : null}
+      {us ? <UsReadPanel kind={view} state={past ? usPast : usLive} paused={paused} reload={past ? loadUsPast : loadLive} /> : null}
+
+      {!past && !us && nseLive?.wait ? <WaitTable wait={nseLive.wait} now={nseLive.market_open ? nseLive.to_at : null} /> : null}
       <FilterRow status={null}>
         <SelectFilter
           label="Direction"
@@ -258,7 +302,7 @@ export function OneWay({
         />
         <NumberFilter label="Moved at least" value={move} onChange={setMove} suffix="%" step={0.5} min={0.1} max={20} className="w-36" />
         <NumberFilter label="Gave back at most (of move)" value={back} onChange={setBack} suffix="%" step={5} min={0} max={100} className="w-44" />
-        {past ? (
+        {past && !us ? (
           <SelectFilter
             label="Days"
             value={String(days)}
@@ -270,7 +314,7 @@ export function OneWay({
             className="w-40"
           />
         ) : null}
-        {!past ? (
+        {!past && !us ? (
           <NumberFilter label="Reversal chance at most (100 = any)" value={maxTurn} onChange={(v) => setMaxTurn(Math.max(0, Math.min(100, Math.round(v))))} suffix="%" step={5} min={0} max={100} className="w-56" />
         ) : null}
         <TextFilter value={query} onChange={setQuery} />
@@ -300,20 +344,20 @@ export function OneWay({
             : past
               ? `${filtered.length} shown of ${all.length} (${ups} up, ${all.length - ups} down)`
               : liveData?.stocks
-                ? `Today ${liveData.from_at} to ${liveData.to_at}: ${all.length} of ${liveData.stocks} stocks have gone one way (${ups} up, ${all.length - ups} down)`
+                ? `${us ? `US session of ${liveData.day},` : "Today"} ${liveData.from_at} to ${liveData.to_at}: ${all.length} of ${liveData.stocks} stocks have gone one way (${ups} up, ${all.length - ups} down)`
                 : null}
         </span>
-        {!past && liveData?.auto ? (
-          <span className="text-slate-500">· auto scan {liveData.auto.on ? `every ${liveData.auto.every_min} min` : "off"} (Most active tab)</span>
+        {!past && !us && nseLive?.auto ? (
+          <span className="text-slate-500">· auto scan {nseLive.auto.on ? `every ${nseLive.auto.every_min} min` : "off"} (Most active tab)</span>
         ) : null}
         {past && busy ? <Loader2 size={14} className="animate-spin" aria-label="Reading the saved scans" /> : null}
         <span className="ml-auto inline-flex gap-2">
-          {!past ? (
+          {!past && !us ? (
             <button
               type="button"
               onClick={() => void scanNow()}
-              disabled={busy || running || paused || liveData?.connected === false}
-              title={paused ? "Scans are paused at the top of the page" : liveData?.connected === false ? "Log in to Groww first (Settings → Broker keys)" : undefined}
+              disabled={busy || running || paused || nseLive?.connected === false}
+              title={paused ? "Scans are paused at the top of the page" : nseLive?.connected === false ? "Log in to Groww first (Settings → Broker keys)" : undefined}
               className="inline-flex min-h-9 items-center gap-1.5 rounded-md px-3 text-xs font-semibold text-slate-200 ring-1 ring-inset ring-slate-700 hover:bg-white/5 disabled:opacity-50"
             >
               {busy || running ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />} Scan now
@@ -349,7 +393,7 @@ export function OneWay({
       ) : null}
       {rows.length === 0 ? (
         <p className="py-4 text-center text-xs text-slate-500">
-          {!all || (past && busy) ? "Reading the saved scans…" : "No stock matches. Try a smaller move, or allow more to be given back."}
+          {!all || (past && busy) ? "Reading the prices…" : us && (past ? pastRunning : running) ? "Reading US prices…" : us && !(past ? usPast : usLive)?.as_of ? (past ? "Press Read the days to see past one-way days." : "Nothing read yet.") : "No stock matches. Try a smaller move, or allow more to be given back."}
         </p>
       ) : (
         <div className="overflow-x-auto" ref={paged.anchor}>
@@ -363,18 +407,18 @@ export function OneWay({
                 <SortTh label="Stock" k="symbol" sort={sort} onSort={onSort} text />
                 <SortTh label="Direction" k="side" sort={sort} onSort={onSort} text />
                 <th className="pb-2 text-left font-medium">Price line</th>
-                <SortTh label="Move" k="move" sort={sort} onSort={onSort} num title="From the first scan's price to the last scan's" />
+                <SortTh label="Move" k="move" sort={sort} onSort={onSort} num title={us ? "From the open to the last price" : "From the first scan's price to the last scan's"} />
                 <SortTh label="Biggest move back" k="back" sort={sort} onSort={onSort} num title="The furthest the price turned back from its best so far, % of the first price" />
                 <SortTh label="Given back" k="share" sort={sort} onSort={onSort} num title="The biggest move back as a share of the whole move: smaller = cleaner" />
-                {!past ? (
+                {!past && !us ? (
                   <SortTh label="Reversal chance" k="turn" sort={sort} onSort={onSort} num title="How often stocks like this one, at this time, lost half of their move before 15:15 on past days: smaller = safer" />
                 ) : null}
                 <SortTh label="First price" k="first" sort={sort} onSort={onSort} num />
                 <SortTh label={past ? "Last price" : "Price now"} k="last" sort={sort} onSort={onSort} num />
-                <SortTh label="Money ₹ cr" k="value" sort={sort} onSort={onSort} num />
-                <SortTh label="Vol vs usual" k="rvol" sort={sort} onSort={onSort} num />
-                {past ? <SortTh label="Next day" k="next" sort={sort} onSort={onSort} num title="+ = kept going the same way by the next trading day's last scan" /> : null}
-                <th className="px-1 pb-2 text-right font-medium">Arm</th>
+                <SortTh label={us ? "Money $ M" : "Money ₹ cr"} k="value" sort={sort} onSort={onSort} num />
+                {us && past ? null : <SortTh label="Vol vs usual" k="rvol" sort={sort} onSort={onSort} num />}
+                {past ? <SortTh label="Next day" k="next" sort={sort} onSort={onSort} num title="+ = kept going the same way by the end of the next trading day" /> : null}
+                {us ? null : <th className="px-1 pb-2 text-right font-medium">Arm</th>}
               </tr>
             </thead>
             <tbody>
@@ -383,7 +427,7 @@ export function OneWay({
                   {onArmMany ? <TickCell ticks={ticks} symbol={r.symbol} /> : null}
                   {past ? <td className="py-1.5 text-slate-400">{r.day}</td> : null}
                   <td className="py-1.5 font-semibold text-slate-100">
-                    <GrowwLink symbol={r.symbol} />
+                    {us ? r.symbol : <GrowwLink symbol={r.symbol} />}
                   </td>
                   <td className={clsx("py-1.5 font-semibold", r.side === "UP" ? "text-profit" : "text-loss")}>{r.side === "UP" ? "Up ↑" : "Down ↓"}</td>
                   <td className="py-1">
@@ -394,21 +438,21 @@ export function OneWay({
                     {r.back_pct.toFixed(2)}%{r.back_at ? <span className="ml-1 text-[11px] text-slate-500">{r.back_at}</span> : null}
                   </td>
                   <td className="py-1.5 text-right tabular-nums">{r.back_share.toFixed(0)}%</td>
-                  {!past ? (
+                  {!past && !us ? (
                     <td className={clsx("py-1.5 text-right font-semibold tabular-nums", r.turn_pct == null ? "text-slate-500" : turnTone(r.turn_pct))} title={r.turn_pct == null ? "Known from 09:30 to 14:50, when the scans began near the open" : undefined}>
                       {r.turn_pct == null ? "—" : `${r.turn_pct}%`}
                     </td>
                   ) : null}
-                  <td className="py-1.5 text-right tabular-nums" title={`At ${r.from_at}`}>{r.first_price.toFixed(2)}</td>
-                  <td className="py-1.5 text-right tabular-nums" title={`At ${r.to_at}`}>{r.last_price.toFixed(2)}</td>
-                  <td className="py-1.5 text-right tabular-nums">{r.value_cr == null ? "—" : r.value_cr.toFixed(1)}</td>
-                  <td className="py-1.5 text-right tabular-nums">{r.rvol == null ? "—" : `${r.rvol.toFixed(1)}×`}</td>
+                  <td className="py-1.5 text-right tabular-nums" title={`At ${r.from_at}`}>{us ? money : ""}{r.first_price.toFixed(2)}</td>
+                  <td className="py-1.5 text-right tabular-nums" title={`At ${r.to_at}`}>{us ? money : ""}{r.last_price.toFixed(2)}</td>
+                  <td className="py-1.5 text-right tabular-nums">{valueOf(r)?.toFixed(1) ?? "—"}</td>
+                  {us && past ? null : <td className="py-1.5 text-right tabular-nums">{r.rvol == null ? "—" : `${r.rvol.toFixed(1)}×`}</td>}
                   {past ? (
-                    <td className={clsx("py-1.5 text-right tabular-nums", tone(r.next_day_pct))} title={r.next_day ? `Last scan of ${r.next_day}` : "The next trading day was not scanned from open to close"}>
+                    <td className={clsx("py-1.5 text-right tabular-nums", tone(r.next_day_pct))} title={r.next_day ? us ? `Close of ${r.next_day}` : `Last scan of ${r.next_day}` : us ? "The next trading day was not read, or the stock split" : "The next trading day was not scanned from open to close"}>
                       {pct(r.next_day_pct)}
                     </td>
                   ) : null}
-                  <ArmCell symbol={r.symbol} armedOn={armed.get(r.symbol.toUpperCase()) ?? []} arming={arming === r.symbol} onArm={() => onArm(r.symbol)} />
+                  {us ? null : <ArmCell symbol={r.symbol} armedOn={armed.get(r.symbol.toUpperCase()) ?? []} arming={arming === r.symbol} onArm={() => onArm(r.symbol)} />}
                 </tr>
               ))}
             </tbody>

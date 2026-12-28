@@ -21,6 +21,7 @@ import { TickBar, TickCell, TickHead, useTicks } from "@/components/Scalp/TickAr
 import { ageText, rankTrends, trendRead, type RankedTrend, type TrendRead } from "@/lib/trendRank";
 import { CANDLE_KIND_OPTIONS, SCORE_OPTIONS, TREND_DIRS, TREND_KINDS, asCandleKind, candleWords, CPR_NARROW, CPR_WIDE, DAY_LEVEL_OPTIONS, STACK3_OPTIONS, VS_INDEX_OPTIONS, chopPasses, colourRead, crossRulesFor, modeWords, trendKindsFor, inPriceRange, isCrossRule, isStrong, type CrossRule, type DayLevelFilter, type ScoreFilter, type Stack3Filter, type VsIndexFilter } from "@/lib/chopFilter";
 import { GuideBar } from "./GuideBar";
+import { US_EVERY, US_LISTS, parseTickers } from "@/lib/usStocks";
 import { NewTag } from "@/components/ui/NewTag";
 import { api, type ActiveStock } from "@/lib/api";
 
@@ -60,20 +61,12 @@ type Props = {
 
 /** The US card's own choices, kept per browser. */
 const US_STORE = "scalp.trend.us.v1";
-const US_LISTS: readonly [UsScanList, string][] = [
-  ["sp100", "S&P 100 (large US stocks)"],
-  ["funds", "Index funds (SPY, QQQ, DIA, IWM)"],
-  ["desk", "US desk's stocks"],
-];
-const US_EVERY = [0, 5, 10, 15, 30] as const;
 /** The New York open (09:30) of the day holding `ts`, as an epoch second. */
 function nyOpenOf(ts: number): number {
   const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(new Date(ts * 1000));
   const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0) % 24;
   return ts - (get("hour") * 3600 + get("minute") * 60 + get("second")) + 9.5 * 3600;
 }
-const parseTickers = (text: string) =>
-  Array.from(new Set(text.toUpperCase().split(/[\s,;]+/).map((x) => x.trim()).filter((x) => /^[A-Z][A-Z0-9.\-]{0,9}$/.test(x))));
 
 const fmtGap = (v: number | null | undefined) => (v == null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`);
 

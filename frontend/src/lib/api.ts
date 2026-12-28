@@ -2280,6 +2280,8 @@ export type OneWayRow = {
   first_price: number;
   last_price: number;
   value_cr: number | null;
+  /** US stocks: money traded that day, $ million. */
+  value_m?: number | null;
   rvol: number | null;
   path: number[];
   /** Live only: how likely (%) it loses half of its move before 15:15, from past days; null when not known. */
