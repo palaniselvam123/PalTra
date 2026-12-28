@@ -2958,6 +2958,16 @@ spinning top), body and range) / Matched / Call columns
   hours left, right on the unseen half of the days; None before 09:30, after 14:50 or when the scans began late). A reversal =
   half of the move since the open lost. The tab shows the table (`OneWay.WaitTable`), a "Reversal chance" column and a
   "Reversal chance at most" filter. The numbers are constants: measure again on newer days now and then.
+- `backend/one_way_us.py` – **Price moves one way, US stocks** (read-only; the One-sided tab's Market switch, `OneWay.tsx` `us`,
+  `components/Scalp/UsReadPanel.tsx`; no order, no alert, nothing can be armed): the same rule (`one_way.read`, limits) on
+  Alpaca's 1-minute candles (`us_tape.reader`, day cache): the open, then every 5-minute close (`by_day`), New York's
+  session, holidays and early closes. No saved US scans exist, so a `Pass` (`main.us_one_way` live / past, one at a time each,
+  `PARALLEL` 3, stops when its first `FAIL_LIMIT` stocks fail, stopped by Pause scans and `POST /api/scan-stop/onewayus` /
+  `onewayuspast`) reads the stocks once and keeps the prices in memory; the filters answer from them. `live` = the session now
+  (before the open or on a holiday the last one), with volume vs usual by that minute; `past` = the last `days` (at most
+  `MAX_DAYS` 30) finished sessions with the move to the next trading day's close (an overnight jump of `SPLIT_JUMP` 40 % reads
+  as a split, unknown). Times out are IST. The wait table and reversal chance are NSE measurements, not shown.
+  `POST /api/one-way/us/start` {kind, lists, symbols, days} (409 without the Alpaca key), `GET /api/one-way/us[/past]`.
 - `backend/trend_life.py`, `backend/trend_life_model.json` – **Hold chance** (Trend quality's "Holds 1 hour" column and "Will the
   trend last?" filter, NSE card and saved scans; display only: nothing in the strategy, an alert, auto-arm, Scan & arm or a
   backtest reads it; owner's case: 7 of 7 stocks whose trend changed at once). A logistic regression (numpy only, `fit` /

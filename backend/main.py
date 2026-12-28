@@ -103,6 +103,7 @@ import chop_auto
 import chop_scan
 import session_clock
 import us_tape
+import one_way_us
 import cross_scan
 import high52
 import morning_scan
@@ -234,6 +235,8 @@ cross_scanner = CrossScanner()
 chop_scanner = ChopScanner()
 # The Trend quality card's US twin (read-only; New York session, Alpaca prices, SPY as the market). No alert, no arm.
 us_chop_scanner = ChopScanner(session=session_clock.US, index_symbol="SPY")
+# One-sided tab, US stocks: the price moves one way, live and past days (one_way_us.py; read-only).
+us_one_way = {kind: one_way_us.Pass(kind, lambda *a: us_tape.reader.tape(*a)) for kind in ("live", "past")}
 # The Scalp page's 09:30 Morning tab: five opening checks per stock (morning_scan.py).
 morning_scanner = morning_scan.MorningScanner()
 first_candle_scanner = first_candles.FirstCandleScanner()
@@ -671,7 +674,7 @@ def _boot_backtest_server() -> asyncio.Task:
         logging.getLogger("sma.backtest").exception("boot note not written")
     # A scan pass (on demand, its own Groww login) keeps the machine awake like a playing replay.
     backtest_server.add_busy_check(
-        lambda: any(s.snapshot().get("running") for s in (cross_scanner, chop_scanner, us_chop_scanner, morning_scanner, high52_scanner, carry_scanner, turn_scanner, first_candle_scanner))
+        lambda: any(s.snapshot().get("running") for s in (cross_scanner, chop_scanner, us_chop_scanner, morning_scanner, high52_scanner, carry_scanner, turn_scanner, first_candle_scanner, *us_one_way.values()))
     )
     backtest_server.add_busy_check(lambda: scan_arm_runner.busy)
     backtest_server.add_busy_check(lambda: regime_study.study().running)
@@ -6129,6 +6132,8 @@ async def scans_pause(body: ScanPause):
         cross_scanner.stop("Stopped: scans are paused.")
         chop_scanner.stop("Stopped: scans are paused.")
         us_chop_scanner.stop("Stopped: scans are paused.")
+        for one_way_pass in us_one_way.values():
+            one_way_pass.stop("Stopped: scans are paused.")
         morning_scanner.stop("Stopped: scans are paused.")
         high52_scanner.stop("Stopped: scans are paused.")
         carry_scanner.stop("Stopped: scans are paused.")
@@ -6146,6 +6151,8 @@ async def scan_stop(kind: str):
         "cross": cross_scanner,
         "chop": chop_scanner,
         "chopus": us_chop_scanner,
+        "onewayus": us_one_way["live"],
+        "onewayuspast": us_one_way["past"],
         "morning": morning_scanner,
         "high52": high52_scanner,
         "carry": carry_scanner,
@@ -6519,6 +6526,54 @@ async def us_chop_scan_status():
         "feed_note": us_tape.reader.note(),
         "feed": us_tape.reader.current_feed(),
     }
+
+
+class UsOneWayStart(BaseModel):
+    """Read US prices for "Price moves one way" (one_way_us.py): the current session, or the last `days` finished ones."""
+
+    kind: Literal["live", "past"] = "live"
+    lists: list[Literal["sp100", "funds", "desk"]] = Field(default_factory=list)
+    symbols: list[str] = Field(default_factory=list, max_length=us_tape.MAX_STOCKS)
+    days: int = Field(default=10, ge=1, le=one_way_us.MAX_DAYS)
+
+
+async def _us_one_way_extra(kind: str) -> dict:
+    from app.services import us_market
+
+    return {**us_one_way[kind].snapshot(), "paused": _scans_paused, "us_market": us_market.status(),
+            "market_open": us_market.is_open(), "feed_note": us_tape.reader.note()}
+
+
+@app.post("/api/one-way/us/start")
+async def us_one_way_start(body: UsOneWayStart):
+    """Read-only: Alpaca's 1-minute candles, no order, nothing armed. Poll GET /api/one-way/us[/past]."""
+    _refuse_when_paused()
+    names = us_tape.universe(body.lists, body.symbols, await _us_desk_symbols() if "desk" in body.lists else None)
+    if not names:
+        raise HTTPException(400, "Pick a US stock list or type some tickers (for example AAPL, MSFT).")
+    try:
+        await us_tape.reader.client()  # no key: say so at once, not once per stock
+    except us_tape.NoKey as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return us_one_way[body.kind].start(names, body.days)
+
+
+@app.get("/api/one-way/us")
+async def us_one_way_live(min_move: float = Query(1.5, ge=0.1, le=20), max_back: float = Query(33, ge=0, le=100)):
+    """US stocks whose price has gone one way so far in the session last read."""
+    return {**await asyncio.to_thread(one_way_us.live, us_one_way["live"].result, min_move, max_back),
+            **await _us_one_way_extra("live")}
+
+
+@app.get("/api/one-way/us/past")
+async def us_one_way_past(
+    min_move: float = Query(1.5, ge=0.1, le=20),
+    max_back: float = Query(33, ge=0, le=100),
+    day: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+):
+    """US stocks whose price went one way all day on the past days last read, and the next trading day."""
+    return {**await asyncio.to_thread(one_way_us.past, us_one_way["past"].result, min_move, max_back, day),
+            **await _us_one_way_extra("past")}
 
 
 @app.get("/api/chop-scan")

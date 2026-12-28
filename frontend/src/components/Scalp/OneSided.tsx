@@ -76,6 +76,7 @@ function KindChip({ kind, label }: { kind: OneSidedKind; label: string }) {
  */
 export function OneSided({ armed, arming, onArm, onArmMany, paused = false }: Props) {
   const [what, setWhat] = useState<What>("price");
+  const [us, setUs] = useState(false); // "Price moves one way" on US stocks (waiting orders are NSE only)
   const [view, setView] = useState<View>("live");
   const [heavy, setHeavy] = useState(90);
   const [near, setNear] = useState(2);
@@ -89,6 +90,7 @@ export function OneSided({ armed, arming, onArm, onArmMany, paused = false }: Pr
     try {
       const saved = JSON.parse(localStorage.getItem(STORE) || "null");
       if (saved?.what === "orders") setWhat("orders");
+      setUs(saved?.us === true);
       if (saved?.view === "live" || saved?.view === "past") setView(saved.view);
       if (typeof saved?.heavy === "number") setHeavy(saved.heavy);
       if (typeof saved?.near === "number") setNear(saved.near);
@@ -99,11 +101,11 @@ export function OneSided({ armed, arming, onArm, onArmMany, paused = false }: Pr
   }, []);
   useEffect(() => {
     try {
-      localStorage.setItem(STORE, JSON.stringify({ what, view, heavy, near, days }));
+      localStorage.setItem(STORE, JSON.stringify({ what, us, view, heavy, near, days }));
     } catch {
       /* private mode */
     }
-  }, [what, view, heavy, near, days]);
+  }, [what, us, view, heavy, near, days]);
 
   const heavyQ = Math.max(55, Math.min(100, heavy || 90));
   const nearQ = Math.max(0.1, Math.min(20, near || 2));
@@ -155,9 +157,29 @@ export function OneSided({ armed, arming, onArm, onArmMany, paused = false }: Pr
             {label}
           </button>
         ))}
+        {what === "price" ? (
+          <span className="ml-2 inline-flex flex-wrap items-center gap-2" role="group" aria-label="Market to read">
+            <span className="text-xs text-slate-400">Market</span>
+            {[false, true].map((m) => (
+              <button
+                key={String(m)}
+                type="button"
+                aria-pressed={us === m}
+                onClick={() => setUs(m)}
+                className={clsx(
+                  "min-h-9 rounded-md px-3 text-xs font-semibold ring-1 ring-inset",
+                  us === m ? "bg-accentSky text-on-accent ring-accentSky" : "text-slate-300 ring-slate-600 hover:bg-white/5"
+                )}
+              >
+                {m ? "US stocks" : "NSE stocks"}
+              </button>
+            ))}
+            <NewTag id="one-way-us" />
+          </span>
+        ) : null}
       </div>
       {what === "price" ? (
-        <OneWay view={view} days={days} setDays={setDays} dayChoices={DAY_CHOICES} armed={armed} arming={arming} onArm={onArm} onArmMany={onArmMany} paused={paused} />
+        <OneWay key={us ? "us" : "nse"} us={us} view={view} days={days} setDays={setDays} dayChoices={DAY_CHOICES} armed={armed} arming={arming} onArm={onArm} onArmMany={onArmMany} paused={paused} />
       ) : (
         <>
       <GuideBar lesson="buyers-sellers" terms={["one_sided", "circuit", "orders_waiting", "arm"]} className="mb-2" />

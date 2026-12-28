@@ -10,6 +10,7 @@ import type { CandleNote } from "@/lib/candleNotes";
 import { runOnBasis, tradeBeforeCharges } from "./pnlBasis";
 import { onSignedOut } from "./session";
 import type { TrendRead } from "./trendReads";
+import type { OneWayLive, OneWayPast } from "./api";
 
 function resolveSmaApi(): string {
   const fromEnv = process.env.NEXT_PUBLIC_SMA_API_URL;
@@ -952,6 +953,25 @@ export type UsChopScan = ChopScan & {
   /** The feed the saved Alpaca key reads: "sip" = whole-market volume, "iex" = IEX only, null = not asked yet. */
   feed?: "sip" | "iex" | null;
 };
+
+/** Where a US "Price moves one way" read stands (one_way_us.Pass.snapshot; GET /api/one-way/us[/past]). */
+export type UsOneWayPass = {
+  running: boolean;
+  done: number;
+  total: number;
+  error: string | null;
+  /** Why the last read was stopped, when it was. */
+  stopped: string | null;
+  as_of: string | null;
+  asked: number;
+  failed: number;
+  paused: boolean;
+  market_open: boolean;
+  us_market: NonNullable<UsChopScan["us_market"]>;
+  feed_note: string;
+};
+export type UsOneWayLive = UsOneWayPass & Pick<OneWayLive, "rows" | "stocks" | "from_at" | "to_at" | "note" | "late_start"> & { day: string | null };
+export type UsOneWayPast = UsOneWayPass & OneWayPast;
 
 /** One minute of a desk's open P&L (the Stocks bar's "Open" figure), from the open P&L log. */
 /** What makes a candle up / down (backend nth_candle.DIR_RULES): its colour, its close vs the previous close, or both. */
@@ -4506,6 +4526,13 @@ export const smaApi = {
       false
     ),
   chopScanUs: () => request<UsChopScan>("/api/chop-scan/us", undefined, undefined, false),
+  /** "Price moves one way" for US stocks (read-only; Alpaca's 1-minute candles): read the session, or past days. */
+  oneWayUsStart: (body: { kind: "live" | "past"; lists: UsScanList[]; symbols: string[]; days: number }) =>
+    request<UsOneWayPass>("/api/one-way/us/start", { method: "POST", body: JSON.stringify(body) }, 20000, false),
+  oneWayUs: (q: { move: number; back: number }) =>
+    request<UsOneWayLive>(`/api/one-way/us?min_move=${q.move}&max_back=${q.back}`, undefined, 20000, false),
+  oneWayUsPast: (q: { move: number; back: number; day?: string }) =>
+    request<UsOneWayPast>(`/api/one-way/us/past?min_move=${q.move}&max_back=${q.back}${q.day ? `&day=${q.day}` : ""}`, undefined, 20000, false),
   /** Start the 09:30 morning checklist (read-only; candles only). Returns at once; poll `morningScan`. */
   morningScanStart: (symbols: string[], force = false) =>
     request<MorningScan>("/api/morning-scan/start", { method: "POST", body: JSON.stringify({ symbols, force }) }, 20000, false),
@@ -4529,7 +4556,7 @@ export const smaApi = {
   botScanSettings: (patch: Partial<BotScanSettings>) =>
     request<BotScan>("/api/bot-scan/settings", { method: "PUT", body: JSON.stringify(patch) }, undefined, false),
   /** Stop one running Scalp scan; the last finished rows stay (backend main.scan_stop). */
-  scanStop: (kind: "cross" | "chop" | "chopus" | "morning" | "high52" | "carry" | "turn" | "first") =>
+  scanStop: (kind: "cross" | "chop" | "chopus" | "onewayus" | "onewayuspast" | "morning" | "high52" | "carry" | "turn" | "first") =>
     request<{ stopped: boolean; running: boolean }>(`/api/scan-stop/${kind}`, { method: "POST" }, 20000, false),
   /** Start the 52-week high scan (read-only; Groww daily candles). Returns at once; poll `high52Scan`. */
   high52ScanStart: (symbols: string[], force = false) =>
