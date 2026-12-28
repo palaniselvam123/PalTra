@@ -48,7 +48,7 @@ const TERM = "/terminal/";
 const S = (anchor: string) => `/settings/#${anchor}`;
 
 export const FEATURES: Feature[] = [
-  { id: "arm-order", area: "trend", added: "2026-12-28", href: "/scalp/#alerts", where: "Scalp → Alerts → Auto-arm at most … (live), and Scalp → Backtest → Auto-arm replay → Picking rules → Pick first (backtests)", title: "Choose who gets picked first: strongest or A to Z",
+  { id: "arm-order", area: "trend", added: "2026-12-28", pr: 736, href: "/scalp/#alerts", where: "Scalp → Alerts → Auto-arm at most … (live), and Scalp → Backtest → Auto-arm replay → Picking rules → Pick first (backtests)", title: "Choose who gets picked first: strongest or A to Z",
     purpose: "When more stocks pass a scan than your limit a day allows, you choose who gets the places: the strongest first (the biggest buyers / sellers share, or the most trend checks passed), or A to Z by name. One choice for the live auto-arm on the Alerts tab; the backtest form starts from it and can be changed for one run. Each run shows which one it used." },
   { id: "bt-missing-stocks", area: "terminal", added: "2026-12-28", pr: 735, href: TERM, where: "Terminal → Backtests → a run → the amber line on top", title: "Backtests no longer run with most of the stocks missing",
     purpose: "When Groww refused to send candles, a backtest quietly dropped those stocks for every day and still showed a normal-looking result: one run played with 24 of 140 stocks. Now it asks more slowly and asks again when Groww refuses. If more than 1 in 10 stocks still cannot be read, a backtest that picks its own stocks stops and says why. A run that missed some says how many and which, older auto-arm runs included." },
