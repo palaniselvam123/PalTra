@@ -1,6 +1,7 @@
 "use client";
 
 import DayCapTick from "@/components/Terminal/DayCapTick";
+import WithArmedTick from "@/components/Scalp/WithArmedTick";
 import PriceBasisPick from "@/components/Terminal/PriceBasisPick";
 import { priceBasis } from "@/lib/priceBasis";
 import Link from "next/link";
@@ -52,6 +53,7 @@ export function ActivePickBacktest({ armed }: { armed: Map<string, string[]> }) 
   const [bot, setBot] = useState(1);
   const [playHandoffs, setPlayHandoffs] = useState(true);
   const [dayCap, setDayCap] = useState(true);
+  const [withArmed, setWithArmed] = useState(true);
   const [price, setPrice] = usePriceRange("sma.activepick.price");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
@@ -76,6 +78,7 @@ export function ActivePickBacktest({ armed }: { armed: Map<string, string[]> }) 
         bot,
         play_handoffs: playHandoffs,
         day_cap: dayCap,
+        with_armed: withArmed,
         price_basis: priceBasis(),
         price_min: price[0],
         price_max: price[1],
@@ -211,6 +214,7 @@ export function ActivePickBacktest({ armed }: { armed: Map<string, string[]> }) 
           <input type="checkbox" checked={playHandoffs} onChange={(e) => setPlayHandoffs(e.target.checked)} className="accent-violet-400" />
           Play hand-offs (Bot 2 / Bot 3)
         </label>
+        <WithArmedTick bot={bot} on={withArmed} onChange={setWithArmed} />
         <DayCapTick on={dayCap} onChange={setDayCap} />
         <PriceBasisPick />
         <button
@@ -244,6 +248,7 @@ export function ActivePickBacktest({ armed }: { armed: Map<string, string[]> }) 
         bot={bot}
         playHandoffs={playHandoffs}
         dayCap={dayCap}
+        withArmed={withArmed}
         active={{ rank, bias, min_value_cr: minValue }}
         price={price}
       />

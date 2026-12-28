@@ -207,6 +207,7 @@ class AutoSettings:
     lists: list = field(default_factory=lambda: ["fno"])
     #: Play the bot's hand-offs to Bot 2 / Bot 3 inside the run (handoff_chain.py), like the replay bar.
     play_handoffs: bool = True
+    with_armed: bool = False  # also trade the stocks on the bot's Trade list (replay.armed_part)
     price_min: float = 0.0  # last price (LTP) range in ₹ at the pick time, 0 = no bound
     price_max: float = 0.0
     last_day: str | None = None
@@ -266,6 +267,7 @@ def load() -> AutoSettings:
     s.lists = [str(x) for x in (s.lists or ["fno"])] or ["fno"]
     s.on = bool(s.on)
     s.play_handoffs = bool(s.play_handoffs)
+    s.with_armed = bool(s.with_armed)
     s.price_min, s.price_max = price_range(s.price_min, s.price_max)
     return s
 

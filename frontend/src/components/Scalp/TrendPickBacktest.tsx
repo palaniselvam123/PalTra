@@ -1,6 +1,7 @@
 "use client";
 
 import DayCapTick from "@/components/Terminal/DayCapTick";
+import WithArmedTick from "@/components/Scalp/WithArmedTick";
 import PriceBasisPick from "@/components/Terminal/PriceBasisPick";
 import { priceBasis } from "@/lib/priceBasis";
 import { SKIP_FIRST_CHOICES, SKIP_FIRST_HELP, skipFirstLabel } from "@/lib/skipFirst";
@@ -48,6 +49,7 @@ export function TrendPickBacktest({ armed }: { armed: Map<string, string[]> }) {
   const [bot, setBot] = useState(1);
   const [playHandoffs, setPlayHandoffs] = useState(true);
   const [dayCap, setDayCap] = useState(true);
+  const [withArmed, setWithArmed] = useState(true);
   const [price, setPrice] = usePriceRange("sma.trendpick.price");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
@@ -82,6 +84,7 @@ export function TrendPickBacktest({ armed }: { armed: Map<string, string[]> }) {
         bot,
         play_handoffs: playHandoffs,
         day_cap: dayCap,
+        with_armed: withArmed,
         price_basis: priceBasis(),
         price_min: price[0],
         price_max: price[1],
@@ -236,6 +239,7 @@ export function TrendPickBacktest({ armed }: { armed: Map<string, string[]> }) {
           <input type="checkbox" checked={playHandoffs} onChange={(e) => setPlayHandoffs(e.target.checked)} className="accent-violet-400" />
           Play hand-offs (Bot 2 / Bot 3)
         </label>
+        <WithArmedTick bot={bot} on={withArmed} onChange={setWithArmed} />
         <DayCapTick on={dayCap} onChange={setDayCap} />
         <PriceBasisPick />
         <button
@@ -271,6 +275,7 @@ export function TrendPickBacktest({ armed }: { armed: Map<string, string[]> }) {
         bot={bot}
         playHandoffs={playHandoffs}
         dayCap={dayCap}
+        withArmed={withArmed}
         price={price}
       />
 
@@ -401,6 +406,7 @@ export function TrendPickBacktest({ armed }: { armed: Map<string, string[]> }) {
               />
               Play hand-offs (Bot 2 / Bot 3)
             </label>
+            <WithArmedTick bot={auto.bot} on={auto.with_armed === true} onChange={(on) => void saveAuto({ with_armed: on })} />
           </div>
         ) : (
           <p className="mt-2 text-xs text-slate-500">Loading…</p>

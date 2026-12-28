@@ -1,5 +1,6 @@
 "use client";
 
+import WithArmedTick from "@/components/Scalp/WithArmedTick";
 import { useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
@@ -37,6 +38,7 @@ export function ScalpPickBacktest({ universe, minAtr, minValue }: Props) {
   const [requireBias, setRequireBias] = useState(true);
   const [price, setPrice] = usePriceRange("sma.scalppick.price");
   const [busy, setBusy] = useState(false);
+  const [withArmed, setWithArmed] = useState(true);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   const pool = universe.slice(0, MAX_UNIVERSE);
@@ -58,6 +60,7 @@ export function ScalpPickBacktest({ universe, minAtr, minValue }: Props) {
         require_bias: requireBias,
         price_min: price[0],
         price_max: price[1],
+        with_armed: withArmed,
       };
       // The Scalp page's own picks always play on Bot 1's replay player.
       const g = await gateBacktest(1, {
@@ -129,6 +132,7 @@ export function ScalpPickBacktest({ universe, minAtr, minValue }: Props) {
           <input type="checkbox" checked={requireBias} onChange={(e) => setRequireBias(e.target.checked)} className="accent-bot" />
           Only stocks with a LONG/SHORT bias
         </label>
+        <WithArmedTick bot={1} on={withArmed} onChange={setWithArmed} />
         <button
           type="button"
           disabled={busy || pool.length === 0}

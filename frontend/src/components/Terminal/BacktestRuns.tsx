@@ -76,6 +76,11 @@ export function scalpPickOf(s: Settings): ScalpPickInfo | null {
   return raw && typeof raw === "object" ? (raw as ScalpPickInfo) : null;
 }
 
+/** The bot's armed stocks a Scalp-page backtest traded next to its picks (backend replay.armed_part). */
+export function armedTooOf(s: Settings): string[] {
+  return Object.keys((s as { armed_too?: Record<string, string> }).armed_too ?? {});
+}
+
 /** Where a run came from (backend run_source.describe); runs listed before the server knew it read as a replay. */
 export function runSourceOf(run: ReplayRun): ReplayRunSource {
   return run.source ?? { code: "REPLAY", label: "Replay", via: null };
@@ -289,6 +294,8 @@ export function pickRuleRows(run: { settings: Settings; days_total?: number; sta
     ["Days", `${run.days_total ?? Object.keys(pick.picks ?? {}).length} trading day(s)${run.start_date ? `, ${run.start_date} to ${run.end_date ?? run.start_date}` : ""}`],
   ];
   if (n("universe") != null) rows.push(["Stocks read", String(n("universe"))]);
+  const armedToo = armedTooOf(run.settings);
+  if (armedToo.length) rows.push(["Also traded from 09:15 each day", `the bot's ${armedToo.length} armed stock${armedToo.length === 1 ? "" : "s"}: ${armedToo.join(", ")}`]);
   if (pick.kind === "AUTOARM") {
     const src = s("source");
     if (src === "READY") {
@@ -2450,6 +2457,12 @@ function RunDetailBody({
       {run.id > 0 ? <RunNotes run={run} /> : null}
       {days.length ? <MoneyStrip days={days} net={t.net} capital={runCap} marginPct={marginPct} basis={basis} /> : null}
       {run.parts && run.parts.length > 1 ? <RunParts parts={run.parts} basis={basis} /> : null}
+      {armedTooOf(run.settings).length ? (
+        <p className="text-xs text-slate-400">
+          <b className="text-slate-200">Also traded from 09:15 each day:</b> the bot&apos;s {armedTooOf(run.settings).length} armed
+          stock{armedTooOf(run.settings).length === 1 ? "" : "s"} when the run started ({armedTooOf(run.settings).join(", ")}).
+        </p>
+      ) : null}
       {scalpPickOf(run.settings) ? <PickList pick={scalpPickOf(run.settings)!} stocks={stocks} swings={run.day_swings} /> : null}
       {run.fast_move ? (
         <p className="mb-2 rounded-lg border border-violet-400/30 bg-violet-500/10 px-3 py-2 text-xs text-violet-100">
