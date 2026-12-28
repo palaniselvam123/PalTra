@@ -48,7 +48,7 @@ const TERM = "/terminal/";
 const S = (anchor: string) => `/settings/#${anchor}`;
 
 export const FEATURES: Feature[] = [
-  { id: "bt-with-armed", area: "trend", added: "2026-12-28", href: "/scalp/#backtest", where: "Every backtest form on the Scalp page → Also trade Bot N's armed stocks", title: "Scalp backtests can trade your armed stocks too",
+  { id: "bt-with-armed", area: "trend", added: "2026-12-28", pr: 737, href: "/scalp/#backtest", where: "Every backtest form on the Scalp page → Also trade Bot N's armed stocks", title: "Scalp backtests can trade your armed stocks too",
     purpose: "A backtest started from the Scalp page traded only the stocks its scan picked and left out the ones already on the bot's list. Now the bot's armed stocks trade too, from 09:15 each day, and the picked stocks join them from the minute they are picked, like a live day. It uses the list as it is when you press start. Untick it to test only the picked stocks. The run lists the armed stocks it added." },
   { id: "arm-order", area: "trend", added: "2026-12-28", pr: 736, href: "/scalp/#alerts", where: "Scalp → Alerts → Auto-arm at most … (live), and Scalp → Backtest → Auto-arm replay → Picking rules → Pick first (backtests)", title: "Choose who gets picked first: strongest or A to Z",
     purpose: "When more stocks pass a scan than your limit a day allows, you choose who gets the places: the strongest first (the biggest buyers / sellers share, or the most trend checks passed), or A to Z by name. One choice for the live auto-arm on the Alerts tab; the backtest form starts from it and can be changed for one run. Each run shows which one it used." },
