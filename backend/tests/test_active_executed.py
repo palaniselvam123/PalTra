@@ -166,5 +166,5 @@ def test_auto_arm_replay_reads_the_same_rule_from_saved_scans():
     ]}]
     assert auto_arm.active_hits(scans, 75, "BOTH", 0) == [("09:42", "A", "BUY", 80.0), ("09:42", "B", "BUY", 80.0)]
     assert auto_arm.active_hits(scans, 75, "BOTH", 0, basis="EXECUTED", flow_pct=65) == [
-        ("09:42", "A", "BUY", 70.0), ("09:42", "B", "SELL", 80.0)]
+        ("09:42", "B", "SELL", 80.0), ("09:42", "A", "BUY", 70.0)]  # the strongest executed share first
     assert auto_arm.active_hits(scans, 75, "BOTH", 0, basis="BOTH", flow_pct=65) == [("09:42", "A", "BUY", 80.0)]

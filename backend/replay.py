@@ -575,7 +575,7 @@ class ReplayEngine(StrategyEngine):
             return
         when = int(now.timestamp())
         asked = 0
-        for name, info in sorted(self.ready_gate.items(), key=lambda kv: (kv[1]["start"], kv[0])):
+        for name, info in sorted(self.ready_gate.items(), key=lambda kv: kv[1]["start"]):  # stable: the picks' own order
             if name in self._ready_in or info["start"] > when or (info.get("end") and when > info["end"]):
                 continue
             if (self.ready_max and len(self._ready_in) >= self.ready_max) or len(self.replay_symbols) >= MAX_TRADE_SYMBOLS:
@@ -2305,7 +2305,7 @@ class ReplaySession:
                     # the day plays only once every arm minute is known, so the bar names them while it reads.
                     got: list[str] = []
                     if self.rule.kind == auto_arm.KIND and getattr(self.rule, "source", "") in ("ACTIVE", "BOTH"):
-                        hits = sorted(self.rule.active_hits.get(day.isoformat(), []))
+                        hits = sorted(self.rule.active_hits.get(day.isoformat(), []), key=lambda h: h[0])
                         got = [f"{sym} {at_} {'↑' if s_ == 'BUY' else '↓'} (Most active)" for at_, sym, s_, _p in hits
                                if sym in frames]
 

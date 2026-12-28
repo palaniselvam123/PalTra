@@ -618,8 +618,11 @@ function RulesBox({
             </label>
           </>
         ) : null}
-        <label className="flex flex-col gap-1">
-          At most a day
+        <label
+          className="flex flex-col gap-1"
+          title="When more stocks pass at the same time than there are places left, the strongest go first, as the live auto-arm does: the biggest buyers / sellers share, or the most trend checks passed."
+        >
+          <span>At most a day, strongest first <NewTag id="autoarm-strongest-first" link={false} /></span>
           <ClampedNumber min={1} max={50} value={th.max_day} onValue={(v) => set("max_day", v)} className={box} />
         </label>
         <label className="flex flex-col gap-1">

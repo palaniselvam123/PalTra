@@ -72,6 +72,7 @@ const PICK_LABELS: Record<string, string> = {
   pct: "buyers / sellers %",
   pressure_side: "buyers or sellers",
   max_day: "arms a day",
+  order: "who goes first in a tie",
   price_min: "price from (₹)",
   price_max: "price to (₹)",
   min_atr_pct: "min ATR %",
