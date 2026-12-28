@@ -635,6 +635,11 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   sent, and the live engine keeps running. The engine ticks on a fixed
   10-second grid of replay time (`_to_next_grid`), whatever the speed or server
   load, so the same day with the same settings always gives the same trades.
+  **Stocks Groww did not send** (owner's run 2204: today's candles were refused for 116 of 140 stocks, each dropped from
+  all 16 days without a word): downloads go through `PatientFetch` (`FETCH_GAP_SEC` apart, `FETCH_RETRY_SEC` waits after a
+  rate-limit answer); a pick run (`rule`) is refused (`_unread_text`) when more than `MAX_UNREAD_SHARE` 10 % of its stocks
+  or `MAX_REFUSED_IN_A_ROW` 3 in a row failed; else the run saves them (`not_loaded`) and `_run_dict`'s `not_loaded` (older
+  auto-arm runs: the scans' stocks missing from `universe_symbols`) shows them on the run detail and PDF.
   A run covers one day or a range up to 90 calendar days, about 60 trading days (`parse_replay_range`, `MAX_RANGE_DAYS`; 45 before, owner's request), one
   fresh engine per day. **Candles are cached**: each stock's past days come from the Strategy lab's day cache
   (`strategy_lab.load_tape`, gzip files under `strategy_lab/candles/` next to the SMA DB, shared with the Second candle

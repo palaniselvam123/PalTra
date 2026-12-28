@@ -3450,6 +3450,8 @@ export type ReplayRun = {
     splits: { symbol: string; ex: string; factor: number; text: string }[];
     note?: string | null;
   } | null;
+  /** Stocks the run could never pick or trade because Groww sent no candles for them (replay.not_loaded). */
+  not_loaded?: { count: number; of: number | null; stocks: string[]; why: string | null } | null;
   /** Realistic fills (fill_model.py): set when the run paid the learned costs; `cost` = ₹ against the plain fills. */
   fills?: {
     learned_at: string | null;

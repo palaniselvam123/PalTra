@@ -227,6 +227,7 @@ async def test_a_failed_download_says_why_not_no_candles(db, monkeypatch):
         raise HistoryError("Groww did not send candles: rate limit")
 
     monkeypatch.setattr("replay.fetch_frame", refuse)
+    monkeypatch.setattr("replay.FETCH_RETRY_SEC", ())
     session = ReplaySession()
     await session.begin(object(), ["TCS"], DAY, dt.time(9, 15), 60)
     for _ in range(40):

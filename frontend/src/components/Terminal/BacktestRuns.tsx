@@ -1384,6 +1384,9 @@ export function BacktestRuns() {
         strategy: strategyLabel(full.settings),
         settings: [
           ["Started from", runSourceText(full)] as [string, string],
+          ...(full.not_loaded
+            ? [["Stocks left out", `${full.not_loaded.count}${full.not_loaded.of ? ` of ${full.not_loaded.of}` : ""}: Groww did not send their candles`] as [string, string]]
+            : []),
           ...(full.from_run ? [["From run", `#${full.from_run}`] as [string, string]] : []),
           ...(full.note ? [["Notes", full.note] as [string, string]] : []),
           ...SETTING_ROWS.map(([label, value]) => [label, value(full.settings)] as [string, string]),
@@ -2456,6 +2459,25 @@ function RunDetailBody({
           <span className={clsx("font-mono font-semibold", pnlTone(run.fast_move.gross))}>{signed(run.fast_move.gross)}</span>{" "}
           before charges. Both are part of the totals; the blotter shows them as &quot;TO BOT 5&quot; and &quot;Fast mover&quot;.
         </p>
+      ) : null}
+      {run.not_loaded ? (
+        <div className="mb-2 rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+          <p>
+            <span className="font-semibold">
+              {run.not_loaded.count}
+              {run.not_loaded.of ? ` of ${run.not_loaded.of}` : ""} stock{run.not_loaded.count === 1 ? " was" : "s were"} left out:
+            </span>{" "}
+            Groww did not send {run.not_loaded.count === 1 ? "its" : "their"} candles, so this run could never pick or trade
+            {run.not_loaded.count === 1 ? " it" : " them"}.
+            {run.not_loaded.of && run.not_loaded.count > run.not_loaded.of * 0.1 ? " Do not trust this result: run it again." : ""}{" "}
+            <NewTag id="bt-missing-stocks" />
+          </p>
+          <details className="mt-1">
+            <summary className="cursor-pointer">Which ones</summary>
+            <p className="mt-1">{run.not_loaded.stocks.join(", ")}</p>
+            {run.not_loaded.why ? <p className="mt-1">Groww&apos;s answer: {run.not_loaded.why}</p> : null}
+          </details>
+        </div>
       ) : null}
       {run.prices ? (
         <div className="mb-2 rounded-lg border border-sky-400/30 bg-sky-500/10 px-3 py-2 text-xs text-sky-100">

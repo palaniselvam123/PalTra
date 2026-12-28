@@ -55,6 +55,7 @@ import fast_bot
 import fill_model
 import split_adjust
 import split_qty
+import groww_pressure
 import handoff_chain
 import paper_wallet
 import handoff_log
@@ -1538,6 +1539,25 @@ def run_parts(run: ReplayRun, day_rows: list[dict]) -> list[dict]:
     return parts
 
 
+def not_loaded(settings: dict) -> dict | None:
+    """The stocks a run was meant to read but Groww sent no candles for: {count, of, stocks, why}, or None. A run saved
+    before kept no list; an auto-arm run on Most active scans shows it by the scans' stocks missing from its own."""
+    saved = settings.get("not_loaded")
+    pick = settings.get("scalp_pick") if isinstance(settings.get("scalp_pick"), dict) else {}
+    have = set(pick.get("universe_symbols") or [])
+    if isinstance(saved, dict) and saved.get("stocks"):
+        stocks, why = [str(s) for s in saved["stocks"]], saved.get("why")
+        total = len(have) + len(stocks) if have else None
+    else:
+        hits = pick.get("active_hits") if isinstance(pick.get("active_hits"), dict) else {}
+        listed = {str(h[1]) for v in hits.values() if isinstance(v, list) for h in v if isinstance(h, (list, tuple)) and len(h) > 1}
+        # One or two may simply be left out by the stock limit or have no candles.
+        if not have or len(listed - have) <= MAX_UNREAD_SHARE * len(listed):
+            return None
+        stocks, why, total = sorted(listed - have), None, len(listed)
+    return {"count": len(stocks), "of": total, "stocks": stocks[:200], "why": why}
+
+
 def _run_dict(run: ReplayRun, trades: list[TradeLog], with_days: bool) -> dict:
     day_rows = _day_rows(trades)
     out = {
@@ -1563,6 +1583,7 @@ def _run_dict(run: ReplayRun, trades: list[TradeLog], with_days: bool) -> dict:
         "fast_move": _fast_move_part(trades),
         "handoffs": _handoff_part(trades),
         "fills": _fills_part(run),
+        "not_loaded": not_loaded(_run_settings(run)),
         # Splits and bonuses inside the run, and whether it played today's price or the price then (split_adjust.py).
         "prices": split_adjust.for_page(_run_settings(run), [s for s in (run.symbols or "").split(",") if s]),
     }
@@ -1823,6 +1844,53 @@ def _wants_high52(settings: dict, symbol: str) -> bool:
     return bool(settings.get("use_high52"))
 
 
+#: Reading a backtest's candles: seconds between two Groww requests, and the waits before asking again after a "too many
+#: requests" answer (any other failure is asked once more after the first wait).
+FETCH_GAP_SEC = 0.35
+FETCH_RETRY_SEC = (2.0, 5.0, 10.0, 20.0)
+#: A pick backtest does not play when more than this share of its stocks could not be read: the ones left would take the
+#: day's places instead (owner's run 2204: 116 of 140 stocks missing, and it looked like a normal result).
+MAX_UNREAD_SHARE = 0.1
+#: Stocks in a row Groww refused through every retry before the read is given up.
+MAX_REFUSED_IN_A_ROW = 3
+
+
+def _unread_text(got: int, total: int, last_day: dt.date, why: str) -> str:
+    today = last_day >= dt.datetime.now(IST).date()
+    return (
+        f"The backtest was not run: Groww sent candles for only {got} of {total} stocks, and picking from those alone "
+        f"would give a wrong result. Try again in a few minutes{', or end the dates on the day before today' if today else ''}. "
+        f"Groww's answer: {why}"
+    )
+
+
+class PatientFetch:
+    """fetch_frame for a backtest: spaced out, and asked again when Groww refuses."""
+
+    def __init__(self, broker, stopped) -> None:
+        self.broker, self.stopped, self.last = broker, stopped, 0.0
+
+    async def _wait(self, seconds: float) -> None:
+        until = time.monotonic() + seconds
+        while not self.stopped() and (left := until - time.monotonic()) > 0:
+            await asyncio.sleep(min(left, 0.5))
+
+    async def __call__(self, symbol, start, end):
+        waits = list(FETCH_RETRY_SEC)
+        while True:
+            await self._wait(FETCH_GAP_SEC - (time.monotonic() - self.last))
+            self.last = time.monotonic()
+            try:
+                return await fetch_frame(self.broker, symbol, start, end)
+            except HistoryError as exc:
+                if not waits or self.stopped() or "Log in to Groww" in str(exc):
+                    raise
+                wait = waits.pop(0)
+                if not groww_pressure.is_rate_limited(exc):
+                    waits = []
+                await self._wait(wait)
+
+
 @dataclass
 class ReplaySession:
     """One bot's replay: download the range, then play each day in turn (one per bot can run together)."""
@@ -2079,6 +2147,9 @@ class ReplaySession:
                 if split_note:
                     split_notes.append(split_note)
                     splits = {**(settings.get("splits") or {}), **splits}
+            patient = PatientFetch(broker, lambda: self._stop)
+            unread: list[str] = []  # Groww did not send their candles
+            refused = 0
             for symbol in symbols:
                 if self._stop:
                     return
@@ -2089,9 +2160,7 @@ class ReplaySession:
                     if self.market is not None:
                         frame = await self.market.load(symbol, first.date(), last_day)
                     else:
-                        def fetch(s, a, b):
-                            return fetch_frame(broker, s, a, b)
-
+                        fetch = patient
                         frame = None
                         if splits.get(symbol):
                             # In today's price, unrounded; `day_frames` puts it on the run's basis for each day.
@@ -2104,9 +2173,16 @@ class ReplaySession:
                 except HistoryError as exc:
                     if "Log in to Groww" in str(exc):
                         raise
+                    if self._stop:
+                        return
                     self.skipped.append(symbol)
+                    unread.append(symbol)
                     self.error = str(exc)
+                    refused += 1
+                    if self.rule is not None and refused >= MAX_REFUSED_IN_A_ROW:
+                        raise HistoryError(_unread_text(len(frames), len(symbols), last_day, self.error)) from None
                     continue
+                refused = 0
                 inside = frame[(frame["ts"] >= range_start) & (frame["ts"] < range_end)] if not frame.empty else frame
                 if inside.empty:
                     self.skipped.append(symbol)
@@ -2115,6 +2191,8 @@ class ReplaySession:
                     traded_days.add(dt.datetime.fromtimestamp(int(ts), IST).date())
                 frames[symbol] = frame[frame["ts"] < range_end].reset_index(drop=True)
                 self.loaded += 1
+            if self.rule is not None and frames and len(unread) > MAX_UNREAD_SHARE * len(symbols):
+                raise HistoryError(_unread_text(len(frames), len(symbols), last_day, self.error))
             days = sorted(d for d in traded_days if d.weekday() < 5)
             if not frames or not days:
                 span = f"{first_day:%d %b %Y}" + ("" if first_day == last_day else f" to {last_day:%d %b %Y}")
@@ -2177,6 +2255,8 @@ class ReplaySession:
             # Another market (MCX): none of the stock bots' hand-offs or wallet; the run says whose candles it played.
             settings = {**settings, "market": self.market.name, "feed": self.market.feed}
         elif resume is None:
+            if unread:
+                settings = {**settings, "not_loaded": {"stocks": unread, "why": self.error[:240]}}
             # The fast-mover hand-off to Bot 5 as set now, kept on the run so Resume plays the same.
             fast = fast_bot.replay_snapshot(self.bot)
             if settings.get("tuned"):
