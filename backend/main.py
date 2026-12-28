@@ -3841,6 +3841,8 @@ class AutoArmStart(BaseModel):
     basis: Literal["WAITING", "EXECUTED", "BOTH"] | None = None
     flow_pct: float | None = Field(default=None, ge=50, le=95)
     max_day: int | None = Field(default=None, ge=1, le=auto_arm.MAX_DAY)
+    #: Who takes the day's places first: STRONG (strongest) or AZ (by name); None = the auto-arm's own (arm_order).
+    order: Literal["STRONG", "AZ"] | None = None
     #: Price range (₹, 0 = no bound); None = the auto-arm's own (arm_price_min / arm_price_max).
     price_min: float | None = Field(default=None, ge=0, le=1_000_000)
     price_max: float | None = Field(default=None, ge=0, le=1_000_000)
@@ -3918,7 +3920,7 @@ def _auto_arm_rule(body, source: str, first: dt.time, last: dt.time, until: dt.t
         min_rvol=alerts.pressure_min_rvol if get("min_rvol") is None else get("min_rvol"),
         basis=get("basis") or alerts.pressure_basis,
         flow_pct=get("flow_pct") or alerts.pressure_flow_pct,
-        max_day=get("max_day") or alerts.arm_max_day,
+        max_day=get("max_day") or alerts.arm_max_day, order=get("order") or alerts.arm_order,
         price_min=alerts.arm_price_min if get("price_min") is None else get("price_min"),
         price_max=alerts.arm_price_max if get("price_max") is None else get("price_max"),
         force_strong=alerts.arm_strong_force if get("force_strong") is None else get("force_strong"),
@@ -6553,6 +6555,8 @@ class ScalpAlertUpdate(BaseModel):
     arm_strong_force: bool | None = None
     arm_pressure_force: bool | None = None
     arm_max_day: int | None = Field(default=None, ge=1, le=50)
+    #: Which stocks are armed first when more pass than fit: the strongest, or by name.
+    arm_order: Literal["STRONG", "AZ"] | None = None
     # Auto-arm price range (₹, 0 = no bound).
     arm_price_min: float | None = Field(default=None, ge=0, le=1_000_000)
     arm_price_max: float | None = Field(default=None, ge=0, le=1_000_000)
@@ -8464,6 +8468,7 @@ class LabAutoArm(BaseModel):
     widen: int | None = Field(default=None, ge=0, le=scalp_alerts.STACK_WIDEN_MAX)
     third: int | None = Field(default=None, ge=3, le=200)
     max_day: int | None = Field(default=None, ge=1, le=auto_arm.MAX_DAY)
+    order: Literal["STRONG", "AZ"] | None = None
     price_min: float | None = Field(default=None, ge=0, le=1_000_000)
     price_max: float | None = Field(default=None, ge=0, le=1_000_000)
 

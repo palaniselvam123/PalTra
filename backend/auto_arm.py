@@ -95,7 +95,10 @@ def candidates(kind: str, rows: list[dict], s, now: dt.datetime) -> list[dict]:
     else:
         found = scalp_alerts.pressure_picks(rows, s, now, alerting=False)
     lo, hi = getattr(s, "arm_price_min", 0.0), getattr(s, "arm_price_max", 0.0)
-    return [p for p in found if price_ok(p.get("price"), lo, hi)]
+    found = [p for p in found if price_ok(p.get("price"), lo, hi)]
+    if getattr(s, "arm_order", "STRONG") == "AZ":
+        found.sort(key=lambda p: str(p["symbol"]))
+    return found  # the picks come strongest first
 
 
 def forced(kind: str, s) -> bool:
@@ -286,8 +289,8 @@ class AutoArmRule:
     basis: str = "WAITING"
     flow_pct: float = 60.0
     max_day: int = 10
-    #: Which stocks take the day's places when several pass in the same minute: STRONG = the strongest first, as the
-    #: live auto-arm; AZ = by name, how runs saved before did it (so resuming one plays the same).
+    #: Which stocks take the day's places when several pass in the same minute: STRONG = the strongest first, AZ = by
+    #: name (the live auto-arm's own choice is scalp_alerts arm_order). Runs saved before the order was kept were AZ.
     order: str = "STRONG"
     #: Trading stops here each day (positions squared off, the day ends); None = the usual 15:30 close.
     until: dt.time | None = None

@@ -141,6 +141,7 @@ export function AutoArmReplay({ armed }: { armed: Map<string, string[]> }) {
       basis: th.basis,
       flow_pct: th.flow_pct,
       max_day: th.max_day,
+      order: th.order,
       price_min: th.price_min,
       price_max: th.price_max,
       force_strong: th.force,
@@ -412,6 +413,8 @@ type Rules = {
   basis: "WAITING" | "EXECUTED" | "BOTH";
   flow_pct: number;
   max_day: number;
+  /** Who takes the day's places first when more stocks pass than fit. */
+  order: "STRONG" | "AZ";
   price_min: number;
   price_max: number;
   /** "Force order when armed": the replayed bot enters at once at each arm minute (both sources). */
@@ -434,6 +437,7 @@ function rulesFrom(a: ScalpAlerts): Rules {
     basis: a.pressure_basis ?? "WAITING",
     flow_pct: Number(a.pressure_flow_pct) || 60,
     max_day: Number(a.arm_max_day) || 10,
+    order: a.arm_order === "AZ" ? "AZ" : "STRONG",
     price_min: Number(a.arm_price_min) || 0,
     price_max: Number(a.arm_price_max) || 0,
     force: Boolean(a.arm_strong_force || a.arm_pressure_force),
@@ -459,7 +463,7 @@ function ruleText(t: Rules, source: "TREND" | "ACTIVE" | "BOTH", sma: ScanSma = 
               : `${t.pct}% or more of the waiting orders`
         }${t.min_value_cr ? `, ₹${t.min_value_cr} cr traded` : ""}${t.min_rvol ? `, volume ${t.min_rvol}× usual` : ""}`
       : null,
-    `at most ${t.max_day} a day`,
+    `at most ${t.max_day} a day, ${t.order === "AZ" ? "A to Z" : "strongest first"}`,
     t.price_min || t.price_max ? `priced ${t.price_min ? `₹${t.price_min}` : "any"} to ${t.price_max ? `₹${t.price_max}` : "any"}` : null,
     t.force ? "the bot enters at once when a stock is armed" : null,
   ]
@@ -618,12 +622,19 @@ function RulesBox({
             </label>
           </>
         ) : null}
+        <label className="flex flex-col gap-1">
+          At most a day
+          <ClampedNumber min={1} max={50} value={th.max_day} onValue={(v) => set("max_day", v)} className={box} />
+        </label>
         <label
           className="flex flex-col gap-1"
-          title="When more stocks pass at the same time than there are places left, the strongest go first, as the live auto-arm does: the biggest buyers / sellers share, or the most trend checks passed."
+          title="Used when more stocks pass at the same time than there are places left. Strongest first: the biggest buyers / sellers share, or the most trend checks passed. A to Z: by name, whatever their strength."
         >
-          <span>At most a day, strongest first <NewTag id="autoarm-strongest-first" link={false} /></span>
-          <ClampedNumber min={1} max={50} value={th.max_day} onValue={(v) => set("max_day", v)} className={box} />
+          <span>Pick first <NewTag id="arm-order" link={false} /></span>
+          <select value={th.order} onChange={(e) => set("order", e.target.value as Rules["order"])} className={select}>
+            <option value="STRONG">Strongest first</option>
+            <option value="AZ">A to Z</option>
+          </select>
         </label>
         <label className="flex flex-col gap-1">
           Price from ₹
