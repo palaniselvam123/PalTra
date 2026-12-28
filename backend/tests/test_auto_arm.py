@@ -121,7 +121,7 @@ def test_saved_scans_give_the_first_minute_each_stock_reached_the_share():
         # An evening scan is no signal.
         {"as_of": "2026-11-02T19:00:00+05:30", "rows": [{"symbol": "C", "buy_share": 0.99, "value_cr": 9}]},
     ]
-    assert auto_arm.active_hits(scans, 75, "BOTH", 0) == [("09:42", "A", "BUY", 80.0), ("09:42", "B", "SELL", 90.0)]
+    assert auto_arm.active_hits(scans, 75, "BOTH", 0) == [("09:42", "B", "SELL", 90.0), ("09:42", "A", "BUY", 80.0)]
     assert auto_arm.active_hits(scans, 75, "SELL", 0) == [("09:42", "B", "SELL", 90.0)]
     assert auto_arm.active_hits(scans, 75, "BOTH", 10) == []
     # Volume vs usual floor: B read 3x usual, A unknown.
@@ -384,9 +384,9 @@ def test_backtest_server_arms_the_desk_only_when_asked(monkeypatch):
     assert scalp_alerts.save({"arm_on": "elsewhere"}).arm_on == "here"
 
 
-def test_saved_scans_arm_at_each_stocks_own_read_and_skip_one_sided_books():
+def test_saved_scans_arm_together_once_the_pass_is_read_and_skip_one_sided_books():
     scans = [
-        # A pass that started 09:31 and read LATE at 09:44 arms it at 09:45, not 09:32.
+        # A pass that started 09:31 and ended 09:44 arms at 09:45, like the live auto-arm: it acts on finished passes.
         {"as_of": "2026-11-16T09:31:00+05:30", "rows": [
             {"symbol": "EARLY", "buy_share": 0.2, "value_cr": 9, "read_at": "2026-11-16T09:31:20+05:30"},
             {"symbol": "LATE", "buy_share": 0.8, "value_cr": 9, "read_at": "2026-11-16T09:44:10+05:30"},
@@ -398,7 +398,7 @@ def test_saved_scans_arm_at_each_stocks_own_read_and_skip_one_sided_books():
             {"symbol": "KAYNES", "buy_share": 0.44, "value_cr": 500, "read_at": "2026-11-16T09:46:00+05:30"},
         ]},
     ]
-    assert auto_arm.active_hits(scans, 75, "BOTH", 0) == [("09:32", "EARLY", "SELL", 80.0), ("09:45", "LATE", "BUY", 80.0)]
+    assert auto_arm.active_hits(scans, 75, "BOTH", 0) == [("09:45", "EARLY", "SELL", 80.0), ("09:45", "LATE", "BUY", 80.0)]
 
 
 def _tape(days: list[dt.date], seed: int = 7, loud_from: int | None = None) -> pd.DataFrame:
@@ -702,3 +702,50 @@ def test_a_stopped_replay_ends_the_reads_and_the_price_is_read_first(monkeypatch
     rule = auto_arm.AutoArmRule(**base, should_stop=lambda: len(reads) >= 2)
     assert auto_arm.picks_for_day({"A": frame}, day, rule) == []
     assert len(reads) == 2
+
+
+def _pressure_scans():
+    """One pass read from A to Z across a minute, the strongest stock last."""
+    rows = [{"symbol": f"A{i}", "buy_share": 0.56 + i / 1000, "value_cr": 9, "ltp": 100,
+             "read_at": f"2026-11-02T09:31:{40 + i}+05:30"} for i in range(6)]
+    rows.append({"symbol": "ZED", "buy_share": 0.1, "value_cr": 9, "ltp": 100, "read_at": "2026-11-02T09:32:05+05:30"})
+    return [{"as_of": "2026-11-02T09:31:39+05:30", "rows": rows}]
+
+
+@pytest.mark.asyncio
+async def test_the_replay_takes_the_same_stocks_as_the_live_auto_arm():
+    """Owner's run 2200: ties went from A to Z, so 145 of its 160 picks began with A."""
+    scalp_alerts.save({"arm_pressure_on": True, "arm_pressure_bot": 1, "pressure_pct": 55, "pressure_min_value_cr": 0,
+                       "arm_max_day": 3})
+    scans = _pressure_scans()
+    bots, arm, _ = _hooks()
+    live = await auto_arm.after_scan("pressure", scans[0], bots=bots, arm=arm, now=NOW, check_market=False)
+    hits = auto_arm.active_hits(scans, 55, "BOTH", 0)
+    frames = {h[1]: _frame(0.0, 0.5) for h in hits}
+    rule = auto_arm.AutoArmRule(source="ACTIVE", max_day=3, active_hits={DAY.isoformat(): hits})
+    picks = auto_arm.picks_for_day(frames, DAY, rule)
+    assert [p["symbol"] for p in picks] == live["armed"] == ["ZED", "A5", "A4"]
+    assert {p["at"] for p in picks} == {"09:33"}
+
+
+def test_a_run_saved_before_resumes_from_a_to_z():
+    import scalp_picks
+
+    hits = [["09:33", "ZED", "SELL", 90.0], ["09:33", "A1", "BUY", 56.0]]
+    old = {**auto_arm.AutoArmRule(source="ACTIVE", max_day=1).as_dict(), "active_hits": {DAY.isoformat(): hits}}
+    frames = {"ZED": _frame(0.0, 0.5), "A1": _frame(0.0, 0.5)}
+    assert [p["symbol"] for p in auto_arm.picks_for_day(frames, DAY, scalp_picks.rule_from_dict(old, 9, 21))] == ["ZED"]
+    old.pop("order")
+    assert [p["symbol"] for p in auto_arm.picks_for_day(frames, DAY, scalp_picks.rule_from_dict(old, 9, 21))] == ["A1"]
+
+
+def test_trend_quality_picks_of_one_minute_are_strongest_first_and_sources_take_turns():
+    frames = {"AAA": _frame(0.1), "ZZZ": _frame(0.3)}
+    base = dict(source="TREND", first=dt.time(11, 0), last=dt.time(11, 0), minutes=5, min_checks=5)
+    both = auto_arm.picks_for_day(frames, DAY, auto_arm.AutoArmRule(**base))
+    assert [p["symbol"] for p in both] == ["ZZZ", "AAA"]  # as many checks passed, the bigger move first
+    assert [p["symbol"] for p in auto_arm.picks_for_day(frames, DAY, auto_arm.AutoArmRule(**base, max_day=1))] == ["ZZZ"]
+    frames["HIT"] = frames["HOT"] = _frame(0.0, 0.5)
+    hits = {DAY.isoformat(): [("11:00", "HIT", "BUY", 80.0), ("11:00", "HOT", "BUY", 90.0)]}
+    mixed = auto_arm.picks_for_day(frames, DAY, auto_arm.AutoArmRule(**{**base, "source": "BOTH"}, active_hits=hits))
+    assert [p["symbol"] for p in mixed] == ["ZZZ", "HOT", "AAA", "HIT"]

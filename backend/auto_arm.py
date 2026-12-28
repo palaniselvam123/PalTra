@@ -286,6 +286,9 @@ class AutoArmRule:
     basis: str = "WAITING"
     flow_pct: float = 60.0
     max_day: int = 10
+    #: Which stocks take the day's places when several pass in the same minute: STRONG = the strongest first, as the
+    #: live auto-arm; AZ = by name, how runs saved before did it (so resuming one plays the same).
+    order: str = "STRONG"
     #: Trading stops here each day (positions squared off, the day ends); None = the usual 15:30 close.
     until: dt.time | None = None
     #: Only stocks priced inside this range when armed (₹, 0 = no bound): the tape's last close before the arm minute.
@@ -326,7 +329,7 @@ class AutoArmRule:
             "stack": self.stack, "widen": self.widen, "third": self.third,
             "pressure_side": self.pressure_side, "min_value_cr": self.min_value_cr, "min_rvol": self.min_rvol,
             "basis": self.basis, "flow_pct": self.flow_pct,
-            "max_day": self.max_day,
+            "max_day": self.max_day, "order": self.order,
             "price_min": self.price_min, "price_max": self.price_max,
             "force_strong": self.force_strong, "force_pressure": self.force_pressure,
             "ready_strong": self.ready_strong, "ready_enter": self.ready_enter, "ready_cross": self.ready_cross,
@@ -483,16 +486,20 @@ def _times(rule: AutoArmRule) -> list[dt.time]:
 
 
 def picks_for_day(frames: dict[str, pd.DataFrame], day: dt.date, rule: AutoArmRule) -> list[dict]:
-    """Each stock the rule would have armed that day, with the minute (`at`, HH:MM), oldest first."""
+    """Each stock the rule would have armed that day, with the minute (`at`, HH:MM), oldest first, and inside a minute
+    the strongest first as the live auto-arm takes them (scalp_alerts.strong_picks / pressure_picks): Trend quality by
+    checks passed then the day's move, Most active by its share."""
     if rule.source == READY:
         return ready_candidates(frames, day, rule)
     found: dict[str, dict] = {}
     events: list[tuple[str, str, dict]] = []
+    strength: dict[tuple[str, str, str], tuple] = {}  # (minute, stock, source) -> sort key, smallest first
     if rule.source in ("ACTIVE", "BOTH"):
         for at, symbol, side, pct in rule.active_hits.get(day.isoformat(), []):
             if symbol in frames and rule.first.strftime("%H:%M") <= at <= rule.last.strftime("%H:%M"):
                 events.append((at, symbol, {"source": "Most active", "side": "LONG" if side == "BUY" else "SHORT",
                                             "why": f"{'buyers' if side == 'BUY' else 'sellers'} {pct:.0f}%"}))
+                strength[(at, symbol, "Most active")] = (-float(pct),)
     if rule.source in ("TREND", "BOTH"):
         # Only the candles up to that day's end are ever read: cut each tape once, not on every read.
         end = int(dt.datetime.combine(day + dt.timedelta(days=1), dt.time(0, 0), tzinfo=IST).timestamp())
@@ -531,6 +538,8 @@ def picks_for_day(frames: dict[str, pd.DataFrame], day: dt.date, rule: AutoArmRu
                 side = _strong_ok(read, rule)
                 if side:
                     found[symbol] = {"at": at}
+                    passed = sum(1 for ok in (read.get("trend_checks") or {}).values() if ok)
+                    strength[(at, symbol, "Trend quality")] = (-passed, -abs(_day_move_at(frame, day, t)))
                     if callable(rule.on_found):
                         try:
                             rule.on_found(at, symbol, "LONG" if side == "UP" else "SHORT")
@@ -541,7 +550,7 @@ def picks_for_day(frames: dict[str, pd.DataFrame], day: dt.date, rule: AutoArmRu
                                                 **({"ready_check": True} if rule.ready_strong else {})}))
     out: list[dict] = []
     seen: set[str] = set()
-    for at, symbol, info in sorted(events, key=lambda e: (e[0], e[1])):
+    for at, symbol, info in _in_order(events, strength, rule.order):
         if symbol in seen:
             continue
         if len(out) >= rule.max_day and not rule.ready_strong:
@@ -550,6 +559,29 @@ def picks_for_day(frames: dict[str, pd.DataFrame], day: dt.date, rule: AutoArmRu
         seen.add(symbol)
         out.append({"symbol": symbol, "at": at, **info})
     return out
+
+
+def _in_order(events: list[tuple[str, str, dict]], strength: dict, order: str) -> list[tuple[str, str, dict]]:
+    """The day's events as they take its places: by minute, then by strength inside each source (the two sources take
+    turns: a share and a number of checks cannot be compared). `order` AZ = by name."""
+    if order == "AZ":
+        return sorted(events, key=lambda e: (e[0], e[1]))
+    place: dict[tuple[str, str], int] = {}
+    ranked = []
+    for e in sorted(events, key=lambda e: strength.get((e[0], e[1], e[2]["source"]), (0,))):  # stable
+        k = (e[0], e[2]["source"])
+        place[k] = place.get(k, -1) + 1
+        ranked.append((e[0], place[k], e[2]["source"] != "Trend quality", e))
+    return [r[3] for r in sorted(ranked, key=lambda r: r[:3])]
+
+
+def _day_move_at(frame: pd.DataFrame, day: dt.date, at: dt.time) -> float:
+    """The day's move so far in % (last close before `at` vs the day's first open); 0 when unknown."""
+    ts = frame["ts"].astype("int64")
+    start = int(dt.datetime.combine(day, dt.time(9, 15), tzinfo=IST).timestamp())
+    part = frame[(ts >= start) & (ts < int(dt.datetime.combine(day, at, tzinfo=IST).timestamp()))]
+    first = float(part["open"].iloc[0]) if len(part) else 0.0
+    return (float(part["close"].iloc[-1]) - first) / first * 100 if first else 0.0
 
 
 #: AutoArmRule.source of the Bot-ready scan's backtest (bot_scan.py): no scan rule of its own; every stock of the
@@ -616,9 +648,10 @@ def active_hits(scans: list[dict], pct: float, side: str, min_value_cr: float, p
                 flow_pct: float = 60.0) -> list[tuple[str, str, str, float]]:
     """(HH:MM armed, symbol, BUY/SELL, %) from one day's saved Most active scans (each {as_of, rows}), first per stock.
 
-    A stock is armed the minute after its own order-book read (`read_at`; a scan saved before rows carried it falls
-    back to the scan's start): a read at 10:04:30 arms at 10:05, like a live scan that read it then. A pass takes
-    minutes, so the scan's start would arm stocks read late in it before anyone could have seen them. A one-sided
+    A scan arms its stocks together, the minute after its last order-book read (the latest `read_at`; a scan saved
+    before rows carried it falls back to its start), the strongest share first: the live auto-arm (after_scan) also
+    acts only once the whole pass is in. A pass reads the stocks from A to Z, so arming each one at its own read
+    filled the day's places with names starting with A (owner's run 2200: 145 of 160 picks). A one-sided
     order book (no buy or no sell orders waiting) is never a hit (pressure_exit.usable_share).
 
     `basis` WAITING / EXECUTED / BOTH reads the waiting orders, the row's executed buy % (`flow_buy`, saved on scans
@@ -627,7 +660,7 @@ def active_hits(scans: list[dict], pct: float, side: str, min_value_cr: float, p
     import scalp_alerts
     from pressure_study import in_session
 
-    first: dict[str, tuple[dt.datetime, str, float]] = {}
+    first: dict[str, tuple[dt.datetime, str, float]] = {}  # in the order the live auto-arm would take them
     for scan in sorted(scans, key=lambda x: str(x.get("as_of") or "")):
         if not in_session(scan):
             continue
@@ -635,9 +668,11 @@ def active_hits(scans: list[dict], pct: float, side: str, min_value_cr: float, p
             start = dt.datetime.fromisoformat(str(scan["as_of"])).astimezone(IST)
         except (KeyError, ValueError):
             continue
+        when = max([start, *(t for t in (_read_at(r) for r in scan.get("rows") or []) if t is not None)])
+        found: list[tuple[str, str, float]] = []
         for r in scan.get("rows") or []:
             sym = str(r.get("symbol") or "").upper()
-            if not sym:
+            if not sym or sym in first:
                 continue
             try:
                 value = float(r.get("value_cr") or 0.0)
@@ -654,21 +689,24 @@ def active_hits(scans: list[dict], pct: float, side: str, min_value_cr: float, p
             p = done if basis == "EXECUTED" else wait
             if side != "BOTH" and side != s:
                 continue
-            when = start
-            if r.get("read_at"):
-                try:
-                    read = dt.datetime.fromisoformat(str(r["read_at"]))
-                    when = (read if read.tzinfo else read.replace(tzinfo=IST)).astimezone(IST)
-                except ValueError:
-                    pass
-            if sym not in first or when < first[sym][0]:
-                first[sym] = (when, s, round(p, 1))
+            found.append((sym, s, p))
+        for sym, s, p in sorted(found, key=lambda h: -h[2]):
+            first.setdefault(sym, (when, s, round(p, 1)))
     out = [
         ((when.replace(second=0, microsecond=0) + dt.timedelta(minutes=1)).strftime("%H:%M"), sym, s, p)
         for sym, (when, s, p) in first.items()
     ]
-    out.sort(key=lambda h: (h[0], h[1]))
+    out.sort(key=lambda h: h[0])  # stable: the strongest first inside each scan
     return out
+
+
+def _read_at(row: dict) -> dt.datetime | None:
+    """When this row's order book was read (IST), None when the scan did not save it."""
+    try:
+        read = dt.datetime.fromisoformat(str(row["read_at"]))
+    except (KeyError, ValueError):
+        return None
+    return (read if read.tzinfo else read.replace(tzinfo=IST)).astimezone(IST)
 
 
 def saved_scans(day: dt.date) -> list[dict]:
