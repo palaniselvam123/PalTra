@@ -31,6 +31,7 @@ export function LabAutoArmPick({ value, onChange, disabled }: { value: LabAutoAr
           min_checks: al.strong_min_checks,
           side: al.strong_side,
           max_day: al.arm_max_day,
+          order: al.arm_order ?? "STRONG",
           price_min: al.arm_price_min || 0,
           price_max: al.arm_price_max || 0,
           stack: Boolean(al.arm_strong_stack) || (al.arm_strong_widen ?? 0) > 0,

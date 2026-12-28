@@ -84,6 +84,9 @@ class Settings:
     arm_pressure_on: bool = False
     arm_pressure_bot: int = 1
     arm_max_day: int = 10
+    # Which stocks take the day's places when more pass one scan than fit (owner's request, live and backtests):
+    # STRONG = the strongest first, AZ = by name.
+    arm_order: str = "STRONG"
     # Force order when armed (owner's request; off by default, per source): right after the auto-arm puts a stock on
     # the bot, the bot enters at once (StrategyEngine.force_order(auto=True)): candle-colour mode on the last closed
     # colour candle's colour, any other mode on the SMA side. A bot that is not RUNNING places nothing.
@@ -134,6 +137,7 @@ def settings_path() -> Path:
 
 
 DEFAULTS_V = 4
+ARM_ORDERS = ("STRONG", "AZ")
 
 
 def clean(raw: dict) -> Settings:
@@ -177,6 +181,7 @@ def clean(raw: dict) -> Settings:
         s.arm_live_max_day = max(1, min(10, int(raw.get("arm_live_max_day", s.arm_live_max_day) or s.arm_live_max_day)))
     except (TypeError, ValueError):
         pass
+    s.arm_order = raw.get("arm_order") if raw.get("arm_order") in ARM_ORDERS else s.arm_order
     s.arm_strong_stack = bool(raw.get("arm_strong_stack", s.arm_strong_stack))
     s.arm_strong_ready = bool(raw.get("arm_strong_ready", s.arm_strong_ready))
     try:

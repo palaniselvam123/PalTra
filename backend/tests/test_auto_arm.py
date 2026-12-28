@@ -749,3 +749,30 @@ def test_trend_quality_picks_of_one_minute_are_strongest_first_and_sources_take_
     hits = {DAY.isoformat(): [("11:00", "HIT", "BUY", 80.0), ("11:00", "HOT", "BUY", 90.0)]}
     mixed = auto_arm.picks_for_day(frames, DAY, auto_arm.AutoArmRule(**{**base, "source": "BOTH"}, active_hits=hits))
     assert [p["symbol"] for p in mixed] == ["ZZZ", "HOT", "AAA", "HIT"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("order,want", [("STRONG", ["ZED", "A5", "A4"]), ("AZ", ["A0", "A1", "A2"])])
+async def test_the_picking_order_is_the_owners_choice_live_and_in_backtests(order, want):
+    import main
+
+    saved = scalp_alerts.save({"arm_pressure_on": True, "arm_pressure_bot": 1, "pressure_pct": 55, "arm_max_day": 3,
+                               "arm_order": order})
+    assert saved.arm_order == scalp_alerts.load().arm_order == order
+    scans = _pressure_scans()
+    bots, arm, _ = _hooks()
+    live = await auto_arm.after_scan("pressure", scans[0], bots=bots, arm=arm, now=NOW, check_market=False)
+    assert live["armed"] == want
+    hits = auto_arm.active_hits(scans, 55, "BOTH", 0)
+    frames = {h[1]: _frame(0.0, 0.5) for h in hits}
+
+    def picks(**body):
+        rule = main._auto_arm_rule(main.AutoArmStart(date=DAY.isoformat(), source="ACTIVE", **body), "ACTIVE",
+                                   dt.time(9, 30), dt.time(14, 30), None, scalp_alerts.load(),
+                                   type("C", (), {"sma_fast": 9, "sma_slow": 21})())
+        rule.active_hits = {DAY.isoformat(): hits}
+        return [p["symbol"] for p in auto_arm.picks_for_day(frames, DAY, rule)]
+
+    assert picks() == want  # the form's choice left out: the live one
+    assert picks(order="AZ") == ["A0", "A1", "A2"] and picks(order="STRONG") == ["ZED", "A5", "A4"]
+    assert scalp_alerts.clean({"arm_order": "nonsense"}).arm_order == "STRONG"

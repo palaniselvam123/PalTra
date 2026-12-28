@@ -4085,6 +4085,8 @@ export type AutoArmBody = {
   day_cap?: boolean;
   price_basis?: PriceBasis;
   max_day?: number;
+  /** Who takes the day's places first: the strongest, or A to Z. */
+  order?: "STRONG" | "AZ";
   /** The picking rules (backend AutoArmStart): sent with every run so it never falls back to the server's Alerts tab. */
   min_checks?: number;
   side?: "BOTH" | "UP" | "DOWN";
@@ -5458,6 +5460,7 @@ export type LabAutoArmBody = {
   widen?: number;
   third?: number;
   max_day?: number;
+  order?: "STRONG" | "AZ";
   price_min?: number;
   price_max?: number;
 };
@@ -5700,6 +5703,8 @@ export type ScalpAlerts = {
   arm_pressure_force?: boolean;
   /** At most this many stocks a day per scan. */
   arm_max_day: number;
+  /** Which stocks take the day's places when more pass than fit: the strongest first, or A to Z. */
+  arm_order?: "STRONG" | "AZ";
   /** Auto-arm only stocks priced inside this range (₹, 0 = no bound), live and in the auto-arm replay. */
   arm_price_min: number;
   arm_price_max: number;

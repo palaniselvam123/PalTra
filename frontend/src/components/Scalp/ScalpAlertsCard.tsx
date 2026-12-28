@@ -271,7 +271,20 @@ export function ScalpAlertsCard() {
                 }}
                 className={clsx(select, "w-16")}
               />
-              stocks a day from each scan. A stock already on the bot&apos;s list stays as it is; nothing is ever taken off.
+              stocks a day from each scan.
+              <label className="flex items-center gap-2">
+                When more pass than fit, take
+                <select
+                  value={view.arm_order ?? "STRONG"}
+                  disabled={busy}
+                  onChange={(e) => void save({ arm_order: e.target.value as "STRONG" | "AZ" })}
+                  className={select}
+                >
+                  <option value="STRONG">the strongest first</option>
+                  <option value="AZ">A to Z</option>
+                </select>
+              </label>
+              <NewTag id="arm-order" /> A stock already on the bot&apos;s list stays as it is; nothing is ever taken off.
             </div>
           ) : null}
           {view.arm_strong_on || view.arm_pressure_on ? (
