@@ -48,6 +48,8 @@ const TERM = "/terminal/";
 const S = (anchor: string) => `/settings/#${anchor}`;
 
 export const FEATURES: Feature[] = [
+  { id: "bt-missing-stocks", area: "terminal", added: "2026-12-28", href: TERM, where: "Terminal → Backtests → a run → the amber line on top", title: "Backtests no longer run with most of the stocks missing",
+    purpose: "When Groww refused to send candles, a backtest quietly dropped those stocks for every day and still showed a normal-looking result: one run played with 24 of 140 stocks. Now it asks more slowly and asks again when Groww refuses. If more than 1 in 10 stocks still cannot be read, a backtest that picks its own stocks stops and says why. A run that missed some says how many and which, older auto-arm runs included." },
   { id: "autoarm-strongest-first", area: "trend", added: "2026-12-28", pr: 734, href: "/scalp/#backtest", where: "Scalp → Backtest → Auto-arm replay → Picking rules → At most a day, strongest first", title: "Auto-arm backtest picks the strongest stocks first",
     purpose: "When many stocks passed in the same minute, the backtest filled the day's places from A to Z, so a run starting at 09:15 traded almost only names beginning with A. Now it does what the live auto-arm does: it waits for the whole scan, then takes the strongest first (the biggest buyers / sellers share, or the most trend checks passed). Backtests only. Runs made before keep their results; run them again to see the difference." },
   { id: "set-split-qty", area: "settings", added: "2026-12-28", pr: 733, href: S("sma-split-qty"), where: "Settings → Strategy → 6. Size, daily limits and times → Stocks that split", title: "Special quantity for stocks that split, like Bosch",
