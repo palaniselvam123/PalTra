@@ -111,7 +111,11 @@ async def test_past_days_with_the_next_day():
     assert ("2026-12-24", "UPP") in rows and rows[("2026-12-24", "UPP")]["next_day_pct"] is None  # 13:00 close counts
     assert {d["day"]: d["stocks"] for d in out["days"]} == {"2026-12-22": 3, "2026-12-23": 3, "2026-12-24": 3}
     one = one_way_us.past(p.result, 1.5, 33, "2026-12-22")
-    assert {r["day"] for r in one["rows"]} == {"2026-12-22"} and one["rows"][0]["next_day"] == "2026-12-23"
+    assert {r["day"] for r in one["rows"]} == {"2026-12-22"}
+    assert next(r for r in one["rows"] if r["symbol"] == "UPP")["next_day"] == "2026-12-23"
+    # The same order whatever stock was read first (UPP and SPL moved the same).
+    p.result["series"][TUE] = dict(reversed(list(p.result["series"][TUE].items())))
+    assert one_way_us.past(p.result, 1.5, 33, "2026-12-22")["rows"] == one["rows"]
 
 
 @pytest.mark.asyncio

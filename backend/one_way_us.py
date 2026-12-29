@@ -227,7 +227,7 @@ def live(result: dict | None, min_move: float, max_back: float) -> dict:
         got = one_way.read(seq["t"], seq["p"])
         if one_way._passes(got, min_move, max_back):
             out["rows"].append(_row(day, symbol, seq, got))
-    out["rows"].sort(key=lambda r: -abs(r["move_pct"]))
+    out["rows"].sort(key=lambda r: (-abs(r["move_pct"]), r["symbol"]))
     return out
 
 
@@ -267,6 +267,8 @@ def past(result: dict | None, min_move: float, max_back: float, day: str | None 
                 "day": d.isoformat(), **_row(d, symbol, seq, got), "next_day": nxt.isoformat() if known else None,
                 "next_day_pct": round((follow["p"][-1] / seq["p"][-1] - 1) * 100 * sign, 3) if known else None})
         out["days"].append({"day": d.isoformat(), "stocks": len(whole), "up": up, "down": down})
+    # Two stocks with the same move are listed by name: the order they were read in changes from run to run.
+    out["rows"].sort(key=lambda r: r["symbol"])
     out["rows"].sort(key=lambda r: (r["day"], abs(r["move_pct"])), reverse=True)
     out["answer"] = one_way._answer(out["rows"], out["days"], min_move, max_back) if out["days"] else [
         "No day could be judged: none has prices from the open to the close."]
