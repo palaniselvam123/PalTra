@@ -6578,7 +6578,9 @@ async def us_one_way_past(
 
 @app.get("/api/chop-scan")
 async def chop_scan_status():
-    return {**chop_scanner.snapshot(), "paused": _scans_paused, "auto": chop_autos.snapshot()}
+    fast, slow = _scan_smas()  # "Bot 1's own": what a scan reads when no SMAs are picked, known before any scan
+    return {**chop_scanner.snapshot(), "paused": _scans_paused, "auto": chop_autos.snapshot(),
+            "desk_sma": {"fast": fast, "slow": slow}}
 
 
 class TrendAlertUpdate(BaseModel):

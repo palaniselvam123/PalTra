@@ -197,8 +197,11 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
   // A third, longer SMA (owner's request: 9 / 21 / 50 with the gaps widening). 0 = off. Not for the colour reads.
   const [third, setThird] = useState(0);
   const [thirdTyped, setThirdTyped] = useState(false);
-  const slowInUse = scanSma.slow || 21;
-  const fastInUse = scanSma.fast || 9;
+  // Bot 1's own periods, from the server: with "Bot 1's own" picked they are the two in use (owner's case: a bot on
+  // 9 / 50 was refused 21 because the page took it for 9 / 21). A US scan's own are 9 / 21.
+  const [deskSma, setDeskSma] = useState<ScanSma | null>(null);
+  const slowInUse = scanSma.slow || (us ? 0 : deskSma?.slow) || 21;
+  const fastInUse = scanSma.fast || (us ? 0 : deskSma?.fast) || 9;
   // Any length 2-200 other than the two SMAs in use: the three are put in order shortest to longest (backend
   // chop_scan.three_read), so 21 with a 9 / 50 pair reads 9 / 21 / 50.
   const scanThird = colourRead(candles) || third < 2 || third > 200 || third === slowInUse || third === fastInUse ? 0 : third;
@@ -480,6 +483,12 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
     return () => clearInterval(id);
   }, [us, usEvery, paused, usOpen, start]);
 
+  const ownFast = data?.desk_sma?.fast;
+  const ownSlow = data?.desk_sma?.slow;
+  useEffect(() => {
+    if (ownFast && ownSlow) setDeskSma({ fast: ownFast, slow: ownSlow });
+  }, [ownFast, ownSlow]);
+
   // While a pass runs, watch its progress.
   useEffect(() => {
     if (!data?.running) return;
@@ -662,7 +671,7 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
               className="w-28"
             />
           )}
-          {!saved && !colourRead(candles) ? <SmaPick value={sma} onChange={setSma} /> : null}
+          {!saved && !colourRead(candles) ? <SmaPick value={sma} onChange={setSma} desk={us ? null : deskSma} /> : null}
           {!saved && !colourRead(candles) ? (
             <div>
               <SelectFilter
@@ -1000,7 +1009,7 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
             <p className="max-w-md self-center text-xs text-slate-400">
               {colourRead(candles)
                 ? "Stacked and widening read the SMAs, so they are not read on colour candles: pick Normal (SMA cross) or Heikin Ashi."
-                : "Pick a Third SMA (above, for example SMA 50) and scan: then filter for stocks with the three lines stacked up or down, just lined up, with a big enough gap, and both gaps widening."}
+                : `Pick a Third SMA (above, for example SMA ${slowInUse === 50 ? 21 : 50}) and scan: then filter for stocks with the three lines stacked up or down, just lined up, with a big enough gap, and both gaps widening.`}
             </p>
             <span className="self-end pb-2">
               <NewTag id="tq-three-sma" />

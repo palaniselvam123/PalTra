@@ -148,6 +148,17 @@ def test_api_sets_the_interval_and_reports_it(sma_api, tmp_path):
     sma_api.put("/api/chop-scan/auto", json={"on": False})
 
 
+def test_the_status_gives_bot_1s_own_smas_before_any_scan(sma_api, monkeypatch):
+    # Owner's case: Bot 1 on SMA 9 / 50, no scan yet; the page took it for 9 / 21 and refused 21 as the third SMA.
+    import main
+
+    cfg = main.engine.load_config()
+    monkeypatch.setattr(main.engine, "load_config", lambda: cfg)
+    cfg.sma_fast, cfg.sma_slow = 9, 50
+    assert sma_api.get("/api/chop-scan").json()["desk_sma"] == {"fast": 9, "slow": 50}
+    assert main.chop_scan.pick_third(21, 50, 9) == 21
+
+
 def test_api_refuses_auto_on_a_desk_with_scans_off(sma_api, monkeypatch):
     monkeypatch.setenv("SCANS", "off")
     assert sma_api.put("/api/chop-scan/auto", json={"on": True}).status_code == 409

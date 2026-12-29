@@ -925,6 +925,8 @@ export type ChopScan = {
   sma_slow: number;
   /** The third, longer SMA the scan read for the three-SMA columns (0 / missing = none). */
   sma_third?: number;
+  /** Bot 1's own SMA periods now (what a scan reads when none are picked); only on the status answer. */
+  desk_sma?: { fast: number; slow: number };
   quiet_min: number;
   /** The candles the scan read: NORMAL (real, SMA cross), COLOUR (real, by colour) or HA (Heikin Ashi); older servers leave it out. */
   candles?: ChopCandles;
