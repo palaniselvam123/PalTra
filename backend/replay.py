@@ -247,6 +247,12 @@ class ReplayFeed:
     def symbols(self) -> list[str]:
         return list(self._arrays)
 
+    def keep_only(self, symbols) -> None:
+        """Let go of the candles of every other stock: a finished pick run keeps the stocks it traded, not the
+        hundreds it picked from."""
+        wanted = {str(s).upper() for s in symbols}
+        self._arrays = {s: a for s, a in self._arrays.items() if s in wanted}
+
     def quote(self, symbol: str) -> tuple[float, pd.DataFrame]:
         data = self._arrays.get((symbol or "").upper())
         if data is None:
@@ -2047,6 +2053,7 @@ class ReplaySession:
         self.engine = None
         self._stop = False
         self._task = asyncio.create_task(self._load_and_play(broker, symbols, settings or {}))
+        self._task.add_done_callback(memory_guard.give_back_soon)
 
     async def resume(self, broker, run_id: int, speed: int, extend_to: dt.date | None = None) -> None:
         """Carry on a run that was cut short, from the first day it had not finished.
@@ -2117,6 +2124,7 @@ class ReplaySession:
         self._task = asyncio.create_task(
             self._load_and_play(broker, symbols, settings, resume=(int(run_id), all_days, done))
         )
+        self._task.add_done_callback(memory_guard.give_back_soon)
 
     async def _load_and_play(
         self, broker, symbols: list[str], settings: dict, resume: tuple[int, list[dt.date], int] | None = None
@@ -2586,6 +2594,9 @@ class ReplaySession:
             self._mark_run(days_done=index + 1)
         self._mark_run(status="FINISHED")
         self.status = "FINISHED"
+        if self.engine is not None:
+            # The finished run stays on screen: keep the last day's stocks, not every stock the run read.
+            self.engine.feed.keep_only({*self.symbols, *self.engine.replay_symbols, *self.engine.positions, index_check.INDEX})
 
     def _note_ready(self, day: dt.date, symbol: str, at: str, info: dict | None = None) -> None:
         """A pick the ready gate admitted: it was armed at `at`, when the bot would trade it (auto_arm.ready_gate)."""

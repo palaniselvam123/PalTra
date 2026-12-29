@@ -3069,6 +3069,11 @@ spinning top), body and range) / Matched / Call columns
   opens as many as fit again; the note says "Paused…"). Who asks: a walk-forward search (`WORKER_MB` + the candles per
   worker, waits as long as needed), a backtest before it loads (`replay.BACKTEST_MB` 250 + 2 a stock, `MEMORY_WAIT_SEC` 10
   min; `ReplayInfo.waiting` on the replay bar), opening a Strategy lab run (40 s, then 503) and its search process (120 s).
+  **Freed memory goes back** (owner's case of 29 Dec: 2.4 GB held with nothing running, so a backtest waited for room that
+  never came): glibc keeps freed blocks, so `give_back` (`malloc_trim`, Linux only, 10-20 ms) runs in a thread after every
+  backtest (`give_back_soon`, the `ReplaySession` task's done callback) and first thing, then every `GIVE_BACK_SEC` 20 s,
+  while a job waits; a finished run keeps only its last day's stocks' candles (`ReplayFeed.keep_only`), not every stock it
+  read. The waiting text names the part that always stays free.
   Walk-forward leaves one CPU free (`max_workers` = CPUs − 1; two workers took both of pritra's).
 - `backend/lab_rows.py` – Strategy lab trades in little memory: `load` reads the saved file a row at a time and keeps one copy
   of each number, name and [minute, price] pair (`Sharer`, also used while a run reads): the owner's 86,166-trade run takes
