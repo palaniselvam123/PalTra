@@ -697,7 +697,7 @@ export function ReplayBar({ info, live, armedCount, onChanged, bot = 1, botName,
           <span className="flex items-center gap-2 text-sm text-violet-100">
             <Loader2 size={14} aria-hidden className="animate-spin" />
             {info.waiting
-              ? `Starts by itself soon — ${info.waiting}`
+              ? `Not started yet, ${info.waiting}. It starts by itself once there is room`
               : info.pick_rule?.kind !== "AUTOARM"
               ? `Loading Groww candles… ${info.loaded}/${info.total} stocks`
               : info.finding

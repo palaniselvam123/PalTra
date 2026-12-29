@@ -62,6 +62,46 @@ async def test_nothing_waits_where_memory_is_not_known_or_the_guard_is_off(monke
     assert await guard.wait_for_room(10**9, "x", 0)
 
 
+@pytest.mark.asyncio
+async def test_a_waiting_job_first_asks_for_freed_memory_back(memory, monkeypatch):
+    memory["MemAvailable"] = 1200.0
+    asked = []
+
+    def give_back():
+        asked.append(1)
+        memory["MemAvailable"] = 3000.0
+        return True
+
+    monkeypatch.setattr(guard, "give_back", give_back)
+    said = []
+    assert await guard.wait_for_room(700, "this backtest", 5, on_wait=said.append)
+    assert asked == [1] and not said  # it starts at once, nothing to wait for
+    assert await guard.wait_for_room(700, "x", 5) and asked == [1]  # with room, Linux is not asked
+
+
+@pytest.mark.asyncio
+async def test_the_wait_says_what_stays_free_for_the_bots(memory):
+    memory["MemAvailable"] = 1200.0
+    said = []
+    with pytest.raises(guard.NoRoom, match="pick fewer stocks"):
+        await guard.wait_for_room(700, "this backtest", 0.05, on_wait=said.append)
+    assert "1.2 GB free" in said[0] and "0.7 GB" in said[0] and "0.6 GB always stays free for the bots" in said[0]
+
+
+def test_giving_memory_back_never_fails():
+    assert guard.give_back() in (True, False)
+
+
+def test_a_finished_feed_keeps_only_the_stocks_asked_for():
+    from replay import ReplayFeed
+
+    tape = _tape(2)
+    feed = ReplayFeed({"AAA": tape, "BBB": tape}, dt.datetime(2026, 12, 10, 10, 0, tzinfo=IST))
+    before = feed.quote("AAA")[0]
+    feed.keep_only(["aaa", "NOT_THERE"])
+    assert feed.symbols == ["AAA"] and feed.quote("AAA")[0] == before
+
+
 # ---- the Strategy lab's rows ----------------------------------------------------------------------------------------
 
 
