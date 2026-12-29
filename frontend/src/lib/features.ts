@@ -48,6 +48,8 @@ const TERM = "/terminal/";
 const S = (anchor: string) => `/settings/#${anchor}`;
 
 export const FEATURES: Feature[] = [
+  { id: "tq-three-sma-fresh-gap", area: "trend", added: "2026-12-29", pr: 739, href: "/scalp/#trend", where: "Scalp → Trend quality → pick a Third SMA and scan → Three SMAs filters", title: "Find fresh three-SMA crossovers with a gap",
+    purpose: "Two more filters for the three moving averages. Lined up within the last N candles keeps only stocks whose three lines have just got in order, so an old trend is left out. Both gaps at least X% leaves out stocks whose lines are still nearly touching. The 3 SMAs column now also says for how many candles the lines have been in order. Filters only: nothing is armed or ordered by them." },
   { id: "one-way-us", area: "active", added: "2026-12-28", pr: 738, href: "/scalp/#onesided", where: "Scalp → 2. During the day → One-sided → Price moves one way → Market: US stocks", title: "One-sided stocks for the US market",
     purpose: "Finds US stocks whose price keeps going up, or keeps going down, with only small moves back: so far tonight while New York is open, or all day on up to 30 past days with what each stock did the next day. Pick the S&P 100, the index funds, your US desk's stocks or type tickers, press Scan now, or let the page scan again every few minutes. Same rule as for NSE stocks: moved at least 1.5% and gave back at most a third, both changeable. Read-only: US stocks cannot be armed on a bot. Needs the free Alpaca key of the US desk." },
   { id: "bt-with-armed", area: "trend", added: "2026-12-28", pr: 737, href: "/scalp/#backtest", where: "Every backtest form on the Scalp page → Also trade Bot N's armed stocks", title: "Scalp backtests can trade your armed stocks too",
