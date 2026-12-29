@@ -179,6 +179,10 @@ export type ChopFilter = {
   stack3?: Stack3Filter;
   /** Both SMA gaps widening for at least this many candles in a row; 0 = not checked. */
   minWiden?: number;
+  /** The three lines got in order at most this many closed candles ago; 0 = not checked. */
+  maxStackAge?: number;
+  /** Both gaps (shortest-middle and middle-longest) at least this %; 0 = not checked. */
+  minStackGap?: number;
   /** Against Nifty: ANY, STRONGER (day move above Nifty's), WEAKER; and by at least this many % points. */
   vsIndex?: VsIndexFilter;
   minVsIndex?: number;
@@ -273,6 +277,13 @@ export function chopPasses(r: ChopScanRow, f: ChopFilter): boolean {
   if (st === "UP" && r.stack3 !== "BULLISH") return false;
   if (st === "DOWN" && r.stack3 !== "BEARISH") return false;
   if ((f.minWiden ?? 0) > 0 && (r.widen_candles ?? 0) < (f.minWiden ?? 0)) return false;
+  const age = f.maxStackAge ?? 0;
+  if (age > 0 && (!r.stack3 || !r.stack3_candles || r.stack3_candles > age)) return false;
+  const wide = f.minStackGap ?? 0;
+  if (wide > 0) {
+    if (!r.stack3 || r.gap_fast_slow_pct == null || r.gap_slow_third_pct == null) return false;
+    if (Math.min(Math.abs(r.gap_fast_slow_pct), Math.abs(r.gap_slow_third_pct)) < wide) return false;
+  }
   const vs = f.vsIndex ?? "ANY";
   if (vs !== "ANY") {
     if (r.rs_pct == null) return false;

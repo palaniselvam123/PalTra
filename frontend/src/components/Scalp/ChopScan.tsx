@@ -204,6 +204,8 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
   const scanThird = colourRead(candles) || third < 2 || third > 200 || third === slowInUse || third === fastInUse ? 0 : third;
   const [stack3, setStack3] = useState<Stack3Filter>("ANY");
   const [minWiden, setMinWiden] = useState(0);
+  const [maxStackAge, setMaxStackAge] = useState(0);
+  const [minStackGap, setMinStackGap] = useState(0);
   // Against the market and the day's levels (the vs Nifty and CPR columns).
   const [vsIndex, setVsIndex] = useState<VsIndexFilter>("ANY");
   const [minVsIndex, setMinVsIndex] = useState(0);
@@ -503,8 +505,8 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
   // Every filter but the stock search: what decides whether a stock is "in the list".
   const passes = useCallback(
     (r: ChopScanRow) =>
-      chopPasses(r, { score, minSpeed, priceMin, priceMax, crossCount, noCrossOn, trendOn, trendDir, trendKind, maxAge, minGap, minHold: us ? 0 : minHold, hideFading, stack3: thirdRead ? stack3 : "ANY", minWiden: thirdRead ? minWiden : 0, vsIndex, minVsIndex, maxCpr, dayLevel }),
-    [score, minSpeed, noCrossOn, crossCount, priceMin, priceMax, trendOn, trendDir, trendKind, maxAge, minGap, minHold, us, hideFading, stack3, minWiden, thirdRead, vsIndex, minVsIndex, maxCpr, dayLevel]
+      chopPasses(r, { score, minSpeed, priceMin, priceMax, crossCount, noCrossOn, trendOn, trendDir, trendKind, maxAge, minGap, minHold: us ? 0 : minHold, hideFading, stack3: thirdRead ? stack3 : "ANY", minWiden: thirdRead ? minWiden : 0, maxStackAge: thirdRead ? maxStackAge : 0, minStackGap: thirdRead ? minStackGap : 0, vsIndex, minVsIndex, maxCpr, dayLevel }),
+    [score, minSpeed, noCrossOn, crossCount, priceMin, priceMax, trendOn, trendDir, trendKind, maxAge, minGap, minHold, us, hideFading, stack3, minWiden, maxStackAge, minStackGap, thirdRead, vsIndex, minVsIndex, maxCpr, dayLevel]
   );
   const shownRows = useMemo(() => (scannedThisCandle ? (data?.rows ?? []) : []), [data?.rows, scannedThisCandle]);
   const ticks = useTicks();
@@ -967,13 +969,38 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
               suffix=" candles"
               className="w-56"
             />
+            <NumberFilter
+              label="Lined up within the last (0 = any)"
+              value={maxStackAge}
+              onChange={(v) => setMaxStackAge(Math.min(30, Math.max(0, Math.round(v))))}
+              min={0}
+              max={30}
+              step={1}
+              suffix=" candles"
+              hint="A fresh crossover: the three lines got in order no more than this many closed candles ago"
+              className="w-56"
+            />
+            <NumberFilter
+              label="Both gaps at least (0 = any)"
+              value={minStackGap}
+              onChange={(v) => setMinStackGap(Math.min(5, Math.max(0, Math.round(v * 100) / 100)))}
+              min={0}
+              max={1}
+              step={0.01}
+              suffix="%"
+              hint="The smaller of the two gaps (shortest to middle, middle to longest) must be at least this wide"
+              className="w-48"
+            />
+            <span className="self-end pb-2">
+              <NewTag id="tq-three-sma-fresh-gap" />
+            </span>
           </FilterGroup>
         ) : (
           <FilterGroup title="Three SMAs">
             <p className="max-w-md self-center text-xs text-slate-400">
               {colourRead(candles)
                 ? "Stacked and widening read the SMAs, so they are not read on colour candles: pick Normal (SMA cross) or Heikin Ashi."
-                : "Pick a Third SMA (above, for example SMA 50) and scan: then filter for stocks with the three lines stacked up or down and both gaps widening for N candles."}
+                : "Pick a Third SMA (above, for example SMA 50) and scan: then filter for stocks with the three lines stacked up or down, just lined up, with a big enough gap, and both gaps widening."}
             </p>
             <span className="self-end pb-2">
               <NewTag id="tq-three-sma" />
@@ -1248,7 +1275,7 @@ export function ChopScan({ armed, arming, onArm, onArmMany, paused = false, onSt
                       sort={sort}
                       onSort={onSort}
                       text
-                      title={thirdRead ? `SMA ${threeLines(data?.sma_fast, data?.sma_slow, thirdRead)}: stacked up or down, the two gaps in %, and for how many candles in a row both gaps have widened` : "Pick a Third SMA and scan to fill this column"}
+                      title={thirdRead ? `SMA ${threeLines(data?.sma_fast, data?.sma_slow, thirdRead)}: stacked up or down, the two gaps in %, how many candles ago they lined up, and for how many candles in a row both gaps have widened` : "Pick a Third SMA and scan to fill this column"}
                       drag={cols.dragProps("three")}
                     />
                   ),
@@ -1536,6 +1563,11 @@ function Row({
                 <span className="tabular-nums text-slate-400">
                   {fmtGap(r.gap_fast_slow_pct)} · {fmtGap(r.gap_slow_third_pct)}
                 </span>
+                {r.stack3 && r.stack3_candles ? (
+                  <span className="text-slate-400">
+                    for {r.stack3_candles > 30 ? "30+" : r.stack3_candles} candle{r.stack3_candles === 1 ? "" : "s"}
+                  </span>
+                ) : null}
                 {r.stack3 ? (
                   (r.widen_candles ?? 0) > 0 ? (
                     <span className="text-slate-200">widening {r.widen_candles}</span>
