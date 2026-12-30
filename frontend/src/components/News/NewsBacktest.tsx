@@ -33,14 +33,14 @@ const DELAYS = [0, 1, 2, 3, 5, 10, 15, 30];
 const HOLDS = [0, 5, 10, 15, 30, 45, 60, 90, 120, 180];
 const SHOWN = 100;
 
-type Trade = Pick<NewsPickBody, "enter" | "overnight" | "session" | "last" | "delay" | "hold_min" | "only" | "max_move" | "top_n" | "qty" | "price_min" | "price_max" | "bot" | "play_handoffs" | "day_cap"> & {
+type Trade = Pick<NewsPickBody, "enter" | "overnight" | "session" | "last" | "delay" | "hold_min" | "only" | "max_move" | "max_against" | "top_n" | "qty" | "price_min" | "price_max" | "bot" | "play_handoffs" | "day_cap"> & {
   tags: NewsTagCode[];
   until: string;
   with_armed: boolean;
 };
 const START: Trade = {
   tags: ["HIGH_POSITIVE", "HIGH_NEGATIVE", "MEDIUM_POSITIVE", "MEDIUM_NEGATIVE"],
-  enter: "WITH", overnight: true, session: true, last: "14:45", delay: 1, hold_min: 0, only: true, max_move: 0,
+  enter: "WITH", overnight: true, session: true, last: "14:45", delay: 1, hold_min: 0, only: true, max_move: 0, max_against: 0,
   top_n: 10, qty: 0, price_min: 0, price_max: 0, until: DAY_CLOSE, bot: 1, play_handoffs: false, day_cap: true, with_armed: false,
 };
 
@@ -382,6 +382,40 @@ export function NewsBacktest({ lists, armed }: { lists: NewsWatchList[]; armed: 
             <Tick on={t.only} onChange={(v) => set("only", v)} title="The bot's own signals can still close a trade, but only the news opens one, so the result is the news' own.">
               Only the news opens trades
             </Tick>
+          ) : null}
+          {!wait ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Tick
+                on={t.max_against > 0}
+                onChange={(v) => set("max_against", v ? 0.3 : 0)}
+                title="Compares the price just before the order with the price 15 minutes earlier (at the open: with yesterday's close). A buy is skipped when the price fell by this much, a sell when it rose by this much."
+              >
+                Skip if the price is going the other way
+              </Tick>
+              {t.max_against > 0 ? (
+                <label className="flex items-center gap-1.5 text-xs text-slate-400">
+                  by
+                  <input
+                    type="number"
+                    min={0.05}
+                    max={50}
+                    step={0.05}
+                    defaultValue={t.max_against}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (v > 0) set("max_against", Math.min(50, v));
+                    }}
+                    onBlur={(e) => {
+                      e.target.value = String(t.max_against);
+                    }}
+                    aria-label="Skip when the price went the other way by at least this %"
+                    className={clsx(input, "w-20")}
+                  />
+                  % or more in 15 minutes
+                </label>
+              ) : null}
+              <NewTag id="news-skip-against" />
+            </div>
           ) : null}
           <Tick on={t.play_handoffs} onChange={(v) => set("play_handoffs", v)}>
             Play hand-offs (Bot 2 / Bot 3)

@@ -4338,6 +4338,8 @@ class NewsPickStart(NewsRead):
     only: bool = True
     #: Skip a stock that already moved more than this % the news' way, 0 = never skip.
     max_move: float = Field(default=0.0, ge=0, le=50)
+    #: Skip a stock whose price went this % or more against the order just before it (news_picks.AGAINST_MIN), 0 = off.
+    max_against: float = Field(default=0.0, ge=0, le=50)
     top_n: int = Field(default=10, ge=1, le=news_picks.MAX_TOP_N)
     #: Shares per stock, 0 = the bot's own quantity.
     qty: int = Field(default=0, ge=0, le=1_000_000)
@@ -4444,7 +4446,7 @@ async def replay_news(body: NewsPickStart):
     lo, hi = trend_picks.price_range(body.price_min, body.price_max)
     rule = news_picks.NewsRule(
         tags=tags, enter=body.enter, overnight=body.overnight, session=body.session, last=last, delay=body.delay,
-        hold_min=body.hold_min, only=body.only, max_move=body.max_move, top_n=body.top_n, qty=body.qty,
+        hold_min=body.hold_min, only=body.only, max_move=body.max_move, max_against=body.max_against, top_n=body.top_n, qty=body.qty,
         price_min=lo, price_max=hi, google=body.google, until=until, scan_list=names,
     )
     found = await _news_found(rule, day, end_day)

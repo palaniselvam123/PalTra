@@ -3382,6 +3382,8 @@ export type NewsPickBody = NewsReadBody & {
   hold_min: number;
   only: boolean;
   max_move: number;
+  /** Skip when the price went this % or more against the order in the 15 minutes before it, 0 = off. */
+  max_against: number;
   top_n: number;
   qty: number;
   price_min: number;
