@@ -382,6 +382,7 @@ export function pickRuleRows(run: { settings: Settings; days_total?: number; sta
     rows.push(["Entry", s("enter") === "WAIT" ? "armed; the bot waits for its own signal" : `at once, ${s("enter") === "AGAINST" ? "against the news" : "the news' way"}, ${n("delay") ?? 0} min after the next whole minute`]);
     if (n("hold_min")) rows.push(["Close after", `${n("hold_min")} min`]);
     if (s("enter") !== "WAIT") rows.push(["Other trades on these stocks", yes("only") ? "none: only the news opens trades" : "the bot's own signals too"]);
+    if (n("max_against")) rows.push(["Skip when the price was going the other way", `${n("max_against")} % or more in the 15 minutes before the order`]);
     if (n("max_move")) rows.push(["Skip when already moved over", `${n("max_move")} %`]);
     rows.push(["Stocks a day at most", String(pick.top_n)]);
     rows.push(["Quantity", n("qty") ? `${n("qty")} shares a stock` : "the bot's own"]);

@@ -3763,7 +3763,9 @@ spinning top), body and range) / Matched / Call columns
   `scalp_picks` dispatch; `POST /api/replay/news`, `main.NewsPickStart`, queueable, Resume and Carry on): per day each stock's
   first ticked headline, once a day, at most `top_n`, in time order (`picks_for_day`): news since the last session's 15:30
   (the last day with candles, so weekends and holidays count) at 09:20 (`overnight`), news in the session up to `last` at the
-  next whole minute + `delay`; `max_move` / price range leave a stock out with the reason (`left_out`). `enter` WITH /
+  next whole minute + `delay`; `max_move` / `max_against` (the price went that % or more against the order's
+  side over the `AGAINST_MIN` 15 minutes before it, at the open since the last close; 0 = off, not read with WAIT) / price
+  range leave a stock out with the reason (`left_out`). `enter` WITH /
   AGAINST = `direct_order` at once through `ReplayEngine.side_on_arm` (entry reasons `NEWS:<tag>` / `NEWS_FADE:<tag>`, no
   entry check read, as live), WAIT = armed only. `only` (on): `ReplayEngine._trend_only_hit` refuses every other entry on
   those stocks (`side_only`); `hold_min`: `_close_held_long` closes news trades after N minutes (`NEWS_HOLD_OVER`). The

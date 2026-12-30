@@ -199,13 +199,40 @@ def test_the_filters_leave_a_stock_out_with_the_reason():
     assert news_picks.picks_for_day(_frames(), MON, dear) == [] and "outside your range" in dear.left_out["2026-11-23"][0]["why"]
 
 
+def test_a_stock_whose_price_goes_the_other_way_is_skipped():
+    falling = _frames(lambda i: 100.0 - max(0, i - 44) * 0.1)  # 0.1 a minute down from 10:00
+    good, bad = [_e("AAA", "2026-11-23T10:05:00")], [_e("AAA", "2026-11-23T10:05:00", "HIGH_NEGATIVE")]
+
+    def picked(events, **more):
+        rule = Rule(events=events, **more)
+        return [p["side"] for p in news_picks.picks_for_day(falling, MON, rule)], rule.left_out["2026-11-23"]
+
+    assert picked(good)[0] == ["LONG"]                                   # off by default
+    sides, left = picked(good, max_against=0.5)
+    assert sides == [] and left[0]["why"] == "price was falling: 0.70% in 15 minutes"  # out at 10:07, against 09:52
+    assert picked(good, max_against=1.0)[0] == ["LONG"]                  # it fell less than that
+    assert picked(bad, max_against=0.5)[0] == ["SHORT"]                  # bad news, falling price: they agree
+    assert picked(good, max_against=0.5, enter="AGAINST")[0] == ["SHORT"]  # judged on the order's side, not the news'
+    assert "price was rising" not in str(picked(bad, max_against=0.5)[1])
+    assert len(picked(good, max_against=0.5, enter="WAIT")[0]) == 1      # the bot picks its own side: not read
+
+
+def test_at_the_open_the_other_way_is_read_from_the_last_close():
+    frames = _frames()
+    today = frames["AAA"]["ts"] >= int(dt.datetime.combine(MON, dt.time(0, 0), tzinfo=IST).timestamp())
+    frames["AAA"].loc[today, "close"] = 98.0  # opened 2% under Friday's close
+    rule = Rule(events=[_e("AAA", "2026-11-23T08:00:00")], max_against=1.0)
+    assert news_picks.picks_for_day(frames, MON, rule) == []
+    assert rule.left_out["2026-11-23"][0]["why"] == "price was falling: 2.00% since the last close"
+
+
 def test_the_rule_survives_a_resume_and_only_needed_news_is_kept():
     items = [{"symbol": "AAA", "at": f"2026-11-23T{t}+05:30", "tag": tag, "title": "x", "detail": "y", "url": "u", "source": "NSE"}
              for t, tag in (("10:00:00", "HIGH_POSITIVE"), ("10:30:00", "HIGH_POSITIVE"), ("16:00:00", "HIGH_POSITIVE"),
                             ("11:00:00", "LOW_POSITIVE"), ("11:10:00", None))]
     kept = news_picks.keep_events(items, ["HIGH_POSITIVE"])
     assert [e["at"][11:16] for e in kept] == ["10:00", "16:00"]
-    rule = Rule(tags=["HIGH_POSITIVE"], enter="AGAINST", delay=3, hold_min=30, only=False, max_move=1.5, qty=7,
+    rule = Rule(tags=["HIGH_POSITIVE"], enter="AGAINST", delay=3, hold_min=30, only=False, max_move=1.5, max_against=0.4, qty=7,
                 until=dt.time(14, 0), events=kept, scan_list=["AAA"], overnight=False)
     back = scalp_picks.rule_from_dict(json.loads(json.dumps(rule.as_dict())))
     assert back == rule

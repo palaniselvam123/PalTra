@@ -15,7 +15,9 @@ stock is only armed and the bot waits for its own signal. At-once orders go thro
 news entry (entry reason `NEWS:<tag>` / `NEWS_FADE:<tag>`): no cross and no entry check is read; market hours, the
 cut-off, the caps, the stop and every exit are the bot's own. With `only` (on) nothing else opens a trade on the picked
 stocks, so the result is the news' own; `hold_min` closes the trade after that many minutes when the bot has not.
-`max_move` skips a stock that already moved more than that % the news' way before it could be traded.
+`max_move` skips a stock that already moved more than that % the news' way before it could be traded; `max_against` one
+whose price went that % or more against the order over the `AGAINST_MIN` minutes before it (at the open: since the last
+session's close). Not read when the bot waits for its own signal.
 
 The events are read before the run and saved with it (`events`), so Resume plays the same. Practice money; no order,
 nothing armed.
@@ -45,8 +47,12 @@ OPEN_AT = dt.time(9, 20)  # strategy_engine.OPENING_BUFFER_END: no order before 
 SESSION_OPEN = dt.time(9, 15)
 SESSION_CLOSE = dt.time(15, 30)
 LATEST = dt.time(15, 0)
+#: From here the price AGAINST_MIN earlier is today's own (the 09:15 candle has closed by then).
+AGAINST_FROM = dt.time(9, 31)
 MAX_DELAY = 60
 MAX_HOLD = 360
+#: `max_against` compares the price at the order with the price this many minutes earlier.
+AGAINST_MIN = 15
 
 
 @dataclass
@@ -60,6 +66,7 @@ class NewsRule:
     hold_min: int = 0
     only: bool = True
     max_move: float = 0.0
+    max_against: float = 0.0                   # 0 = off
     top_n: int = 10
     qty: int = 0
     price_min: float = 0.0
@@ -89,6 +96,7 @@ class NewsRule:
             "hold_min": self.hold_min,
             "only": self.only,
             "max_move": self.max_move,
+            "max_against": self.max_against,
             "top_n": self.top_n,
             "qty": self.qty,
             "price_min": self.price_min,
@@ -128,6 +136,7 @@ def rule_from_dict(data: dict) -> NewsRule:
         hold_min=_int(data.get("hold_min"), 0, MAX_HOLD, 0),
         only=bool(data.get("only", True)),
         max_move=float(data.get("max_move") or 0.0),
+        max_against=float(data.get("max_against") or 0.0),
         top_n=_int(data.get("top_n"), 1, MAX_TOP_N, 10),
         qty=max(0, int(data.get("qty") or 0)),
         price_min=float(data.get("price_min") or 0.0),
@@ -242,12 +251,20 @@ def picks_for_day(frames: dict[str, pd.DataFrame], day: dt.date, rule: NewsRule)
                 left.append({**row, "why": f"already moved {moved:.2f}% the news' way"})
                 done.add(name)
                 continue
+        long = good if rule.enter != "AGAINST" else not good
+        if rule.max_against > 0 and rule.enter != "WAIT":
+            base = _last_close(frame, now - dt.timedelta(minutes=AGAINST_MIN))
+            against = (price / base - 1) * 100 * (-1 if long else 1) if base else 0.0
+            if against >= rule.max_against:
+                since_word = "since the last close" if now.time() < AGAINST_FROM else f"in {AGAINST_MIN} minutes"
+                left.append({**row, "why": f"price was {'falling' if long else 'rising'}: {against:.2f}% {since_word}"})
+                done.add(name)
+                continue
         if len(picks) >= rule.top_n:
             left.append({**row, "why": f"the day's {rule.top_n} stock(s) were already picked"})
             done.add(name)
             continue
         done.add(name)
-        long = good if rule.enter != "AGAINST" else not good
         picks.append({**row, "side": "LONG" if long else "SHORT", "source": SOURCE_LABEL,
                       "why": f"{label(e['tag'])} news {_time_word(at, day)}: {e['title']}"})
     rule.left_out[day.isoformat()] = left[:60]
