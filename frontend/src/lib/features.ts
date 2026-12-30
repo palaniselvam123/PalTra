@@ -48,7 +48,7 @@ const TERM = "/terminal/";
 const S = (anchor: string) => `/settings/#${anchor}`;
 
 export const FEATURES: Feature[] = [
-  { id: "set-group-loss", area: "settings", added: "2026-12-30", pr: 0, href: S("sma-group-loss"), where: "Settings → 6. Size, daily limits and times → Day loss for a group of stocks (this bot)", title: "One day loss for your costly stocks",
+  { id: "set-group-loss", area: "settings", added: "2026-12-30", pr: 742, href: S("sma-group-loss"), where: "Settings → 6. Size, daily limits and times → Day loss for a group of stocks (this bot)", title: "One day loss for your costly stocks",
     purpose: "List the high-priced stocks (Bosch, MRF, Page Industries…) and set one ₹ limit. Once they are down that much together today, the bot closes them and trades none of them again that day; the cheaper stocks carry on." },
   { id: "tq-three-sma-fresh-gap", area: "trend", added: "2026-12-29", pr: 739, href: "/scalp/#trend", where: "Scalp → Trend quality → pick a Third SMA and scan → Three SMAs filters", title: "Find fresh three-SMA crossovers with a gap",
     purpose: "Two more filters for the three moving averages. Lined up within the last N candles keeps only stocks whose three lines have just got in order, so an old trend is left out. Both gaps at least X% leaves out stocks whose lines are still nearly touching. The 3 SMAs column now also says for how many candles the lines have been in order. Filters only: nothing is armed or ordered by them." },
