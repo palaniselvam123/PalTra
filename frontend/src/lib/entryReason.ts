@@ -19,6 +19,7 @@ const ENTRY_SHORT: Record<string, string> = {
   ONE_SIDED: "One-sided orders",
   ONE_SIDED_FADE: "Against one-sided orders",
   NEWS: "News",
+  NEWS_FADE: "Against the news",
   MOST_ACTIVE: "Most active",
   EXECUTED_VOLUME: "Executed volume",
   HANDOFF: "Hand-off",
@@ -57,6 +58,7 @@ const ENTRY_LONG: Record<string, string> = {
   BOT_READY: "Entered at once when the Bot-ready scan armed it: the bot's own entry signal and every entry check ticked on it agreed at that moment",
   AUTO_ARM_FORCE: "Entered at once when auto-armed (Force order when armed): SMA side, or the last closed colour candle in candle colour mode",
   NEWS: "News entry: a strong, fresh headline (good news buys, bad news shorts), no SMA cross or pattern read",
+  NEWS_FADE: "News backtest: entered at once against the headline (good news sold, bad news bought)",
   MOST_ACTIVE: "Most active entry: bought (buyers hold) or sold (sellers hold) at once from the Most active scan's read, no SMA cross or pattern read",
   EXECUTED_VOLUME: "Executed volume entry: buyers (buy) / sellers (sell) did the set % of the shares traded, and held the set % of the waiting orders",
   HANDOFF: "Handed over from another bot: ordered at once, the opposite of that bot's closed trade",
@@ -75,11 +77,17 @@ const ENTRY_LONG: Record<string, string> = {
   SETUP_INSIDE: "Technical setup: a candle inside the one before it, then a close beyond that bigger candle",
 };
 
-/** How a waiting limit was filled (the part after ":"). */
+/** How a waiting limit was filled, or a news trade's tag (the part after ":"). */
 const FILL: Record<string, [string, string]> = {
   EXTREME_LIMIT: ["limit", "filled at the signal candle's extreme limit"],
   PULLBACK: ["pullback", "filled when the price came back to the pullback level"],
   CANDLE_CONFIRM: ["candle confirmed", "filled once the entry candle went the trade's way (past its open)"],
+  HIGH_POSITIVE: ["high positive", "tag: high positive"],
+  HIGH_NEGATIVE: ["high negative", "tag: high negative"],
+  MEDIUM_POSITIVE: ["medium positive", "tag: medium positive"],
+  MEDIUM_NEGATIVE: ["medium negative", "tag: medium negative"],
+  LOW_POSITIVE: ["low positive", "tag: low positive"],
+  LOW_NEGATIVE: ["low negative", "tag: low negative"],
   MARKET_AFTER_WAIT: ["at market after wait", "the price did not come back to the pullback level, so it was bought / sold at the market once the wait was over"],
 };
 

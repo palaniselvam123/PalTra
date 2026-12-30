@@ -3720,6 +3720,28 @@ spinning top), body and range) / Matched / Call columns
   news feed"), and for a HIGH-impact or critical filing on a stock that is not armed or held saves a pop-up `NewsAlert`
   (`scope: "fno"`, `_market_alert`; Telegram only with `fno_telegram`, off by default; never AI, never a call). A failing
   market feed only sets `status.fno_error`; the armed / held alerts still go.
+- `backend/news_events.py`, `backend/news_picks.py` – **News backtest** (practice money, no order path, nothing armed; the
+  News page's "News backtest" tab, `/news/?tab=backtest`, `components/News/NewsBacktest.tsx`; owner's request: which kind of
+  news is worth trading): past news with the minute it came out, tagged `HIGH` / `MEDIUM` / `LOW` × `POSITIVE` /
+  `NEGATIVE` (`news_events.TAGS`, `tag_of`), the ticked tags traded by a bot (1-4) on its replay player. **Read**
+  (`news_events.read`): NSE's filings of one calendar day in one market-wide answer (`from_date` = `to_date`), timed by
+  NSE's release (`exchdisstime`, never earlier than filed), from `LEAD_DAYS` 5 before the first day; a weekday that fails
+  or comes back empty is asked stock by stock (`_stock_by_stock`), three refusals in a row give up; optional Google News
+  headlines (one request per stock and week, at most `GOOGLE_MAX_REQUESTS` 250 new ones; must name the company, old
+  results stories left out). Scored by `news_impact.score_text` (the word rules, never AI; the live news entries use the
+  same). Finished days are kept in `news_events.db` next to the SMA DB (`NEWS_EVENTS_FILE`) and never asked for again.
+  A day NSE did not give is in `failed`, and a run is refused (502) while one is missing. `NewsReader` = the page's read
+  with progress: `POST /api/news-backtest/read|stop`, `GET /api/news-backtest`. **Trade** (`NewsRule`, kind `NEWS`,
+  `scalp_picks` dispatch; `POST /api/replay/news`, `main.NewsPickStart`, queueable, Resume and Carry on): per day each stock's
+  first ticked headline, once a day, at most `top_n`, in time order (`picks_for_day`): news since the last session's 15:30
+  (the last day with candles, so weekends and holidays count) at 09:20 (`overnight`), news in the session up to `last` at the
+  next whole minute + `delay`; `max_move` / price range leave a stock out with the reason (`left_out`). `enter` WITH /
+  AGAINST = `direct_order` at once through `ReplayEngine.side_on_arm` (entry reasons `NEWS:<tag>` / `NEWS_FADE:<tag>`, no
+  entry check read, as live), WAIT = armed only. `only` (on): `ReplayEngine._trend_only_hit` refuses every other entry on
+  those stocks (`side_only`); `hold_min`: `_close_held_long` closes news trades after N minutes (`NEWS_HOLD_OVER`). The
+  events are saved with the run (`scalp_pick.events`; not sent to the pages). `get_run` → `news` (`news_picks.result`): per
+  tag headlines, trades, win %, P&L before / after charges, average a trade, best, worst; every headline with its trade or
+  why it was not traded; shown by `components/Terminal/NewsRun.tsx`.
 - **News page** (desk `/news`, `components/News/NewsPage.tsx`, nav "News"; information only, never trades): tabs for the
   bots' armed / held stocks, each **watch list**, stocks sent from the Scalp page (`/news/?symbols=A,B`), every F&O stock's
   NSE filings (`GET /api/news-impact/feed?valid_only=&prices=`) and the alerts sent (each with the price then). Rows show the

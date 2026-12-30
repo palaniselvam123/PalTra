@@ -1,6 +1,7 @@
 "use client";
 
 import { ByGap, ByTrend, HandoffSection } from "./HandoffTrail";
+import { NewsRun, newsTagsText } from "./NewsRun";
 import { TrendReadings } from "./TrendReadings";
 import { Fragment, type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, FastForward, FileDown, LineChart, ListPlus, Loader2, Play, RotateCcw, Star, Trash2 } from "lucide-react";
@@ -98,6 +99,7 @@ function sourceColor(code: string): "violet" | "sky" | "amber" | "green" | "slat
   if (code === "TREND_PICKS" || code === "CROSS_SCAN") return "sky";
   if (code === "ACTIVE_PICKS" || code === "SAVED_SCAN" || code === "SCAN_TRADE") return "amber";
   if (code === "STRATEGY_LAB") return "green";
+  if (code === "NEWS") return "amber";
   return "slate";
 }
 
@@ -265,6 +267,7 @@ function pickKindLabel(pick: ScalpPickRule): string {
   if (pick.kind === "SAVED") return "Saved Most active scan";
   if (pick.kind === "CROSS") return "Cross scan";
   if (pick.kind === "ONESIDED") return "One-sided";
+  if (pick.kind === "NEWS") return "News";
   return "Scalp";
 }
 
@@ -276,6 +279,7 @@ function pickHeadline(pick: ScalpPickInfo): string {
     const src = r.source === "TREND" ? "Trend quality" : r.source === "ACTIVE" ? "Most active" : "Trend quality + Most active";
     return `Auto-arm (${src}) ${String(r.first ?? pick.pick_time)}-${String(r.last ?? "")}`;
   }
+  if (pick.kind === "NEWS") return `News (${newsTagsText((pick as unknown as { tags?: string[] }).tags)})`;
   if (pick.kind === "ONESIDED") return `One-sided stocks ${pick.pick_time}-${String((pick as unknown as Record<string, unknown>).last ?? "")}, up to ${pick.top_n} a day`;
   if (pick.kind === "CROSS") return `Cross scan ${pick.pick_time}-${String((pick as unknown as Record<string, unknown>).last ?? "")}, up to ${pick.top_n} a day`;
   return `${pickKindLabel(pick)} top ${pick.top_n} @ ${pick.pick_time}`;
@@ -368,6 +372,23 @@ export function pickRuleRows(run: { settings: Settings; days_total?: number; sta
     if (pick.until) rows.push(["Trade until", `${pick.until} IST (squared off there)`]);
     const notes = r.notes && typeof r.notes === "object" ? (r.notes as Record<string, string>) : {};
     for (const d of Object.keys(notes).sort()) rows.push([`Scan used ${d}`, notes[d]]);
+    return rows;
+  }
+  if (pick.kind === "NEWS") {
+    const yes = (k: string) => r[k] === true;
+    rows.push(["News traded", newsTagsText(r.tags as string[])]);
+    rows.push(["News read from", yes("google") ? "NSE filings and newspaper headlines" : "NSE filings"]);
+    rows.push(["When it came out", [yes("overnight") ? "before the open (traded at 09:20)" : "", yes("session") ? `during the day, up to ${s("last") ?? "-"} IST` : ""].filter(Boolean).join("; ")]);
+    rows.push(["Entry", s("enter") === "WAIT" ? "armed; the bot waits for its own signal" : `at once, ${s("enter") === "AGAINST" ? "against the news" : "the news' way"}, ${n("delay") ?? 0} min after the next whole minute`]);
+    if (n("hold_min")) rows.push(["Close after", `${n("hold_min")} min`]);
+    if (s("enter") !== "WAIT") rows.push(["Other trades on these stocks", yes("only") ? "none: only the news opens trades" : "the bot's own signals too"]);
+    if (n("max_move")) rows.push(["Skip when already moved over", `${n("max_move")} %`]);
+    rows.push(["Stocks a day at most", String(pick.top_n)]);
+    rows.push(["Quantity", n("qty") ? `${n("qty")} shares a stock` : "the bot's own"]);
+    if (n("price_min") || n("price_max")) rows.push(["Price range", `${rupee(n("price_min"))} to ${rupee(n("price_max"))}`]);
+    if (pick.until) rows.push(["Trade until", `${pick.until} IST (squared off there)`]);
+    const said = r.notes && typeof r.notes === "object" ? (r.notes as Record<string, string>).news : null;
+    if (said) rows.push(["News found", said]);
     return rows;
   }
   if (pick.kind === "ONESIDED") {
@@ -2463,7 +2484,8 @@ function RunDetailBody({
           stock{armedTooOf(run.settings).length === 1 ? "" : "s"} when the run started ({armedTooOf(run.settings).join(", ")}).
         </p>
       ) : null}
-      {scalpPickOf(run.settings) ? <PickList pick={scalpPickOf(run.settings)!} stocks={stocks} swings={run.day_swings} /> : null}
+      {run.news ? <NewsRun news={run.news} /> : null}
+      {scalpPickOf(run.settings) && !run.news ? <PickList pick={scalpPickOf(run.settings)!} stocks={stocks} swings={run.day_swings} /> : null}
       {run.fast_move ? (
         <p className="mb-2 rounded-lg border border-violet-400/30 bg-violet-500/10 px-3 py-2 text-xs text-violet-100">
           <span className="font-semibold">Fast movers → Bot 5:</span> {run.fast_move.cut} trade
@@ -2876,7 +2898,7 @@ function PickList({ pick, stocks, swings }: { pick: ScalpPickInfo; stocks: Repla
       ? ` · ${pick.direction === "BULLISH" ? "bullish" : pick.direction === "BEARISH" ? "bearish" : "bullish or bearish"} on ${pick.minutes ?? 5}-min candles`
       : kind === "ACTIVE"
         ? ` · by ${ACTIVE_RANK_LABEL[String(pick.rank)] ?? String(pick.rank ?? "volume vs usual")} · ≥ ₹${pick.min_value_cr ?? 0} cr · bias ${String(pick.bias ?? "BOTH").toLowerCase()}`
-        : kind === "AUTOARM" || kind === "CROSS" || kind === "ONESIDED"
+        : kind === "AUTOARM" || kind === "CROSS" || kind === "ONESIDED" || kind === "NEWS"
           ? ""
           : ` · ATR ≥ ${pick.min_atr_pct ?? 0}%/min · ≥ ₹${pick.min_value_cr ?? 0} cr${pick.require_bias ? " · with a bias" : ""} · spread not checked`;
   const sideOf = (p: ScalpPick): string => {
@@ -2924,7 +2946,7 @@ function PickList({ pick, stocks, swings }: { pick: ScalpPickInfo; stocks: Repla
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="text-xs uppercase tracking-wider text-slate-400">
           Armed log <NewTag id="bt-armed-log" /> ·{" "}
-          {pick.kind === "AUTOARM" || pick.kind === "CROSS" || pick.kind === "ONESIDED" ? pickHeadline(pick) : `${pickKindLabel(pick)} picks · top ${pick.top_n} at ${pick.pick_time}`}
+          {pick.kind === "AUTOARM" || pick.kind === "CROSS" || pick.kind === "ONESIDED" || pick.kind === "NEWS" ? pickHeadline(pick) : `${pickKindLabel(pick)} picks · top ${pick.top_n} at ${pick.pick_time}`}
           {pick.universe ? ` from ${pick.universe} stocks` : ""}
           {rule}
         </div>

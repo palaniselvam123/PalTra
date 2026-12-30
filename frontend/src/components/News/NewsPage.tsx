@@ -9,11 +9,13 @@ import { GrowwLink } from "@/components/ui/growwLink";
 import { useArming } from "@/components/Scalp/useArming";
 import { StockNewsPanel, validTill } from "@/components/Terminal/StockNewsPanel";
 import { WatchNewsDialog } from "@/components/News/WatchNewsDialog";
+import { NewsBacktest } from "@/components/News/NewsBacktest";
+import { NewTag } from "@/components/ui/NewTag";
 import { NewsCheckPanel } from "@/components/News/NewsCheck";
 import { ResultsPanel } from "@/components/News/ResultsPanel";
 import { ResultsCalendarPanel } from "@/components/News/ResultsCalendar";
 
-type Tab = { kind: "list"; id: number } | { kind: "bots" } | { kind: "feed" } | { kind: "alerts" } | { kind: "picked" } | { kind: "check" } | { kind: "results" } | { kind: "quarterly" };
+type Tab = { kind: "list"; id: number } | { kind: "bots" } | { kind: "feed" } | { kind: "alerts" } | { kind: "picked" } | { kind: "check" } | { kind: "backtest" } | { kind: "results" } | { kind: "quarterly" };
 
 const card = "terminal-dark rounded-xl border border-white/10 p-4";
 const field = "min-h-9 rounded-md border border-white/15 bg-black/30 px-2 text-sm text-slate-100";
@@ -77,7 +79,7 @@ export function NewsPage() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const want = params.get("tab");
-    if (want === "results" || want === "quarterly") setTab({ kind: want });
+    if (want === "results" || want === "quarterly" || want === "check" || want === "backtest") setTab({ kind: want });
     const q = params.get("symbols");
     const names = q ? symbolsOf(q) : [];
     if (names.length) {
@@ -124,6 +126,7 @@ export function NewsPage() {
     { key: "alerts", label: "Alerts", tab: { kind: "alerts" } },
     { key: "results", label: "Results calendar", tab: { kind: "results" } },
     { key: "check", label: "Did it move?", tab: { kind: "check" } },
+    { key: "backtest", label: "News backtest", tab: { kind: "backtest" } },
     { key: "quarterly", label: "Quarterly results", tab: { kind: "quarterly" } },
   ];
   const keyOf = (t: Tab) => (t.kind === "list" ? `l${t.id}` : t.kind);
@@ -188,7 +191,7 @@ export function NewsPage() {
                 keyOf(tab) === t.key ? "bg-amber-500/15 text-slate-100 ring-amber-400/60" : "text-slate-400 ring-white/15 hover:bg-white/5"
               )}
             >
-              {t.label}
+              {t.label} {t.key === "backtest" ? <NewTag id="news-backtest" link={false} /> : null}
             </button>
           ))}
         </div>
@@ -262,6 +265,8 @@ export function NewsPage() {
         <ResultsPanel onArm={(s) => arm(s, "Results")} onNews={setOpen} />
       ) : tab.kind === "check" ? (
         <NewsCheckPanel />
+      ) : tab.kind === "backtest" ? (
+        <NewsBacktest lists={lists} armed={watch.filter((w) => w.armed.length).map((w) => w.symbol)} />
       ) : tab.kind === "feed" ? (
         <FeedTable showExpired={showExpired} onOpen={setOpen} onArm={(s) => arm(s, "News")} onAdded={() => void load()} />
       ) : tab.kind === "alerts" ? (

@@ -44,6 +44,8 @@ import scalp_alerts
 import auto_arm
 import cross_picks
 import one_sided
+import news_events
+import news_picks
 import one_sided_picks
 import saved_picks
 import run_source
@@ -685,6 +687,7 @@ def _boot_backtest_server() -> asyncio.Task:
     backtest_server.add_busy_check(lambda: walk_forward.runner().running)
     backtest_server.add_busy_check(lambda: own_exit.learner().running)
     backtest_server.add_busy_check(lambda: wait_agree.test().running)
+    backtest_server.add_busy_check(lambda: news_events.reader().running)
     backtest_server.add_busy_check(lambda: past_scores.scores().running)
     backtest_server.add_busy_check(lambda: morning_study.study().running)
     backtest_server.add_busy_check(lambda: trend_compare.comparer().running)
@@ -4292,6 +4295,160 @@ async def replay_one_sided(body: OneSidedPickStart):
     return {**info, "notes": notes, "days_with_picks": len(rule.chosen)}
 
 
+# ---- News backtest (news_events.py reads past news, news_picks.py trades it): practice money, nothing armed ----
+
+
+class NewsRead(BaseModel):
+    date: str
+    end_date: str | None = None
+    #: The stocks whose news is read (scan lists and typed ones).
+    universe: list[str] = Field(default_factory=list, max_length=1000)
+    #: Newspaper headlines (Google News) too, next to NSE's filings.
+    google: bool = False
+
+
+class NewsPickStart(NewsRead):
+    #: Which news is traded (news_events.TAGS): HIGH_POSITIVE, HIGH_NEGATIVE, MEDIUM_POSITIVE, ...
+    tags: list[str] = Field(default_factory=lambda: list(news_picks.DEFAULT_TAGS), max_length=12)
+    #: WITH = the news' way, AGAINST = the other way, WAIT = armed only, the bot waits for its own signal.
+    enter: Literal["WITH", "AGAINST", "WAIT"] = "WITH"
+    #: News out before 09:20 (since the last session's close), traded at 09:20.
+    overnight: bool = True
+    #: News out during the session, up to `last`.
+    session: bool = True
+    last: str = "14:45"
+    #: Minutes between the news and the order, on top of the next whole minute.
+    delay: int = Field(default=1, ge=0, le=news_picks.MAX_DELAY)
+    #: Close the trade after this many minutes when the bot has not, 0 = the bot's own exits only.
+    hold_min: int = Field(default=0, ge=0, le=news_picks.MAX_HOLD)
+    #: Nothing but the news opens a trade on these stocks.
+    only: bool = True
+    #: Skip a stock that already moved more than this % the news' way, 0 = never skip.
+    max_move: float = Field(default=0.0, ge=0, le=50)
+    top_n: int = Field(default=10, ge=1, le=news_picks.MAX_TOP_N)
+    #: Shares per stock, 0 = the bot's own quantity.
+    qty: int = Field(default=0, ge=0, le=1_000_000)
+    price_min: float = Field(default=0.0, ge=0, le=1_000_000)
+    price_max: float = Field(default=0.0, ge=0, le=1_000_000)
+    until: str | None = None
+    bot: int = Field(default=1, ge=1, le=4)
+    #: Also trade the stocks on the bot's Trade list when the run starts, from 09:15 each day (replay.armed_part).
+    with_armed: bool = False
+    speed: int = 300
+    play_handoffs: bool = True
+    #: Stop each day at the bot's "Max trades / day", as live (replay.day_cap_part). Off = no such limit in this run.
+    day_cap: bool = True
+    #: A split or bonus inside the days: play today's price or the price then (split_adjust.py).
+    price_basis: Literal["CURRENT", "OLD"] = "CURRENT"
+    #: Where it was started (run_source.ORIGINS), saved on the run for the Backtests tab's source tag; display only.
+    origin: str | None = Field(default=None, max_length=32)
+
+
+def _news_ask(body: NewsRead) -> tuple[dt.date, dt.date, list[str]]:
+    """The days and stocks of a news read, checked."""
+    try:
+        day, end_day = parse_replay_range(body.date, body.end_date, allow_today=_replay_today_ok())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    names: list[str] = []
+    for raw in body.universe:
+        name = (raw or "").strip().upper()
+        if is_nse_symbol(name) and name not in names:
+            names.append(name)
+    if not names:
+        raise HTTPException(400, "Pick the stocks whose news should be read (tick a list or type names).")
+    if len(names) > news_events.MAX_STOCKS:
+        raise HTTPException(400, f"Pick at most {news_events.MAX_STOCKS} stocks ({len(names)} now).")
+    return day, end_day, names
+
+
+@app.get("/api/news-backtest")
+async def news_backtest_view():
+    """The past news read last, or how far the read has got (news_events.NewsReader). Read-only."""
+    return news_events.reader().view()
+
+
+@app.post("/api/news-backtest/read")
+async def news_backtest_read(body: NewsRead):
+    """Read and tag the past news of these days and stocks (NSE filings, optionally newspaper headlines). Returns at
+    once; poll GET. Read-only: nothing is traded."""
+    day, end_day, names = _news_ask(body)
+    try:
+        return news_events.reader().start(day, end_day, names, body.google)
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post("/api/news-backtest/stop")
+async def news_backtest_stop():
+    return news_events.reader().stop()
+
+
+async def _news_found(rule: "news_picks.NewsRule", day: dt.date, end_day: dt.date) -> "news_events.Found":
+    """The days' news for a run, refused when a day could not be read: it would look like a day without news."""
+    try:
+        found = await news_events.read(day, end_day, rule.scan_list, rule.google)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if found.failed:
+        days = sorted(found.failed)
+        raise HTTPException(
+            502,
+            f"NSE did not give its filings for {len(days)} day(s) ({', '.join(days[:4])}{'…' if len(days) > 4 else ''}: "
+            f"{found.failed[days[0]]}), so the backtest was not started: those days would look as if there was no news. "
+            "Try again in a few minutes; the days already read are kept.",
+        )
+    return found
+
+
+def _news_notes(rule: "news_picks.NewsRule", found: "news_events.Found") -> list[str]:
+    counts = found.counts()
+    got = ", ".join(f"{counts[t]} {news_picks.label(t).lower()}" for t in rule.tags)
+    return [f"News read: {got}; {counts['NEUTRAL']} with no clear direction were not traded.", *found.notes]
+
+
+@app.post("/api/replay/news")
+async def replay_news(body: NewsPickStart):
+    """News backtest (news_picks.py): past headlines with the ticked tags, each traded by the bot from the minute it
+    came out, the news' way, the other way, or only armed. Practice money; never sends an order, never changes a Trade
+    list."""
+    _refuse_desk_replay_in_market()
+    if body.speed not in SPEEDS:
+        raise HTTPException(400, f"Speed must be one of {', '.join(str(s) for s in SPEEDS)}.")
+    tags = news_picks.clean_tags(body.tags)
+    if not tags:
+        raise HTTPException(400, "Tick at least one kind of news.")
+    if not body.overnight and not body.session:
+        raise HTTPException(400, "Tick news before the open, news during the day, or both.")
+    day, end_day, names = _news_ask(body)
+    try:
+        last = parse_start(body.last)
+        _, until = trend_picks.parse_window("09:20", body.until)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not (news_picks.OPEN_AT <= last <= news_picks.LATEST):
+        raise HTTPException(400, "The latest news to trade must be between 09:20 and 15:00 IST.")
+    lo, hi = trend_picks.price_range(body.price_min, body.price_max)
+    rule = news_picks.NewsRule(
+        tags=tags, enter=body.enter, overnight=body.overnight, session=body.session, last=last, delay=body.delay,
+        hold_min=body.hold_min, only=body.only, max_move=body.max_move, top_n=body.top_n, qty=body.qty,
+        price_min=lo, price_max=hi, google=body.google, until=until, scan_list=names,
+    )
+    found = await _news_found(rule, day, end_day)
+    rule.events = news_picks.keep_events(found.items, tags)
+    notes = _news_notes(rule, found)
+    rule.notes = {"news": " ".join(notes)}
+    if not rule.events:
+        raise HTTPException(400, "No news with the ticked tags in those days for those stocks. " + notes[0])
+    universe = list(dict.fromkeys(e["symbol"] for e in rule.events))
+    info = await _start_trend_picks(
+        body.bot, universe, day, end_day, rule.pick_time, body.top_n, "BOTH", 5, body.speed,
+        play_handoffs=body.play_handoffs, day_cap=body.day_cap, price_basis=body.price_basis, with_armed=body.with_armed,
+        rule=rule, cap=news_picks.MAX_UNIVERSE, origin=body.origin,
+    )
+    return {**info, "notes": notes[:10], "headlines": len(rule.events), "stocks_with_news": len(universe)}
+
+
 # ---- Backtest queue and schedule (backtest_queue.py): auto-arm backtests one after another, practice money ----
 
 _backtest_queue_task: asyncio.Task | None = None
@@ -4325,6 +4482,7 @@ def _queue_route_model(path: str):
         "/api/replay/saved-scans": SavedScanStart,
         "/api/replay/cross-scans": CrossPickStart,
         "/api/replay/one-sided": OneSidedPickStart,
+        "/api/replay/news": NewsPickStart,
         "/api/replay/scalp-picks": ScalpPickStart,
         "/api/replay/resume": ReplayResume,
         "/api/replay/extend": ReplayExtend,
@@ -4361,6 +4519,8 @@ async def _queued_route(path: str, payload: dict, bot: int, origin: str | None =
         await replay_cross_scans(body)
     elif path == "/api/replay/one-sided":
         await replay_one_sided(body)
+    elif path == "/api/replay/news":
+        await replay_news(body)
     elif path == "/api/replay/scalp-picks":
         await replay_scalp_picks(body)
     elif path == "/api/replay/resume":
@@ -5622,7 +5782,7 @@ async def replay_extend(body: ReplayExtend):
         saved = json.loads(row.settings or "{}") if row is not None and row.settings else {}
     pick = saved.get("scalp_pick") if isinstance(saved.get("scalp_pick"), dict) else None
     kind = str((pick or {}).get("kind") or "").upper()
-    if pick is not None and kind in ("AUTOARM", "SAVED", "CROSS", "ONESIDED"):
+    if pick is not None and kind in ("AUTOARM", "SAVED", "CROSS", "ONESIDED", "NEWS"):
         from scalp_picks import rule_from_dict
 
         pick = dict(pick)
@@ -5670,7 +5830,15 @@ async def replay_extend(body: ReplayExtend):
                     universe += [p["symbol"] for p in picks if p["symbol"] not in universe]
                 notes.append(f"{d.isoformat()}: {note}")
             pick["chosen"], pick["notes"] = rule.chosen, rule.notes
-        pick["universe_symbols"] = universe[: auto_arm.MAX_UNIVERSE]
+        elif kind == "NEWS":
+            rule = news_picks.rule_from_dict(pick)
+            found = await _news_found(rule, added[0], added[-1])
+            have = {(e["symbol"], e["at"], e["tag"]) for e in rule.events}
+            new = [e for e in news_picks.keep_events(found.items, rule.tags) if (e["symbol"], e["at"], e["tag"]) not in have]
+            pick["events"] = rule.events + new
+            universe += [x for x in dict.fromkeys(e["symbol"] for e in new) if x not in universe]
+            notes += _news_notes(rule, found)
+        pick["universe_symbols"] = universe[: news_picks.MAX_UNIVERSE if kind == "NEWS" else auto_arm.MAX_UNIVERSE]
         await asyncio.to_thread(replay_add_to_run, body.run_id, pick=pick)
     elif found.get("as_armed"):
         # The stocks armed live on the added days join the run's list (each still traded only while it was armed).
