@@ -48,6 +48,8 @@ const TERM = "/terminal/";
 const S = (anchor: string) => `/settings/#${anchor}`;
 
 export const FEATURES: Feature[] = [
+  { id: "set-backtest-settings", area: "settings", added: "2026-12-30", pr: 0, href: S("sma-strategy"), where: "Settings → Strategy → pick a bot → Live settings / Backtest settings", title: "Separate settings for backtests, with copy both ways",
+    purpose: "Each bot has a Live tab and a Backtest tab with the same settings form. Backtests play the Backtest tab and the live bot never reads it, so a quantity or stop changed for a test can no longer slip into live trading. The differences are listed, and one click copies Live → Backtest or Backtest → Live." },
   { id: "set-key-kind", area: "settings", added: "2026-12-30", pr: 746, href: S("broker-keys"), where: "Settings → Account → Broker keys → Which kind of Groww key is it?", title: "Clearer Groww key form",
     purpose: "Groww has two kinds of API key and their values cannot be mixed. Pick the kind first and the form shows only the two boxes that belong together. It warns you when you change one and leave the other empty, refuses a 6-digit code typed as the TOTP secret, and says in plain words what a refused login most likely means." },
   { id: "tool-score", area: "terminal", added: "2026-12-30", pr: 744, href: "/scalp/#toolscore", where: "Scalp → 3 Test an idea → Tool score", title: "Tool score: which tool finds the one-way stocks",

@@ -89,7 +89,7 @@ export const SETTING_LABELS: Record<string, string> = {
   max_trades_per_day: "max trades / day",
   entry_cutoff_time: "no new entries after",
   square_off_time: "square-off time",
-  qty: "qty",
+  qty: "quantity",
   sma_fast: "fast MA",
   sma_medium: "medium MA",
   sma_slow: "slow MA",
