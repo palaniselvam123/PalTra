@@ -701,6 +701,10 @@ class BotConfig(Base):
     open_lock_keep: Mapped[float | None] = mapped_column(Float, nullable=True, default=70.0)
     open_lock_start2: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
     open_lock_keep2: Mapped[float | None] = mapped_column(Float, nullable=True, default=75.0)
+    # Day loss for a group of stocks, per bot (group_loss.py): the listed stocks' day P&L at -₹ stops them for the day.
+    group_loss: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    group_loss_symbols: Mapped[str | None] = mapped_column(String(1200), nullable=True, default="")
+    group_loss_rs: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
     # All-bots day target / stop loss in ₹ (all_bots_guard.py), read from row 1 only; 0 = off.
     all_bots_target: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
     all_bots_stop: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)

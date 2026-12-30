@@ -348,6 +348,16 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   for the rest of the day (`_stock_day_done`, also set from today's rows closed for those reasons; cleared with the day
   roll). The stock-wise safety net card's "Use on this stock" now saves these (and turns that stock's `target_net` off and
   `trade_loss_rs` to 0).
+- `backend/group_loss.py` – **Day loss for a group of stocks, per bot** (`group_loss` off, `group_loss_symbols` the
+  stocks the owner lists, comma-separated, at most `MAX_SYMBOLS` 50, `group_loss_rs` ₹, 0 = off; the bot's own, not in
+  `STOCK_FIELDS`; PAPER and LIVE, replays too; Settings → 6. Size, daily limits and times, anchor `#sma-group-loss`,
+  `StrategyConfigPanel.GroupDayLoss`; owner's request: high-priced stocks like Bosch get one daily stop loss of their own).
+  The group's day P&L before charges = the listed stocks' trades this bot closed today (`_stock_day_gross`) plus their open
+  trades (`_group_day_pnl`). `StrategyEngine._watch_group_loss` (every pass next to `_watch_open_lock`, also while not
+  RUNNING) judges it once a minute; at or under −limit every listed stock the bot holds is closed (`GROUP_DAY_LOSS` via
+  `_square_off(symbols=…)`, LIVE stops cancelled first) and `_group_hit` (inside `_stock_day_hit`) refuses every new entry
+  on them for the rest of the day (worked out from the closed trades too, so a restart keeps them stopped; cleared with the
+  day roll). The other stocks and the bot carry on. The Strategy lab does not know it.
 - `backend/open_lock.py` – **Open-profit lock, per bot** (`open_lock`, off by default; `open_lock_start` ₹5,000,
   `open_lock_keep` 70 %, `open_lock_start2` ₹0 = no second step, `open_lock_keep2` 75 %; the bot's own, not in
   `STOCK_FIELDS`; PAPER and LIVE, replays too; Settings → 6. Size, daily limits and times, anchor `#sma-open-lock`; owner's
