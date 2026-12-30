@@ -9,8 +9,13 @@ at start-up when today's login has not been done yet. A failure is tried again e
 counts as the day's login (`note_success`). Every day, weekends too (replays and scans read prices then).
 
 The Scalp scans' own key (broker row "groww_scan", Settings → Broker keys → "Groww (Scalp scans only)"), when saved,
-is logged in on the same run right after the main one (`run_once`); its result is kept apart (`scan_*`), and a pass is
-due while either login is not done today.
+is logged in on the same run as the main one (`run_once`); its result is kept apart (`scan_*`), and a pass is due while
+either login is not done today. A refused scans' key waits on its own clock (`scan_wait_until`: 5 minutes, doubled each
+time up to an hour, at least `SCAN_RATE_WAIT_SEC` 30 minutes after a "rate limit" answer): it used to be tried every
+minute once the main key was in, which kept Groww's rate limit on it all day.
+
+An extra login pressed while today's login is already done and refused by Groww changes nothing (the day's token stays):
+it is noted, but not counted as a failed morning login and never alerted.
 
 Settings and the last results live in `groww_auto_login.json` next to the desk's SQLite file (`AUTO_LOGIN_FILE`).
 `AUTO_LOGIN=off` stops the loop. It never places, changes or cancels an order and never logs a secret: only the
@@ -33,6 +38,8 @@ DEFAULT_AT = "06:05"
 EARLIEST = dt.time(6, 1)  # before Groww's reset a new token would die at 06:00
 CHECK_SEC = 60
 RETRY_SEC = 300
+SCAN_RETRY_MAX_SEC = 3600
+SCAN_RATE_WAIT_SEC = 1800
 ALERT_AFTER = 3
 
 
@@ -74,6 +81,7 @@ class AutoLogin:
         self.scan_last_ok: str | None = None
         self.scan_last_error: str | None = None
         self.scan_last_try: str | None = None
+        self.scan_fails = 0
         self._scan_keys: bool | None = None  # cached: are the scans' keys saved
         self._task: asyncio.Task | None = None
         self._busy = False
@@ -93,14 +101,15 @@ class AutoLogin:
         for key in ("last_ok", "last_ok_source", "last_try", "last_error", "alerted_day", "scan_last_ok", "scan_last_error", "scan_last_try"):
             v = raw.get(key)
             setattr(self, key, v if isinstance(v, str) else None)
-        try:
-            self.fails = max(0, int(raw.get("fails", 0)))
-        except (TypeError, ValueError):
-            self.fails = 0
+        for key in ("fails", "scan_fails"):
+            try:
+                setattr(self, key, max(0, int(raw.get(key, 0))))
+            except (TypeError, ValueError):
+                setattr(self, key, 0)
 
     def save(self) -> None:
         data = {k: getattr(self, k) for k in ("on", "at", "last_ok", "last_ok_source", "last_try", "last_error", "fails", "alerted_day",
-                                              "scan_last_ok", "scan_last_error", "scan_last_try")}
+                                              "scan_last_ok", "scan_last_error", "scan_last_try", "scan_fails")}
         try:
             p = path()
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -141,10 +150,22 @@ class AutoLogin:
         reset = now.replace(hour=6, minute=0, second=0, microsecond=0)
         return ok >= reset
 
+    def scan_wait_until(self, now: dt.datetime) -> dt.datetime | None:
+        """When a refused scans' key may be tried again (None = now): each failure since 06:00 today doubles the wait."""
+        if not self.scan_last_error or not self._since_reset(self.scan_last_try, now):
+            return None
+        wait = min(SCAN_RETRY_MAX_SEC, RETRY_SEC * 2 ** min(max(self.scan_fails, 1) - 1, 10))
+        if "rate limit" in self.scan_last_error.lower():
+            wait = max(wait, SCAN_RATE_WAIT_SEC)
+        tried = dt.datetime.fromisoformat(self.scan_last_try)
+        until = (tried if tried.tzinfo else tried.replace(tzinfo=IST)) + dt.timedelta(seconds=wait)
+        return until if until > now else None
+
     def should_try(self, now: dt.datetime) -> bool:
-        scan_due = bool(self._scan_keys) and not self.scan_done_today(now)
-        if not self.on or now < self.due_at(now) or (self.done_today(now) and not scan_due):
+        if not self.on or now < self.due_at(now):
             return False
+        if self.done_today(now):
+            return bool(self._scan_keys) and not self.scan_done_today(now) and self.scan_wait_until(now) is None
         if self.last_try and self.last_error:
             try:
                 tried = dt.datetime.fromisoformat(self.last_try)
@@ -168,6 +189,7 @@ class AutoLogin:
         now = now or _now()
         self.scan_last_ok = now.isoformat(timespec="seconds")
         self.scan_last_error = None
+        self.scan_fails = 0
         self._scan_keys = True
         self.save()
 
@@ -193,8 +215,10 @@ class AutoLogin:
         """The scans' own key, when saved and not logged in since 06:00 today. Its failure never alerts: the scans fall
         back to the main login."""
         self._scan_keys = await self._has_keys("groww_scan")
-        if not self._scan_keys or self.scan_done_today(now):
+        if not self._scan_keys or self.scan_done_today(now) or self.scan_wait_until(now):
             return
+        if not self._since_reset(self.scan_last_try, now):
+            self.scan_fails = 0  # a new day starts the waits again
         self.scan_last_try = now.isoformat(timespec="seconds")
         try:
             from app.api.routes_auth import perform_login
@@ -205,6 +229,7 @@ class AutoLogin:
             self.note_scan_success("auto", now)
         except Exception as exc:  # noqa: BLE001
             self.scan_last_error = str(exc)[:300] or type(exc).__name__
+            self.scan_fails += 1
             self.save()
             log.warning("auto login: the scans' Groww login failed: %s", self.scan_last_error)
 
@@ -214,15 +239,16 @@ class AutoLogin:
             return False
         self._busy = True
         now = _now()
-        self.last_try = now.isoformat(timespec="seconds")
+        done = self.done_today(now)
         try:
             await self._scan_login(now)
+            if done and source == "auto":
+                return True  # only the scans' key was due
+            self.last_try = now.isoformat(timespec="seconds")
             if not await self._has_keys():
                 self.last_error = "No Groww keys saved (Settings → Account → Broker keys)."
                 self.save()
                 return False
-            if self.done_today(now) and source == "auto":
-                return True  # only the scans' key was due
             from app.api.routes_auth import perform_login
             from app.models.database import async_session
 
@@ -232,11 +258,12 @@ class AutoLogin:
             log.info("auto login: Groww login worked (%s)", source)
             return True
         except Exception as exc:  # noqa: BLE001
-            self.fails += 1
+            self.fails = 0 if done else self.fails + 1
             self.last_error = str(exc)[:300] or type(exc).__name__
             self.save()
             log.warning("auto login: Groww login failed (%s): %s", self.fails, self.last_error)
-            await self._maybe_alert(now)
+            if not done:
+                await self._maybe_alert(now)
             return False
         finally:
             self._busy = False
@@ -279,6 +306,7 @@ class AutoLogin:
     def view(self) -> dict:
         now = _now()
         nxt = self.next_at(now)
+        scan_next = None if self.scan_done_today(now) else self.scan_wait_until(now)
         return {
             "on": self.on,
             "at": self.at,
@@ -294,6 +322,7 @@ class AutoLogin:
             "scan_done_today": self.scan_done_today(now),
             "scan_last_ok": self.scan_last_ok,
             "scan_last_error": self.scan_last_error,
+            "scan_next_at": scan_next.isoformat(timespec="minutes") if scan_next else None,
         }
 
 

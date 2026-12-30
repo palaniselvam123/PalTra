@@ -1639,6 +1639,7 @@ export type AutoLoginView = {
   scan_done_today?: boolean;
   scan_last_ok?: string | null;
   scan_last_error?: string | null;
+  scan_next_at?: string | null;
 };
 
 export const api = {
