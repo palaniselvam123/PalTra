@@ -228,7 +228,7 @@ class AutoLogin:
                 await perform_login(session, "groww_scan")
             self.note_scan_success("auto", now)
         except Exception as exc:  # noqa: BLE001
-            self.scan_last_error = str(exc)[:300] or type(exc).__name__
+            self.scan_last_error = str(exc)[:500] or type(exc).__name__
             self.scan_fails += 1
             self.save()
             log.warning("auto login: the scans' Groww login failed: %s", self.scan_last_error)
@@ -259,7 +259,7 @@ class AutoLogin:
             return True
         except Exception as exc:  # noqa: BLE001
             self.fails = 0 if done else self.fails + 1
-            self.last_error = str(exc)[:300] or type(exc).__name__
+            self.last_error = str(exc)[:500] or type(exc).__name__
             self.save()
             log.warning("auto login: Groww login failed (%s): %s", self.fails, self.last_error)
             if not done:

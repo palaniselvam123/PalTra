@@ -130,7 +130,7 @@ function StartHere({ onPick }: { onPick: (groupId: string, hash: string) => void
     {
       n: 1,
       title: "Connect Groww",
-      text: "Paste your Groww API key, secret and TOTP secret, then press Connect Live Data. Without them the desk runs on made-up prices.",
+      text: "Paste your Groww TOTP token and its TOTP secret, then press Connect Live Data. Without them the desk runs on made-up prices.",
       group: "account",
       hash: "broker-keys",
       label: "Broker keys",
