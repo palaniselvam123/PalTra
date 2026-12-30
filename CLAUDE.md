@@ -4015,8 +4015,14 @@ spinning top), body and range) / Matched / Call columns
   requests" on the main key while backtests downloaded). The morning login logs it in on the same run
   (`AutoLogin._scan_login`, kept apart as `scan_*`, a failure never alerts: the scans fall back to the main key; a refused one waits on its own clock,
   `scan_wait_until`: 5 minutes doubling to an hour, 30 at least after a "rate limit" answer; an extra login refused after
-  today's worked is only noted, no failure count or alert). A box
-  left empty on Save keeps the saved value (`save_credentials`), and a token ends at the next 06:00 IST
+  today's worked is only noted, no failure count or alert). **Two kinds of
+  Groww key** (owner's case: a new API key saved over an old TOTP secret, every login 400): the form
+  (`components/Settings/ApiKeyForm.tsx`, `#groww-key-kind`) asks which kind it is and shows only its two boxes, TOTP token
+  + TOTP secret or API key + API secret; `save_credentials` takes `key_type` (`totp` | `approval`): half a new pair and
+  anything that is no TOTP secret are refused, and an approval key clears the saved TOTP secret (`GrowwClient.login` goes
+  the TOTP way whenever one is saved). The status gives `key_type` (`saved_key_type`); `login_hint` puts what a refusal
+  most likely means in front of Groww's words (keep the words "rate limit" in it). Without `key_type` a box
+  left empty on Save keeps the saved value, and a token ends at the next 06:00 IST
   (`app.brokers.groww_client.token_expiry`).
 - `backend/app/services/options.py` – Options page (desk `/options`, `app/api/routes_options.py`, `components/Options/`):
   Groww's option chain for an index (NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY on NSE; SENSEX on BSE) or any F&O stock.

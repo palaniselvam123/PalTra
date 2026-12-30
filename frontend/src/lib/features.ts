@@ -48,6 +48,8 @@ const TERM = "/terminal/";
 const S = (anchor: string) => `/settings/#${anchor}`;
 
 export const FEATURES: Feature[] = [
+  { id: "set-key-kind", area: "settings", added: "2026-12-30", pr: 0, href: S("broker-keys"), where: "Settings → Account → Broker keys → Which kind of Groww key is it?", title: "Clearer Groww key form",
+    purpose: "Groww has two kinds of API key and their values cannot be mixed. Pick the kind first and the form shows only the two boxes that belong together. It warns you when you change one and leave the other empty, refuses a 6-digit code typed as the TOTP secret, and says in plain words what a refused login most likely means." },
   { id: "tool-score", area: "terminal", added: "2026-12-30", pr: 744, href: "/scalp/#toolscore", where: "Scalp → 3 Test an idea → Tool score", title: "Tool score: which tool finds the one-way stocks",
     purpose: "Takes the stocks each tool picked on past days (Trend quality, Most active, One-sided, Cross scan, news and your bots' lists) and shows how many really went one way all day, how many candles were left, and the profit or loss. Every tool is compared with taking any stock at the same time, so you can see which list really helps. It also lists the one-way stocks no tool found. Every number has an ⓘ in simple words. Past days only; nothing is armed." },
   { id: "news-backtest", area: "terminal", added: "2026-12-30", pr: 743, href: "/news/?tab=backtest", where: "News → News backtest; the result is on the run in Terminal → Backtests", title: "News backtest: which kind of news makes money",

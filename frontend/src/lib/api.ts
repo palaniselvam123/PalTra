@@ -1709,7 +1709,7 @@ export const api = {
 
   getScanner: () => request<{ universe_size: number; qualifying: any[] }>("/api/scanner/opening-range"),
 
-  saveCredentials: (body: { broker: string; api_key: string; api_secret: string; totp_secret: string }) =>
+  saveCredentials: (body: { broker: string; api_key: string; api_secret: string; totp_secret: string; key_type?: "totp" | "approval" }) =>
     request("/api/auth/credentials", { method: "POST", body: JSON.stringify(body) }),
   getCredentialStatus: (broker: string) => request<any>(`/api/auth/credentials/${broker}`),
   login: (broker: string) => request<any>(`/api/auth/login/${broker}`, { method: "POST" }),

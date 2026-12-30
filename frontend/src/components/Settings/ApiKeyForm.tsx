@@ -13,7 +13,29 @@ type CredentialStatus = {
   configured: boolean;
   token_valid: boolean;
   token_expires_at: string | null;
+  key_type?: "totp" | "approval" | null;
 };
+
+/** Groww has two kinds of API key; the values of one never work with the other's. */
+const KINDS = {
+  totp: {
+    label: "TOTP key (recommended)",
+    about: "The app logs in by itself every morning.",
+    first: "TOTP token",
+    second: "TOTP secret",
+    firstHint: "The long text Groww shows as the token of your TOTP key.",
+    secondHint: "The code of capital letters and digits shown next to it, not the 6-digit code that changes.",
+  },
+  approval: {
+    label: "Approval key",
+    about: "You approve it on Groww every day before the app can log in.",
+    first: "API key",
+    second: "API secret",
+    firstHint: "The API key of an API key + secret pair.",
+    secondHint: "The secret shown with that same API key.",
+  },
+} as const;
+type Kind = keyof typeof KINDS;
 
 const BROKERS = ["groww", "groww_scan", "zerodha", "angelone"] as const;
 
@@ -22,6 +44,9 @@ export function ApiKeyForm() {
   const [apiKey, setApiKey] = useState("");
   const [apiSecret, setApiSecret] = useState("");
   const [totpSecret, setTotpSecret] = useState("");
+  const [picked, setPicked] = useState<Kind | null>(null);
+  const [sameKey, setSameKey] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [testResult, setTestResult] = useState<string | null>(null);
   const [testOk, setTestOk] = useState<boolean | null>(null);
@@ -43,18 +68,56 @@ export function ApiKeyForm() {
       })
       .catch(() => setCheck("error"));
 
+  const clearBoxes = () => {
+    setApiKey("");
+    setApiSecret("");
+    setTotpSecret("");
+    setSameKey(false);
+  };
+
   useEffect(() => {
+    // Values typed for one key must never be saved on the other one.
+    clearBoxes();
+    setPicked(null);
+    setStatus("idle");
+    setSaveError(null);
+    setLoginResult(null);
+    setTestResult(null);
+    setSaved(null);
     refreshSaved(broker);
   }, [broker]);
 
+  const isGroww = broker === "groww" || broker === "groww_scan";
+  const savedKind = saved?.configured && saved.broker === broker ? saved.key_type ?? null : null;
+  const kind: Kind = picked ?? savedKind ?? "totp";
+  const words = KINDS[kind];
+  const second = kind === "totp" ? totpSecret : apiSecret;
+  const setSecond = kind === "totp" ? setTotpSecret : setApiSecret;
+  const typed = { first: !!apiKey.trim(), second: !!second.trim() };
+  const half = isGroww && typed.first !== typed.second;
+  const missing = typed.first ? words.second : words.first;
+  // Half a pair is only safe on top of a saved key of the same kind, and only when the person says it belongs to it.
+  const canKeep = half && savedKind === kind;
+  const canSave = !isGroww || (typed.first && typed.second) || (canKeep && sameKey);
+
   const save = async () => {
     setStatus("saving");
+    setSaveError(null);
+    setLoginResult(null);
+    setTestResult(null);
     try {
-      await api.saveCredentials({ broker, api_key: apiKey, api_secret: apiSecret, totp_secret: totpSecret });
+      await api.saveCredentials(
+        isGroww
+          ? { broker, api_key: apiKey, api_secret: kind === "approval" ? apiSecret : "", totp_secret: kind === "totp" ? totpSecret : "", key_type: kind }
+          : { broker, api_key: apiKey, api_secret: apiSecret, totp_secret: totpSecret },
+      );
       setStatus("saved");
+      clearBoxes();
+      setPicked(null);
       await refreshSaved(broker);
-    } catch {
+    } catch (e: any) {
       setStatus("error");
+      setSaveError(e?.message ?? null);
     }
   };
 
@@ -62,9 +125,9 @@ export function ApiKeyForm() {
     setTestResult(null);
     setTestOk(null);
     try {
-      const res = await api.testTotp(broker);
+      await api.testTotp(broker);
       setTestOk(true);
-      setTestResult(`TOTP secret valid — sample code ${res.sample_code}`);
+      setTestResult("The saved TOTP secret can make a code. This does not ask Groww: only Connect Live Data checks the key.");
     } catch (e: any) {
       setTestOk(false);
       setTestResult(e.message ?? "Test failed");
@@ -85,7 +148,11 @@ export function ApiKeyForm() {
       });
       await refreshSaved(broker);
     } catch (e: any) {
-      setLoginResult({ ok: false, message: e.message ?? "Login failed" });
+      const now = await api.getCredentialStatus(broker).catch(() => null);
+      setLoginResult({
+        ok: false,
+        message: `${e.message ?? "Login failed"}${now?.token_valid ? " Today's earlier login is still in use." : ""}`,
+      });
     } finally {
       setLoggingIn(false);
     }
@@ -106,11 +173,11 @@ export function ApiKeyForm() {
                 ? { on: true, text: saved.token_valid ? "Keys saved · connected" : "Keys saved" }
                 : { on: false, text: "Not set up" }
         }
-        summary="Your Groww API key, secret and TOTP secret. They let the app read live prices and your balance; orders stay on the practice book until you switch a bot to LIVE yourself. Saved encrypted and never shown again."
+        summary="Your Groww key and its secret. They let the app read live prices and your balance; orders stay on the practice book until you switch a bot to LIVE yourself. Saved encrypted and never shown again."
         help={
           <>
-            Get the key and secret from Groww&apos;s API settings and the TOTP secret from its two-step login QR code. Press
-            Save, then Connect Live Data: the status chip turns green when the session works. Without keys the desk runs on
+            On Groww&apos;s API keys page make a TOTP key and copy the token and the secret it shows. Both must come from the same
+            key. Press Save, then Connect Live Data once (too many tries make Groww refuse logins for a while): the status chip turns green when the session works. Without keys the desk runs on
             made-up (simulated) prices, which is fine for learning the screens but not for judging a strategy. Groww is the only
             broker with a live connection; Zerodha and Angel One keys are stored but not used yet.
           </>
@@ -127,9 +194,16 @@ export function ApiKeyForm() {
         <div className="text-[11px] text-slate-400 bg-base border border-border rounded-md px-3 py-2 space-y-0.5">
           <div>
             Credentials for <span className="text-slate-200">{saved.broker}</span> are stored and encrypted. The
-            fields below stay blank on purpose — a saved key is never sent back to the browser. Fill in only the
-            ones you want to replace: a box left empty keeps what is saved.
+            fields below stay blank on purpose — a saved key is never sent back to the browser.{" "}
+            {isGroww
+              ? "To change the key, fill in both boxes from the same Groww key."
+              : "Fill in only the ones you want to replace: a box left empty keeps what is saved."}
           </div>
+          {savedKind && (
+            <div>
+              Saved now: <span className="text-slate-200">{savedKind === "totp" ? "a TOTP key" : "an approval key"}</span>
+            </div>
+          )}
           <div>
             Broker session:{" "}
             {saved.token_valid ? (
@@ -182,6 +256,85 @@ export function ApiKeyForm() {
             <>The main key: the SMA terminal&apos;s bots, prices, balance and LIVE orders (needs the static IP on Groww).</>
           ) : null}
         </div>
+        {isGroww ? (
+          <>
+            <fieldset id="groww-key-kind" className="col-span-2 space-y-1.5">
+              <legend className="text-xs text-slate-400 inline-flex items-center gap-1 mb-1">
+                Which kind of Groww key is it? <NewTag id="set-key-kind" />
+              </legend>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {(Object.keys(KINDS) as Kind[]).map((k) => (
+                  <label
+                    key={k}
+                    className={`flex items-start gap-2 rounded-md border px-3 py-2 text-xs cursor-pointer ${kind === k ? "border-sky-500 bg-sky-500/10" : "border-border"}`}
+                  >
+                    <input
+                      type="radio"
+                      name="groww-key-kind"
+                      checked={kind === k}
+                      onChange={() => {
+                        clearBoxes();
+                        setPicked(k);
+                        setStatus("idle");
+                        setSaveError(null);
+                      }}
+                      className="mt-0.5 accent-[#26A69A]"
+                    />
+                    <span>
+                      <span className="block text-slate-200 font-medium">{KINDS[k].label}</span>
+                      <span className="block text-slate-400">{KINDS[k].about}</span>
+                      <span className="block text-slate-400">
+                        Needs: {KINDS[k].first} + {KINDS[k].second}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            {(
+              [
+                { id: "groww-key-first", label: words.first, hint: words.firstHint, value: apiKey, set: setApiKey },
+                { id: "groww-key-second", label: words.second, hint: words.secondHint, value: second, set: setSecond },
+              ] as const
+            ).map((box) => (
+              <div key={box.id} className="text-xs text-slate-400 flex flex-col gap-1 col-span-2 sm:col-span-1">
+                <label htmlFor={box.id}>{box.label}</label>
+                <input
+                  id={box.id}
+                  type="password"
+                  autoComplete="new-password"
+                  aria-describedby={`${box.id}-hint`}
+                  value={box.value}
+                  onChange={(e) => {
+                    box.set(e.target.value);
+                    setSameKey(false);
+                    setStatus("idle");
+                    setSaveError(null);
+                  }}
+                  className="bg-base border border-border rounded-md px-2 py-1.5 text-sm text-slate-200"
+                />
+                <span id={`${box.id}-hint`} className="text-[11px]">
+                  {box.hint}
+                </span>
+              </div>
+            ))}
+            {half && (
+              <div role="status" className="col-span-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300 space-y-1.5">
+                <p>
+                  <strong>The {missing} box is empty.</strong> The {words.first} and the {words.second} must come from the same Groww
+                  key, or Groww refuses the login. Paste both.
+                </p>
+                {canKeep && (
+                  <label className="flex items-start gap-2 cursor-pointer">
+                    <input type="checkbox" checked={sameKey} onChange={(e) => setSameKey(e.target.checked)} className="mt-0.5 accent-[#26A69A]" />
+                    Keep the saved {missing}: I am sure it belongs to this same key.
+                  </label>
+                )}
+              </div>
+            )}
+          </>
+        ) : (
+          <>
         <label className="text-xs text-slate-400 flex flex-col gap-1">
           API Key
           <input
@@ -209,23 +362,27 @@ export function ApiKeyForm() {
             className="bg-base border border-border rounded-md px-2 py-1.5 text-sm text-slate-200"
           />
         </label>
+          </>
+        )}
       </div>
 
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <button
           onClick={save}
-          disabled={status === "saving"}
-          className="px-3 py-1.5 rounded-md bg-bot/20 text-bot text-xs font-medium hover:bg-bot/30 transition flex items-center gap-1.5"
+          disabled={status === "saving" || !canSave}
+          className="px-3 py-1.5 rounded-md bg-bot/20 text-bot text-xs font-medium hover:bg-bot/30 transition flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {status === "saving" && <Loader2 size={13} className="animate-spin" />}
           Save Credentials
         </button>
-        <button
-          onClick={testConnection}
-          className="px-3 py-1.5 rounded-md border border-border text-xs font-medium text-slate-300 hover:bg-white/5 transition"
-        >
-          Test Connection
-        </button>
+        {(!isGroww || savedKind === "totp") && (
+          <button
+            onClick={testConnection}
+            className="px-3 py-1.5 rounded-md border border-border text-xs font-medium text-slate-300 hover:bg-white/5 transition"
+          >
+            Check TOTP secret
+          </button>
+        )}
         <button
           onClick={doLogin}
           disabled={loggingIn}
@@ -234,8 +391,8 @@ export function ApiKeyForm() {
           {loggingIn ? <Loader2 size={13} className="animate-spin" /> : <LogIn size={13} />}
           Connect Live Data
         </button>
-        {status === "saved" && <span className="text-xs text-profit">Saved</span>}
-        {status === "error" && <span className="text-xs text-loss">Failed to save</span>}
+        {status === "saved" && <span className="text-xs text-profit">{isGroww ? "Saved. Now press Connect Live Data once: only that checks the key with Groww." : "Saved"}</span>}
+        {status === "error" && <span className="text-xs text-loss">{saveError || "Failed to save"}</span>}
       </div>
 
       {loginResult && (
