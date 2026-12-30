@@ -48,6 +48,8 @@ const TERM = "/terminal/";
 const S = (anchor: string) => `/settings/#${anchor}`;
 
 export const FEATURES: Feature[] = [
+  { id: "news-backtest", area: "terminal", added: "2026-12-30", pr: 743, href: "/news/?tab=backtest", where: "News → News backtest; the result is on the run in Terminal → Backtests", title: "News backtest: which kind of news makes money",
+    purpose: "Reads the news of past days with the exact minute it came out and tags each headline: high, medium or low, positive or negative. Tick the kinds you want and a bot trades them on those days: buy good news, sell bad news, or the other way round. The run then shows, for each tag, the win rate and the profit, and every headline with its own trade. Practice money only; nothing is armed." },
   { id: "set-group-loss", area: "settings", added: "2026-12-30", pr: 742, href: S("sma-group-loss"), where: "Settings → 6. Size, daily limits and times → Day loss for a group of stocks (this bot)", title: "One day loss for your costly stocks",
     purpose: "List the high-priced stocks (Bosch, MRF, Page Industries…) and set one ₹ limit. Once they are down that much together today, the bot closes them and trades none of them again that day; the cheaper stocks carry on." },
   { id: "tq-three-sma-fresh-gap", area: "trend", added: "2026-12-29", pr: 739, href: "/scalp/#trend", where: "Scalp → Trend quality → pick a Third SMA and scan → Three SMAs filters", title: "Find fresh three-SMA crossovers with a gap",

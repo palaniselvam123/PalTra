@@ -3297,8 +3297,116 @@ export type OneSidedPickBody = {
   speed?: number;
 };
 
+/** What a past headline was tagged (backend news_events.TAGS): its impact and whether it is good or bad news. */
+export type NewsTagCode = "HIGH_POSITIVE" | "HIGH_NEGATIVE" | "MEDIUM_POSITIVE" | "MEDIUM_NEGATIVE" | "LOW_POSITIVE" | "LOW_NEGATIVE";
+
+export type NewsReadBody = { date: string; end_date: string; universe: string[]; google: boolean };
+
+/** One past headline as the news backtest reads it. */
+export type PastNews = {
+  symbol: string;
+  at: string;
+  title: string;
+  detail?: string | null;
+  url?: string | null;
+  source: string;
+  tag: NewsTagCode;
+  /** The words that gave it its tag. */
+  words: string;
+};
+
+/** The past news read last, or how far the read has got (backend news_events.NewsReader). */
+export type NewsReadView = {
+  status: "IDLE" | "READING" | "DONE" | "STOPPED" | "ERROR";
+  start?: string;
+  end?: string;
+  stocks?: number;
+  google?: boolean;
+  done?: number;
+  total?: number;
+  step?: string;
+  error?: string;
+  counts?: Record<NewsTagCode | "NEUTRAL", number>;
+  /** Per calendar day: every NSE filing, and the ones about the asked stocks. */
+  days?: Record<string, { filings: number; yours: number }>;
+  /** Days NSE did not answer for, with why. */
+  failed?: Record<string, string>;
+  notes?: string[];
+  items?: PastNews[];
+  /** Older headlines not sent to the page. */
+  more?: number;
+};
+
+/** News backtest (backend news_picks.py, main.NewsPickStart). */
+export type NewsPickBody = NewsReadBody & {
+  tags: NewsTagCode[];
+  /** WITH = the news' way, AGAINST = the other way, WAIT = armed only, the bot waits for its own signal. */
+  enter: "WITH" | "AGAINST" | "WAIT";
+  overnight: boolean;
+  session: boolean;
+  last: string;
+  delay: number;
+  hold_min: number;
+  only: boolean;
+  max_move: number;
+  top_n: number;
+  qty: number;
+  price_min: number;
+  price_max: number;
+  until?: string | null;
+  bot: number;
+  play_handoffs: boolean;
+  day_cap: boolean;
+  with_armed?: boolean;
+  price_basis?: PriceBasis;
+  speed?: number;
+};
+
+/** What each tag made in a news backtest, and each headline's own trade (news_picks.result), on the run detail only. */
+export type NewsRunResult = {
+  tags: {
+    tag: NewsTagCode;
+    label: string;
+    headlines: number;
+    traded: number;
+    wins: number;
+    win_pct: number | null;
+    gross: number;
+    net: number;
+    /** Average result per trade in % of its value, before charges. */
+    avg_pct: number | null;
+    best: number | null;
+    worst: number | null;
+  }[];
+  headlines: {
+    day: string;
+    symbol: string;
+    tag: NewsTagCode;
+    side: "LONG" | "SHORT";
+    /** The minute it could be traded from. */
+    at: string;
+    news_at: string;
+    title: string;
+    url?: string | null;
+    source?: string | null;
+    trades: number;
+    open: number;
+    gross: number;
+    net: number;
+    pct: number | null;
+    entry: string | null;
+    exit: string | null;
+    exit_reason: string | null;
+    /** Why it was not traded. */
+    note: string | null;
+  }[];
+  left_out: { day: string; symbol: string; tag: NewsTagCode; at: string; news_at: string; title: string; why: string }[];
+  /** Trades the news did not open (the bot's own signals, armed stocks). */
+  other: { trades: number; gross: number; net: number } | null;
+};
+
 export type ScalpPickRule = {
-  kind?: "TREND" | "ACTIVE" | "AUTOARM" | "SAVED" | "CROSS" | "ONESIDED";
+  kind?: "TREND" | "ACTIVE" | "AUTOARM" | "SAVED" | "CROSS" | "ONESIDED" | "NEWS";
   pick_time: string;
   /** The run saved the stocks it picks from, so a run cut short can be resumed (runs started since this was added). */
   resumable?: boolean;
@@ -3499,6 +3607,8 @@ export type ReplayRun = {
   by_regime?: TrendGroupRow[];
   /** Closed trades by trending / fading at entry (handoff_log.by_gap: the SMA gap rule), on the run detail only. */
   by_gap?: GapGroupRow[];
+  /** A news backtest's result per tag and per headline, on the run detail only. */
+  news?: NewsRunResult;
   /** Where each stock was handed during the run (handoff_log.rows), on the run detail only. */
   handoff_trail?: HandoffRow[];
   /** Each day's highest / lowest P&L (closed + open) on the run's P&L log, with when and which came first. */
@@ -3868,7 +3978,7 @@ export type ResumableRun = {
   next_day: string | null;
   symbols: string[];
   /** Which Scalp-page backtest it is (TREND / ACTIVE / AUTOARM / SCALP); null for a plain replay. */
-  kind?: "TREND" | "ACTIVE" | "AUTOARM" | "SAVED" | "CROSS" | "ONESIDED" | "SCALP" | null;
+  kind?: "TREND" | "ACTIVE" | "AUTOARM" | "SAVED" | "CROSS" | "ONESIDED" | "NEWS" | "SCALP" | null;
 };
 
 export function replayActive(info: ReplayInfo | null | undefined): boolean {
@@ -5044,6 +5154,12 @@ export const smaApi = {
     request<ReplayInfo & { notes?: string[]; saved_days?: number; candle_days?: number }>("/api/replay/cross-scans", { method: "POST", body: JSON.stringify({ speed: 300, ...body }) }, 120000),
   replayOneSided: (body: OneSidedPickBody) =>
     request<ReplayInfo & { notes?: string[]; days_with_picks?: number }>("/api/replay/one-sided", { method: "POST", body: JSON.stringify({ speed: 300, ...body }) }, 120000),
+  /** News backtest: read and tag past news (returns at once; poll `newsBacktest`), then trade it (news_events.py, news_picks.py). */
+  newsBacktest: () => request<NewsReadView>("/api/news-backtest", undefined, undefined, false),
+  newsBacktestRead: (body: NewsReadBody) => request<NewsReadView>("/api/news-backtest/read", { method: "POST", body: JSON.stringify(body) }, undefined, false),
+  newsBacktestStop: () => request<NewsReadView>("/api/news-backtest/stop", { method: "POST" }, undefined, false),
+  replayNews: (body: NewsPickBody) =>
+    request<ReplayInfo & { notes?: string[]; headlines?: number; stocks_with_news?: number }>("/api/replay/news", { method: "POST", body: JSON.stringify({ speed: 300, ...body }) }, 180000),
   /** Stock ranking: backtest a bot's strategy on many stocks in batches, then rank the stocks (stock_rank.py). */
   stockRankStart: (body: {
     date: string;

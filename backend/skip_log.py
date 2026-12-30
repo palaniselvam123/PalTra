@@ -41,7 +41,7 @@ _RULES: tuple[tuple[str, str, str, str], ...] = (
     ("loss_pause", "Paused after losses in a row", "limit", r".*loss(es)? in a row|.*losing trades"),
     ("wait_after_exit", "Waiting N candles after an exit", "limit", r".*waits? \d+ (more )?candle"),
     ("recovery_block", "Stock blocked after an emergency exit", "limit", r"no new trade in this stock today"),
-    ("only_rule", "Another rule owns the entries (only the stack / setups / trend)", "limit", r"only the "),
+    ("only_rule", "Another rule owns the entries (only the stack / setups / trend / news)", "limit", r"only the "),
     ("adx", "ADX too low", "check", r"ADX"),
     ("vwap", "VWAP", "check", r"VWAP"),
     ("volume", "Volume", "check", r"Volume"),

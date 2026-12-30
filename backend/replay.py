@@ -63,6 +63,7 @@ import handoff_log
 import open_pnl_log
 import skip_log
 import trend_log
+import trend_trade
 import candle_why
 import recovery
 import server_role
@@ -71,6 +72,7 @@ import replay_worker
 import strategy_lab
 import auto_arm
 import cross_picks
+import news_picks
 import one_sided_picks
 import saved_picks
 import run_source
@@ -498,6 +500,9 @@ class ReplayEngine(StrategyEngine):
         side_on_arm: dict[str, tuple[str, str]] | None = None,
         side_from: dict[str, int] | None = None,
         own_qty: set[str] | None = None,
+        side_word: str = "one-sided",
+        side_only: set[str] | None = None,
+        side_hold_min: int = 0,
     ):
         self.feed = feed
         # One-sided backtest's "enter at once" (one_sided_picks.py): {symbol: (LONG/SHORT, entry reason)} entered at
@@ -508,6 +513,13 @@ class ReplayEngine(StrategyEngine):
         # Stocks that keep the bot's own quantity under `pick_qty`: the bot's armed ones no scan picked (armed_part).
         self.own_qty = set(own_qty or ())
         self._sided: set[str] = set()
+        # The news backtest (news_picks.py) enters the same way: what its order is called, the stocks on which nothing
+        # else may open a trade (`_trend_only_hit`), and the minutes after which its trade is closed (0 = the bot's
+        # own exits only). `on_sided(symbol, result)` hears what became of each order.
+        self.side_word = side_word
+        self.side_only = set(side_only or ())
+        self.side_hold_min = max(0, int(side_hold_min or 0))
+        self.on_sided = None
         # Auto-arm replay's "only when the bot would trade it now" (auto_arm.ready_gate): each pick is armed only once
         # this bot would trade it at once (ready_refusal), asked every `ready_every` minutes from its pick minute, at
         # most `ready_max` a day in the order they became ready. None = armed at the pick minute (the old way).
@@ -664,16 +676,20 @@ class ReplayEngine(StrategyEngine):
                     continue
                 self._sided.add(name)
                 if name in self.positions:
+                    self._sided_result(name, "not ordered: the bot already held it")
                     continue
                 direction, why = self.side_on_arm[name]
                 try:
                     opened = await self.direct_order(
                         name, "BULLISH" if direction == "LONG" else "BEARISH", why=why,
-                        note="one-sided order book", flip=False,
+                        note="one-sided order book" if self.side_word == "one-sided" else self.side_word, flip=False,
                     )
                 except ForceRefused as exc:
                     opened = f"not ordered: {exc}"
-                self._signals[name] = f"{name} one-sided, entered at once — {opened}"
+                self._signals[name] = f"{name} {self.side_word}, entered at once — {opened}"
+                self._sided_result(name, opened)
+        if self.side_hold_min and self.positions:
+            await self._close_held_long(now)
         if self.status != "RUNNING" and self.status != "STOPPED":
             self._ready_orders.clear()  # paused or halted: the stock stays armed for the bot's own signal
         while self._ready_orders and self.status == "RUNNING":
@@ -703,6 +719,34 @@ class ReplayEngine(StrategyEngine):
             await self._fast_replay(now)
         if self.day_guard and self.status != "HALTED":
             await self._check_day_guard(now)
+
+    def _sided_result(self, name: str, text: str) -> None:
+        if callable(self.on_sided):
+            try:
+                self.on_sided(name, text)
+            except Exception:  # noqa: BLE001 - bookkeeping only
+                logger.exception("noting the order of %s failed", name)
+
+    async def _close_held_long(self, now: dt.datetime) -> None:
+        """The news backtest's "close after N minutes": a trade the news opened and the bot's own exits left open."""
+        for name, pos in list(self.positions.items()):
+            if not news_picks.is_news_trade(getattr(pos, "entry_why", None)):
+                continue
+            entered = pos.entry_time if pos.entry_time.tzinfo else pos.entry_time.replace(tzinfo=IST)
+            if (now - entered).total_seconds() < self.side_hold_min * 60:
+                continue
+            try:
+                await self.close_symbol(name, reason=news_picks.HOLD_EXIT, trade_id=pos.trade_id)
+            except ForceRefused as exc:
+                self._signals[name] = f"{name} not closed after {self.side_hold_min} min: {exc}"
+
+    def _trend_only_hit(self, cfg, why: str | None) -> str | None:
+        # The news backtest's "only the news opens trades": the bot's own signals still close, they never open.
+        if self.side_only and (cfg.symbol or "").upper() in self.side_only:
+            reason = str(why or "SMA_CROSS").split(":", 1)[0].split("@", 1)[0]
+            if not reason.startswith(trend_trade.PASS_REASONS):
+                return "only the news opens trades on this stock in this backtest"
+        return super()._trend_only_hit(cfg, why)
 
     async def _check_day_guard(self, now: dt.datetime) -> None:
         """Once per replayed minute: this day's P&L (closed + open, before charges) against the
@@ -1046,6 +1090,8 @@ def pick_sources(rule, picked: list[dict]) -> dict[str, str]:
             out[name] = cross_picks.SOURCE_LABEL
         elif kind == one_sided_picks.KIND:
             out[name] = one_sided_picks.SOURCE_LABEL
+        elif kind == news_picks.KIND:
+            out[name] = news_picks.SOURCE_LABEL
         elif kind == auto_arm.KIND and p.get("source") == auto_arm.READY_SOURCE:
             out[name] = auto_arm.READY_SOURCE
         elif kind == auto_arm.KIND and p.get("source"):
@@ -1214,7 +1260,9 @@ def _settings_for_page(raw: str | None) -> dict:
         return {}
     pick = data.get("scalp_pick")
     if isinstance(pick, dict) and ("universe_symbols" in pick or "active_hits" in pick):
-        pick = {k: v for k, v in pick.items() if k not in ("universe_symbols", "active_hits")}
+        # A news run's headlines and what it left out are on the run detail (`news`), not on every row of the list.
+        pick = {k: v for k, v in pick.items() if k not in ("universe_symbols", "active_hits", "events", "left_out", "scan_list")
+                or (k == "scan_list" and pick.get("kind") != news_picks.KIND)}
         pick["resumable"] = True
         data = {**data, "scalp_pick": pick}
     if isinstance(data.get("fill_model"), dict):
@@ -1621,6 +1669,9 @@ def _run_dict(run: ReplayRun, trades: list[TradeLog], with_days: bool) -> dict:
         # Choppy / trending at each trade's entry, and where each stock was handed (handoff_log.py; display only).
         out["by_regime"] = handoff_log.by_regime(trades)
         out["by_gap"] = handoff_log.by_gap(trades)
+        news = news_picks.result(_run_settings(run).get("scalp_pick"), trades)
+        if news:
+            out["news"] = news
         out["handoff_trail"] = handoff_log.with_pnl(handoff_log.rows(run_id=run.id), trades)
         # Each day's highest / lowest P&L on the run's own P&L log, with when and which came first (display only).
         out["day_swings"] = open_pnl_log.replay_swings(run.id)
@@ -2005,7 +2056,8 @@ class ReplaySession:
             "error": self.error,
             "handed_off": self.handed_off,
             "chain": self._chain_info(),
-            "pick_rule": self.rule.as_dict() if self.rule is not None else None,
+            # The pages ask for this every second or so: a news run's headlines stay on the run, not in here.
+            "pick_rule": {k: v for k, v in self.rule.as_dict().items() if k != "events"} if self.rule is not None else None,
             "picks": self.picks,
             # Auto-arm replay: where the reads that find each stock's arm minute have got ("day 1 of 5 (…): reading 10:35").
             "finding": self.finding,
@@ -2481,6 +2533,12 @@ class ReplaySession:
                     side_now = one_sided_picks.orders_on_arm(self.rule, picked)
                     first = min(p["at"] for p in picked)
                     start = dt.time(int(first[:2]), int(first[3:5]))
+                elif getattr(self.rule, "kind", None) == news_picks.KIND and picked:
+                    # News backtest: each stock from the minute its headline could be traded (news_picks.py).
+                    auto_windows = auto_arm.arm_windows(day, picked)
+                    side_now = news_picks.orders_on_arm(self.rule, picked)
+                    first = min(p["at"] for p in picked)
+                    start = dt.time(int(first[:2]), int(first[3:5]))
                 elif getattr(self.rule, "kind", None) == saved_picks.KIND and picked:
                     # Saved-scan backtest: from the minute after the scan read the picked stocks (saved_picks.py).
                     first = min(p["at"] for p in picked)
@@ -2537,7 +2595,9 @@ class ReplaySession:
                     side_on_arm=side_now if auto_windows is not None else None,
                     side_from=side_from,
                     own_qty=set(mine) - {p["symbol"] for p in self.picks.get(day.isoformat(), [])},
+                    **self._news_part(day, set(mine)),
                 )
+                engine.on_sided = lambda name, text, day=day: self._note_sided(day, name, text)
                 if engine.ready_gate is not None:
                     engine.on_ready = lambda name, at, day=day, engine=engine: self._note_ready(
                         day, name, at, engine.ready_info.get(name))
@@ -2582,6 +2642,8 @@ class ReplaySession:
                 break
             if ready_gate is not None:
                 self._ready_day_end(day, engine)
+            if getattr(self.rule, "kind", None) == news_picks.KIND:
+                self._news_day_end(day, engine)
             self._save_fill_cost(day, engine)
             recorder = getattr(self, "_pnl_log", None)
             if recorder is not None and recorder.active:
@@ -2617,6 +2679,28 @@ class ReplaySession:
                 if at != p["found_at"]:
                     p["why"] = f"{p.get('why') or ''} · strong at {p['found_at']}, Bot {self.bot} ready at {at}".strip(" ·")
                 break
+
+    def _news_part(self, day: dt.date, mine: set[str]) -> dict:
+        """The news backtest's own engine settings (nothing for any other run)."""
+        if getattr(self.rule, "kind", None) != news_picks.KIND:
+            return {}
+        picked = self.picks.get(day.isoformat(), [])
+        return {"side_word": "news", "side_only": news_picks.only_news(self.rule, picked) - mine,
+                "side_hold_min": self.rule.hold_min if self.rule.enter != "WAIT" else 0}
+
+    def _note_sided(self, day: dt.date, symbol: str, text: str) -> None:
+        """What became of a pick entered at once, kept with the pick (the run page says why one was not traded)."""
+        for p in self.picks.get(day.isoformat(), []):
+            if p["symbol"] == symbol:
+                p["result"] = str(text)[:200]
+
+    def _news_day_end(self, day: dt.date, engine: "ReplayEngine") -> None:
+        if self.rule.enter != "WAIT":
+            for p in self.picks.get(day.isoformat(), []):
+                if not p.get("result"):
+                    why = str(engine.halt_reason or "").rstrip(".")
+                    p["result"] = f"not ordered: the bot had stopped for the day ({why})" if why else "not ordered: the bot was not running"
+        self._save_picks()
 
     def _ready_day_end(self, day: dt.date, engine: "ReplayEngine") -> None:
         """End of a day with the ready gate: only the picks really armed stay in the run's picks; the rest are kept
@@ -2674,6 +2758,8 @@ class ReplaySession:
                 if p["symbol"] not in picked:
                     picked.append(p["symbol"])
         self._settings["scalp_pick"]["picks"] = self.picks
+        if getattr(self.rule, "left_out", None):
+            self._settings["scalp_pick"]["left_out"] = self.rule.left_out
         with session_factory()() as db:
             run = db.get(ReplayRun, self.run_id)
             if run is None:

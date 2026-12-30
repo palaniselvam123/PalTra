@@ -237,6 +237,7 @@ ENTRY_REASONS = (
     "ONE_SIDED",
     "ONE_SIDED_FADE",
     "NEWS",
+    "NEWS_FADE",
     "HANDOFF",
     "SMA9_TURN",
     "FAST_MOVE",
