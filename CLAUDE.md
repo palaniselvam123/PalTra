@@ -3016,6 +3016,24 @@ spinning top), body and range) / Matched / Call columns
   first half vs unseen half, green days, best 3 days; `_best` picks on the first half only and `verdict` is `PROMISING` only when
   the unseen half still paid, the total survives without its 3 best days and t ≥ 2. `GET /api/one-way-entry`,
   `POST /api/one-way-entry/start` (same hours rule as the Trend hold test), `POST …/stop`, `GET …/result`.
+- `backend/tool_score.py` – **Tool score** (read-only research; the Scalp page's "Tool score" tab, group 3 Test an idea,
+  `components/Scalp/ToolScore.tsx`; no order path, nothing armed or read by the strategy; owner's request: how many of each
+  picking tool's stocks really went one way all day, with candles and P&L). Past days (at most `MAX_DAYS` 30 weekdays, up to
+  250 stocks of the scan lists) are read once: **picks** = each stock's first pick a day per tool (`TOOLS`) from what was saved
+  then: Trend quality strong (6+ of 7) / 7 of 7 / fresh / three averages, Most active one side ≥ 70 % / busiest 20, price one
+  way so far (`one_way.read` on the saved prices), Cross scan just crossed, news (`news_events.read`, traded at
+  `news_picks.trade_minute`), armed on Bots 1-5 (`ArmLog`, no side of its own: the way moved so far, from 09:30). A scan's
+  stock counts from the minute after the scan finished, never before 09:20 or after 15:00. **Truth** (`day_truth`): one way =
+  open to close ≥ `min_move` (1.5) % with ≤ `max_back` (33) % given back on `minutes` candles of the cached 1-minute tape.
+  **After the pick** (`outcome`): entry at that minute's open, held to 15:15; best / worst, candles left / its way, already
+  moved, and each of `STOPS` (the minute's open when it gapped past). **The fair comparison** (`bench`): every stock at each
+  half hour the way it had moved so far; `fair_pct` is its hit rate at the picks' own times (late picks look right by
+  themselves), and `verdict` GOOD / FINDS / LUCK needs 3 points above it (FEW under 30 picks or 5 days). `evaluate` answers
+  any rule, pick times, first N a day, side, ₹ a trade and stop without a new read; also tools agreeing, armed by source, by
+  day, the one-way stocks with who found them. Tabs that save no history (09:30 Morning, Turning, Carry-over, 52-week high)
+  are not scored. `ToolScore` (one at a time, last read in `tool_score.json.gz` next to the SMA DB, `TOOL_SCORE_FILE`, keeps
+  the backtest server awake). `GET /api/tool-score`, `POST /api/tool-score/start` (same hours rule as the Trend hold test),
+  `POST /api/tool-score/stop`, `GET /api/tool-score/result`.
 - `backend/wait_agree.py` – **Waiting orders vs executed volume** (read-only research; the Most active card's Buyers / sellers
   test view, `components/Scalp/WaitAgreement.tsx`; no order path, nothing in the strategy reads it; owner's request: no Most
   active scans were saved before 2 Nov and Groww keeps no order-book history, so can the executed split stand in?). On the

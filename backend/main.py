@@ -71,6 +71,7 @@ import tsl_calc as tsl_calc_mod
 import regime_study
 import second_candle
 import one_way_entry
+import tool_score
 import trend_hold
 import walk_forward
 import miss_follow
@@ -684,6 +685,7 @@ def _boot_backtest_server() -> asyncio.Task:
     backtest_server.add_busy_check(lambda: strategy_lab.lab().running)
     backtest_server.add_busy_check(lambda: second_candle.test().running)
     backtest_server.add_busy_check(lambda: trend_hold.test().running)
+    backtest_server.add_busy_check(lambda: tool_score.test().running)
     backtest_server.add_busy_check(lambda: one_way_entry.test().running)
     backtest_server.add_busy_check(lambda: walk_forward.runner().running)
     backtest_server.add_busy_check(lambda: own_exit.learner().running)
@@ -9470,6 +9472,70 @@ async def trend_hold_start(body: TrendHoldStart):
         raise HTTPException(400, str(exc)) from exc
     out["params"]["bot_name"] = getattr(cfg, "bot_name", None) or f"Bot {body.bot}"
     return out
+
+
+# ---- Tool score (tool_score.py): which picking tool finds the one-way stocks? Read-only research, nothing armed ----
+
+
+class ToolScoreStart(BaseModel):
+    symbols: list[str] = Field(default_factory=list, max_length=1000)
+    date: dt.date
+    end_date: dt.date
+    minutes: Literal[1, 3, 5, 10, 15] = 5
+    #: Read NSE's past filings too (only days not read before are asked for).
+    news: bool = True
+
+
+@app.get("/api/tool-score")
+async def tool_score_get():
+    """How far the scoring has got, and what the last one covers. Read-only."""
+    return tool_score.test().view()
+
+
+@app.post("/api/tool-score/start")
+async def tool_score_start(body: ToolScoreStart):
+    """Score each picking tool on past days: its saved picks against what the stocks really did. Arithmetic only: no
+    order, nothing armed. Same hours rule as the Trend hold test."""
+    _refuse_when_paused()
+    if server_role.is_desk() and market_is_open() and not desk_market_hours_free():
+        raise HTTPException(409, "During market hours score the tools on the backtest server, so it never shares the bots' Groww limit.")
+    if body.end_date < body.date:
+        raise HTTPException(400, "The last day must not be before the first.")
+
+    async def fetch(name, start, end):
+        return await fetch_frame(_scan_broker(), name, start, end)
+
+    try:
+        return tool_score.test().start(body.symbols, body.date, body.end_date, body.minutes, fetch,
+                                       wait=groww_pressure.wait_for_bots, news=body.news)
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/tool-score/stop")
+async def tool_score_stop():
+    return tool_score.test().stop()
+
+
+@app.get("/api/tool-score/result")
+async def tool_score_result(
+    min_move: float = Query(1.5, ge=0.1, le=20), max_back: float = Query(33, ge=0, le=100),
+    earliest: str = "09:20", latest: str = "15:00", top_n: int = Query(0, ge=0, le=100),
+    side: Literal["BOTH", "UP", "DOWN"] = "BOTH", amount: float = Query(100_000, ge=1_000, le=100_000_000),
+    stop: float = Query(0, ge=0, le=3), tool: str = "", day: str = "", result: Literal["ALL", "HIT", "MISS"] = "ALL", symbol: str = "",
+):
+    """The last scoring with these choices. Read-only arithmetic on what was read."""
+    read = tool_score.test().result
+    if read is None:
+        raise HTTPException(404, "Nothing scored yet. Press Score the tools.")
+    if stop and stop not in tool_score.STOPS:
+        raise HTTPException(400, f"Stop must be 0 or one of {', '.join(f'{s:g}' for s in tool_score.STOPS)}.")
+    a, b = _hhmm_time(earliest, "Picked from"), _hhmm_time(latest, "Picked by")
+    return await asyncio.to_thread(tool_score.evaluate, read, min_move, max_back, b.hour * 60 + b.minute,
+                                   a.hour * 60 + a.minute, top_n, side, amount, stop,
+                                   {"tool": tool, "day": day, "result": result, "symbol": symbol})
 
 
 class OneWayEntryStart(BaseModel):

@@ -42,6 +42,35 @@ export const PLAIN_WORDS: Record<string, PlainWord> = {
     example: "A stock goes from ₹100 to ₹104 and its biggest dip on the way is ₹1: up 4%, with 25% of the move given back at worst.",
     why: "These are the days a trend trade works best. It is only certain after the close: a stock that has gone one way until noon can still turn.",
   },
+  tool_right: {
+    term: "Went one way (a tool's score)",
+    means: "Of all the stocks a tool picked, how many went one way all day in the direction it said.",
+    example: "Most active says buy on 10 stocks. 3 of them climb all day without turning back far: 30%.",
+    why: "It looks high for late picks, because most of the day is already over. Always read it next to \"any stock, same time\".",
+  },
+  tool_chance: {
+    term: "Any stock, same time / better than chance",
+    means: "What you would have got by taking any stock at the same time of day, in the direction it had moved so far. \"Better than chance\" is how many more in 100 the tool got right.",
+    example: "The tool got 30 in 100, any stock gave 22 in 100: 8 better than chance.",
+    why: "If a tool is not better than any stock, its list does not help you, however good its number looks.",
+  },
+  tool_found: {
+    term: "Found of all",
+    means: "Of all the stocks that went one way that day, how many the tool had on its list with the right direction.",
+    why: "A tool can be right often but show only two stocks a day, or find nearly all of them inside a long list of wrong ones. You want both numbers fair.",
+  },
+  tool_left: {
+    term: "Candles left / its way",
+    means: "Candles left is how many whole candles remained from the pick to 15:15. Its way is how many of those moved in the trade's direction.",
+    example: "Picked at 11:15 on 5-minute candles: 48 candles left. If 27 went its way, that is a normal good trade; it is never all of them.",
+    why: "The more candles left, the more time the trade has to earn.",
+  },
+  tool_gone: {
+    term: "Already moved",
+    means: "How far the stock had already gone in that direction since the 09:15 open when the tool picked it.",
+    example: "Open ₹100, picked for a buy at ₹102: already moved 2%.",
+    why: "A big number means the tool is late: the stock is right, but most of the move is over.",
+  },
   one_sided: {
     term: "Orders on one side",
     means:
