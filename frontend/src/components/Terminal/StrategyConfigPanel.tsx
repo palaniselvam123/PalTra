@@ -922,6 +922,10 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
         open_lock_keep: Math.min(99, Math.max(1, Number(form.open_lock_keep ?? 70) || 70)),
         open_lock_start2: Math.max(0, Number(form.open_lock_start2 ?? 0) || 0),
         open_lock_keep2: Math.min(99, Math.max(1, Number(form.open_lock_keep2 ?? 75) || 75)),
+        // Day loss for a group of stocks (group_loss.py): the bot's own, never a stock's.
+        group_loss: Boolean(form.group_loss),
+        group_loss_symbols: groupSymbols(String(form.group_loss_symbols ?? "")).join(","),
+        group_loss_rs: Math.min(1e9, Math.max(0, Number(form.group_loss_rs ?? 0) || 0)),
         ...(currentDesk() === "research" || currentDesk() === "mcx" ? {} : { auto_start: Boolean(form.auto_start) }),
       });
       markDirty(false);
@@ -3812,6 +3816,7 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
                   />
                 ) : null}
               </div>
+              <GroupDayLoss form={form} set={set} />
               {currentDesk() !== "research" && currentDesk() !== "mcx" && (
                 <label className="mt-3 flex items-center gap-2 text-sm text-slate-300">
                   <input
@@ -4633,6 +4638,8 @@ export function activeRules(f: SmaConfig): Rule[] {
     add({ group: "stop", key: "trade_loss_rs", text: `Loss limit per trade: a trade closes once it is down ₹${Number(f.trade_loss_rs).toLocaleString("en-IN")}`, off: { trade_loss_rs: "0" } });
   if (f.stock_day_net && Number(f.stock_day_net_start ?? 0) > 0)
     add({ group: "stop", key: "stock_day_net", text: `Stock's day net: from ₹${Number(f.stock_day_net_start).toLocaleString("en-IN")} day profit keep ${f.stock_day_net_keep ?? 70}% of the best, then stop the stock for the day`, off: { stock_day_net: false } });
+  if (f.group_loss && Number(f.group_loss_rs ?? 0) > 0 && groupSymbols(String(f.group_loss_symbols ?? "")).length)
+    add({ group: "stop", key: "group_loss", text: `Group day loss: once ${groupSymbols(String(f.group_loss_symbols ?? "")).join(", ")} together are down ₹${Number(f.group_loss_rs).toLocaleString("en-IN")} today, they are closed and not traded again today`, off: { group_loss: false } });
   if (Number(f.stock_day_loss ?? 0) > 0)
     add({ group: "stop", key: "stock_day_loss", text: `Stock's day loss: stop the stock for the day once it is down ₹${Number(f.stock_day_loss).toLocaleString("en-IN")}`, off: { stock_day_loss: "0" } });
   const netStart = netStartOf(f.target_net_start);
@@ -8179,6 +8186,64 @@ function PatternCheckCard({
           {isOwn("pc_within") && <OwnTag />}
         </label>
       </div>
+    </div>
+  );
+}
+
+
+/** The group day loss list as typed: NSE names, upper case, no repeats (group_loss.clean). */
+function groupSymbols(text: string): string[] {
+  const out: string[] = [];
+  for (const part of text.split(/[\s,;]+/)) {
+    const name = part.trim().toUpperCase();
+    if (name && /^[A-Z0-9&_.-]{1,20}$/.test(name) && !out.includes(name)) out.push(name);
+  }
+  return out.slice(0, 50);
+}
+
+/** Day loss for a group of stocks (group_loss.py): one ₹ limit for the stocks listed, the bot's own. */
+function GroupDayLoss({ form, set }: { form: SmaConfig; set: (key: keyof SmaConfig, value: string | boolean | number | number[]) => void }) {
+  const names = groupSymbols(String(form.group_loss_symbols ?? ""));
+  const limit = Number(form.group_loss_rs ?? 0) || 0;
+  return (
+    <div id="sma-group-loss" className="mt-4 rounded-lg border border-white/10 p-3">
+      <label className="flex items-center gap-2 text-sm text-slate-300">
+        <input
+          type="checkbox"
+          checked={Boolean(form.group_loss)}
+          onChange={(e) => set("group_loss", e.target.checked)}
+          className="accent-[#26A69A]"
+        />
+        Day loss for a group of stocks (this bot)
+        <InfoTip label="About the group day loss">
+          For costly stocks like Bosch or MRF, where one trade moves thousands of rupees. List them below and set one ₹ limit.
+          Their P&amp;L today on this bot (trades closed today plus the open ones, before charges) is added up once a minute.
+          Once the group is down the limit, every listed stock this bot holds is closed and none of them is traded again
+          today. The other stocks and the bot carry on. Works in practice, LIVE and backtests, and a restart keeps the group
+          stopped. Not the stock&apos;s own day loss (one stock by itself) or the bot&apos;s daily loss limit (every stock).
+        </InfoTip>
+        <NewTag id="set-group-loss" />
+      </label>
+      <div className="mt-2 grid grid-cols-1 items-end gap-2 sm:grid-cols-[1fr_12rem]">
+        <label className="block text-xs text-slate-400">
+          Stocks in the group (comma-separated)
+          <textarea
+            rows={2}
+            value={String(form.group_loss_symbols ?? "")}
+            onChange={(e) => set("group_loss_symbols", e.target.value)}
+            placeholder="BOSCHLTD, MRF, PAGEIND"
+            className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-sm text-slate-100"
+          />
+        </label>
+        <Field label="Stop them for the day at a loss of" suffix="₹" value={String(form.group_loss_rs ?? 0)} onChange={(v) => set("group_loss_rs", v)} />
+      </div>
+      {form.group_loss ? (
+        <p className="mt-2 text-xs text-slate-400">
+          {names.length && limit > 0
+            ? `${names.length} stock${names.length === 1 ? "" : "s"} (${names.join(", ")}): once they are down ₹${limit.toLocaleString("en-IN")} together today, they are closed and not traded again today.`
+            : "Type at least one stock and a ₹ amount above 0, or it does nothing."}
+        </p>
+      ) : null}
     </div>
   );
 }
