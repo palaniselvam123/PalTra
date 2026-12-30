@@ -126,6 +126,7 @@ import level_check
 import day_extreme
 import colour_pull
 import open_lock
+import group_loss
 import recovery
 import fade_unarm
 import pivots
@@ -509,6 +510,7 @@ SNAPSHOT_FIELDS = (
     "slow_sma_exit", "recovery_hold", "recovery_tolerance_pct", "recovery_emergency_mult",
     "recovery_atr_mult", "recovery_max_candles", "recovery_handoff", "recovery_sma_target",
     "open_lock", "open_lock_start", "open_lock_keep", "open_lock_start2", "open_lock_keep2",
+    "group_loss", "group_loss_symbols", "group_loss_rs",
     "breakout_handoff", "breakout_atr_mult", "breakout_gap_pct", "breakout_volume_mult", "breakout_rule", "breakout_cut",
     "breakout_trend_checks", "breakout_trend_need", "breakout_when", "breakout_min_profit_pct",
     "breakout_min_profit_rs", "chop_losses", "fade_unarm", "fade_unarm_rule", "fade_unarm_min",
@@ -540,6 +542,7 @@ STOCK_FIELDS = tuple(
     name for name in SNAPSHOT_FIELDS
     if name not in ("max_daily_loss", "entry_cutoff_time", "square_off_time", "loss_streak_max", "loss_streak_pause_min")
     and not name.startswith("open_lock")  # the open-profit lock is for the whole bot
+    and not name.startswith("group_loss")  # the group's day loss is for the whole bot
     and not name.startswith("split_qty")  # a stock types its own quantity instead
 )
 
@@ -1616,6 +1619,9 @@ class StrategyEngine:
         self._stock_day_gross: dict[str, float] = {}
         self._stock_day_best: dict[str, float] = {}
         self._stock_day_done: dict[str, str] = {}
+        # Day loss for a group of stocks (group_loss.py): why the group is done today ("" = not), the minute judged.
+        self._group_done = ""
+        self._group_minute = ""
         # The last minute each stock's day net was judged (judged once a minute, like the card's P&L points).
         self._stock_day_minute: dict[str, str] = {}
         # Entries per stock today (per-stock cap, max_trades_per_stock); counted with trades_today.
@@ -1998,6 +2004,8 @@ class StrategyEngine:
             self._stock_day_best.clear()
             self._stock_day_done.clear()
             self._stock_day_minute.clear()
+            self._group_done = ""
+            self._group_minute = ""
             self._last_exit.clear()
             self._trend_sent.clear()
             self._stock_losses.clear()
@@ -2249,6 +2257,7 @@ class StrategyEngine:
             if self.positions:
                 await self._guard_held(cfg, now)
                 await self._watch_open_lock(cfg)
+                await self._watch_group_loss(cfg)
             return
 
         if self._loss_breached(cfg):
@@ -2273,6 +2282,7 @@ class StrategyEngine:
                 self._held_error(symbol, exc)
 
         await self._watch_open_lock(cfg)
+        await self._watch_group_loss(cfg)
         await self._watch_pullbacks(cfg, now)
         await self._watch_handoff_waits(cfg, now)
 
@@ -7458,8 +7468,65 @@ class StrategyEngine:
         self._signals[name] = text
         await self._exit_now(cfg, self.ltp, reason)
 
+    def _group_day_pnl(self, names: list[str], open_too: bool) -> float | None:
+        """The group's day P&L before charges: its trades closed today in this book plus (with `open_too`) its open
+        trades at the last price. None when a held stock of the group has no price yet."""
+        day = sum(float(self._stock_day_gross.get(n, 0.0)) for n in names)
+        if open_too:
+            for n in names:
+                if self.positions.get(n) is None:
+                    continue
+                if not float(self._ltps.get(n) or 0.0):
+                    return None
+                value = self._open_pnl(n)
+                if value is None:
+                    return None
+                day += float(value["gross"])
+        return day
+
+    async def _watch_group_loss(self, cfg: BotConfig) -> None:
+        """Once a minute: the day loss for a group of stocks (group_loss.py). At or under the limit, every listed stock
+        the bot holds is closed and none of them is traded again today; the other stocks and the bot carry on."""
+        if not group_loss.on(cfg):
+            return
+        names = group_loss.symbols(cfg)
+        held = [n for n in names if self.positions.get(n) is not None]
+        if self._group_done:
+            if held:  # closed once already: a square-off that left one open is tried again
+                await self._square_off(group_loss.REASON, symbols=held)
+            return
+        minute = self._now().strftime("%Y-%m-%d %H:%M")
+        if self._group_minute == minute:
+            return
+        self._group_minute = minute
+        day = self._group_day_pnl(names, True)
+        if day is None or not group_loss.hit(day, cfg):
+            return
+        self._group_done = group_loss.words(day, cfg)
+        for n in held:
+            self._signals[n] = f"{n} {self._group_done}"
+        self._alert(f"Bot {getattr(self, 'bot_id', 1)} {self._group_done}")
+        if held:
+            await self._square_off(group_loss.REASON, symbols=held)
+
+    def _group_hit(self, cfg) -> str | None:
+        """Why this stock takes no new entry today under its group's day loss (group_loss.py), else None."""
+        if not group_loss.on(cfg):
+            return None
+        names = group_loss.symbols(cfg)
+        if (cfg.symbol or "").upper() not in names:
+            return None
+        if not self._group_done:
+            day = self._group_day_pnl(names, False)
+            if day is not None and group_loss.hit(day, cfg):
+                self._group_done = group_loss.words(day, cfg)
+        return self._group_done or None
+
     def _stock_day_hit(self, cfg) -> str | None:
-        """Why this stock takes no more entries today under its day net / day loss (stock_day_net.py), else None."""
+        """Why this stock takes no more entries today under its day net / day loss (stock_day_net.py), or its group's
+        day loss (group_loss.py), else None."""
+        if (group := self._group_hit(cfg)) is not None:
+            return group
         name = (getattr(cfg, "symbol", "") or "").upper()
         if name in self._stock_day_done:
             return self._stock_day_done[name]
@@ -9702,6 +9769,7 @@ _ALERT_REASON = {
     indicator_lib.REASON: "a chart indicator turned against the trade",
     triple_exit.REASON: "fast SMA crossed the medium SMA against the trade",
     own_exit.REASON: "pullback beyond this stock's usual",
+    group_loss.REASON: "the group's day loss (done for today)",
     "MANUAL_REVERSE": "reversed by hand",
     "CVD_DIVERGENCE": "price / cumulative delta divergence",
     "SUPERTREND": "Supertrend turned against the trade",

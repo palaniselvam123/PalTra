@@ -340,6 +340,7 @@ NEEDS: dict[str, dict] = {
     "pc_set": {"pc_entry": True}, "fib_pull": {}, "fib_target": {},
     "day_target": {}, "target_net": {}, "target_net_start": {"target_net": True},
     "stock_day_net": {"stock_day_net_start": 50.0, "stock_day_loss": 80.0},
+    "group_loss": {"group_loss_symbols": "AAA,BBB", "group_loss_rs": 60.0},
     "extreme_anchor": {"extreme_entry": True}, "extreme_cancel_on_cross": {"extreme_entry": True},
     "handoff_candle": {}, "recovery_sma_target": {"recovery_hold": True}, "recovery_hold": {},
     "breakout_rule": {}, "breakout_cut": {}, "breakout_when": {}, "stop_handoff": {}, "stop_handoff_loss": {},

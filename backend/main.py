@@ -153,6 +153,7 @@ import stop_handoff as stop_handoff_mod
 import stop_plan as stop_plan_mod
 import decel_guard as decel_mod
 import open_lock
+import group_loss
 import open_lock_best
 import recovery as recovery_mod
 import fade_unarm
@@ -1366,6 +1367,15 @@ class ConfigUpdate(BaseModel):
     open_lock_keep: float | None = Field(default=None, ge=1, le=99)
     open_lock_start2: float | None = Field(default=None, ge=0, le=1e9)
     open_lock_keep2: float | None = Field(default=None, ge=1, le=99)
+    group_loss: bool | None = None
+    group_loss_symbols: str | None = Field(default=None, max_length=2000)
+    group_loss_rs: float | None = Field(default=None, ge=0, le=1e9)
+
+    @field_validator("group_loss_symbols", mode="before")
+    @classmethod
+    def _group_loss_symbols(cls, value):
+        return None if value is None else group_loss.clean(value)
+
     breakout_handoff: bool | None = None
     breakout_atr_mult: float | None = Field(default=None, ge=0.5, le=10)
     breakout_gap_pct: float | None = Field(default=None, ge=0, le=5)
@@ -2760,6 +2770,7 @@ def _gap_dict(row) -> dict:
         "recovery_handoff": recovery_mod.handoff_on(row),
         "recovery_sma_target": recovery_mod.sma_target_on(row),
         **open_lock.settings(row),
+        **group_loss.settings(row),
         "breakout_handoff": breakout_mod.on(row),
         "breakout_atr_mult": breakout_mod.atr_mult(row),
         "breakout_gap_pct": breakout_mod.gap_pct(row),

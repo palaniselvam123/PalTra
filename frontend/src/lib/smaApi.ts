@@ -480,6 +480,10 @@ export type SmaConfig = {
   open_lock_keep?: number;
   open_lock_start2?: number;
   open_lock_keep2?: number;
+  /** Day loss for a group of stocks, the bot's own (group_loss.py). */
+  group_loss?: boolean;
+  group_loss_symbols?: string;
+  group_loss_rs?: number;
   /** Trend breakout: cut the trade and hand the stock back to Bot 3 (breakout.py). */
   breakout_handoff?: boolean;
   breakout_atr_mult?: number;
