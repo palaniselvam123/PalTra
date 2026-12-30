@@ -48,6 +48,8 @@ const TERM = "/terminal/";
 const S = (anchor: string) => `/settings/#${anchor}`;
 
 export const FEATURES: Feature[] = [
+  { id: "tool-score", area: "terminal", added: "2026-12-30", pr: 744, href: "/scalp/#toolscore", where: "Scalp → 3 Test an idea → Tool score", title: "Tool score: which tool finds the one-way stocks",
+    purpose: "Takes the stocks each tool picked on past days (Trend quality, Most active, One-sided, Cross scan, news and your bots' lists) and shows how many really went one way all day, how many candles were left, and the profit or loss. Every tool is compared with taking any stock at the same time, so you can see which list really helps. It also lists the one-way stocks no tool found. Every number has an ⓘ in simple words. Past days only; nothing is armed." },
   { id: "news-backtest", area: "terminal", added: "2026-12-30", pr: 743, href: "/news/?tab=backtest", where: "News → News backtest; the result is on the run in Terminal → Backtests", title: "News backtest: which kind of news makes money",
     purpose: "Reads the news of past days with the exact minute it came out and tags each headline: high, medium or low, positive or negative. Tick the kinds you want and a bot trades them on those days: buy good news, sell bad news, or the other way round. The run then shows, for each tag, the win rate and the profit, and every headline with its own trade. Practice money only; nothing is armed." },
   { id: "set-group-loss", area: "settings", added: "2026-12-30", pr: 742, href: S("sma-group-loss"), where: "Settings → 6. Size, daily limits and times → Day loss for a group of stocks (this bot)", title: "One day loss for your costly stocks",

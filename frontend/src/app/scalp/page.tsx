@@ -31,6 +31,7 @@ import { BotScan } from "@/components/Scalp/BotScan";
 import { MorningStudy } from "@/components/Scalp/MorningStudy";
 import { SecondCandle } from "@/components/Scalp/SecondCandle";
 import { OneWayEntry } from "@/components/Scalp/OneWayEntry";
+import { ToolScore } from "@/components/Scalp/ToolScore";
 import { TrendHold } from "@/components/Scalp/TrendHold";
 import { WalkForward } from "@/components/Scalp/WalkForward";
 import { High52Scan } from "@/components/Scalp/High52Scan";
@@ -106,6 +107,7 @@ const TABS = [
   { id: "high52", group: "now", label: "52-week high", ask: "Which stocks are at their highest price of the year?", use: "Stocks breaking, or close to, their 52-week high or low.", next: "A new high with volume is a strong-trend candidate to arm." },
   { id: "monitor", group: "now", label: "Monitor", ask: "Which stocks are easy and cheap to scalp right now?", use: "Live score of every stock: moves enough each minute, tight spread, plenty of money flowing.", next: "Arm the ones marked Scalp-ready." },
   { id: "second", group: "test", label: "Second candle", ask: "Does buying a green second candle (selling a red one) work?", use: "Tests on past days one simple opening rule: read the day's 2nd candle, trade its colour.", next: "If the numbers look good, switch the bot to 'Enter on: Second candle' in Settings." },
+  { id: "toolscore", group: "test", label: "Tool score", ask: "Which tool finds the stocks that go one way all day?", use: "Takes the stocks Trend quality, Most active, One-sided, Cross scan, news and your bots' lists picked on past days, and shows how many really went one way, how many candles were left and the profit or loss.", next: "Use the tools that beat \"any stock at the same time\" and made money after charges; paper trade them before real money." },
   { id: "entrytime", group: "test", label: "Entry time", ask: "At what time, or after how many candles, should I enter a one-way day?", use: "Tries every entry time and candle count with the price, moving averages and Heikin Ashi candles on past days, and shows how often the day really went one way and the profit for your quantity.", next: "Trust only a set-up that also made money on the unseen days, and paper trade it before real money." },
   { id: "trendhold", group: "test", label: "Trend hold", ask: "Does a strong trend or strong phase keep going to the end of the day?", use: "Picks stocks the moment Trend quality reads them strong (7 of 7, 6 of 7…) or in a strong phase on past days, holds them to the close and shows how far they went, as a table and price lines.", next: "If strong reads keep going, arm them on a trend bot and hold; if they fade, book early." },
   { id: "backtest", group: "test", label: "Backtest", ask: "Would my bot have made money on these stocks?", use: "Replays past days with your bot's real settings on the stocks a scan would have picked, and ranks the stocks.", next: "Keep the stocks and pick times that won; drop the rest." },
@@ -171,6 +173,8 @@ export default function ScalpPage() {
   const onSecondStatus = useCallback((st: ScanStatus) => setSecondStatus(st), []);
   const [entryStatus, setEntryStatus] = useState<ScanStatus | null>(null);
   const onEntryStatus = useCallback((st: ScanStatus) => setEntryStatus(st), []);
+  const [toolScoreStatus, setToolScoreStatus] = useState<ScanStatus | null>(null);
+  const onToolScoreStatus = useCallback((st: ScanStatus) => setToolScoreStatus(st), []);
   const [trendHoldStatus, setTrendHoldStatus] = useState<ScanStatus | null>(null);
   const onTrendHoldStatus = useCallback((st: ScanStatus) => setTrendHoldStatus(st), []);
   const onActiveStatus = useCallback((st: ScanStatus) => setActiveStatus(st), []);
@@ -422,6 +426,7 @@ export default function ScalpPage() {
     morningtest: morningTestStatus,
     second: secondStatus,
     entrytime: entryStatus,
+    toolscore: toolScoreStatus,
     trendhold: trendHoldStatus,
     walkforward: null,
     afterclose: null,
@@ -837,6 +842,9 @@ export default function ScalpPage() {
         </div>
         <div hidden={tab !== "second"}>
           <SecondCandle armed={armed} arming={arming} onArm={(s) => arm(s, "Second candle test")} onArmMany={(list) => armSeveral(list, "Second candle test")} paused={paused} onStatus={onSecondStatus} />
+        </div>
+        <div hidden={tab !== "toolscore"}>
+          <ToolScore armed={armed} onStatus={onToolScoreStatus} />
         </div>
         <div hidden={tab !== "entrytime"}>
           <OneWayEntry armed={armed} onStatus={onEntryStatus} />

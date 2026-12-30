@@ -1349,6 +1349,39 @@ export type TrendHoldReport = {
   by_checks?: { passed: number; trades: number; win_pct: number; held_pct: number; avg_pct: number | null; avg_best_pct: number | null; pnl: number }[];
   answer: string[]; stopped?: boolean;
 };
+/** Tool score (tool_score.py): each picking tool's past stocks against what they really did. */
+export type ToolScoreView = {
+  status: "IDLE" | "RUNNING" | "DONE" | "STOPPED" | "ERROR"; step: string; done: number; total: number; error: string | null;
+  finished_at: string | null; params: { symbols?: number; from?: string; to?: string; minutes?: number; news?: boolean };
+  ready: boolean; tools: { id: string; name: string; about: string }[]; stops: number[];
+};
+export type ToolScoreTool = {
+  id: string; name: string; about: string; days_ran: number; days: number; picks: number; per_day: number | null;
+  hits: number; hit_pct: number | null; fair_pct: number | null; fair_move: number | null; against_pct: number | null;
+  one_way: number; found: number; found_pct: number | null; win_pct: number | null; avg_pct: number | null;
+  avg_best: number | null; avg_worst: number | null; avg_at: string | null; left: number | null; to_best: number | null;
+  with_pct: number | null; gone: number | null; hit_avg_pct: number | null; miss_avg_pct: number | null; pnl: number; net: number;
+  green_days: number; best_day: number | null; worst_day: number | null;
+  verdict: "GOOD" | "FINDS" | "LUCK" | "FEW" | "NONE"; verdict_text: string;
+};
+export type ToolScoreOneWay = {
+  day: string; symbol: string; side: "UP" | "DOWN"; move: number; back: number; candles: number; with: number; range: number;
+  open: number; close: number; found: { tool: string; at: string }[];
+};
+export type ToolScorePick = {
+  day: string; symbol: string; tool: string; source: string | null; side: "UP" | "DOWN"; at: string; why: string; hit: boolean;
+  against: boolean; day_move: number; day_back: number; entry: number; pct: number; stopped: boolean; best: number; best_at: string;
+  worst: number; left: number; with: number; to_best: number; gone: number; qty: number; pnl: number; net: number;
+};
+type ToolScoreGroup = { picks: number; hits: number; hit_pct: number | null; fair_pct: number | null; avg_pct: number | null; net: number };
+export type ToolScoreResult = {
+  min_move: number; max_back: number; minutes: number; stock_days: number; one_way: number; one_way_pct: number | null;
+  candles: number | null; with_pct: number | null; avg_move: number | null; nobody: number; answer: string[]; notes: string[];
+  days: { day: string; stocks: number; one_way: number; up: number; down: number; found: number; saved: Record<string, number> }[];
+  tools: ToolScoreTool[]; chance: { at: string; hit_pct: number; avg_pct: number; stocks: number }[];
+  agree: (ToolScoreGroup & { tools: number; win_pct: number | null })[]; sources: (ToolScoreGroup & { source: string })[];
+  one_way_rows: ToolScoreOneWay[]; rows: ToolScorePick[]; row_count: number;
+};
 export type TrendHoldView = {
   status: "IDLE" | "RUNNING" | "DONE" | "FAILED"; done: number; total: number; errors: { symbol: string; error: string }[];
   params: Record<string, unknown>; started_at: string | null; finished_at: string | null; report: TrendHoldReport | null; rows: TrendHoldRow[];
@@ -4713,6 +4746,15 @@ export const smaApi = {
   entryResult: (q: { top_n: number; side: string; unit: string; amount: number; slip: number; rule?: EntryRule; point?: number }) =>
     request<EntryResult>(
       `/api/one-way-entry/result?${new URLSearchParams(Object.entries(q).filter(([, v]) => v != null).map(([k, v]) => [k, String(v)]))}`, undefined, 30000, false),
+  /** Tool score (tool_score.py; past scans and candles only, no order). */
+  toolScore: () => request<ToolScoreView>("/api/tool-score", undefined, 20000, false),
+  toolScoreStart: (body: { symbols: string[]; date: string; end_date: string; minutes: number; news: boolean }) =>
+    request<ToolScoreView>("/api/tool-score/start", { method: "POST", body: JSON.stringify(body) }, 20000, false),
+  toolScoreStop: () => request<ToolScoreView>("/api/tool-score/stop", { method: "POST" }, 20000, false),
+  toolScoreResult: (c: { minMove: number; maxBack: number; earliest: string; latest: string; topN: number; side: string; amount: number; stop: number }, show: { tool: string; day: string; result: string; symbol: string }) =>
+    request<ToolScoreResult>(
+      `/api/tool-score/result?${new URLSearchParams({ min_move: String(c.minMove), max_back: String(c.maxBack), earliest: c.earliest, latest: c.latest, top_n: String(c.topN), side: c.side, amount: String(c.amount), stop: String(c.stop), ...show })}`,
+      undefined, 60000, false),
   /** Trend hold test (trend_hold.py; arithmetic on real candles, no order). */
   trendHold: (rows = true) => request<TrendHoldView>(`/api/trend-hold${rows ? "" : "?rows=false"}`, undefined, 30000, false),
   trendHoldStart: (body: TrendHoldStart) => request<TrendHoldView>("/api/trend-hold/start", { method: "POST", body: JSON.stringify(body) }, 20000, false),
