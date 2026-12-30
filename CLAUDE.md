@@ -4013,7 +4013,9 @@ spinning top), body and range) / Matched / Call columns
   `groww_funds.scan_client` (the scans' client, else the main one). Backtests read their past candles with it too (`main._history_broker`: every replay start, resume, pick backtest, stock
   ranking batch and a chart's past days; the main login when the scans' key is not logged in; owner's case: "too many
   requests" on the main key while backtests downloaded). The morning login logs it in on the same run
-  (`AutoLogin._scan_login`, kept apart as `scan_*`, a failure never alerts: the scans fall back to the main key). A box
+  (`AutoLogin._scan_login`, kept apart as `scan_*`, a failure never alerts: the scans fall back to the main key; a refused one waits on its own clock,
+  `scan_wait_until`: 5 minutes doubling to an hour, 30 at least after a "rate limit" answer; an extra login refused after
+  today's worked is only noted, no failure count or alert). A box
   left empty on Save keeps the saved value (`save_credentials`), and a token ends at the next 06:00 IST
   (`app.brokers.groww_client.token_expiry`).
 - `backend/app/services/options.py` – Options page (desk `/options`, `app/api/routes_options.py`, `components/Options/`):

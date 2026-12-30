@@ -90,7 +90,7 @@ export function AutoLoginRow({ onLoggedIn }: { onLoggedIn?: () => void }) {
       </div>
       <p className="text-slate-400">
         Groww ends the day&apos;s token at 06:00 IST. With your keys saved, the server logs in again by itself at this
-        time (every day, weekends too; the Scalp scans&apos; key too when one is saved), tries again every 5 minutes if Groww says no, and sends one critical alert after 3
+        time (every day, weekends too; the Scalp scans&apos; key too when one is saved), tries again every 5 minutes if Groww says no (the scans&apos; key waits longer after each no), and sends one critical alert after 3
         failures. Pressing Connect Live Data counts as the day&apos;s login. It never places an order.
       </p>
       <div className="flex flex-wrap gap-x-4 gap-y-1">
@@ -108,9 +108,15 @@ export function AutoLoginRow({ onLoggedIn }: { onLoggedIn?: () => void }) {
         <p className={view.scan_last_error ? "text-loss" : "text-slate-400"}>
           Scans key: {view.scan_done_today ? `logged in ${when(view.scan_last_ok)}` : "not logged in since 06:00 today"}
           {view.scan_last_error ? ` · last try failed: ${view.scan_last_error} (the scans use the main key meanwhile)` : ""}
+          {view.scan_last_error && view.scan_next_at && view.on ? ` · next try ${when(view.scan_next_at)}` : ""}
         </p>
       ) : null}
-      {view.last_error ? (
+      {view.last_error && view.done_today ? (
+        <p className="text-slate-400">
+          An extra login at {when(view.last_try)} was refused by Groww ({view.last_error}). Nothing to do: the login from{" "}
+          {when(view.last_ok)} is still in use.
+        </p>
+      ) : view.last_error ? (
         <p className="text-loss">
           Last try {when(view.last_try)} failed{view.fails > 1 ? ` (${view.fails} in a row)` : ""}: {view.last_error}
         </p>
