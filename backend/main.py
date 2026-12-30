@@ -157,6 +157,7 @@ import stop_plan as stop_plan_mod
 import decel_guard as decel_mod
 import open_lock
 import group_loss
+import backtest_settings
 import open_lock_best
 import recovery as recovery_mod
 import fade_unarm
@@ -229,6 +230,7 @@ from strategy_engine import (
     attach_market_prices,
     apply_trade_sources,
     config_row,
+    config_from,
     is_nse_symbol,
     trade_names,
     trade_sources,
@@ -2047,8 +2049,9 @@ async def copy_trade_symbols(body: TradeSymbolCopy):
 class SettingsCopy(BaseModel):
     """Copy one bot's strategy settings onto another bot (or the research desk)."""
 
-    from_desk: Literal["1", "2", "3", "4", "5", "research"]
-    to_desk: Literal["1", "2", "3", "4", "5", "research"]
+    # bt1..bt5: that bot's Backtest copy of its settings (backtest_settings.py).
+    from_desk: Literal["1", "2", "3", "4", "5", "research", "bt1", "bt2", "bt3", "bt4", "bt5"]
+    to_desk: Literal["1", "2", "3", "4", "5", "research", "bt1", "bt2", "bt3", "bt4", "bt5"]
     # Also replace the destination's own per-stock settings with the source's.
     stock_settings: bool = False
     # The destination trades real money: the page asked first.
@@ -2072,7 +2075,30 @@ COPY_SKIP = frozenset({
 })
 
 
+class BacktestDesk:
+    """A bot's Backtest copy of its settings (backtest_settings.py), handed to the settings routes where they take a
+    desk engine: they read `config_id`, `positions` (none: a copy never holds a trade) and `load_config`. Nothing
+    trades on it."""
+
+    def __init__(self, bot: int):
+        self.bot = int(bot)
+        self.bot_id = self.bot  # a Save that raises the trade cap lets a playing backtest of this bot go on too
+        self.config_id = backtest_settings.row_id(self.bot)
+        self.positions: dict = {}
+
+    def load_config(self) -> BotConfig:
+        backtest_settings.ensure(self.bot)
+        backtest_settings.touched(self.bot)  # a Save just went through the ORM: replays read it at once
+        live = config_row(backtest_settings.live_id(self.bot))
+        return config_from(backtest_settings.overlay(self.bot, live))
+
+    def release_trade_cap(self, new_max: int | None = None) -> bool:  # noqa: ARG002
+        return False
+
+
 def _desk_engine(desk: str) -> StrategyEngine:
+    if isinstance(desk, str) and desk.startswith("bt") and backtest_settings.is_bot(desk[2:]):
+        return BacktestDesk(int(desk[2:]))  # type: ignore[return-value]
     if desk == "mcx":
         return _mcx()
     if desk == "research":
@@ -2131,6 +2157,8 @@ SETTINGS_DESKS = ("1", "2", "3", "4", "5", "research")
 
 
 def _desk_label(desk: str) -> str:
+    if isinstance(desk, str) and desk.startswith("bt"):
+        return f"Bot {desk[2:]} (backtest settings)"
     return "Research" if desk == "research" else f"Bot {desk}"
 
 
@@ -2411,6 +2439,8 @@ async def _put_config(eng: StrategyEngine, body: ConfigUpdate):
 
 
 def _preset_desk(eng: StrategyEngine) -> str:
+    if isinstance(eng, BacktestDesk):
+        return f"bt{eng.bot}"
     if eng is mcx_engine:
         return "mcx"
     return "research" if eng is research_engine else str(getattr(eng, "bot_id", 1) or 1)
@@ -3004,6 +3034,102 @@ async def reset_stock_config(symbol: str):
 @app.delete("/api/research/config/stock/{symbol}")
 async def research_reset_stock_config(symbol: str):
     return await _reset_stock_config(_research(), symbol)
+
+
+# ---- Backtest settings: each bot's own copy for backtests (backtest_settings.py) ---------------------------------
+# The Settings page's Backtest tab is the same form as the Live tab, saved here. Replays of that bot read this copy;
+# the live bot never does. Practice settings only: no order path reads them.
+
+
+def _bt_desk(bot: int) -> BacktestDesk:
+    if not backtest_settings.is_bot(bot):
+        raise HTTPException(404, f"Bot {bot} has no backtest settings (bots 1-5 do)")
+    return BacktestDesk(bot)
+
+
+@app.get("/api/backtest-settings/{bot}")
+async def backtest_settings_view(bot: int):
+    """Whether the bot has a Backtest copy, and what differs between it and the live settings."""
+    _bt_desk(bot)
+    fields = set(ConfigUpdate.model_fields) - COPY_SKIP
+    out = await asyncio.to_thread(backtest_settings.differences, bot, fields)
+    return {"bot": bot, **out}
+
+
+@app.delete("/api/backtest-settings/{bot}")
+async def backtest_settings_remove(bot: int):
+    """Drop the Backtest copy: backtests of this bot read the live settings again."""
+    _bt_desk(bot)
+    return {"bot": bot, "removed": await asyncio.to_thread(backtest_settings.remove, bot)}
+
+
+class BacktestCopy(BaseModel):
+    # "backtest" = Live → Backtest, "live" = Backtest → Live.
+    to: Literal["backtest", "live"]
+    stock_settings: bool = True
+    # The live bot trades real money: the page asked first.
+    confirm_live: bool = False
+
+
+@app.post("/api/backtest-settings/{bot}/copy")
+async def backtest_settings_copy(bot: int, body: BacktestCopy):
+    """Make one tab the same as the other: every strategy setting, and each stock's own settings when ticked. The
+    Trade list, PAPER / LIVE and the name are never copied."""
+    _bt_desk(bot)
+    await asyncio.to_thread(backtest_settings.ensure, bot)
+    live, copy = str(bot), f"bt{bot}"
+    src, dst = (live, copy) if body.to == "backtest" else (copy, live)
+    result = await copy_settings(SettingsCopy(from_desk=src, to_desk=dst, stock_settings=body.stock_settings,
+                                              confirm_live=body.confirm_live))
+    backtest_settings.touched(bot)
+    return result
+
+
+@app.get("/api/backtest-settings/{bot}/config")
+async def backtest_settings_get(bot: int):
+    eng = _bt_desk(bot)
+    return await _get_config(eng)  # type: ignore[arg-type]
+
+
+@app.put("/api/backtest-settings/{bot}/config")
+async def backtest_settings_put(bot: int, body: ConfigUpdate):
+    eng = _bt_desk(bot)
+    await asyncio.to_thread(backtest_settings.ensure, bot)
+    out = await _put_config(eng, body)  # type: ignore[arg-type]
+    backtest_settings.touched(bot)
+    return out
+
+
+@app.post("/api/backtest-settings/{bot}/config/reset")
+async def backtest_settings_reset(bot: int, body: ResetBody):
+    eng = _bt_desk(bot)
+    await asyncio.to_thread(backtest_settings.ensure, bot)
+    out = await _reset_config(eng, body)  # type: ignore[arg-type]
+    backtest_settings.touched(bot)
+    return out
+
+
+@app.get("/api/backtest-settings/{bot}/config/stock/{symbol}")
+async def backtest_settings_get_stock(bot: int, symbol: str):
+    return await _get_stock_config(_bt_desk(bot), symbol)  # type: ignore[arg-type]
+
+
+@app.put("/api/backtest-settings/{bot}/config/stock/{symbol}")
+async def backtest_settings_put_stock(bot: int, symbol: str, body: StockConfigUpdate):
+    eng = _bt_desk(bot)
+    await asyncio.to_thread(backtest_settings.ensure, bot)
+    out = await _put_stock_config(eng, symbol, body)  # type: ignore[arg-type]
+    backtest_settings.touched(bot)
+    return out
+
+
+@app.delete("/api/backtest-settings/{bot}/config/stock/{symbol}")
+async def backtest_settings_reset_stock(bot: int, symbol: str):
+    eng = _bt_desk(bot)
+    await asyncio.to_thread(backtest_settings.ensure, bot)
+    out = await _reset_stock_config(eng, symbol)  # type: ignore[arg-type]
+    backtest_settings.touched(bot)
+    return out
 
 
 def _stock_name(symbol: str) -> str:
@@ -3662,7 +3788,7 @@ async def replay_scalp_picks(body: ScalpPickStart):
     top picks for the rest of that day. Practice money; never sends an order.
     """
     _refuse_desk_replay_in_market()
-    cfg = engine.load_config()
+    cfg = backtest_settings.apply(engine.load_config(), 1)
     if (cfg.trading_mode or "PAPER").upper() == "LIVE":
         raise HTTPException(409, "Switch to PAPER before starting a replay.")
     if body.speed not in SPEEDS:
@@ -3755,7 +3881,7 @@ async def _start_trend_picks(
     eng = engine if bot == 1 else bot_engines.get(bot)
     if eng is None:
         raise HTTPException(404, f"No bot {bot}")
-    cfg = eng.load_config()
+    cfg = backtest_settings.apply(eng.load_config(), bot)
     bot_label = getattr(cfg, "bot_name", None) or f"Bot {bot}"
     if (cfg.trading_mode or "PAPER").upper() == "LIVE":
         raise HTTPException(409, f"Switch {bot_label} to PAPER before replaying its settings.")
@@ -5247,7 +5373,7 @@ async def replay_start(body: ReplayStart):
     eng = engine if body.bot == 1 else bot_engines.get(body.bot)
     if eng is None:
         raise HTTPException(404, f"No bot {body.bot}")
-    cfg = eng.load_config()
+    cfg = backtest_settings.apply(eng.load_config(), body.bot)
     bot_label = getattr(cfg, "bot_name", None) or f"Bot {body.bot}"
     if (cfg.trading_mode or "PAPER").upper() == "LIVE":
         raise HTTPException(409, f"Switch {bot_label} to PAPER before replaying its settings.")
@@ -9156,8 +9282,13 @@ async def strategy_lab_apply(job_id: str, body: StrategyLabApply):
         raise HTTPException(400, "A US run is for reading only: the bots trade NSE stocks, so it cannot be put on a bot.")
     bot = int(body.to_bot or job.get("bot") or 1)
     desk = str(bot)
+    # "Backtest this in the replay" (no to_bot) on a bot with a Backtest copy of its settings writes that copy, the
+    # settings its backtest reads (backtest_settings.py); "Apply to bot" writes the live bot as before.
+    to_copy = body.to_bot is None and backtest_settings.exists(bot)
+    if to_copy:
+        desk = f"bt{bot}"
     eng = _desk_engine(desk)
-    if (eng.load_config().trading_mode or "PAPER").upper() == "LIVE" and not body.confirm_live:
+    if not to_copy and (eng.load_config().trading_mode or "PAPER").upper() == "LIVE" and not body.confirm_live:
         raise HTTPException(409, f"{_desk_label(desk)} is LIVE: confirm before changing its settings")
     if await _replay_status_of(bot) in ("LOADING", "PLAYING", "PAUSED"):
         if not body.stop_replay:
@@ -9188,7 +9319,8 @@ async def strategy_lab_apply(job_id: str, body: StrategyLabApply):
     write = SettingsImport(file={}, stock_settings=False, confirm_live=body.confirm_live)
     await asyncio.to_thread(_import_desk, desk, data, write, True)
     result = await asyncio.to_thread(_import_desk, desk, data, write)
-    return {**result, "bot": bot, "reset": body.reset}
+    backtest_settings.touched(bot)
+    return {**result, "bot": bot, "reset": body.reset, "backtest_settings": to_copy}
 
 
 @app.delete("/api/strategy-lab/{job_id}")
@@ -9645,7 +9777,8 @@ def _wf_base(bot: int) -> dict:
     """A bot's settings row as plain values (never changed by a search)."""
     if bot in EXTRA_BOTS:
         ensure_bot_config(bot)
-    row = config_row(1 if bot == 1 else bot + 1)
+    # A walk-forward search is a backtest: it starts from the bot's Backtest copy when it has one.
+    row = backtest_settings.overlay(bot, config_row(1 if bot == 1 else bot + 1))
     return json.loads(json.dumps(row, default=str))
 
 

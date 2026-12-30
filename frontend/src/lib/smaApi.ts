@@ -4022,6 +4022,17 @@ export function replayActive(info: ReplayInfo | null | undefined): boolean {
 
 /** While a replay plays, state, chart and bot buttons talk to the replay engine. */
 let replayRouting = false;
+/** Settings → the Live / Backtest tab: "backtest" sends the settings routes of a bot desk to that bot's Backtest copy
+ * (backend backtest_settings.py), the settings its backtests read. Only the Settings page sets it, and it puts it back
+ * to "live" when it closes. */
+export type SettingsBook = "live" | "backtest";
+let settingsBook: SettingsBook = "live";
+export function setSettingsBook(next: SettingsBook): void {
+  settingsBook = next;
+}
+export function currentSettingsBook(): SettingsBook {
+  return settingsBook;
+}
 export function setReplayRouting(on: boolean): void {
   replayRouting = on;
 }
@@ -4031,6 +4042,12 @@ export function setReplayRouting(on: boolean): void {
  * paper-only research desk.
  */
 export type Desk = "live" | "bot2" | "bot3" | "bot4" | "bot5" | "research" | "mcx";
+export type BacktestSettingsView = {
+  bot: number;
+  exists: boolean;
+  fields: { field: string; live: unknown; backtest: unknown }[];
+  stocks: { symbol: string; field: string; live: unknown; backtest: unknown }[];
+};
 export const DESKS: Desk[] = ["live", "bot2", "bot3", "bot4", "bot5", "research", "mcx"];
 /** The desks that trade NSE stocks (every desk but the MCX commodities one): copy / export settings between these. */
 export const STOCK_DESKS: Desk[] = ["live", "bot2", "bot3", "bot4", "bot5", "research"];
@@ -4105,6 +4122,10 @@ function replayPath(path: string): string {
 }
 
 function route(path: string): string {
+  if (settingsBook === "backtest" && path.startsWith("/api/config") && !path.startsWith("/api/config/defaults") && !path.startsWith("/api/config/presets")) {
+    const bot = deskBot();
+    if (bot != null) return path.replace("/api/config", `/api/backtest-settings/${bot}/config`);
+  }
   if (desk === "mcx" && replayRouting) {
     // The MCX desk following its own backtest reads the MCX replay engine ("bot 6", mcx_replay.py).
     if (path.startsWith("/api/state")) return replayPath(path.replace("/api/state", "/api/replay/state"));
@@ -4237,6 +4258,7 @@ export type StrategyPresets = { desk: string; presets: StrategyPreset[]; history
 /** The presets routes live on the main desk only and take the desk as a query, so they are not desk-routed. */
 function presetDesk(): string {
   const bot = deskBot();
+  if (bot != null && settingsBook === "backtest") return `bt${bot}`;
   return bot == null ? (desk === "mcx" ? "mcx" : "research") : String(bot);
 }
 
@@ -4520,6 +4542,19 @@ export const smaApi = {
       false
     ),
   /** Replace one desk's strategy settings with another's. Trade list, mode and name stay. */
+  /** A bot's Backtest copy of its settings: does it exist, and what differs from the live settings. */
+  backtestSettings: (bot: number) => request<BacktestSettingsView>(`/api/backtest-settings/${bot}`, undefined, 12000, false),
+  /** Make one tab the same as the other ("backtest" = Live → Backtest, "live" = Backtest → Live). */
+  copyBacktestSettings: (bot: number, to: SettingsBook, stockSettings = true, confirmLive = false) =>
+    request<{ changed: string[] }>(
+      `/api/backtest-settings/${bot}/copy`,
+      { method: "POST", body: JSON.stringify({ to, stock_settings: stockSettings, confirm_live: confirmLive }) },
+      20000,
+      false
+    ),
+  /** Drop the Backtest copy: backtests of this bot read the live settings again. */
+  removeBacktestSettings: (bot: number) =>
+    request<{ removed: boolean }>(`/api/backtest-settings/${bot}`, { method: "DELETE" }, 12000, false),
   copySettings: (from: Desk, to: Desk, withStocks: boolean, confirmLive = false) =>
     request<{ changed: string[]; config: SmaConfig }>(
       "/api/bots/copy-settings",

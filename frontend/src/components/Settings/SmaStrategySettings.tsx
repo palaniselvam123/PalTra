@@ -7,7 +7,8 @@ import { CopySettings } from "@/components/Settings/CopySettings";
 import { SettingsTransfer } from "@/components/Settings/SettingsTransfer";
 import { PinToggle } from "@/components/ui/PinToggle";
 import { usePinned } from "@/lib/usePinned";
-import { DESKS, setDesk, smaApi, type BotSummary, type Desk, type SmaConfig } from "@/lib/smaApi";
+import { BacktestBook } from "@/components/Settings/BacktestBook";
+import { DESKS, deskBot, setDesk, setSettingsBook, smaApi, type BotSummary, type Desk, type SettingsBook, type SmaConfig } from "@/lib/smaApi";
 
 /**
  * The SMA terminal's strategy settings (entry, filters, gap mode, exits,
@@ -22,6 +23,12 @@ export function SmaStrategySettings() {
   const [configDesk, setConfigDesk] = useState<Desk>("live");
   const wanted = useRef<Desk>("live");
   const [error, setError] = useState<string | null>(null);
+  // Live settings or this bot's Backtest copy (backtest_settings.py): the same form, saved to one or the other.
+  const [book, setBook] = useState<SettingsBook>("live");
+  const [configBook, setConfigBook] = useState<SettingsBook>("live");
+  const wantedBook = useRef<SettingsBook>("live");
+  // Leaving the page puts every settings route back on the live bot.
+  useEffect(() => () => setSettingsBook("live"), []);
   const [bots, setBots] = useState<BotSummary[]>([]);
   const [name, setName] = useState("");
   const [nameNote, setNameNote] = useState<string | null>(null);
@@ -54,13 +61,15 @@ export function SmaStrategySettings() {
 
   const load = useCallback(() => {
     const asked = wanted.current;
+    const askedBook = wantedBook.current;
     smaApi
       .config()
       .then((cfg) => {
-        // A slower answer for a desk you have already left is dropped.
-        if (asked !== wanted.current) return;
+        // A slower answer for a desk (or tab) you have already left is dropped.
+        if (asked !== wanted.current || askedBook !== wantedBook.current) return;
         setConfig(cfg);
         setConfigDesk(asked);
+        setConfigBook(askedBook);
         setError(null);
       })
       .catch((e: unknown) => setError(e instanceof Error ? e.message : "The SMA terminal did not answer."));
@@ -85,8 +94,22 @@ export function SmaStrategySettings() {
     if (target) requestAnimationFrame(() => document.getElementById(target)?.scrollIntoView());
   }, [config]);
 
+  const chooseBook = (next: SettingsBook) => {
+    if (next === book) return;
+    setSettingsBook(next);
+    setBook(next);
+    wantedBook.current = next;
+    load();
+  };
+
   const choose = (next: Desk) => {
     if (next === desk) return;
+    if ((next === "research" || next === "mcx") && book !== "live") {
+      // The research and MCX desks have no backtest copy.
+      setSettingsBook("live");
+      setBook("live");
+      wantedBook.current = "live";
+    }
     setDesk(next);
     pickDesk(next);
     wanted.current = next;
@@ -160,6 +183,16 @@ export function SmaStrategySettings() {
         </p>
       ) : null}
       {config && desk !== "research" && desk !== "mcx" ? (
+        <BacktestBook
+          bot={deskBot(desk) ?? 1}
+          botName={bots.find((x) => x.bot === (deskBot(desk) ?? 1))?.name ?? `Bot ${deskBot(desk) ?? 1}`}
+          live={(bots.find((x) => x.bot === (deskBot(desk) ?? 1))?.mode ?? "PAPER") === "LIVE"}
+          book={book}
+          onBook={chooseBook}
+          onChanged={load}
+        />
+      ) : null}
+      {config && desk !== "research" && desk !== "mcx" && book === "live" ? (
         <form
           className="mb-2 flex flex-wrap items-end gap-2"
           onSubmit={async (e) => {
@@ -191,7 +224,7 @@ export function SmaStrategySettings() {
           </button>
           {nameNote ? <span className="text-xs text-slate-400">{nameNote}</span> : null}
         </form>
-      ) : config ? (
+      ) : config && book === "backtest" ? null : config ? (
         // Same height as the name form, so switching to Research does not shift the page.
         <p className="mb-2 flex min-h-[3.75rem] items-end text-xs text-slate-400">
           {desk === "mcx"
@@ -199,15 +232,22 @@ export function SmaStrategySettings() {
             : "The research desk always trades practice money next to the live bots; it has no name of its own."}
         </p>
       ) : null}
-      {config && desk !== "mcx" ? (
+      {config && desk !== "mcx" && book === "live" ? (
         <div className="mb-2">
           <CopySettings key={desk} to={desk} bots={bots} onCopied={load} />
           <SettingsTransfer bots={bots} onImported={load} />
         </div>
       ) : null}
       {config ? (
-        <div aria-busy={configDesk !== desk} className={clsx("transition-opacity", configDesk !== desk && "pointer-events-none opacity-50")}>
-          <StrategyConfigPanel key={configDesk} config={config} onChanged={load} wide />
+        <div
+          aria-busy={configDesk !== desk || configBook !== book}
+          className={clsx(
+            "transition-opacity",
+            (configDesk !== desk || configBook !== book) && "pointer-events-none opacity-50",
+            configBook === "backtest" && "rounded-lg ring-2 ring-sky-500/40"
+          )}
+        >
+          <StrategyConfigPanel key={`${configDesk}-${configBook}`} config={config} onChanged={load} wide />
         </div>
       ) : error ? null : (
         <p className="text-sm text-slate-400">Loading the strategy settings…</p>

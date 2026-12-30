@@ -24,7 +24,8 @@ from pathlib import Path
 
 MAX_PRESETS = 50
 MAX_HISTORY = 30
-DESKS = ("1", "2", "3", "4", "5", "research")
+# bt1..bt5 = each bot's Backtest copy of its settings (backtest_settings.py), a history of its own.
+DESKS = ("1", "2", "3", "4", "5", "research", "bt1", "bt2", "bt3", "bt4", "bt5")
 
 _lock = threading.Lock()
 
@@ -45,7 +46,7 @@ def settings_path() -> Path:
 
 
 def desk_key(desk: object) -> str:
-    """"1".."5" or "research"; anything else reads as the main desk."""
+    """"1".."5", "research" or "bt1".."bt5"; anything else reads as the main desk."""
     key = str(desk or "1").strip().lower()
     return key if key in DESKS else "1"
 

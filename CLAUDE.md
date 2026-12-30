@@ -348,6 +348,22 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   for the rest of the day (`_stock_day_done`, also set from today's rows closed for those reasons; cleared with the day
   roll). The stock-wise safety net card's "Use on this stock" now saves these (and turns that stock's `target_net` off and
   `trade_loss_rs` to 0).
+- `backend/backtest_settings.py` – **Backtest settings apart from the live ones** (owner's request: a quantity / stop /
+  strategy changed for a backtest and forgotten on the live bot lost real money). Each bot 1-5 can have a Backtest copy of
+  its settings: a `BotConfig` row of its own (`row_id` = 10 + the bot, 11-15; `ensure` makes it from the live row, PAPER,
+  empty Trade list). While it exists every backtest of that bot reads it (`overlay` / `apply`): `ReplayEngine.load_config`
+  each pass (cached `CACHE_SEC` 1 s per database), the run's snapshot at the start (`replay_start`, `_start_trend_picks`,
+  the Scalp picks), Bot 2 / 3 / 5's settings a hand-off plays (`handoff_chain.replay_snapshot`, `fast_bot._bot5_row`),
+  the walk-forward base (`_wf_base`) and the Strategy lab's "Backtest this" (writes desk `bt{n}`; "Apply to bot" still
+  writes the live bot). `KEEP_LIVE` (= `COPY_SKIP` minus `stock_settings`, tested) always comes from the live row: Trade
+  list, sources, chart stock, PAPER / LIVE, name, all-bots rows. The live engines never read rows 11-15; no order path
+  does. Routes `GET/DELETE /api/backtest-settings/{bot}` (exists, `differences` of fields and stock settings),
+  `POST …/copy` {to: backtest | live, stock_settings, confirm_live} (through `copy_settings` with desks `bt1`..`bt5`; to a
+  LIVE bot needs `confirm_live`), and the settings routes `…/config`, `…/config/stock/{symbol}`, `…/config/reset` (main
+  `BacktestDesk`, a stand-in desk engine). UI: Settings → Strategy, `components/Settings/BacktestBook.tsx` (Live settings /
+  Backtest settings switch, what differs, Copy Live → Backtest / Backtest → Live, stop keeping a copy); the same
+  `StrategyConfigPanel` saves through `smaApi.setSettingsBook("backtest")`, which routes `/api/config*` of a bot desk to the
+  copy (presets history `bt{n}`). Opening the Backtest tab makes the copy; until then backtests read the live settings.
 - `backend/group_loss.py` – **Day loss for a group of stocks, per bot** (`group_loss` off, `group_loss_symbols` the
   stocks the owner lists, comma-separated, at most `MAX_SYMBOLS` 50, `group_loss_rs` ₹, 0 = off; the bot's own, not in
   `STOCK_FIELDS`; PAPER and LIVE, replays too; Settings → 6. Size, daily limits and times, anchor `#sma-group-loss`,

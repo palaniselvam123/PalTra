@@ -22,6 +22,7 @@ starts with every stock on the replayed bot again.
 """
 from __future__ import annotations
 
+import backtest_settings
 import asyncio
 import datetime as dt
 import json
@@ -306,6 +307,11 @@ def replay_snapshot(bot: int) -> dict:
             row = db.get(BotConfig, bots.config_id_for(n))
             if row is None:
                 continue
+            # A backtest plays Bot 2 / Bot 3 on their Backtest copy when they have one (backtest_settings.py).
+            if backtest_settings.exists(n):
+                from strategy_engine import config_from, config_row
+
+                row = config_from(backtest_settings.overlay(n, config_row(bots.config_id_for(n))))
             fields = {}
             for name in STOCK_FIELDS:
                 value = getattr(row, name, None)

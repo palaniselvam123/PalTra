@@ -636,11 +636,14 @@ def _bot5_row():
     from database import session_factory
     from models import BotConfig
 
-    with session_factory()() as db:
-        row = db.get(BotConfig, config_id_for(TARGET_BOT))
-        if row is not None:
-            db.expunge(row)
-        return row
+    import backtest_settings
+    from strategy_engine import config_from, config_row
+
+    # Only replays read this: Bot 5's Backtest copy when it has one (backtest_settings.py).
+    try:
+        return config_from(backtest_settings.overlay(TARGET_BOT, config_row(config_id_for(TARGET_BOT))))
+    except RuntimeError:
+        return None
 
 
 def _column_default(name: str):

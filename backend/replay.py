@@ -18,6 +18,7 @@ The live engine keeps running untouched while a replay plays.
 """
 from __future__ import annotations
 
+import backtest_settings
 import asyncio
 import datetime as dt
 import json
@@ -1011,7 +1012,8 @@ class ReplayEngine(StrategyEngine):
         # The bot's row as saved now, read on every call as before, so a Save applies from the next tick.
         # Plain column values (config_row), not an ORM object loaded and detached first: this runs every tick.
         # It stands for StrategyEngine.load_config's read, so keep the two in step.
-        data = config_row(self.config_id)
+        # A bot with a Backtest copy of its settings plays that (backtest_settings.py); the Trade list stays live.
+        data = backtest_settings.overlay(self.bot_id, config_row(self.config_id))
         if self.saved_settings:
             for name, value in self.saved_settings.items():
                 if name == "stock_settings":
