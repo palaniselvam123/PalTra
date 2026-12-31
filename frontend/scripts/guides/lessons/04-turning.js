@@ -32,15 +32,23 @@ ${L.fig(L.candles({
 <li>Also shown: the move since the turn, today's move, and the stock's speed and volume.</li>
 </ul>
 
+<h2>Three choices worth knowing</h2>
+<ul>
+<li><b>Look for</b>: <i>Candles turning</i> (the rule above), <i>A sharp V on the average</i>, or <i>Both together</i>. A sharp V means the fast average line itself ran steeply one way and then came back, like the point of a V. <b>How sharp the V</b> goes from Gentle (more stocks) to Very sharp (only a few). It is measured against each stock's usual candle size, so one choice fits every stock.</li>
+<li><b>Moving averages</b>: Bot 1's own, 5 / 9, 9 / 21, or any two numbers. Pick the same ones as the chart you look at. Short ones such as 5 / 9 turn earlier and give more false turns. This does not change Bot 1.</li>
+<li><b>Scan by itself</b>: the server scans every 5 to 60 minutes while the market is open, even with the page closed. Off until you tick it. Each scan uses part of Groww's request limit, so 10 minutes is a good start.</li>
+</ul>
+
 <h2>3. How to use it</h2>
 ${L.screen("Turning — candles turning against the trend before the SMAs cross", [
   `${L.chip("Candle: 5 min", true)} ${L.chip("Candles in a row: 3")} ${L.chip("Rule: colour")} ${L.chip("Past SMA 9 ✓")} ${L.chip("Telegram me new ones")} ${L.btn("Scan now", true)}`,
-  `<span>☐</span><b>ICICIBANK</b> <span class="r">trend DOWN since 09:40</span> <span class="g">turning UP · 3 green</span> <span>gap 0.18% → 0.05% (72% closed)</span> <span>cross in ~10 min</span> <span>since the turn +0.4%</span> ${L.btn("Arm")}`,
-  `<span>☐</span><b>TATASTEEL</b> <span class="g">trend UP since yesterday</span> <span class="r">turning DOWN · 4 red</span> <span>gap 0.31% → 0.12% (61% closed)</span> <span>cross in ~18 min</span> ${L.btn("Arm")}`,
+  `<span>☐</span><b>ICICIBANK</b> <span>Was falling since 09:40</span> <span class="g">Turning up · 3 candles</span> <span>gap 0.18% → 0.05% (72% closed)</span> <span>cross in ~10 min</span> <span>since the turn +0.4%</span> ${L.btn("Arm")}`,
+  `<span>☐</span><b>TATASTEEL</b> <span>Was rising since yesterday</span> <span class="r">Turning down · 4 candles</span> <span>gap 0.31% → 0.12% (61% closed)</span> <span>cross in ~18 min</span> ${L.btn("Arm")}`,
 ])}
 ${L.steps([
   "Pick the candle size your bot trades on and press <b>Scan now</b> (mid-morning and in the afternoon are the useful times; at 09:30 there is no trend yet).",
   "Read the rows soonest-cross first. <b>Way</b> filters turning up or down; <b>Trend at least N candles</b> keeps only well-established trends (a turn after a long trend means more); <b>Cross within</b> hides slow turns.",
+  "<b>Was falling / Was rising</b> is about the average lines, not the price now. A stock that has turned up still says <i>Was falling</i> until its lines cross; then it leaves this list. Read the <b>Now</b> column for what it is doing.",
   "Check the turn has volume and speed behind it (the row shows both). A turn on no volume is often a pause, not a reversal.",
   "<b>Arm</b> the stock on a practice bot. The bot's normal entry is the cross itself, which comes a little later. To trade the turn itself, the bot has its own <i>Early reversal entry</i> (Settings → 1. When to enter): it takes the same picture as a signal, with every check and the stop applying.",
   "Tick <b>Telegram me new ones</b> to be told of new turns during market hours (each stock once a day per direction).",

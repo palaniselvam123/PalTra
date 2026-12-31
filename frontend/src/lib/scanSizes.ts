@@ -17,6 +17,7 @@ export const sizeWords = (m: number) => (m === 60 ? "1-hour" : `${m}-minute`);
 export type ScanSma = { fast: number; slow: number };
 export const DESK_SMA: ScanSma = { fast: 0, slow: 0 };
 export const SMA_PRESETS: ScanSma[] = [
+  { fast: 5, slow: 9 },
   { fast: 9, slow: 21 },
   { fast: 20, slow: 50 },
   { fast: 50, slow: 200 },

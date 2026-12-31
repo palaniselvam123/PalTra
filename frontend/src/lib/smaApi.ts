@@ -1643,6 +1643,8 @@ export type TrendPicksAuto = {
 
 /** Turning scan (backend turn_scan.py): candles turning against the SMA trend before the cross. Read-only. */
 export type TurnRule = "COLOUR" | "CLOSES" | "BOTH";
+/** What lists a stock: candles in a row against the trend, a sharp V on the fast average, or both together. */
+export type TurnLook = "CANDLES" | "V" | "BOTH";
 export type TurnRow = {
   symbol: string;
   trend: "BULLISH" | "BEARISH";
@@ -1650,7 +1652,7 @@ export type TurnRow = {
   trend_since: string | null;
   trend_candles: number;
   counter_candles: number;
-  counter_since: string;
+  counter_since: string | null;
   close: number;
   sma_fast: number;
   sma_slow: number;
@@ -1664,7 +1666,33 @@ export type TurnRow = {
   candle_ts: number;
   volume: number | null;
   speed_pct_per_min: number | null;
+  /** The fast average's V, in ATRs per candle: the steep leg, the leg back, the smaller of the two; since when. */
+  v_run?: number | null;
+  v_back?: number | null;
+  v_sharp?: number | null;
+  v_since?: string | null;
 };
+/** The server's own Turning re-scan (backend turn_auto.py). */
+export type TurnAuto = {
+  on: boolean;
+  every_min: number;
+  minutes: number;
+  count: number;
+  rule: TurnRule;
+  need_fast: boolean;
+  look: TurnLook;
+  v_min: number;
+  sma_fast: number;
+  sma_slow: number;
+  alert: boolean;
+  lists: string[];
+  every_choices: number[];
+  last_run_at: string | null;
+  next_at: string | null;
+  error: string | null;
+  scans_enabled: boolean;
+};
+export type TurnAutoUpdate = Partial<Omit<TurnAuto, "every_choices" | "last_run_at" | "next_at" | "error" | "scans_enabled">>;
 export type TurnScan = {
   running: boolean;
   done: number;
@@ -1676,6 +1704,11 @@ export type TurnScan = {
   count: number;
   rule: TurnRule;
   need_fast: boolean;
+  look?: TurnLook;
+  v_min?: number;
+  auto?: TurnAuto;
+  /** Bot 1's own SMA periods. */
+  desk_sma?: { fast: number; slow: number };
   alert?: boolean;
   sma_fast: number;
   sma_slow: number;
@@ -4732,8 +4765,13 @@ export const smaApi = {
     request<CarryScan>("/api/carry-scan/start", { method: "POST", body: JSON.stringify({ symbols, minutes, force }) }, 20000, false),
   carryScan: () => request<CarryScan>("/api/carry-scan", undefined, undefined, false),
   /** Start the Turning scan (read-only; candles only). Returns at once; poll `turnScan`. */
-  turnScanStart: (body: { symbols: string[]; minutes: number; count: number; rule: TurnRule; need_fast: boolean; alert: boolean; force?: boolean }) =>
+  turnScanStart: (body: {
+    symbols: string[]; minutes: number; count: number; rule: TurnRule; need_fast: boolean; look: TurnLook; v_min: number; sma_fast: number; sma_slow: number;
+    alert: boolean; force?: boolean;
+  }) =>
     request<TurnScan>("/api/turn-scan/start", { method: "POST", body: JSON.stringify({ force: true, ...body }) }, 20000, false),
+  /** Turn the server's Turning re-scan on/off, how often, and the choices it scans with. */
+  turnScanAuto: (body: TurnAutoUpdate) => request<TurnAuto>("/api/turn-scan/auto", { method: "PUT", body: JSON.stringify(body) }, undefined, false),
   turnScan: () => request<TurnScan>("/api/turn-scan", undefined, undefined, false),
   /** The Bot-ready scan (backend bot_scan.py): stocks the picked bot would trade now, by the bot's own settings. */
   botScan: () => request<BotScan>("/api/bot-scan", undefined, undefined, false),

@@ -129,6 +129,16 @@ Starter = Callable[[AutoSettings], Awaitable[None]]
 
 
 class ChopAuto:
+    """The Trend quality card's own; turn_auto.TurnAuto is the same loop with the Turning tab's choices."""
+
+    every_choices = EVERY_CHOICES
+
+    def _clean(self, raw: dict):
+        return _clean(raw)
+
+    def _default_path(self) -> Path:
+        return settings_path()
+
     def __init__(self, path: Path | None = None) -> None:
         self._path = path
         self.settings = self._load()
@@ -142,17 +152,17 @@ class ChopAuto:
 
     @property
     def path(self) -> Path:
-        return self._path or settings_path()
+        return self._path or self._default_path()
 
     def _load(self) -> AutoSettings:
         try:
             raw = json.loads(self.path.read_text())
-            return _clean(raw if isinstance(raw, dict) else {})
+            return self._clean(raw if isinstance(raw, dict) else {})
         except FileNotFoundError:
-            return _clean({})
+            return self._clean({})
         except Exception as exc:  # noqa: BLE001
             log.warning("chop auto settings unreadable (%s); using defaults", exc)
-            return _clean({})
+            return self._clean({})
 
     def _save(self) -> None:
         try:
@@ -166,7 +176,7 @@ class ChopAuto:
     def update(self, **changes) -> AutoSettings:
         was_on = self.settings.on
         merged = {**asdict(self.settings), **{k: v for k, v in changes.items() if v is not None}}
-        self.settings = _clean(merged)
+        self.settings = self._clean(merged)
         if self.settings.on and not was_on:
             # Switched on: scan at the next check rather than a whole interval later.
             self.last_run_at = None
@@ -237,7 +247,7 @@ class ChopAuto:
         nxt = self.next_at(now)
         return {
             **asdict(self.settings),
-            "every_choices": list(EVERY_CHOICES),
+            "every_choices": list(self.every_choices),
             "last_run_at": self.last_run_at.isoformat(timespec="seconds") if self.last_run_at else None,
             "next_at": nxt.isoformat(timespec="seconds") if nxt else None,
             "error": self.last_error,
