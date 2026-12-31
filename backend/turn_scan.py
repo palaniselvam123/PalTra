@@ -194,13 +194,43 @@ def read(
     """One stock's turning read, or None when its candles are not turning against the trend."""
     if frame_1m is None or getattr(frame_1m, "empty", True):
         return None
+    row = decide(
+        prepare(closed_bars(frame_1m, minutes, now), sma_fast, sma_slow), sma_fast, sma_slow, minutes,
+        symbol=symbol, count=count, rule=rule, need_fast=need_fast, look=look, v_min=v_min,
+    )
+    if row is not None:
+        for key, value in activity(frame_1m).items():
+            setattr(row, key, value)
+    return row
+
+
+def prepare(bars: pd.DataFrame, sma_fast: int, sma_slow: int) -> pd.DataFrame | None:
+    """The candles with their averages and ATR. Each row reads only the candles before it, so a past day can be prepared
+    once and read again at every time of the day (turn_picks.py)."""
+    if bars is None or getattr(bars, "empty", True):
+        return None
+    return enrich(bars.drop(columns=["volume"], errors="ignore"), sma_fast, sma_slow).reset_index(drop=True)
+
+
+def decide(
+    closed: pd.DataFrame | None,
+    sma_fast: int,
+    sma_slow: int,
+    minutes: int,
+    *,
+    symbol: str = "",
+    count: int = DEFAULT_COUNT,
+    rule: str = "COLOUR",
+    need_fast: bool = True,
+    look: str = "CANDLES",
+    v_min: float = DEFAULT_V_MIN,
+) -> TurnRow | None:
+    """The turning read on the last of these closed candles (`prepare`), without the volume and speed."""
     rule = rule if rule in RULES else "COLOUR"
     look = look if look in LOOKS else "CANDLES"
     count = max(1, min(MAX_COUNT, int(count)))
-    bars = closed_bars(frame_1m, minutes, now)
-    if len(bars) < int(sma_slow) + count + 1:
+    if closed is None or len(closed) < int(sma_slow) + count + 1:
         return None
-    closed = enrich(bars.drop(columns=["volume"], errors="ignore"), sma_fast, sma_slow).reset_index(drop=True)
     last = closed.iloc[-1]
     gap = _gap(last)
     if gap is None or gap == 0:
@@ -252,7 +282,7 @@ def read(
     today_rows = closed[closed["ts"].astype("int64").map(_day) == today]
     opened = _num(today_rows.iloc[0].get("open")) if len(today_rows) else None
     day_move = (close / opened - 1) * 100 * (1 if trend == BULLISH else -1) if opened else None
-    row = TurnRow(
+    return TurnRow(
         symbol=symbol,
         trend=trend,
         turn=turn,
@@ -276,9 +306,6 @@ def read(
         v_sharp=v["sharp"] if v else None,
         v_since=_label(int(closed.iloc[v["first"]]["ts"]), today) if v else None,
     )
-    for key, value in activity(frame_1m).items():
-        setattr(row, key, value)
-    return row
 
 
 def sort_key(row: TurnRow):
@@ -330,8 +357,10 @@ class TurnScanner:
         self._task: asyncio.Task | None = None
         self._key: tuple | None = None
         self._started_at = 0.0
-        # Called with the finished rows (the alert); never fails the scan.
-        self.on_done: Callable[[list[dict], int], None] | None = None
+        # Called with the finished pass (snapshot, meta: its choices): kept in the scan history, then the alert. Never
+        # fails the scan.
+        self.on_done: Callable[[dict, dict], None] | None = None
+        self._meta: dict = {}
 
     def stop(self, reason: str) -> None:
         if self._task is not None and not self._task.done():
@@ -380,6 +409,7 @@ class TurnScanner:
         force: bool = False,
         now: dt.datetime | None = None,
         job: Job | None = None,
+        source: str = "manual",
     ) -> dict:
         names = clean_symbols(symbols)
         if not names:
@@ -405,6 +435,7 @@ class TurnScanner:
         s.running, s.done, s.total, s.failed, s.error = True, 0, len(names), 0, None
         s.minutes, s.count, s.rule, s.need_fast, s.sma_fast, s.sma_slow = minutes, count, rule, need_fast, sma_fast, sma_slow
         s.look, s.v_min = look, v_min
+        self._meta = {"count": count, "rule": rule, "need_fast": need_fast, "look": look, "v_min": v_min, "source": source}
         self._task = asyncio.get_running_loop().create_task(self._run(names, fetch, key, now, job))
         return self.snapshot()
 
@@ -465,7 +496,7 @@ class TurnScanner:
         s.running = False
         if self.on_done is not None and ok > 0:
             try:
-                self.on_done(s.rows, s.minutes)
+                self.on_done(self.snapshot(), dict(self._meta))
             except Exception:  # noqa: BLE001
                 log.exception("turning scan on_done failed")
 

@@ -39,6 +39,8 @@ _PICKS = {
     "SAVED": ("SAVED_SCAN", "Most active saved scan"),
     "CROSS": ("CROSS_SCAN", "Cross scan picks"),
     "ONESIDED": ("ONE_SIDED", "One-sided picks"),
+    "ONEWAY": ("ONE_WAY", "One-way price picks"),
+    "TURN": ("TURNING", "Turning picks"),
     "NEWS": ("NEWS", "News backtest"),
 }
 

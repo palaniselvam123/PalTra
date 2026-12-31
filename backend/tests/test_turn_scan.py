@@ -74,7 +74,7 @@ async def test_scanner_runs_one_pass_and_sorts_soonest_first():
 
     scanner = turn_scan.TurnScanner()
     got = []
-    scanner.on_done = lambda rows, minutes: got.append([r["symbol"] for r in rows])
+    scanner.on_done = lambda snap, meta: got.append([r["symbol"] for r in snap["rows"]])
     scanner.start(list(frames), fetch, minutes=5, count=3, now=_at(14, 40))
     await scanner._task
     snap = scanner.snapshot()

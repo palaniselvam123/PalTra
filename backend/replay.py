@@ -75,7 +75,9 @@ import auto_arm
 import cross_picks
 import news_picks
 import one_sided_picks
+import one_way_picks
 import saved_picks
+import turn_picks
 import run_source
 from scalp_picks import PickRule, picks_for_day, resumable as pick_resumable, rule_from_dict
 
@@ -1092,6 +1094,10 @@ def pick_sources(rule, picked: list[dict]) -> dict[str, str]:
             out[name] = cross_picks.SOURCE_LABEL
         elif kind == one_sided_picks.KIND:
             out[name] = one_sided_picks.SOURCE_LABEL
+        elif kind == turn_picks.KIND:
+            out[name] = turn_picks.SOURCE_LABEL
+        elif kind == one_way_picks.KIND:
+            out[name] = one_way_picks.SOURCE_LABEL
         elif kind == news_picks.KIND:
             out[name] = news_picks.SOURCE_LABEL
         elif kind == auto_arm.KIND and p.get("source") == auto_arm.READY_SOURCE:
@@ -2197,9 +2203,10 @@ class ReplaySession:
         self.index_frame = None
         frames: dict[str, pd.DataFrame] = {}
         warm = warmup_days(settings)
-        if getattr(self.rule, "kind", None) == cross_picks.KIND:
+        if getattr(self.rule, "kind", None) in (cross_picks.KIND, turn_picks.KIND):
             # The scan's own slow SMA needs its days too when a day is worked out from the candles (cross_picks.py).
-            warm = max(warm, cross_picks.warmup_days(self.rule))
+            scan = cross_picks if self.rule.kind == cross_picks.KIND else turn_picks
+            warm = max(warm, scan.warmup_days(self.rule))
         first = dt.datetime.combine(first_day - dt.timedelta(days=warm), dt.time(9, 0))
         last = dt.datetime.combine(last_day, SESSION_END)
         range_start = int(dt.datetime.combine(first_day, dt.time(0, 0), tzinfo=IST).timestamp())
@@ -2470,7 +2477,7 @@ class ReplaySession:
                 # Pick as the live Scalp page would have at the pick time, then
                 # trade only those stocks from that minute on.
                 # In a worker thread: a strong-trend pick reads every stock of the universe.
-                if getattr(self.rule, "kind", None) in (auto_arm.KIND, cross_picks.KIND):
+                if getattr(self.rule, "kind", None) in (auto_arm.KIND, cross_picks.KIND, turn_picks.KIND, one_way_picks.KIND):
                     # The replay bar shows how far the arm-minute reads have got (auto_arm.picks_for_day).
                     label = f"day {index + 1} of {len(days)} ({day.isoformat()})"
                     # Stocks found so far (Trend quality as the reads reach them; Most active from the saved scans):
@@ -2533,6 +2540,14 @@ class ReplaySession:
                     # entered at once with "enter" WITH / AGAINST.
                     auto_windows = auto_arm.arm_windows(day, picked)
                     side_now = one_sided_picks.orders_on_arm(self.rule, picked)
+                    first = min(p["at"] for p in picked)
+                    start = dt.time(int(first[:2]), int(first[3:5]))
+                elif getattr(self.rule, "kind", None) in (turn_picks.KIND, one_way_picks.KIND) and picked:
+                    # Turning / one-way backtest: each stock from the minute it was found (day_picks.py), entered at
+                    # once with "enter" WITH / AGAINST.
+                    auto_windows = auto_arm.arm_windows(day, picked)
+                    found_by = turn_picks if self.rule.kind == turn_picks.KIND else one_way_picks
+                    side_now = found_by.orders_on_arm(self.rule, picked)
                     first = min(p["at"] for p in picked)
                     start = dt.time(int(first[:2]), int(first[3:5]))
                 elif getattr(self.rule, "kind", None) == news_picks.KIND and picked:

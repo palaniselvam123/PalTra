@@ -19,6 +19,7 @@ import type { OnScanStatus } from "@/components/Scalp/scanStatus";
 import { GrowwLink } from "@/components/ui/growwLink";
 import { TickBar, TickCell, TickHead, useTicks } from "@/components/Scalp/TickArm";
 import { GuideBar } from "./GuideBar";
+import { PastPicks } from "./PastPicks";
 
 const POLL_MS = 3_000;
 const STORE = "sma.turn.filters";
@@ -77,6 +78,7 @@ export function TurnScan({ armed, arming, onArm, onArmMany, paused = false, onSt
   const [rule, setRule] = useState<TurnRule>("COLOUR");
   const [needFast, setNeedFast] = useState(true);
   const [alert, setAlert] = useState(false);
+  const [past, setPast] = useState(false); // Past days instead of the live list
   const [way, setWay] = useState<Way>("ALL");
   const [minTrend, setMinTrend] = useState(0);
   const [crossWithin, setCrossWithin] = useState(0);
@@ -271,12 +273,28 @@ export function TurnScan({ armed, arming, onArm, onArmMany, paused = false, onSt
         <h2 className="flex items-center gap-2 text-sm font-semibold">
           <Undo2 size={15} className="text-accentSky" /> Turning — candles turning against the trend before the SMAs cross
         </h2>
+        <div className="ml-auto inline-flex rounded-md ring-1 ring-inset ring-slate-700" role="group" aria-label="Live or past days">
+          {[false, true].map((p) => (
+            <button
+              key={String(p)}
+              type="button"
+              aria-pressed={past === p}
+              onClick={() => setPast(p)}
+              className={clsx("min-h-9 px-3 text-xs font-semibold", past === p ? "bg-accentSky text-on-accent" : "text-slate-300 hover:bg-white/5")}
+            >
+              {p ? "Past days" : "Live now"}
+            </button>
+          ))}
+        </div>
+        <NewTag id="turning-history" />
+        {past ? null : (
+          <>
         <button
           type="button"
           onClick={() => void start()}
           disabled={busy || data?.running || paused}
           title={paused ? "Scans are paused at the top of the page" : undefined}
-          className="ml-auto inline-flex min-h-9 items-center gap-1.5 rounded-md px-3 text-xs font-semibold text-slate-200 ring-1 ring-inset ring-slate-700 hover:bg-white/5 disabled:opacity-50"
+          className="inline-flex min-h-9 items-center gap-1.5 rounded-md px-3 text-xs font-semibold text-slate-200 ring-1 ring-inset ring-slate-700 hover:bg-white/5 disabled:opacity-50"
         >
           {busy || data?.running ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />} Scan now
         </button>
@@ -285,6 +303,8 @@ export function TurnScan({ armed, arming, onArm, onArmMany, paused = false, onSt
           stop={() => smaApi.scanStop("turn")}
           onStopped={() => void smaApi.turnScan().then(setData).catch(() => undefined)}
         />
+          </>
+        )}
       </div>
       <GuideBar lesson="scalp-turning" terms={["sma", "cross", "trend", "gap_pct", "candle", "speed", "arm"]} className="mb-2" />
       <Explain
@@ -388,13 +408,13 @@ export function TurnScan({ armed, arming, onArm, onArmMany, paused = false, onSt
         </label>
           </>
         )}
-        <label className="inline-flex min-h-9 items-center gap-2 text-sm text-slate-300" title="Market hours only; each stock once a day; the quiet-runner Telegram channel (else the trade one)">
+        {past ? null : <label className="inline-flex min-h-9 items-center gap-2 text-sm text-slate-300" title="Market hours only; each stock once a day; the quiet-runner Telegram channel (else the trade one)">
           <input type="checkbox" checked={alert} onChange={(e) => setAlert(e.target.checked)} className="accent-[#26A69A]" />
           Telegram me new ones
-        </label>
+        </label>}
       </div>
 
-      <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-slate-300">
+      {past ? null : <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-slate-300">
         <label className="inline-flex min-h-9 items-center gap-2" title="The server scans by itself while the market is open, even with this page closed. It uses the choices above.">
           <input
             type="checkbox"
@@ -416,11 +436,11 @@ export function TurnScan({ armed, arming, onArm, onArmMany, paused = false, onSt
           </select>
         </label>
         <span className="text-xs text-slate-400">{autoText(auto, paused)}</span>
-      </div>
+      </div>}
 
       <FilterRow
         status={
-          data
+          data && !past
             ? data.running
               ? `Scanning ${data.done} of ${data.total}…`
               : [lastScanText(data, data.minutes), data.as_of ? `${all.length} turning: ${up} up, ${all.length - up} down` : null, stale]
@@ -434,25 +454,52 @@ export function TurnScan({ armed, arming, onArm, onArmMany, paused = false, onSt
           value={way}
           onChange={(v) => setWay(v as Way)}
           options={[
-            { value: "ALL", label: `Both ways (${all.length})` },
-            { value: "LONG", label: `Turning up, was falling (${up})` },
-            { value: "SHORT", label: `Turning down, was rising (${all.length - up})` },
+            { value: "ALL", label: `Both ways${past ? "" : ` (${all.length})`}` },
+            { value: "LONG", label: `Turning up, was falling${past ? "" : ` (${up})`}` },
+            { value: "SHORT", label: `Turning down, was rising${past ? "" : ` (${all.length - up})`}` },
           ]}
           className="w-60"
         />
         <NumberFilter label="Trend at least" value={minTrend} onChange={setMinTrend} suffix="candles" step={1} min={0} max={200} className="w-36" />
         <NumberFilter label="Cross within" value={crossWithin} onChange={setCrossWithin} suffix="min" step={5} min={0} max={240} className="w-32" />
-        <TextFilter value={query} onChange={setQuery} />
-        <FilterField label="Stocks">
-          <ScanListPicker value={lists} onChange={setLists} />
-        </FilterField>
+        {past ? null : (
+          <>
+            <TextFilter value={query} onChange={setQuery} />
+            <FilterField label="Stocks">
+              <ScanListPicker value={lists} onChange={setLists} />
+            </FilterField>
+          </>
+        )}
       </FilterRow>
 
       {error && <p className="mb-2 text-xs text-loss">{error}</p>}
-      {data?.error && !error && (
+      {data?.error && !error && !past && (
         <p className="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">{data.error}</p>
       )}
-      {rows.length === 0 ? (
+      {past ? (
+        <PastPicks
+          kind="turn"
+          fields={{
+            side: way === "ALL" ? "BOTH" : way, minutes, count, rule, need_fast: needFast, look, v_min: vMin,
+            sma_fast: pickSma.fast, sma_slow: pickSma.slow, min_trend: minTrend, within_min: crossWithin,
+          }}
+          using={[
+            `${minutes}-minute candles`,
+            `SMA ${fastNow} / ${pickSma.slow || data?.desk_sma?.slow || data?.sma_slow || 21}`,
+            look !== "V" ? `${count} turning candles in a row${needFast ? ` and a close back beyond SMA ${fastNow}` : ""}` : "",
+            look !== "CANDLES" ? `a V of at least ${vMin}` : "",
+            minTrend ? `trend at least ${minTrend} candles` : "",
+            crossWithin ? `cross within ${crossWithin} min` : "",
+          ].filter(Boolean).join(", ")}
+          lists={lists}
+          setLists={setLists}
+          armed={armed}
+          arming={arming}
+          onArm={onArm}
+          onArmMany={onArmMany}
+          paused={paused}
+        />
+      ) : rows.length === 0 ? (
         <p className="py-4 text-center text-xs text-slate-500">
           {data?.running ? "Scanning…" : data?.as_of ? "No stock is turning with these settings." : "Nothing is scanned until you press Scan now."}
         </p>

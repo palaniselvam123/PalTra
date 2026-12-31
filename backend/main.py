@@ -47,6 +47,10 @@ import one_sided
 import news_events
 import news_picks
 import one_sided_picks
+import one_way_picks
+import pick_history
+import turn_picks
+import day_picks
 import saved_picks
 import run_source
 import scan_trade_test
@@ -257,9 +261,11 @@ _turn_alert = {"on": False}
 _turn_sent = turn_scan.AlertMemory()
 
 
-def _turn_done(rows: list[dict], minutes: int) -> None:
-    """Telegram the stocks newly turning (each stock and way once a day), in market hours, when asked for."""
-    now = dt.datetime.now(IST)
+def _turn_done(snapshot: dict, meta: dict) -> None:
+    """A finished Turning pass: keep it in the scan history (the backtest and Past days read it), then Telegram the
+    stocks newly turning (each stock and way once a day), in market hours, when asked for."""
+    _keep_turn(snapshot, meta)
+    now, rows, minutes = dt.datetime.now(IST), snapshot["rows"], snapshot["minutes"]
     if not _turn_alert["on"] or not rows or not market_is_open(now):
         return
     fresh = _turn_sent.fresh(rows, now)
@@ -312,6 +318,7 @@ def _keep_scan(kind: str):
 _history_tasks: set = set()
 cross_scanner.on_done = _keep_scan("cross")
 _keep_chop = _keep_scan("chop")
+_keep_turn = _keep_scan("turn")
 
 
 def _chop_done(snapshot: dict, meta: dict) -> None:
@@ -694,6 +701,7 @@ def _boot_backtest_server() -> asyncio.Task:
     backtest_server.add_busy_check(lambda: trend_hold.test().running)
     backtest_server.add_busy_check(lambda: tool_score.test().running)
     backtest_server.add_busy_check(lambda: one_way_entry.test().running)
+    backtest_server.add_busy_check(pick_history.any_running)
     backtest_server.add_busy_check(lambda: walk_forward.runner().running)
     backtest_server.add_busy_check(lambda: own_exit.learner().running)
     backtest_server.add_busy_check(lambda: wait_agree.test().running)
@@ -4442,6 +4450,201 @@ async def replay_one_sided(body: OneSidedPickStart):
     return {**info, "notes": notes, "days_with_picks": len(rule.chosen)}
 
 
+# ---- Turning and one-way price backtests and their past days (turn_picks.py, one_way_picks.py, pick_history.py) ----
+
+
+class DayPickStart(BaseModel):
+    """What both backtests and both past-day lists take."""
+
+    date: str
+    end_date: str | None = None
+    #: The stocks a day is worked out on (the tab's scan lists).
+    universe: list[str] = Field(default_factory=list)
+    #: CANDLES = worked out from each day's candles; SAVED = the saved scans only; BOTH = saved ones, else the candles.
+    source: Literal["CANDLES", "SAVED", "BOTH"] = "CANDLES"
+    first: str = "09:45"
+    last: str = "14:30"
+    every_min: Literal[5, 10, 15, 30, 60] = 15
+    #: WAIT = armed, the bot waits for its own signal; WITH = entered at once the found way; AGAINST = the other way.
+    enter: Literal["WAIT", "WITH", "AGAINST"] = "WAIT"
+    top_n: int = Field(default=10, ge=1, le=day_picks.MAX_TOP_N)
+    #: Shares per picked stock, 0 = the bot's own quantity.
+    qty: int = Field(default=0, ge=0, le=1_000_000)
+    price_min: float = Field(default=0.0, ge=0, le=1_000_000)
+    price_max: float = Field(default=0.0, ge=0, le=1_000_000)
+    bot: int = Field(default=1, ge=1, le=4)
+    #: Also trade the stocks on the bot's Trade list when the run starts, from 09:15 each day, next to the picked ones
+    #: (replay.armed_part). False = only the picked ones.
+    with_armed: bool = False
+    speed: int = 300
+    play_handoffs: bool = True
+    #: Stop each day at the bot's "Max trades / day", as live (replay.day_cap_part). Off = no such limit in this run.
+    day_cap: bool = True
+    #: A split or bonus inside the days: play today's price or the price then (split_adjust.py).
+    price_basis: Literal["CURRENT", "OLD"] = "CURRENT"
+    #: Where it was started (run_source.ORIGINS), saved on the run for the Backtests tab's source tag; display only.
+    origin: str | None = Field(default=None, max_length=32)
+
+
+class TurnPickStart(DayPickStart):
+    side: Literal["BOTH", "LONG", "SHORT"] = "BOTH"
+    minutes: Literal[1, 3, 5, 10, 15] = 5
+    count: int = Field(default=turn_scan.DEFAULT_COUNT, ge=1, le=turn_scan.MAX_COUNT)
+    rule: Literal["COLOUR", "CLOSES", "BOTH"] = "COLOUR"
+    need_fast: bool = True
+    look: Literal["CANDLES", "V", "BOTH"] = "CANDLES"
+    v_min: float = Field(default=turn_scan.DEFAULT_V_MIN, ge=turn_scan.V_MIN, le=turn_scan.V_MAX)
+    #: The scan's own SMA periods; 0 / 0 = the main desk's.
+    sma_fast: int = Field(default=0, ge=0, le=cross_scan.SMA_MAX)
+    sma_slow: int = Field(default=0, ge=0, le=cross_scan.SMA_MAX)
+    #: Candles the trend must have lasted / minutes to the cross at most, 0 = any.
+    min_trend: int = Field(default=0, ge=0, le=500)
+    within_min: int = Field(default=0, ge=0, le=240)
+
+
+class OneWayPickStart(DayPickStart):
+    first: str = "10:00"
+    side: Literal["BOTH", "UP", "DOWN"] = "BOTH"
+    min_move: float = Field(default=1.5, ge=0.1, le=20)
+    max_back: float = Field(default=33.0, ge=0, le=100)
+    #: Reversal chance at most, 100 = any.
+    max_turn: int = Field(default=100, ge=0, le=100)
+
+
+def _day_pick_rule(body: DayPickStart):
+    """The rule a start body asks for. HTTPException in plain words."""
+    try:
+        first, last = parse_start(body.first), parse_start(body.last)
+        smas = _scan_smas(body.sma_fast, body.sma_slow) if isinstance(body, TurnPickStart) else None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not (dt.time(9, 15) <= first <= last <= day_picks.LATEST):
+        raise HTTPException(400, "Look between 09:15 and 15:00 IST, the first time before the last.")
+    lo, hi = trend_picks.price_range(body.price_min, body.price_max)
+    shared = dict(
+        pick_time=first, last=last, every_min=body.every_min, source=body.source, side=body.side, enter=body.enter,
+        top_n=body.top_n, qty=body.qty, price_min=lo, price_max=hi, scan_list=cross_scan.clean_symbols(body.universe),
+    )
+    if isinstance(body, TurnPickStart):
+        return turn_picks.TurnPickRule(
+            **shared, minutes=body.minutes, sma_fast=smas[0], sma_slow=smas[1], look=body.look, count=body.count, rule=body.rule,
+            need_fast=body.need_fast, v_min=body.v_min, min_trend=body.min_trend, within_min=body.within_min,
+        )
+    return one_way_picks.OneWayPickRule(**shared, min_move=body.min_move, max_back=body.max_back, max_turn=body.max_turn)
+
+
+def _saved_day_picks(day: dt.date, rule) -> tuple[list[dict] | None, str]:
+    if rule.kind == turn_picks.KIND:
+        return turn_picks.from_scans(turn_picks.saved_scans(day), rule)
+    return one_way_picks.from_scans(day.isoformat(), rule)
+
+
+async def _day_scan_picks(days: list[dt.date], rule) -> list[str]:
+    """Put each day's saved-scan picks and note on the rule; every stock the run has to load."""
+    names: list[str] = []
+    for d in days:
+        if rule.source == "CANDLES":
+            rule.notes[d.isoformat()] = "worked out from the candles"
+        else:
+            saved = await asyncio.to_thread(_saved_day_picks, d, rule)
+            names += [s for s in day_picks.put_saved(d, rule, saved) if s not in names]
+    if rule.source != "SAVED" and any(d.isoformat() not in rule.chosen for d in days):
+        if not rule.scan_list:
+            raise HTTPException(400, "Pick the stocks to look at (the stock lists).")
+        names += [s for s in rule.scan_list if s not in names]
+    if not names:
+        said = " · ".join(f"{k}: {v}" for k, v in list(rule.notes.items())[:5])
+        raise HTTPException(400, f"The saved scans have no stock for these days. {said}")
+    return names
+
+
+async def _replay_day_picks(body: DayPickStart) -> dict:
+    _refuse_desk_replay_in_market()
+    if body.speed not in SPEEDS:
+        raise HTTPException(400, f"Speed must be one of {', '.join(str(s) for s in SPEEDS)}.")
+    try:
+        day, end_day = parse_replay_range(body.date, body.end_date, allow_today=_replay_today_ok())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    rule = _day_pick_rule(body)
+    days = [d for d in (day + dt.timedelta(days=i) for i in range((end_day - day).days + 1)) if d.weekday() < 5]
+    names = await _day_scan_picks(days, rule)
+    info = await _start_trend_picks(
+        body.bot, names, day, end_day, rule.pick_time, body.top_n, "BOTH", getattr(rule, "minutes", 5), body.speed,
+        play_handoffs=body.play_handoffs, day_cap=body.day_cap, price_basis=body.price_basis, with_armed=body.with_armed,
+        rule=rule, cap=day_picks.MAX_UNIVERSE, origin=body.origin,
+    )
+    return {**info, "notes": [f"{k}: {v}" for k, v in rule.notes.items()], "saved_days": len(rule.chosen),
+            "candle_days": 0 if rule.source == "SAVED" else len(days) - len(rule.chosen)}
+
+
+@app.post("/api/replay/turn-scans")
+async def replay_turn_scans(body: TurnPickStart):
+    """Turning backtest (turn_picks.py): each day's stocks the Turning scan would have listed, traded by the bot only from
+    the minute each was listed. Practice money; never sends an order, never changes a Trade list."""
+    return await _replay_day_picks(body)
+
+
+@app.post("/api/replay/one-way")
+async def replay_one_way(body: OneWayPickStart):
+    """One-way price backtest (one_way_picks.py): each day's stocks whose price had gone one way so far, traded by the bot
+    only from the minute that was known. Practice money; never sends an order, never changes a Trade list."""
+    return await _replay_day_picks(body)
+
+
+async def _pick_history_start(kind: str, body: DayPickStart) -> dict:
+    _refuse_when_paused()
+    if server_role.is_desk() and market_is_open() and not desk_market_hours_free():
+        raise HTTPException(409, "During market hours work this out on the backtest server, so it never shares the bots' Groww limit.")
+    try:
+        day, end_day = parse_replay_range(body.date, body.end_date)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    found = pick_history.history(kind)
+    if found.running:
+        raise HTTPException(409, "This list is already being worked out.")
+    rule = pick_history.for_history(_day_pick_rule(body))
+    days = [d for d in (day + dt.timedelta(days=i) for i in range((end_day - day).days + 1)) if d.weekday() < 5]
+    if len(days) > pick_history.MAX_DAYS:
+        raise HTTPException(400, f"At most {pick_history.MAX_DAYS} weekdays at a time.")
+    names = await _day_scan_picks(days, rule)
+
+    async def fetch(name, start, end):
+        return await fetch_frame(_history_broker(), name, start, end)
+
+    try:
+        return found.start(rule, names, days, fetch, wait=groww_pressure.wait_for_bots)
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/pick-history/turn/start")
+async def pick_history_turn_start(body: TurnPickStart):
+    """Past days of the Turning list and what each stock did after (pick_history.py). Candles only: no order."""
+    return await _pick_history_start("turn", body)
+
+
+@app.post("/api/pick-history/oneway/start")
+async def pick_history_one_way_start(body: OneWayPickStart):
+    """Past days of the one-way price list, as it stood during the day, and what each stock did after. No order."""
+    return await _pick_history_start("oneway", body)
+
+
+@app.get("/api/pick-history/{kind}")
+async def pick_history_get(kind: Literal["turn", "oneway"], rows: bool = True):
+    """The last finished list of that kind and how far a running one is. Read-only."""
+    text = await asyncio.to_thread(pick_history.history(kind).view_json, rows)
+    return Response(content=text, media_type="application/json")
+
+
+@app.post("/api/pick-history/{kind}/stop")
+async def pick_history_stop(kind: Literal["turn", "oneway"]):
+    """Stop after the stock being read; the list covers the stocks read so far."""
+    return pick_history.history(kind).stop()
+
+
 # ---- News backtest (news_events.py reads past news, news_picks.py trades it): practice money, nothing armed ----
 
 
@@ -4632,6 +4835,8 @@ def _queue_route_model(path: str):
         "/api/replay/cross-scans": CrossPickStart,
         "/api/replay/one-sided": OneSidedPickStart,
         "/api/replay/news": NewsPickStart,
+        "/api/replay/turn-scans": TurnPickStart,
+        "/api/replay/one-way": OneWayPickStart,
         "/api/replay/scalp-picks": ScalpPickStart,
         "/api/replay/resume": ReplayResume,
         "/api/replay/extend": ReplayExtend,
@@ -4670,6 +4875,10 @@ async def _queued_route(path: str, payload: dict, bot: int, origin: str | None =
         await replay_one_sided(body)
     elif path == "/api/replay/news":
         await replay_news(body)
+    elif path == "/api/replay/turn-scans":
+        await replay_turn_scans(body)
+    elif path == "/api/replay/one-way":
+        await replay_one_way(body)
     elif path == "/api/replay/scalp-picks":
         await replay_scalp_picks(body)
     elif path == "/api/replay/resume":
@@ -5931,7 +6140,7 @@ async def replay_extend(body: ReplayExtend):
         saved = json.loads(row.settings or "{}") if row is not None and row.settings else {}
     pick = saved.get("scalp_pick") if isinstance(saved.get("scalp_pick"), dict) else None
     kind = str((pick or {}).get("kind") or "").upper()
-    if pick is not None and kind in ("AUTOARM", "SAVED", "CROSS", "ONESIDED", "NEWS"):
+    if pick is not None and kind in ("AUTOARM", "SAVED", "CROSS", "ONESIDED", "TURN", "ONEWAY", "NEWS"):
         from scalp_picks import rule_from_dict
 
         pick = dict(pick)
@@ -5968,6 +6177,11 @@ async def replay_extend(body: ReplayExtend):
                 notes.append(f"{d.isoformat()}: {rule.notes[d.isoformat()]}")
                 if d.isoformat() not in rule.chosen and rule.source != "SAVED":
                     universe += [x for x in rule.scan_list if x not in universe]
+            pick["chosen"], pick["notes"] = rule.chosen, rule.notes
+        elif kind in ("TURN", "ONEWAY"):
+            rule = rule_from_dict(pick, int(saved.get("sma_fast") or 9), int(saved.get("sma_slow") or 21))
+            universe += [x for x in await _day_scan_picks(added, rule) if x not in universe]
+            notes += [f"{d.isoformat()}: {rule.notes[d.isoformat()]}" for d in added]
             pick["chosen"], pick["notes"] = rule.chosen, rule.notes
         elif kind == "ONESIDED":
             rule = one_sided_picks.rule_from_dict(pick)
@@ -7525,7 +7739,7 @@ class TurnScanStart(BaseModel):
     force: bool = False
 
 
-def _start_turn(symbols: list[str], c, force: bool) -> dict:
+def _start_turn(symbols: list[str], c, force: bool, source: str = "manual") -> dict:
     """One Turning pass with the choices on `c` (a TurnScanStart or the auto re-scan's settings). ValueError in plain words."""
     fast, slow = _scan_smas(c.sma_fast, c.sma_slow)
     if turn_scanner.status.running:
@@ -7547,6 +7761,7 @@ def _start_turn(symbols: list[str], c, force: bool) -> dict:
             scan_worker.turn_job, fast, slow, c.minutes,
             extra=(c.count, c.rule, c.need_fast, c.look, c.v_min),
         ),
+        source=source,
     )
 
 
@@ -7574,7 +7789,7 @@ async def _turn_auto_start(s: turn_auto.TurnAutoSettings) -> None:
         raise RuntimeError("Scans are paused at the top of the Scalp page.")
     if turn_scanner.status.running:
         return
-    _start_turn(await _auto_symbols(False, s.lists), s, True)
+    _start_turn(await _auto_symbols(False, s.lists), s, True, "auto")
 
 
 class TurnAutoUpdate(BaseModel):

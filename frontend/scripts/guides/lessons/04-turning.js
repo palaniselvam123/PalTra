@@ -54,6 +54,14 @@ ${L.steps([
   "Tick <b>Telegram me new ones</b> to be told of new turns during market hours (each stock once a day per direction).",
 ])}
 
+<h2>Past days: does it work?</h2>
+<ul>
+<li>Press <b>Past days</b> at the top, pick the days and press <b>Show these days</b>. You see every stock this list would have shown, the minute it was found, and what the price did after: 30 minutes, 1 hour, by 15:15, the best and the worst point, and when the lines really crossed.</li>
+<li><b>+</b> always means it kept going the way it was turning. A stock turning down that fell 1 % shows +1 %.</li>
+<li>Read the short lines above the table first. Charges and slippage take about 0.18 % a trade, so an average of +0.10 % is a loss.</li>
+<li><b>Backtest these days with a bot</b> trades the same stocks with a bot's own stop and exits, each only from the minute it was found: wait for the bot's own signal, enter at once with the turn, or enter against it. Practice money only.</li>
+</ul>
+
 <h2>4. A worked example</h2>
 ${L.box("", "", `ICICIBANK, 5-minute candles, 14:30: SMA 9 ₹1,380.2 has been under SMA 21 ₹1,382.7 since 09:40 (trend DOWN for 58 candles). The 14:15, 14:20 and 14:25 candles are green and the last close ₹1,381.6 is above SMA 9. Gap at the turn 0.18 %, gap now 0.05 %: 72 % of it has closed in three candles, so at this pace the cross is about two candles (10 minutes) away. Since the turn the price is up 0.4 %.
 <br><br>Read it as: \"a down trend that lasted all day is bending up now; the lines will likely cross around 14:40.\" The bot armed on it buys on that cross; with Early reversal entry on, it would already have bought on the third green candle.`)}
