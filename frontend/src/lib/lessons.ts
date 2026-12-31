@@ -203,6 +203,7 @@ export const LESSONS: Lesson[] = [
       "Minutes to the cross estimates when the lines meet at the current pace.",
       "\"Telegram me new ones\" sends each new turn once a day.",
       "The bot's own Early reversal entry trades the same picture when ticked.",
+      "Past days shows what earlier turns did next, and a bot can trade those same days with practice money.",
     ],
   },
   {

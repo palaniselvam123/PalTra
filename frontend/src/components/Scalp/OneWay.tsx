@@ -12,6 +12,8 @@ import { GrowwLink } from "@/components/ui/growwLink";
 import { TickBar, TickCell, TickHead, useTicks } from "@/components/Scalp/TickArm";
 import { GuideBar } from "./GuideBar";
 import { UsReadPanel } from "./UsReadPanel";
+import { PastPicks } from "./PastPicks";
+import { useScanLists } from "./ScanLists";
 import { smaApi, type UsOneWayLive, type UsOneWayPast } from "@/lib/smaApi";
 import { NewTag } from "@/components/ui/NewTag";
 import { ArmCell, csv, pct, tone } from "./oneSidedParts";
@@ -130,6 +132,7 @@ export function OneWay({
   const [dayList, setDayList] = useState<OneWayPast["days"]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [lists, setLists] = useScanLists("scalp.lists.onewayPast", ["fno"]);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -314,8 +317,8 @@ export function OneWay({
             className="w-40"
           />
         ) : null}
-        {!past && !us ? (
-          <NumberFilter label="Reversal chance at most (100 = any)" value={maxTurn} onChange={(v) => setMaxTurn(Math.max(0, Math.min(100, Math.round(v))))} suffix="%" step={5} min={0} max={100} className="w-56" />
+        {!us ? (
+          <NumberFilter label={past ? "Reversal chance at most, for the second list (100 = any)" : "Reversal chance at most (100 = any)"} value={maxTurn} onChange={(v) => setMaxTurn(Math.max(0, Math.min(100, Math.round(v))))} suffix="%" step={5} min={0} max={100} className={past ? "w-80" : "w-56"} />
         ) : null}
         <TextFilter value={query} onChange={setQuery} />
       </FilterRow>
@@ -460,6 +463,26 @@ export function OneWay({
           <Pager p={paged} className="mt-2" />
         </div>
       )}
+      {past && !us ? (
+        <div className="mt-4">
+          <p className="mb-2 max-w-3xl text-xs text-slate-400">
+            The table above lists stocks that went one way <b>all day</b>, which nobody knows before the close. Below is what the
+            Live list would have shown during those days, and what happened after.
+          </p>
+          <PastPicks
+            kind="oneway"
+            fields={{ side: side === "ALL" ? "BOTH" : side, min_move: moveQ, max_back: backQ, max_turn: maxTurn }}
+            using={`moved at least ${moveQ}% ${side === "UP" ? "up" : side === "DOWN" ? "down" : "one way"}, gave back at most ${backQ}% of it${maxTurn < 100 ? `, reversal chance at most ${maxTurn}%` : ""}`}
+            lists={lists}
+            setLists={setLists}
+            armed={armed}
+            arming={arming}
+            onArm={onArm}
+            onArmMany={onArmMany}
+            paused={paused}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }

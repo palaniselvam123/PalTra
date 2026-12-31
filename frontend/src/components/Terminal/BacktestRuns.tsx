@@ -267,6 +267,8 @@ function pickKindLabel(pick: ScalpPickRule): string {
   if (pick.kind === "SAVED") return "Saved Most active scan";
   if (pick.kind === "CROSS") return "Cross scan";
   if (pick.kind === "ONESIDED") return "One-sided";
+  if (pick.kind === "TURN") return "Turning";
+  if (pick.kind === "ONEWAY") return "One-way price";
   if (pick.kind === "NEWS") return "News";
   return "Scalp";
 }
@@ -281,6 +283,7 @@ function pickHeadline(pick: ScalpPickInfo): string {
   }
   if (pick.kind === "NEWS") return `News (${newsTagsText((pick as unknown as { tags?: string[] }).tags)})`;
   if (pick.kind === "ONESIDED") return `One-sided stocks ${pick.pick_time}-${String((pick as unknown as Record<string, unknown>).last ?? "")}, up to ${pick.top_n} a day`;
+  if (pick.kind === "TURN" || pick.kind === "ONEWAY") return `${pickKindLabel(pick)} stocks ${pick.pick_time}-${String((pick as unknown as Record<string, unknown>).last ?? "")}, up to ${pick.top_n} a day`;
   if (pick.kind === "CROSS") return `Cross scan ${pick.pick_time}-${String((pick as unknown as Record<string, unknown>).last ?? "")}, up to ${pick.top_n} a day`;
   return `${pickKindLabel(pick)} top ${pick.top_n} @ ${pick.pick_time}`;
 }
@@ -407,6 +410,33 @@ export function pickRuleRows(run: { settings: Settings; days_total?: number; sta
     if (pick.until) rows.push(["Trade until", `${pick.until} IST (squared off there)`]);
     const notes = r.notes && typeof r.notes === "object" ? (r.notes as Record<string, string>) : {};
     for (const d of Object.keys(notes).sort()) rows.push([`Scans ${d}`, notes[d]]);
+    return rows;
+  }
+  if (pick.kind === "TURN" || pick.kind === "ONEWAY") {
+    const src = s("source");
+    const turn = pick.kind === "TURN";
+    const scans = turn ? "saved Turning scans" : "saved Most active scans";
+    rows.push(["Days read from", src === "SAVED" ? `${scans} only` : src === "BOTH" ? `${scans}, else the candles` : "each day's candles"]);
+    rows.push(["Read times", `${pick.pick_time} to ${s("last") ?? "-"} IST${src === "SAVED" ? "" : `, every ${n("every_min") ?? "-"} min`}`]);
+    if (turn) {
+      const candles = `${n("count") ?? "-"} candles in a row${r.need_fast ? ", last close beyond the fast average" : ""}`;
+      const v = `a V of at least ${n("v_min") ?? "-"} on the fast average`;
+      rows.push(["Candle and averages", `${pick.minutes ?? "-"} min, SMA ${n("sma_fast") ?? "-"} / ${n("sma_slow") ?? "-"}`]);
+      rows.push(["What counts as a turn", s("look") === "V" ? v : s("look") === "BOTH" ? `${candles}, and ${v}` : candles]);
+      if (n("min_trend")) rows.push(["Trend before it at least", `${n("min_trend")} candles`]);
+      if (n("within_min")) rows.push(["Averages cross within", `${n("within_min")} min`]);
+    } else {
+      rows.push(["Moved since the open at least", `${n("min_move") ?? "-"} %`]);
+      rows.push(["Gave back at most", `${n("max_back") ?? "-"} % of the move`]);
+      if ((n("max_turn") ?? 100) < 100) rows.push(["Reversal chance at most", `${n("max_turn")} %`]);
+    }
+    rows.push(["Direction", s("side") === "LONG" || s("side") === "UP" ? "up only" : s("side") === "SHORT" || s("side") === "DOWN" ? "down only" : "both"]);
+    rows.push(["Entry", s("enter") === "WITH" ? "at once, the way it was going" : s("enter") === "AGAINST" ? "at once, the other way" : "armed; the bot waits for its own signal"]);
+    rows.push(["Stocks a day at most", String(pick.top_n)]);
+    rows.push(["Quantity", n("qty") ? `${n("qty")} shares a stock` : "the bot's own"]);
+    if (n("price_min") || n("price_max")) rows.push(["Price range", `${rupee(n("price_min"))} to ${rupee(n("price_max"))}`]);
+    const notes = r.notes && typeof r.notes === "object" ? (r.notes as Record<string, string>) : {};
+    if (src !== "CANDLES") for (const d of Object.keys(notes).sort()) rows.push([`Day ${d}`, notes[d]]);
     return rows;
   }
   if (pick.kind === "CROSS") {
@@ -2900,7 +2930,7 @@ function PickList({ pick, stocks, swings }: { pick: ScalpPickInfo; stocks: Repla
       ? ` · ${pick.direction === "BULLISH" ? "bullish" : pick.direction === "BEARISH" ? "bearish" : "bullish or bearish"} on ${pick.minutes ?? 5}-min candles`
       : kind === "ACTIVE"
         ? ` · by ${ACTIVE_RANK_LABEL[String(pick.rank)] ?? String(pick.rank ?? "volume vs usual")} · ≥ ₹${pick.min_value_cr ?? 0} cr · bias ${String(pick.bias ?? "BOTH").toLowerCase()}`
-        : kind === "AUTOARM" || kind === "CROSS" || kind === "ONESIDED" || kind === "NEWS"
+        : kind === "AUTOARM" || kind === "CROSS" || kind === "ONESIDED" || kind === "TURN" || kind === "ONEWAY" || kind === "NEWS"
           ? ""
           : ` · ATR ≥ ${pick.min_atr_pct ?? 0}%/min · ≥ ₹${pick.min_value_cr ?? 0} cr${pick.require_bias ? " · with a bias" : ""} · spread not checked`;
   const sideOf = (p: ScalpPick): string => {
@@ -2948,7 +2978,7 @@ function PickList({ pick, stocks, swings }: { pick: ScalpPickInfo; stocks: Repla
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="text-xs uppercase tracking-wider text-slate-400">
           Armed log <NewTag id="bt-armed-log" /> ·{" "}
-          {pick.kind === "AUTOARM" || pick.kind === "CROSS" || pick.kind === "ONESIDED" || pick.kind === "NEWS" ? pickHeadline(pick) : `${pickKindLabel(pick)} picks · top ${pick.top_n} at ${pick.pick_time}`}
+          {pick.kind === "AUTOARM" || pick.kind === "CROSS" || pick.kind === "ONESIDED" || pick.kind === "TURN" || pick.kind === "ONEWAY" || pick.kind === "NEWS" ? pickHeadline(pick) : `${pickKindLabel(pick)} picks · top ${pick.top_n} at ${pick.pick_time}`}
           {pick.universe ? ` from ${pick.universe} stocks` : ""}
           {rule}
         </div>

@@ -122,6 +122,14 @@ def picks_for_day(frames: dict[str, pd.DataFrame], day: dt.date, rule: PickRule)
         import one_sided_picks
 
         return one_sided_picks.picks_for_day(frames, day, rule)
+    if getattr(rule, "kind", None) == "TURN":
+        import turn_picks
+
+        return turn_picks.picks_for_day(frames, day, rule)
+    if getattr(rule, "kind", None) == "ONEWAY":
+        import one_way_picks
+
+        return one_way_picks.picks_for_day(frames, day, rule)
     if getattr(rule, "kind", None) == "NEWS":
         import news_picks
 
@@ -209,6 +217,14 @@ def rule_from_dict(data: dict, sma_fast: int = 9, sma_slow: int = 21):
         import one_sided_picks
 
         return one_sided_picks.rule_from_dict(data)
+    if kind == "TURN":
+        import turn_picks
+
+        return turn_picks.rule_from_dict(data, sma_fast, sma_slow)
+    if kind == "ONEWAY":
+        import one_way_picks
+
+        return one_way_picks.rule_from_dict(data)
     if kind == "NEWS":
         import news_picks
 

@@ -24,7 +24,7 @@ SNAPSHOT_KEYS = ("as_of", "finished_at", "minutes", "total", "failed", "error", 
 def export_runs(days: int) -> list[dict]:
     """What the backtest server hands out: every saved scan of the last `days` days (ids, kind, time)."""
     out: list[dict] = []
-    for kind in ("cross", "chop", "active"):
+    for kind in ("cross", "chop", "active", "turn"):
         for day in scan_history.days(kind, limit=max(1, min(MAX_DAYS, days))):
             for run in scan_history.runs(day["day"], kind):
                 out.append({"id": run["id"], "kind": run["kind"], "as_of": run["as_of"], "day": run["day"]})

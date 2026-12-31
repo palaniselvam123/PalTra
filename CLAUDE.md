@@ -2620,6 +2620,30 @@ spinning top), body and range) / Matched / Call columns
   way (`ONE_SIDED` / `ONE_SIDED_FADE`, in `trend_trade.PASS_REASONS`; a stock already held is left). Picks read as Most
   active (`pick_sources` "One-sided (Most active)"); `chosen` / `notes` saved for Resume and Carry on. Run source
   "One-sided picks".
+- `backend/turn_picks.py`, `backend/one_way_picks.py` (shared `backend/day_picks.py`), `backend/pick_history.py` – **Turning and
+  one-way price: past days and a backtest** (owner's request; practice money, no order path, nothing armed; the Turning tab's
+  "Past days" and One-sided → Price moves one way → Past days, second list, `components/Scalp/PastPicks.tsx`, which takes the
+  tab's own choices as the rule). Each past day is read as the live list would have been, on the candles closed by then
+  (`reader(...).at(minute)`; `tests/test_day_picks.py` compares it with the live scan and checks later candles change
+  nothing), every `every_min` from `first` to `last` (09:15-15:00); a stock counts once a day, from the first read that finds
+  it. `source` `CANDLES` default (the day's 1-minute candles) | `SAVED` | `BOTH` (saved, else the candles). **Turning**
+  (`TurnPickRule`, kind `TURN`): `turn_scan.prepare` / `decide` (the split-up `read`, prepared once a day) with the tab's
+  candle, averages, `look`, `count`, `rule`, `need_fast`, `v_min`, plus way, trend at least and cross within; saved = the
+  Turning scans kept in the scan history (kind `turn`, every finished pass, `main._turn_done`; not in the History tab's list)
+  made with the same choices, tradable from the minute after each finished; soonest cross first. **One way**
+  (`OneWayPickRule`, kind `ONEWAY`): the page's own rule (`one_way.read`, limits, 45 minutes and 6 prices at least) on the
+  open and each 5-minute close, or on the saved Most active scans' prices (`one_way.day_series`; not when they began after
+  09:45), plus the reversal chance at most (`max_turn`); biggest move first. **Backtest** `POST /api/replay/turn-scans` /
+  `/api/replay/one-way` (`TurnPickStart` / `OneWayPickStart` on `DayPickStart`): bot 1-4, `top_n` a day, `qty`, `enter` WAIT
+  (the bot's own signal) | WITH | AGAINST (at once through `ReplayEngine.side_on_arm`: `TURN_SCAN` / `TURN_SCAN_FADE`,
+  `ONE_WAY` / `ONE_WAY_FADE`, in `trend_trade.PASS_REASONS`), each stock only from its own minute; queue, Resume and Carry on
+  work (`_day_scan_picks`). Run sources "Turning picks" / "One-way price picks". **Past days** (`PickHistory`, one per kind;
+  `GET /api/pick-history/{turn|oneway}?rows=`, `POST …/start` with the backtest's body, `…/stop`; at most 30 weekdays and 250
+  stocks; same hours rule as the Trend hold test): every find (no `top_n`) with the move 30 / 60 minutes later and by 15:15,
+  best (when) and worst, signed the way it was going, `crossed_at` (the averages crossed the turn's way) / `reversed_at` (half
+  of the move since the open lost), `summarize` in plain words against charges. Read per stock in one spawn process (nice 10,
+  `LAB_WORKER=off` = a thread) on the shared day cache; the last list is kept in `pick_history_<kind>.json` next to the SMA DB
+  (`PICK_HISTORY_DIR`).
 - `backend/strategy_lab.py` – **Strategy lab: which checks and exits make money?** (practice money, no order path,
   nothing armed; the Scalp page's "Strategy lab" tab, `components/Scalp/StrategyLab.tsx`): the owner's filter lab. One
   run (`StrategyLab.start`, one at a time, `POST /api/strategy-lab/start` with symbols / date / end_date / bot 1-4 /

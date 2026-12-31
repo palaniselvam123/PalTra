@@ -3336,6 +3336,92 @@ export type CrossPickBody = {
   speed?: number;
 };
 
+/** What the Turning and one-way price backtests, and their past-day lists, share (backend day_picks.py). */
+export type DayPickBody = {
+  date: string;
+  end_date: string;
+  /** The stocks a day is worked out on. */
+  universe: string[];
+  source: "CANDLES" | "SAVED" | "BOTH";
+  first: string;
+  last: string;
+  every_min: 5 | 10 | 15 | 30 | 60;
+  price_min: number;
+  price_max: number;
+  /** The backtest only. */
+  enter?: "WAIT" | "WITH" | "AGAINST";
+  top_n?: number;
+  qty?: number;
+  bot?: number;
+  play_handoffs?: boolean;
+  day_cap?: boolean;
+  with_armed?: boolean;
+  price_basis?: PriceBasis;
+  speed?: number;
+};
+/** Turning (backend turn_picks.py): the scan's own choices. */
+export type TurnPickFields = {
+  side: "BOTH" | "LONG" | "SHORT";
+  minutes: number;
+  count: number;
+  rule: TurnRule;
+  need_fast: boolean;
+  look: TurnLook;
+  v_min: number;
+  sma_fast: number;
+  sma_slow: number;
+  min_trend: number;
+  within_min: number;
+};
+/** Price moves one way (backend one_way_picks.py). */
+export type OneWayPickFields = { side: "BOTH" | "UP" | "DOWN"; min_move: number; max_back: number; max_turn: number };
+export type PickHistoryKind = "turn" | "oneway";
+/** One stock on one past day: when the list first showed it and what the price did after, + = the way it was going. */
+export type PickHistoryRow = {
+  day: string;
+  symbol: string;
+  at: string;
+  way: "LONG" | "SHORT";
+  why: string;
+  saved: boolean;
+  price: number;
+  after_30: number | null;
+  after_60: number | null;
+  close_pct: number;
+  best_pct: number;
+  best_at: string;
+  worst_pct: number;
+  /** Turning. */
+  trend_candles?: number;
+  counter_candles?: number;
+  v_sharp?: number | null;
+  minutes_to_cross?: number | null;
+  crossed_at?: string | null;
+  /** One way. */
+  move_pct?: number;
+  back_share?: number;
+  turn_pct?: number | null;
+  reversed_at?: string | null;
+};
+export type PickHistoryView = {
+  kind: PickHistoryKind;
+  status: "IDLE" | "RUNNING" | "DONE" | "FAILED";
+  note: string | null;
+  done: number;
+  total: number;
+  failed: number;
+  errors: { symbol: string; error: string }[];
+  report: {
+    params: Record<string, string | number | boolean | null>;
+    days: string[];
+    notes: Record<string, string>;
+    answer: string[];
+    finished_at: string;
+    /** Left out while the list is being worked out. */
+    rows?: PickHistoryRow[];
+  } | null;
+};
+
 /** One-sided backtest (backend one_sided_picks.py): each day's stocks that went one-sided in the saved Most active scans. */
 export type OneSidedPickBody = {
   date: string;
@@ -3474,7 +3560,7 @@ export type NewsRunResult = {
 };
 
 export type ScalpPickRule = {
-  kind?: "TREND" | "ACTIVE" | "AUTOARM" | "SAVED" | "CROSS" | "ONESIDED" | "NEWS";
+  kind?: "TREND" | "ACTIVE" | "AUTOARM" | "SAVED" | "CROSS" | "ONESIDED" | "TURN" | "ONEWAY" | "NEWS";
   pick_time: string;
   /** The run saved the stocks it picks from, so a run cut short can be resumed (runs started since this was added). */
   resumable?: boolean;
@@ -4046,7 +4132,7 @@ export type ResumableRun = {
   next_day: string | null;
   symbols: string[];
   /** Which Scalp-page backtest it is (TREND / ACTIVE / AUTOARM / SCALP); null for a plain replay. */
-  kind?: "TREND" | "ACTIVE" | "AUTOARM" | "SAVED" | "CROSS" | "ONESIDED" | "NEWS" | "SCALP" | null;
+  kind?: "TREND" | "ACTIVE" | "AUTOARM" | "SAVED" | "CROSS" | "ONESIDED" | "TURN" | "ONEWAY" | "NEWS" | "SCALP" | null;
 };
 
 export function replayActive(info: ReplayInfo | null | undefined): boolean {
@@ -4416,6 +4502,8 @@ export function replayStartBody(
     ...(extra?.run_note?.trim() ? { run_note: extra.run_note.trim() } : {}),
   };
 }
+
+export const DAY_PICK_PATH: Record<PickHistoryKind, string> = { turn: "/api/replay/turn-scans", oneway: "/api/replay/one-way" };
 
 export const smaApi = {
   /** Backtest queue (backend backtest_queue.py): auto-arm backtests played one after another, and a daily schedule.
@@ -5269,6 +5357,14 @@ export const smaApi = {
    * day's candles; `bot` trades each stock from the minute it was listed. Practice money; nothing is armed. */
   replayCrossScans: (body: CrossPickBody) =>
     request<ReplayInfo & { notes?: string[]; saved_days?: number; candle_days?: number }>("/api/replay/cross-scans", { method: "POST", body: JSON.stringify({ speed: 300, ...body }) }, 120000),
+  /** Turning / one-way price backtest: `bot` trades each stock from the minute the list first showed it. Practice money. */
+  replayDayPicks: (kind: PickHistoryKind, body: DayPickBody & (TurnPickFields | OneWayPickFields)) =>
+    request<ReplayInfo & { notes?: string[]; saved_days?: number; candle_days?: number }>(DAY_PICK_PATH[kind], { method: "POST", body: JSON.stringify({ speed: 300, ...body }) }, 120000),
+  /** Past days of those lists and what each stock did after (backend pick_history.py). Read-only. */
+  pickHistory: (kind: PickHistoryKind, rows = true) => request<PickHistoryView>(`/api/pick-history/${kind}?rows=${rows}`, undefined, 30000, false),
+  pickHistoryStart: (kind: PickHistoryKind, body: DayPickBody & (TurnPickFields | OneWayPickFields)) =>
+    request<PickHistoryView>(`/api/pick-history/${kind}/start`, { method: "POST", body: JSON.stringify(body) }, 120000, false),
+  pickHistoryStop: (kind: PickHistoryKind) => request<PickHistoryView>(`/api/pick-history/${kind}/stop`, { method: "POST" }, undefined, false),
   replayOneSided: (body: OneSidedPickBody) =>
     request<ReplayInfo & { notes?: string[]; days_with_picks?: number }>("/api/replay/one-sided", { method: "POST", body: JSON.stringify({ speed: 300, ...body }) }, 120000),
   /** News backtest: read and tag past news (returns at once; poll `newsBacktest`), then trade it (news_events.py, news_picks.py). */
