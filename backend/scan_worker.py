@@ -173,13 +173,13 @@ def carry_job(token, symbol, start, end, sma_fast, sma_slow, minutes, now):
     return read(_frame(token, symbol, start, end), sma_fast, sma_slow, minutes, now, symbol=symbol)
 
 
-def turn_job(token, symbol, start, end, sma_fast, sma_slow, minutes, now, count, rule, need_fast):
+def turn_job(token, symbol, start, end, sma_fast, sma_slow, minutes, now, count, rule, need_fast, look="CANDLES", v_min=0.1):
     """One stock's turning read: candles against the SMA trend before the cross (turn_scan.py)."""
     from turn_scan import read
 
     return read(
         _frame(token, symbol, start, end), sma_fast, sma_slow, minutes, now,
-        symbol=symbol, count=count, rule=rule, need_fast=need_fast,
+        symbol=symbol, count=count, rule=rule, need_fast=need_fast, look=look, v_min=v_min,
     )
 
 

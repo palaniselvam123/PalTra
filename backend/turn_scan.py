@@ -19,6 +19,16 @@ main desk's SMA periods), on the latest session in the download:
 * the move since the run began (`move_since_turn_pct`, signed the turn's way) and today's move signed the trend's way
   (`day_move_pct`), plus the Cross scan's activity (volume, speed).
 
+**Sharp V on the fast average** (`look` CANDLES default | V | BOTH; owner's request: the shape of the line, not only the
+candles). Per row `v_run` / `v_back`: the fast SMA's slope over `V_BACK` (2) candles in ATRs per candle (one number fits
+every stock), the steepest run the trend's way on one of the `V_WITHIN` (6) candles before the last one, and the slope back
+the turn's way now; `v_sharp` is the smaller of the two and `v_since` the candle after the average's tip. Read inside today's
+session with the overnight jump taken out, so an opening gap never looks like a V. With `V` a stock is listed once `v_sharp` is at least `v_min` (0.10;
+the candles in a row and the fast SMA close are not asked), with `BOTH` the candle rule must hold too.
+
+The SMA periods are the main desk's or the scan's own (`cross_scan.pick_smas`, e.g. 5 / 9); an automatic re-scan runs on the
+server (turn_auto.py).
+
 `turn` is the way the candles are turning (LONG = up against a bearish trend). Nothing here places an order; nothing in the
 strategy reads it. The bot's own "Early reversal entry" (counter_candles.py) trades the same picture when it is ticked.
 """
@@ -33,7 +43,7 @@ from typing import Awaitable, Callable
 
 import pandas as pd
 
-from cross_scan import CALL_GAP_SEC, CONCURRENCY, GIVE_UP_AFTER, activity, cache_key, clean_symbols, closed_bars
+from cross_scan import CALL_GAP_SEC, CONCURRENCY, GIVE_UP_AFTER, activity, cache_key, clean_symbols, closed_bars, window_days, window_start
 from groww_client import IST, market_is_open
 from indicators import enrich
 
@@ -41,7 +51,11 @@ log = logging.getLogger("sma.turn_scan")
 
 CANDLE_CHOICES = (1, 3, 5, 10, 15)
 RULES = ("COLOUR", "CLOSES", "BOTH")
-WARMUP_DAYS = 4  # calendar days back, so SMA 21 is formed at the open
+LOOKS = ("CANDLES", "V", "BOTH")  # what lists a stock: candles in a row, a sharp V on the fast SMA, or both together
+V_BACK = 2  # the fast SMA's slope is read over this many candles
+V_WITHIN = 6  # the steep run the trend's way must be this many candles back at most
+DEFAULT_V_MIN = 0.10  # ATRs per candle, each leg of the V
+V_MIN, V_MAX = 0.02, 1.0
 DEFAULT_COUNT = 3
 MAX_COUNT = 10
 MIN_RESCAN_SEC = 60
@@ -60,7 +74,7 @@ class TurnRow:
     trend_since: str | None  # HH:MM (or "DD Mon HH:MM" on an earlier day) of the last SMA cross
     trend_candles: int
     counter_candles: int
-    counter_since: str
+    counter_since: str | None  # None while no candle went against the trend yet (a V only)
     close: float
     sma_fast: float
     sma_slow: float
@@ -72,6 +86,10 @@ class TurnRow:
     move_since_turn_pct: float | None
     day_move_pct: float | None
     candle_ts: int
+    v_run: float | None = None  # the fast SMA's steepest slope the trend's way before the tip, ATRs per candle
+    v_back: float | None = None  # its slope the turn's way now, ATRs per candle
+    v_sharp: float | None = None  # the smaller of the two: how sharp the V is
+    v_since: str | None = None  # HH:MM of the first candle after the average's tip
     volume: float | None = None
     volume_window: float | None = None
     move_pct: float | None = None
@@ -124,6 +142,41 @@ def _against(bar, prev, turn: str, rule: str) -> bool:
     return colour and closes
 
 
+def sharp_v(closed: pd.DataFrame, fast: int, turn: str, today: int) -> dict | None:
+    """The fast SMA's V on the last closed candle: {run, back, sharp, first} (ATRs per candle; `first` = position of the first
+    candle after the tip), or None when the average is not turning that way.
+
+    The average is worked out with the jumps between sessions taken out (an opening gap stays inside an average for as many
+    candles as it is long, and would read as a steep leg), and both ends of a slope are on today's session."""
+    atr = _num(closed.iloc[-1].get("atr_14")) if "atr_14" in closed.columns else None
+    if not atr or atr <= 0:
+        return None
+    sign = 1 if turn == LONG else -1
+    last = len(closed) - 1
+    oldest = max(0, last - V_WITHIN - V_BACK)
+    part = closed.iloc[max(0, oldest - int(fast)) :]
+    close, opened = pd.to_numeric(part["close"], errors="coerce"), pd.to_numeric(part["open"], errors="coerce")
+    day = part["ts"].astype("int64").map(_day)
+    step = close.diff().where(day == day.shift(), close - opened).fillna(0.0)
+    joined = step.cumsum().rolling(int(fast)).mean()
+    line = [_num(v) for v in joined.loc[oldest:]]
+    days = day.loc[oldest:].tolist()
+    slopes: list[float | None] = []
+    for i in range(len(line)):
+        then = i - V_BACK
+        ok = then >= 0 and days[then] == today and line[i] is not None and line[then] is not None
+        slopes.append((line[i] - line[then]) / V_BACK / atr * sign if ok else None)
+    back = slopes[-1] if slopes else None
+    before = [(-s, i) for i, s in enumerate(slopes[:-1]) if s is not None]
+    if back is None or back <= 0 or not before:
+        return None
+    run, at = max(before)
+    if run <= 0:
+        return None
+    tip = max((i for i in range(at, len(line)) if line[i] is not None), key=lambda i: -sign * line[i])  # the peak of a rise, the bottom of a fall
+    return {"run": run, "back": back, "sharp": min(run, back), "first": min(oldest + tip + 1, last)}
+
+
 def read(
     frame_1m: pd.DataFrame,
     sma_fast: int,
@@ -135,11 +188,14 @@ def read(
     count: int = DEFAULT_COUNT,
     rule: str = "COLOUR",
     need_fast: bool = True,
+    look: str = "CANDLES",
+    v_min: float = DEFAULT_V_MIN,
 ) -> TurnRow | None:
     """One stock's turning read, or None when its candles are not turning against the trend."""
     if frame_1m is None or getattr(frame_1m, "empty", True):
         return None
     rule = rule if rule in RULES else "COLOUR"
+    look = look if look in LOOKS else "CANDLES"
     count = max(1, min(MAX_COUNT, int(count)))
     bars = closed_bars(frame_1m, minutes, now)
     if len(bars) < int(sma_slow) + count + 1:
@@ -159,15 +215,20 @@ def read(
         if _day(int(bar["ts"])) != today or not _against(bar, closed.iloc[i - 1], turn, rule):
             break
         run += 1
-    if run < count:
+    v = sharp_v(closed, int(sma_fast), turn, today)
+    if look != "CANDLES" and (v is None or v["sharp"] < v_min):
+        return None
+    if look != "V" and run < count:
         return None
     close = _num(last.get("close"))
     fast = _num(last.get("sma_9"))
     if close is None or fast is None:
         return None
-    if need_fast and (close - fast) * (1 if turn == LONG else -1) <= 0:
+    if look != "V" and need_fast and (close - fast) * (1 if turn == LONG else -1) <= 0:
         return None
-    first = len(closed) - run
+    # Where the turn began: the counter run, or the average's own tip when only the V is asked for.
+    first = v["first"] if look == "V" and v is not None else len(closed) - run
+    steps = len(closed) - first
     # The trend's run: back to the candle after the last SMA cross.
     start = len(closed) - 1
     while start > 0:
@@ -182,7 +243,7 @@ def read(
     to_cross = None
     if gap_then is not None and gap_then != 0 and (gap_then > 0) == (gap > 0):
         closed_share = (1 - gap / gap_then) * 100
-        pace = (gap_then - gap) / run  # per candle, towards zero when it narrows
+        pace = (gap_then - gap) / steps  # per candle, towards zero when it narrows
         if pace != 0 and (pace > 0) == (gap > 0):
             to_cross = gap / pace
     base = _num(before.get("close"))
@@ -198,7 +259,7 @@ def read(
         trend_since=_label(int(closed.iloc[start]["ts"]), today) if trend_known else None,
         trend_candles=len(closed) - start,
         counter_candles=run,
-        counter_since=_label(int(closed.iloc[first]["ts"]), today),
+        counter_since=_label(int(closed.iloc[len(closed) - run]["ts"]), today) if run else None,
         close=round(close, 2),
         sma_fast=fast,
         sma_slow=float(last["sma_21"]),
@@ -210,6 +271,10 @@ def read(
         move_since_turn_pct=move_turn,
         day_move_pct=day_move,
         candle_ts=int(last["ts"]),
+        v_run=v["run"] if v else None,
+        v_back=v["back"] if v else None,
+        v_sharp=v["sharp"] if v else None,
+        v_since=_label(int(closed.iloc[v["first"]]["ts"]), today) if v else None,
     )
     for key, value in activity(frame_1m).items():
         setattr(row, key, value)
@@ -225,9 +290,12 @@ def sort_key(row: TurnRow):
 def alert_text(rows: list[dict], minutes: int) -> str:
     lines = [f"Turning before the cross ({minutes}-min candles):"]
     for r in rows[:15]:
-        way = "up against a bearish trend" if r["turn"] == LONG else "down against a bullish trend"
+        way = "was falling, now turning up" if r["turn"] == LONG else "was rising, now turning down"
         soon = f", cross in ~{r['minutes_to_cross']:.0f} min" if r.get("minutes_to_cross") is not None else ""
-        lines.append(f"• {r['symbol']} {way}: {r['counter_candles']} candles since {r['counter_since']}{soon}")
+        why = [f"{r['counter_candles']} candles since {r['counter_since']}"] if r.get("counter_candles") else []
+        if (r.get("v_sharp") or 0) >= DEFAULT_V_MIN:
+            why.append(f"V on the average since {r['v_since']}")
+        lines.append(f"• {r['symbol']} {way}: {', '.join(why)}{soon}")
     if len(rows) > 15:
         lines.append(f"…and {len(rows) - 15} more")
     return "\n".join(lines)
@@ -244,6 +312,8 @@ class Status:
     count: int = DEFAULT_COUNT
     rule: str = "COLOUR"
     need_fast: bool = True
+    look: str = "CANDLES"
+    v_min: float = DEFAULT_V_MIN
     sma_fast: int = 9
     sma_slow: int = 21
     as_of: str | None = None
@@ -284,6 +354,8 @@ class TurnScanner:
             "count": s.count,
             "rule": s.rule,
             "need_fast": s.need_fast,
+            "look": s.look,
+            "v_min": s.v_min,
             "sma_fast": s.sma_fast,
             "sma_slow": s.sma_slow,
             "as_of": s.as_of,
@@ -301,6 +373,8 @@ class TurnScanner:
         count: int = DEFAULT_COUNT,
         rule: str = "COLOUR",
         need_fast: bool = True,
+        look: str = "CANDLES",
+        v_min: float = DEFAULT_V_MIN,
         sma_fast: int = 9,
         sma_slow: int = 21,
         force: bool = False,
@@ -314,9 +388,12 @@ class TurnScanner:
             raise ValueError(f"minutes must be one of {', '.join(map(str, CANDLE_CHOICES))}")
         if rule not in RULES:
             raise ValueError(f"rule must be one of {', '.join(RULES)}")
+        if look not in LOOKS:
+            raise ValueError(f"look must be one of {', '.join(LOOKS)}")
+        v_min = max(V_MIN, min(V_MAX, float(v_min)))
         count = max(1, min(MAX_COUNT, int(count)))
         now = now or dt.datetime.now(IST)
-        key = (cache_key(now, minutes), minutes, count, rule, need_fast, sma_fast, sma_slow, tuple(names))
+        key = (cache_key(now, minutes), minutes, count, rule, need_fast, look, v_min, sma_fast, sma_slow, tuple(names))
         if self.status.running:
             return self.snapshot()
         if self._key == key and self.status.as_of is not None and not force:
@@ -327,12 +404,13 @@ class TurnScanner:
         s = self.status
         s.running, s.done, s.total, s.failed, s.error = True, 0, len(names), 0, None
         s.minutes, s.count, s.rule, s.need_fast, s.sma_fast, s.sma_slow = minutes, count, rule, need_fast, sma_fast, sma_slow
+        s.look, s.v_min = look, v_min
         self._task = asyncio.get_running_loop().create_task(self._run(names, fetch, key, now, job))
         return self.snapshot()
 
     async def _run(self, names, fetch: Fetch, key: tuple, now: dt.datetime, job: Job | None) -> None:
         s = self.status
-        start = (now - dt.timedelta(days=WARMUP_DAYS)).replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
+        start = window_start(now, window_days(s.minutes, s.sma_slow))
         end = now.replace(tzinfo=None)
         rows: list[TurnRow] = []
         errors: dict[str, int] = {}
@@ -354,7 +432,7 @@ class TurnScanner:
                     else:
                         row = read(
                             await fetch(symbol, start, end), s.sma_fast, s.sma_slow, s.minutes, now,
-                            symbol=symbol, count=s.count, rule=s.rule, need_fast=s.need_fast,
+                            symbol=symbol, count=s.count, rule=s.rule, need_fast=s.need_fast, look=s.look, v_min=s.v_min,
                         )
                     ok += 1
                     if row is not None:

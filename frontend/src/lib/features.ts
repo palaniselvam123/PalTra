@@ -48,6 +48,8 @@ const TERM = "/terminal/";
 const S = (anchor: string) => `/settings/#${anchor}`;
 
 export const FEATURES: Feature[] = [
+  { id: "turning-v-auto", area: "trend", added: "2026-12-31", pr: 749, href: "/scalp/#turning", where: "Scalp → 2. During the day → Turning → Look for, Moving averages, Scan by itself", title: "Turning: find sharp V turns, with your own averages, by itself",
+    purpose: "Finds stocks whose average line made a sharp V (ran steeply one way, then came back) before the averages cross. Pick how sharp, and which averages to read (5 / 9, 9 / 21 or your own two numbers) without changing Bot 1. The server can scan every 5 to 60 minutes in market hours. The list now says Was falling, Turning up, so it is clear which part is now, and it tells you when the list is old. Only a list: nothing is armed or ordered." },
   { id: "set-backtest-settings", area: "settings", added: "2026-12-30", pr: 748, href: S("sma-strategy"), where: "Settings → Strategy → pick a bot → Live settings / Backtest settings", title: "Separate settings for backtests, with copy both ways",
     purpose: "Each bot has a Live tab and a Backtest tab with the same settings form. Backtests play the Backtest tab and the live bot never reads it, so a quantity or stop changed for a test can no longer slip into live trading. The differences are listed, and one click copies Live → Backtest or Backtest → Live." },
   { id: "set-key-kind", area: "settings", added: "2026-12-30", pr: 746, href: S("broker-keys"), where: "Settings → Account → Broker keys → Which kind of Groww key is it?", title: "Clearer Groww key form",

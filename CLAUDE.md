@@ -2322,7 +2322,16 @@ lower one, anything else counts like a doji; `nth_candle.candle_moves`, the body
   (`alert`, the tab's "Telegram me new ones"): after a pass in market hours, the stocks newly turning (each stock and way once
   per IST day, `AlertMemory`, memory only) go out as one Telegram through the quiet-runner channel (`main._turn_done` →
   `_chop_alert`, `alert_text`). Filters: way, trend at least N candles, cross within N min, stock lists; tick boxes, Arm /
-  Arm ticked. The bot's own "Early reversal entry" (`counter_candles.py`) trades the same picture when ticked.
+  Arm ticked. **Sharp V** (owner's request; `look` CANDLES default | V | BOTH, `v_min` 0.10, 0.02-1): `sharp_v` reads the fast
+  SMA's slope over `V_BACK` 2 candles in ATRs a candle, on closes with the jumps between sessions taken out and only inside
+  today's session (an opening gap is never a V): `v_run` = the steepest leg the trend's way within the `V_WITHIN` 6 candles
+  before, `v_back` = the leg back now, `v_sharp` = the smaller, `v_since` = the candle after the tip; on every row, and with V
+  the candle count and the fast-SMA close are not asked. **Own averages**: `sma_fast` / `sma_slow` (0 / 0 = the main desk's,
+  `cross_scan.pick_smas`; the days downloaded follow `window_days`; the preset 5 / 9 was added to `lib/scanSizes.ts`). **Scan
+  by itself** (`backend/turn_auto.py`, `TurnAuto`, a `chop_auto.ChopAuto` with the tab's choices; `turn_auto.json` next to the
+  SMA DB, `TURN_AUTO_FILE`; off by default on every server; every 5-60 min in market hours; `PUT /api/turn-scan/auto`, `auto`
+  and `desk_sma` on `GET /api/turn-scan`; keeps the backtest server awake while on). The table's Before / Now columns say "Was
+  falling" / "Turning up". The bot's own "Early reversal entry" (`counter_candles.py`) trades the same picture when ticked.
 - `backend/cross_scan.py` – Cross scan (read-only; the Scalp page's "Cross scan"
   section): F&O stocks whose SMA fast / slow are about to cross on the N-minute
   candle (1/2/3/5/10/15, default 5), soonest first, plus the ones that just

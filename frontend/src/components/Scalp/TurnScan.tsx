@@ -7,7 +7,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 import { lastScanText } from "@/lib/lastScan";
 import { Loader2, RefreshCw, Undo2 } from "lucide-react";
-import { smaApi, type TurnRow, type TurnRule, type TurnScan as TurnData } from "@/lib/smaApi";
+import { smaApi, type TurnAuto, type TurnAutoUpdate, type TurnLook, type TurnRow, type TurnRule, type TurnScan as TurnData } from "@/lib/smaApi";
+import { SmaPick } from "@/components/Scalp/SmaPick";
+import { DESK_SMA, cleanSma, type ScanSma } from "@/lib/scanSizes";
+import { NewTag } from "@/components/ui/NewTag";
 import { FilterField, FilterRow, NumberFilter, SelectFilter, TextFilter, matchesText } from "@/components/ui/tableTools";
 import { SortTh, useSort } from "@/components/Terminal/sortable";
 import { Pager, usePaged } from "@/components/ui/pagination";
@@ -26,6 +29,22 @@ const RULE_TEXT: Record<TurnRule, string> = {
   BOTH: "Both",
 };
 
+const LOOK_TEXT: Record<TurnLook, string> = {
+  CANDLES: "Candles turning",
+  V: "A sharp V on the average",
+  BOTH: "Both together",
+};
+/** How sharp the V must be: each leg, in average candle sizes (ATR) per candle. */
+const SHARPNESS = [
+  { value: 0.05, label: "Gentle (0.05)" },
+  { value: 0.1, label: "Clear (0.10)" },
+  { value: 0.15, label: "Sharp (0.15)" },
+  { value: 0.25, label: "Very sharp (0.25)" },
+];
+const EVERY = [5, 10, 15, 20, 30, 45, 60];
+const AUTO_POLL_MS = 20_000;
+const FIELD = "min-h-9 rounded-md border border-slate-700 bg-surface2 px-2 text-sm text-slate-100";
+
 type Props = {
   armed: Map<string, string[]>;
   arming: string | null;
@@ -36,9 +55,9 @@ type Props = {
 };
 
 type Way = "ALL" | "LONG" | "SHORT";
-type SortKey = "symbol" | "trend" | "counter" | "gap" | "closed" | "cross" | "moved" | "day" | "speed";
-type Col = "symbol" | "trend" | "counter" | "price" | "gap" | "cross" | "moved" | "day" | "speed" | "arm";
-const COLUMNS: readonly Col[] = ["symbol", "trend", "counter", "price", "gap", "cross", "moved", "day", "speed", "arm"];
+type SortKey = "symbol" | "trend" | "counter" | "v" | "gap" | "closed" | "cross" | "moved" | "day" | "speed";
+type Col = "symbol" | "trend" | "counter" | "v" | "price" | "gap" | "cross" | "moved" | "day" | "speed" | "arm";
+const COLUMNS: readonly Col[] = ["symbol", "trend", "counter", "v", "price", "gap", "cross", "moved", "day", "speed", "arm"];
 
 const pct = (v: number | null | undefined, d = 2) => (v == null ? "—" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(d)}%`);
 const tone = (v: number | null | undefined) => (v == null || v === 0 ? "text-slate-300" : v > 0 ? "text-profit" : "text-loss");
@@ -62,6 +81,12 @@ export function TurnScan({ armed, arming, onArm, onArmMany, paused = false, onSt
   const [minTrend, setMinTrend] = useState(0);
   const [crossWithin, setCrossWithin] = useState(0);
   const [query, setQuery] = useState("");
+  const [look, setLook] = useState<TurnLook>("CANDLES");
+  const [vMin, setVMin] = useState(0.1);
+  const [pickSma, setPickSma] = useState<ScanSma>(DESK_SMA);
+  // The server's own re-scan (turn_auto.py). While it is on, its saved choices are the card's; a change here is sent to it.
+  const [auto, setAuto] = useState<TurnAuto | null>(null);
+  const [synced, setSynced] = useState(false);
   const [lists, setLists] = useState<ScanList[]>(["fno"]);
 
   useEffect(() => {
@@ -76,37 +101,62 @@ export function TurnScan({ armed, arming, onArm, onArmMany, paused = false, onSt
       if (typeof saved?.minTrend === "number") setMinTrend(saved.minTrend);
       if (typeof saved?.crossWithin === "number") setCrossWithin(saved.crossWithin);
       setLists(cleanLists(saved?.lists, ["fno"]));
+      if (saved?.look && saved.look in LOOK_TEXT) setLook(saved.look);
+      if (typeof saved?.vMin === "number") setVMin(saved.vMin);
+      setPickSma(cleanSma(saved?.smaFast, saved?.smaSlow));
     } catch {
       /* private mode or an old value */
     }
   }, []);
   useEffect(() => {
     try {
-      localStorage.setItem(STORE, JSON.stringify({ minutes, count, rule, needFast, alert, way, minTrend, crossWithin, lists }));
+      localStorage.setItem(STORE, JSON.stringify({ minutes, count, rule, needFast, alert, way, minTrend, crossWithin, lists, look, vMin, smaFast: pickSma.fast, smaSlow: pickSma.slow }));
     } catch {
       /* private mode */
     }
-  }, [minutes, count, rule, needFast, alert, way, minTrend, crossWithin, lists]);
+  }, [minutes, count, rule, needFast, alert, way, minTrend, crossWithin, lists, look, vMin, pickSma]);
 
   const start = useCallback(async () => {
     setBusy(true);
     setError(null);
     try {
       const symbols = await resolveScanSymbols(lists, armed.keys());
-      setData(await smaApi.turnScanStart({ symbols, minutes, count, rule, need_fast: needFast, alert }));
+      setData(
+        await smaApi.turnScanStart({
+          symbols, minutes, count, rule, need_fast: needFast, look, v_min: vMin, sma_fast: pickSma.fast, sma_slow: pickSma.slow, alert,
+        })
+      );
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Could not start the scan");
     } finally {
       setBusy(false);
     }
-  }, [armed, lists, minutes, count, rule, needFast, alert]);
+  }, [armed, lists, minutes, count, rule, needFast, look, vMin, pickSma, alert]);
 
   // Opening the tab only shows the last result the server holds; nothing is scanned until Scan now.
   useEffect(() => {
     let live = true;
     smaApi
       .turnScan()
-      .then((d) => live && setData(d))
+      .then((d) => {
+        if (!live) return;
+        setData(d);
+        const a = d.auto;
+        if (!a) return;
+        setAuto(a);
+        if (a.on) {
+          setMinutes(a.minutes);
+          setCount(a.count);
+          setRule(a.rule);
+          setNeedFast(a.need_fast);
+          setLook(a.look);
+          setVMin(a.v_min);
+          setPickSma(cleanSma(a.sma_fast, a.sma_slow));
+          setAlert(a.alert);
+          setLists(cleanLists(a.lists, ["fno"]));
+        }
+        setSynced(true);
+      })
       .catch(() => {
         /* the terminal is not answering: "No scan yet", and Scan now still works */
       });
@@ -124,6 +174,48 @@ export function TurnScan({ armed, arming, onArm, onArmMany, paused = false, onSt
     }, POLL_MS);
     return () => clearInterval(id);
   }, [data?.running]);
+  const choices = useMemo<TurnAutoUpdate>(
+    () => ({ minutes, count, rule, need_fast: needFast, look, v_min: vMin, sma_fast: pickSma.fast, sma_slow: pickSma.slow, alert, lists }),
+    [minutes, count, rule, needFast, look, vMin, pickSma, alert, lists]
+  );
+  const changeAuto = (change: TurnAutoUpdate) => {
+    setError(null);
+    const before = auto;
+    if (before) setAuto({ ...before, ...change }); // shown at once, put back when the server says no
+    smaApi
+      .turnScanAuto({ ...choices, ...change })
+      .then(setAuto)
+      .catch((e: unknown) => {
+        setAuto(before);
+        setError(e instanceof Error ? e.message : "Could not change the automatic scan");
+      });
+  };
+  // While the automatic scan is on, a choice changed here is the one it uses next.
+  useEffect(() => {
+    if (!synced || !auto?.on) return;
+    const id = setTimeout(() => {
+      smaApi
+        .turnScanAuto(choices)
+        .then(setAuto)
+        .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not save the automatic scan's choices"));
+    }, 800);
+    return () => clearTimeout(id);
+  }, [synced, auto?.on, choices]);
+  // … and its new results show by themselves.
+  useEffect(() => {
+    if (!auto?.on || paused || data?.running) return;
+    const id = setInterval(() => {
+      if (document.hidden) return;
+      smaApi
+        .turnScan()
+        .then((d) => {
+          setData(d);
+          if (d.auto) setAuto(d.auto);
+        })
+        .catch(() => undefined);
+    }, AUTO_POLL_MS);
+    return () => clearInterval(id);
+  }, [auto?.on, paused, data?.running]);
   useEffect(() => {
     onStatus?.({ when: data?.finished_at ?? data?.as_of ?? null, running: !!data?.running });
   }, [onStatus, data?.finished_at, data?.as_of, data?.running]);
@@ -151,6 +243,8 @@ export function TurnScan({ armed, arming, onArm, onArmMany, paused = false, onSt
         return r.trend_candles;
       case "counter":
         return r.counter_candles;
+      case "v":
+        return r.v_sharp ?? -1;
       case "gap":
         return Math.abs(r.gap_pct);
       case "closed":
@@ -168,6 +262,8 @@ export function TurnScan({ armed, arming, onArm, onArmMany, paused = false, onSt
   const paged = usePaged(rows, "scalp.turn.pageSize");
   const sma = data ? `SMA ${data.sma_fast}/${data.sma_slow}` : "SMA 9/21";
   const size = data?.minutes ?? minutes;
+  const fastNow = pickSma.fast || data?.desk_sma?.fast || data?.sma_fast || 9;
+  const stale = staleText(data);
 
   return (
     <section className="rounded-xl border border-slate-800 bg-card p-4">
@@ -193,11 +289,14 @@ export function TurnScan({ armed, arming, onArm, onArmMany, paused = false, onSt
       <GuideBar lesson="scalp-turning" terms={["sma", "cross", "trend", "gap_pct", "candle", "speed", "arm"]} className="mb-2" />
       <Explain
         className="mb-3"
-        lead={`A falling stock (${sma} pointing down) whose last candles turn green and close back above SMA ${data?.sma_fast ?? 9} — before the lines cross. Or the mirror: a rising stock turning red. Candles only — nothing here places an order.`}
+        lead={`Stocks that were falling and are now turning up, or were rising and are now turning down, before the two averages (${sma}) cross. It only makes a list: nothing here places an order.`}
       >
         <TurnPicture />
-        On each {size}-minute candle: the trend is which way SMA {data?.sma_fast ?? 9} points against SMA {data?.sma_slow ?? 21}{" "}
-        now, and how long it has (since the last cross). A stock is listed when the last {data?.count ?? count} closed candles in a
+        <b>Was falling / Was rising</b> is about the averages, not the price now: a stock that turned up still says &quot;Was falling&quot;
+        until its averages cross, and then it leaves this list. <b>Look for</b> picks what counts as a turn: candles in a row, a sharp V
+        on the fast average itself (it ran steeply one way within the last 6 candles and now comes back; how sharp is measured in average
+        candle sizes, ATR, so one number fits every stock), or both. On each {size}-minute candle: the trend is which way SMA {data?.sma_fast ?? 9} points against SMA {data?.sma_slow ?? 21}{" "}
+        now, and how long it has (since the last cross). With candles turning, a stock is listed when the last {data?.count ?? count} closed candles in a
         row went the other way ({RULE_TEXT[data?.rule ?? rule].toLowerCase()}) today
         {(data?.need_fast ?? needFast) ? ` and the last close is back beyond SMA ${data?.sma_fast ?? 9}` : ""}. The gap shows how far apart
         the two lines still are, how much of it has closed since the turn began, and when they would cross at that pace (an
@@ -223,6 +322,36 @@ export function TurnScan({ armed, arming, onArm, onArmMany, paused = false, onSt
             ))}
           </select>
         </label>
+        <div>
+          <SmaPick value={pickSma} onChange={setPickSma} desk={data?.desk_sma ?? null} />
+        </div>
+        <label className="inline-flex flex-col gap-1">
+          <span className="inline-flex items-center gap-1">
+            Look for <NewTag id="turning-v-auto" link={false} />
+          </span>
+          <select value={look} disabled={busy || data?.running} onChange={(e) => setLook(e.target.value as TurnLook)} className={FIELD}>
+            {(Object.keys(LOOK_TEXT) as TurnLook[]).map((k) => (
+              <option key={k} value={k}>
+                {LOOK_TEXT[k]}
+              </option>
+            ))}
+          </select>
+        </label>
+        {look !== "CANDLES" && (
+          <label className="inline-flex flex-col gap-1" title="How steeply the average must run one way and then come back, in average candle sizes (ATR) per candle. Gentle lists more stocks, Very sharp only a few.">
+            How sharp the V
+            <select value={vMin} disabled={busy || data?.running} onChange={(e) => setVMin(Number(e.target.value))} className={FIELD}>
+              {!SHARPNESS.some((o) => o.value === vMin) && <option value={vMin}>{vMin}</option>}
+              {SHARPNESS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {look !== "V" && (
+          <>
         <label className="inline-flex flex-col gap-1">
           Turning candles in a row
           <select
@@ -255,12 +384,38 @@ export function TurnScan({ armed, arming, onArm, onArmMany, paused = false, onSt
         </label>
         <label className="inline-flex min-h-9 items-center gap-2 text-sm text-slate-300">
           <input type="checkbox" checked={needFast} onChange={(e) => setNeedFast(e.target.checked)} className="accent-[#26A69A]" />
-          Last close back beyond SMA {data?.sma_fast ?? 9}
+          Last close back beyond SMA {fastNow}
         </label>
+          </>
+        )}
         <label className="inline-flex min-h-9 items-center gap-2 text-sm text-slate-300" title="Market hours only; each stock once a day; the quiet-runner Telegram channel (else the trade one)">
           <input type="checkbox" checked={alert} onChange={(e) => setAlert(e.target.checked)} className="accent-[#26A69A]" />
           Telegram me new ones
         </label>
+      </div>
+
+      <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-slate-300">
+        <label className="inline-flex min-h-9 items-center gap-2" title="The server scans by itself while the market is open, even with this page closed. It uses the choices above.">
+          <input
+            type="checkbox"
+            checked={auto?.on ?? false}
+            disabled={!auto || !auto.scans_enabled}
+            onChange={(e) => changeAuto({ on: e.target.checked })}
+            className="accent-[#26A69A]"
+          />
+          Scan by itself
+        </label>
+        <label className="inline-flex items-center gap-2">
+          every
+          <select value={auto?.every_min ?? 10} disabled={!auto} onChange={(e) => changeAuto({ every_min: Number(e.target.value) })} className={FIELD}>
+            {(auto?.every_choices ?? EVERY).map((m) => (
+              <option key={m} value={m}>
+                {m} min
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className="text-xs text-slate-400">{autoText(auto, paused)}</span>
       </div>
 
       <FilterRow
@@ -268,7 +423,7 @@ export function TurnScan({ armed, arming, onArm, onArmMany, paused = false, onSt
           data
             ? data.running
               ? `Scanning ${data.done} of ${data.total}…`
-              : [lastScanText(data, data.minutes), data.as_of ? `${all.length} turning: ${up} up, ${all.length - up} down` : null]
+              : [lastScanText(data, data.minutes), data.as_of ? `${all.length} turning: ${up} up, ${all.length - up} down` : null, stale]
                   .filter(Boolean)
                   .join(" · ") || "No scan yet"
             : null
@@ -280,10 +435,10 @@ export function TurnScan({ armed, arming, onArm, onArmMany, paused = false, onSt
           onChange={(v) => setWay(v as Way)}
           options={[
             { value: "ALL", label: `Both ways (${all.length})` },
-            { value: "LONG", label: `Up, against a fall (${up})` },
-            { value: "SHORT", label: `Down, against a rise (${all.length - up})` },
+            { value: "LONG", label: `Turning up, was falling (${up})` },
+            { value: "SHORT", label: `Turning down, was rising (${all.length - up})` },
           ]}
-          className="w-52"
+          className="w-60"
         />
         <NumberFilter label="Trend at least" value={minTrend} onChange={setMinTrend} suffix="candles" step={1} min={0} max={200} className="w-36" />
         <NumberFilter label="Cross within" value={crossWithin} onChange={setCrossWithin} suffix="min" step={5} min={0} max={240} className="w-32" />
@@ -312,8 +467,9 @@ export function TurnScan({ armed, arming, onArm, onArmMany, paused = false, onSt
                 {onArmMany ? <TickHead ticks={ticks} symbols={rows.map((r) => r.symbol)} /> : null}
                 {inOrder(cols.order, {
                   symbol: <SortTh label="Stock" k="symbol" sort={sort} onSort={onSort} text drag={cols.dragProps("symbol")} />,
-                  trend: <SortTh label="Trend" k="trend" sort={sort} onSort={onSort} text title="Which way the SMAs point, since when, and for how many candles" drag={cols.dragProps("trend")} />,
-                  counter: <SortTh label="Turning" k="counter" sort={sort} onSort={onSort} num title="Candles in a row against the trend, and since when" drag={cols.dragProps("counter")} />,
+                  trend: <SortTh label="Before" k="trend" sort={sort} onSort={onSort} text title="Which way the averages still point (not the price now), since when, and for how many candles" drag={cols.dragProps("trend")} />,
+                  counter: <SortTh label="Now" k="counter" sort={sort} onSort={onSort} num title="Which way it is turning now, and the candles in a row that way" drag={cols.dragProps("counter")} />,
+                  v: <SortTh label="V on the average" k="v" sort={sort} onSort={onSort} num title="How sharply the fast average turned, in average candle sizes (ATR) per candle: the steep leg and the leg back. The first number is the smaller of the two." drag={cols.dragProps("v")} />,
                   price: (
                     <th {...cols.dragProps("price")} title="Last close · SMA fast / slow" className={clsx("pb-2 text-right font-medium", cols.dragProps("price").className)}>
                       Close · SMA
@@ -351,6 +507,35 @@ export function TurnScan({ armed, arming, onArm, onArmMany, paused = false, onSt
       )}
     </section>
   );
+}
+
+function vWord(v: number): string {
+  if (v >= 0.25) return "Very sharp V";
+  if (v >= 0.15) return "Sharp V";
+  if (v >= 0.1) return "Clear V";
+  return v >= 0.05 ? "Gentle V" : "Flat turn";
+}
+
+/** An old list during market hours is said to be old: a turn can be over ten minutes later. */
+function staleText(data: TurnData | null): string | null {
+  const when = data?.finished_at ?? data?.as_of;
+  if (!data?.market_open || !when || data.running) return null;
+  const mins = (Date.now() - new Date(when).getTime()) / 60_000;
+  return mins >= Math.max(10, data.minutes * 2) ? "this list is old, scan again before you act on it" : null;
+}
+
+function autoText(auto: TurnAuto | null, paused: boolean): string {
+  if (!auto) return "";
+  if (!auto.scans_enabled) return "Scans are off on this server.";
+  if (!auto.on) return "Off: it scans only when you press Scan now.";
+  if (paused) return "On, but scans are paused at the top of the page.";
+  const next = auto.next_at ? new Date(auto.next_at) : null;
+  const at = next
+    ? next.getTime() <= Date.now() + 60_000
+      ? "next scan within a minute"
+      : `next at ${next.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" })} IST`
+    : "";
+  return `On, in market hours, even with this page closed${at ? ` · ${at}` : ""}${auto.error ? ` · last try: ${auto.error}` : ""}`;
 }
 
 /** A small picture of the idea: a falling stock, red candles, then green ones closing above SMA 9 before the cross. */
@@ -418,10 +603,10 @@ function Row({
             <span
               className={clsx(
                 "rounded-md px-1.5 py-0.5 text-xs font-semibold ring-1 ring-inset",
-                r.trend === "BULLISH" ? "bg-profit/10 text-profit ring-profit/40" : "bg-loss/10 text-loss ring-loss/40"
+                "bg-surface2 text-slate-300 ring-slate-700"
               )}
             >
-              {r.trend === "BULLISH" ? "Rising ↑" : "Falling ↓"}
+              {r.trend === "BULLISH" ? "Was rising" : "Was falling"}
             </span>
             <span className="ml-1.5 text-[11px] text-slate-500">
               {r.trend_since ? `since ${r.trend_since} · ` : ""}
@@ -431,10 +616,30 @@ function Row({
         ),
         counter: (
           <td className="py-1.5 text-right">
-            <span className={clsx("font-semibold", up ? "text-profit" : "text-loss")}>
-              {r.counter_candles} {up ? "green ↑" : "red ↓"}
-            </span>
-            <span className="ml-1 text-[11px] text-slate-500">from {r.counter_since}</span>
+            <span className={clsx("font-semibold", up ? "text-profit" : "text-loss")}>{up ? "Turning up ↑" : "Turning down ↓"}</span>
+            {r.counter_candles > 0 ? (
+              <span className="ml-1 text-[11px] text-slate-500">
+                {r.counter_candles} {up ? "up" : "down"} candle{r.counter_candles === 1 ? "" : "s"}
+                {r.counter_since ? ` from ${r.counter_since}` : ""}
+              </span>
+            ) : null}
+          </td>
+        ),
+        v: (
+          <td
+            className="py-1.5 text-right tabular-nums"
+            title={r.v_sharp != null ? `Steep leg ${r.v_run?.toFixed(2)}, leg back ${r.v_back?.toFixed(2)} ATR a candle` : "The fast average has not turned back yet"}
+          >
+            {r.v_sharp != null ? (
+              <>
+                <span className={clsx("font-semibold", r.v_sharp >= 0.1 ? "text-accentSky" : "text-slate-400")}>{vWord(r.v_sharp)}</span>
+                <span className="ml-1 text-[11px] text-slate-500">
+                  {r.v_sharp.toFixed(2)} · from {r.v_since}
+                </span>
+              </>
+            ) : (
+              <span className="text-slate-500">—</span>
+            )}
           </td>
         ),
         price: (

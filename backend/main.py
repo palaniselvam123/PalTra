@@ -112,6 +112,7 @@ import high52
 import morning_scan
 import first_candles
 import carry_scan
+import turn_auto
 import turn_scan
 import bot_scan
 import stock_net
@@ -267,6 +268,8 @@ def _turn_done(rows: list[dict], minutes: int) -> None:
 
 
 turn_scanner.on_done = _turn_done
+# The Turning tab's own automatic re-scan (turn_auto.py), off until switched on.
+turn_autos = turn_auto.TurnAuto()
 # Trend quality re-scan run by the server every N minutes (chop_auto.py).
 chop_autos = chop_auto.ChopAuto()
 # Scan & arm presets: a Trend quality pass, then arm the matches on a bot, now or at set times (scan_arm.py).
@@ -525,6 +528,8 @@ def boot_engine() -> asyncio.Task | None:
     _task = asyncio.create_task(engine.run())
     chop_autos.reload()
     chop_autos.start_loop(_chop_auto_start)
+    turn_autos.reload()
+    turn_autos.start_loop(_turn_auto_start)
     _start_bot_scan_loop()
     _start_skip_save_loop()
     _start_why_tidy_loop()
@@ -702,6 +707,8 @@ def _boot_backtest_server() -> asyncio.Task:
     # so it does not stop itself between two passes.
     chop_autos.reload()
     chop_autos.start_loop(_chop_auto_start)
+    turn_autos.reload()
+    turn_autos.start_loop(_turn_auto_start)
     backtest_server.add_busy_check(_auto_scans_due)
     scan_arm_runner.start_loop(_scan_arm_scheduled, _scan_arm_can_scan)
     _start_trend_picks_loop()
@@ -799,7 +806,7 @@ def _auto_scans_due(now: dt.datetime | None = None) -> bool:
     now = now or dt.datetime.now(IST)
     if _scans_paused or not market_is_open(now):
         return False
-    if chop_autos.settings.on:
+    if chop_autos.settings.on or turn_autos.settings.on:
         return True
     return any(p.on and p.times for p in scan_arm.load())
 
@@ -834,6 +841,7 @@ def stop_engine() -> None:
     replay_worker.manager.on = False
     replay_worker.manager.stop_now()
     chop_autos.stop()
+    turn_autos.stop()
     fast_move.watcher.stop()
     fast_bot.watcher.stop()
     scan_arm_runner.stop()
@@ -7507,8 +7515,39 @@ class TurnScanStart(BaseModel):
     count: int = Field(default=turn_scan.DEFAULT_COUNT, ge=1, le=turn_scan.MAX_COUNT)
     rule: Literal["COLOUR", "CLOSES", "BOTH"] = "COLOUR"
     need_fast: bool = True
+    # What lists a stock: candles in a row, a sharp V on the fast SMA (each leg at least `v_min` ATRs a candle), or both.
+    look: Literal["CANDLES", "V", "BOTH"] = "CANDLES"
+    v_min: float = Field(default=turn_scan.DEFAULT_V_MIN, ge=turn_scan.V_MIN, le=turn_scan.V_MAX)
+    # The scan's own SMA periods; 0 / 0 = the main desk's.
+    sma_fast: int = Field(default=0, ge=0, le=cross_scan.SMA_MAX)
+    sma_slow: int = Field(default=0, ge=0, le=cross_scan.SMA_MAX)
     alert: bool = False
     force: bool = False
+
+
+def _start_turn(symbols: list[str], c, force: bool) -> dict:
+    """One Turning pass with the choices on `c` (a TurnScanStart or the auto re-scan's settings). ValueError in plain words."""
+    fast, slow = _scan_smas(c.sma_fast, c.sma_slow)
+    if turn_scanner.status.running:
+        return turn_scanner.snapshot()
+    _turn_alert["on"] = bool(c.alert)
+    return turn_scanner.start(
+        symbols,
+        lambda symbol, start, end: fetch_frame(_scan_broker(), symbol, start, end),
+        minutes=c.minutes,
+        count=c.count,
+        rule=c.rule,
+        need_fast=c.need_fast,
+        look=c.look,
+        v_min=c.v_min,
+        sma_fast=fast,
+        sma_slow=slow,
+        force=force,
+        job=_scan_job(
+            scan_worker.turn_job, fast, slow, c.minutes,
+            extra=(c.count, c.rule, c.need_fast, c.look, c.v_min),
+        ),
+    )
 
 
 @app.post("/api/turn-scan/start")
@@ -7516,34 +7555,62 @@ async def turn_scan_start(body: TurnScanStart):
     """Start the Turning scan (read-only: candles only, no order). Poll GET /api/turn-scan.
 
     Per stock, on the picked candle: the SMA trend now and, when the last `count` closed candles in a row went the other
-    way (and, with `need_fast`, closed beyond the fast SMA), how close the cross is (turn_scan.py), with the main desk's
-    SMA periods. `alert` sends the stocks newly turning by Telegram (quiet-runner channel) in market hours."""
+    way (and, with `need_fast`, closed beyond the fast SMA) and / or the fast SMA itself made a sharp V (`look`, `v_min`),
+    how close the cross is (turn_scan.py), on the asked SMA periods, else the main desk's. `alert` sends the stocks newly
+    turning by Telegram (quiet-runner channel) in market hours."""
     _refuse_when_paused()
-    cfg = engine.load_config()
-    _turn_alert["on"] = bool(body.alert)
     try:
-        return turn_scanner.start(
-            body.symbols,
-            lambda symbol, start, end: fetch_frame(_scan_broker(), symbol, start, end),
-            minutes=body.minutes,
-            count=body.count,
-            rule=body.rule,
-            need_fast=body.need_fast,
-            sma_fast=int(cfg.sma_fast),
-            sma_slow=int(cfg.sma_slow),
-            force=body.force,
-            job=_scan_job(
-                scan_worker.turn_job, int(cfg.sma_fast), int(cfg.sma_slow), body.minutes,
-                extra=(body.count, body.rule, body.need_fast),
-            ),
-        )
+        out = _start_turn(body.symbols, body, body.force)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    # A manual scan counts as a run: the next automatic one waits a full interval.
+    turn_autos.note_run()
+    return out
+
+
+async def _turn_auto_start(s: turn_auto.TurnAutoSettings) -> None:
+    """One automatic Turning pass with the tab's saved choices (read-only)."""
+    if _scans_paused:
+        raise RuntimeError("Scans are paused at the top of the Scalp page.")
+    if turn_scanner.status.running:
+        return
+    _start_turn(await _auto_symbols(False, s.lists), s, True)
+
+
+class TurnAutoUpdate(BaseModel):
+    on: bool | None = None
+    every_min: Literal[5, 10, 15, 20, 30, 45, 60] | None = None
+    minutes: Literal[1, 3, 5, 10, 15] | None = None
+    count: int | None = Field(default=None, ge=1, le=turn_scan.MAX_COUNT)
+    rule: Literal["COLOUR", "CLOSES", "BOTH"] | None = None
+    need_fast: bool | None = None
+    look: Literal["CANDLES", "V", "BOTH"] | None = None
+    v_min: float | None = Field(default=None, ge=turn_scan.V_MIN, le=turn_scan.V_MAX)
+    sma_fast: int | None = Field(default=None, ge=0, le=cross_scan.SMA_MAX)
+    sma_slow: int | None = Field(default=None, ge=0, le=cross_scan.SMA_MAX)
+    alert: bool | None = None
+    lists: list[Literal["armed", "fno", "nifty50", "nifty100", "niftybank"]] | None = None
+
+
+@app.put("/api/turn-scan/auto")
+async def turn_scan_auto(body: TurnAutoUpdate):
+    """Turn the server's Turning re-scan on/off, how often, and the choices it scans with. Read-only scans only."""
+    if body.on and not server_role.scans_enabled():
+        raise HTTPException(409, server_role.SCANS_OFF_TEXT)
+    if body.sma_fast is not None or body.sma_slow is not None:
+        try:
+            cross_scan.pick_smas(body.sma_fast, body.sma_slow, 9, 21)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+    turn_autos.update(**body.model_dump())
+    return turn_autos.snapshot()
 
 
 @app.get("/api/turn-scan")
 async def turn_scan_status():
-    return {**turn_scanner.snapshot(), "alert": _turn_alert["on"], "paused": _scans_paused}
+    fast, slow = _scan_smas()
+    return {**turn_scanner.snapshot(), "alert": _turn_alert["on"], "paused": _scans_paused, "auto": turn_autos.snapshot(),
+            "desk_sma": {"fast": fast, "slow": slow}}
 
 
 # ---- Bot-ready scan (bot_scan.py): which stocks would this bot trade right now? -------------------------------
