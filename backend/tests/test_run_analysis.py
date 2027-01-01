@@ -17,10 +17,12 @@ def db(tmp_path, monkeypatch):
     import run_analysis
 
     run_analysis._CACHE.clear()
+    run_analysis._NO_LOG.clear()
     database.reset_engine()
     database.init_db()
     yield database
     run_analysis._CACHE.clear()
+    run_analysis._NO_LOG.clear()
     database.reset_engine()
 
 
@@ -62,9 +64,8 @@ def _run(database, monkeypatch):
             s.add(t)
         s.commit()
         rid = r.id
-    days = {d: [{"t": f"{d}T{m}", "total_gross": v, "total_net": v - 20} for m, v in pts] for d, pts in CURVES.items()}
-    monkeypatch.setattr(open_pnl_log, "replay_days", lambda run_id: [{"day": d} for d in days] if run_id == rid else [])
-    monkeypatch.setattr(open_pnl_log, "replay_points", lambda run_id, day: days.get(day, []))
+    days = {d: [(m, v, v - 20) for m, v in pts] for d, pts in CURVES.items()}
+    monkeypatch.setattr(open_pnl_log, "replay_totals", lambda run_id: days if run_id == rid else {})
     return rid
 
 
@@ -191,3 +192,79 @@ def test_grid_route(db, monkeypatch):
     assert r.status_code == 200 and r.json()["baseline"]["total"] == -100
     assert client.get(f"/api/replay/runs/{rid}/square-off/grid?targets=abc").status_code == 400
     assert client.get("/api/replay/runs/99999/square-off/grid").status_code == 404
+
+
+def test_best_pairs_match_the_analysis_page_and_are_kept(db, monkeypatch):
+    import run_analysis
+    from models import ReplayRun
+
+    rid = _run(db, monkeypatch)
+    page = run_analysis.grid(rid)["best"]
+    out = run_analysis.best_pairs([rid, 999_999])
+    assert out["pending"] == [] and list(out["pairs"]) == [rid]   # an unknown run is left out
+    best = out["pairs"][rid]["best"]
+    assert best and {k: page[k] for k in best} == best
+
+    # Kept: a second ask works nothing out again; after charges is its own answer.
+    calls = []
+    real = run_analysis.grid
+    monkeypatch.setattr(run_analysis, "grid", lambda *a, **k: calls.append(a) or real(*a, **k))
+    assert run_analysis.best_pairs([rid])["pairs"][rid]["best"] == best and not calls
+    net = run_analysis.best_pairs([rid], "net")["pairs"][rid]
+    assert len(calls) == 1 and net["best"]["total"] != best["total"]
+
+    # A run that changed (carried on) is worked out again; a playing one is left out.
+    with db.session_factory()() as s:
+        s.get(ReplayRun, rid).days_done = 3
+        s.commit()
+    run_analysis.best_pairs([rid])
+    assert len(calls) == 2
+    with db.session_factory()() as s:
+        s.get(ReplayRun, rid).status = "RUNNING"
+        s.commit()
+    assert run_analysis.best_pairs([rid]) == {"basis": "gross", "pairs": {}, "pending": []}
+
+
+def test_best_pairs_stop_at_the_time_budget_and_say_what_is_left(db, monkeypatch):
+    import open_pnl_log
+    import run_analysis
+
+    first = _run(db, monkeypatch)
+    second = _run(db, monkeypatch)   # the log now belongs to the second run only
+    out = run_analysis.best_pairs([first, second], budget=0)
+    assert out["pairs"][first]["best"] is None and out["pending"] == [second]   # no minute log = no pair
+    assert run_analysis.best_pairs([first, second])["pending"] == []
+    open_pnl_log.delete_replay(second)
+    assert open_pnl_log.saved_best([second], "gross") == {}
+
+
+def test_best_pairs_route_and_the_quantities(db, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import main
+    import replay
+    from models import TradeLog
+
+    rid = _run(db, monkeypatch)
+    with db.session_factory()() as s:
+        t = s.query(TradeLog).filter(TradeLog.run_id == rid).first()
+        t.qty = 250
+        s.commit()
+    client = TestClient(main.app)
+    assert client.get(f"/api/replay/best-pairs?ids={rid}").json()["pairs"][str(rid)]["best"]
+    assert client.get("/api/replay/best-pairs?ids=abc").status_code == 400
+    replay._RUN_CACHE.clear()
+    row = next(r for r in replay.list_runs() if r["id"] == rid)
+    assert row["quantities"] == [{"qty": 10, "trades": 6}, {"qty": 250, "trades": 1}]
+
+
+def test_the_light_reader_gives_the_logs_own_figures(db):
+    import open_pnl_log
+
+    ist = open_pnl_log.IST
+    rows = [(dt.datetime(2026, 11, 17, 9, 15 + i, tzinfo=ist),
+             {"gross": 10.0 * i, "net": 10.0 * i - 3, "held": 1, "stocks": [], "closed_gross": 5.0, "closed_net": 1.0}) for i in range(5)]
+    open_pnl_log.save_replay(7, 1, rows)
+    light = open_pnl_log.replay_totals(7)
+    full = open_pnl_log.replay_points(7, "2026-11-17")
+    assert light["2026-11-17"] == [(p["t"][11:16], p["total_gross"], p["total_net"]) for p in full]

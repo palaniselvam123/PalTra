@@ -966,6 +966,11 @@ function StopTargetGrid({ runId, basis }: { runId: number; basis: "gross" | "net
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId, basis]);
+  // Opened from the Backtests list's Best stop / target cell (…#grid): show this card once its numbers are in.
+  const ready = out != null;
+  useEffect(() => {
+    if (ready && window.location.hash === "#grid") document.getElementById("grid")?.scrollIntoView({ block: "start" });
+  }, [ready]);
   const cell = (t: number, l: number) => out?.cells.find((c) => c.target === t && c.loss === l);
   const value = (c: GridCell) => (view === "total" ? c.total : view === "gain" ? c.gain : view === "worst" ? c.worst : c.green);
   const shown = out ? out.cells.map(value) : [];

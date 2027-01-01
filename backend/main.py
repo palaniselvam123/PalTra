@@ -5854,6 +5854,19 @@ async def replay_runs(limit: int = 50):
     return await asyncio.to_thread(list_runs, max(1, min(limit, 500)))
 
 
+@app.get("/api/replay/best-pairs")
+async def replay_best_pairs(ids: str = Query(..., max_length=4000), basis: Literal["gross", "net"] = "gross"):
+    """The Backtests list's "Best stop / target" column: each run's best day stop loss + target (its analysis page's
+    "Best pair"), kept once worked out. `pending` = runs still to work out: ask again. Read-only (run_analysis.py)."""
+    import run_analysis
+
+    try:
+        run_ids = [int(x) for x in ids.split(",") if x.strip()][:500]
+    except ValueError:
+        raise HTTPException(400, "ids are run numbers, separated by commas") from None
+    return await asyncio.to_thread(run_analysis.best_pairs, run_ids, basis)
+
+
 @app.get("/api/replay/runs/{run_id}")
 async def replay_run(run_id: int):
     """One run: day-wise P&L and the settings it used."""

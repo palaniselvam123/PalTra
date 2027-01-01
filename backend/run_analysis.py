@@ -10,13 +10,19 @@ from __future__ import annotations
 
 import bisect
 import datetime as dt
+import logging
+import threading
 import time
 from collections import defaultdict
+
+from sqlalchemy import func
 
 from database import session_factory
 from models import ReplayRun, TradeLog
 import all_bots_guard
 import open_pnl_log
+
+log = logging.getLogger(__name__)
 
 STOPPED_REASON = "REPLAY_STOPPED"   # rows closed by a Stop, not by the strategy (left out, like the comparison)
 CACHE_SEC = 30
@@ -25,11 +31,6 @@ _CACHE: dict[int, tuple[float, dict]] = {}
 
 def _hhmm(t: dt.datetime | None) -> str | None:
     return t.strftime("%H:%M") if t is not None else None
-
-
-def _minute(stamp: str) -> str:
-    text = str(stamp or "")
-    return text.split("T", 1)[1][:5] if "T" in text else text[:5]
 
 
 def load(run_id: int) -> dict | None:
@@ -66,10 +67,7 @@ def load(run_id: int) -> dict | None:
     ]
     curves: dict[str, list[tuple[str, float, float]]] = {}
     try:
-        for d in open_pnl_log.replay_days(run_id):
-            pts = open_pnl_log.replay_points(run_id, d["day"])
-            # The log keeps "2026-11-17T09:20"; the page and the calculator read the time of day.
-            curves[d["day"]] = [(_minute(p["t"]), float(p["total_gross"]), float(p["total_net"])) for p in pts]
+        curves = open_pnl_log.replay_totals(run_id)
     except Exception:  # noqa: BLE001 - no log = no curves; the trades still answer
         curves = {}
     data = {"run": meta, "trades": trades, "curves": curves}
@@ -572,3 +570,82 @@ def _grid_answer(base, best, safest, days, logged, highs, lows) -> list[str]:
     if days < 15:
         out.append(f"Only {days} days: run more days before trusting these numbers.")
     return out
+
+
+# ---- The best pair of every listed run (the Backtests list's "Best stop / target" column, read-only) ---------------
+
+PAIR_V = 1              # raise it when the grid's arithmetic changes, so kept answers are worked out again
+PAIR_BUDGET_SEC = 2.0   # one answer works out runs for about this long; the rest are "pending" and asked for again
+PAIR_REST_SEC = 0.02    # a breath between two runs: the bots share this process
+_PAIR_LOCK = threading.Lock()
+_NO_LOG: dict[tuple[int, str], str] = {}   # runs without a minute log (memory only: a log can be copied in later)
+
+
+def _pair_stamps(run_ids: list[int]) -> dict[int, str | None]:
+    """What each run looked like when its pair was worked out; None while it plays (the numbers still move)."""
+    with session_factory()() as db:
+        runs = db.query(ReplayRun.id, ReplayRun.status, ReplayRun.days_done, ReplayRun.created_at).filter(ReplayRun.id.in_(run_ids)).all()
+        rows = (
+            db.query(TradeLog.run_id, func.count(TradeLog.id), func.count(TradeLog.exit_time), func.max(TradeLog.id))
+            .filter(TradeLog.run_id.in_(run_ids))
+            .group_by(TradeLog.run_id)
+            .all()
+        )
+    trades = {int(r[0]): (int(r[1] or 0), int(r[2] or 0), int(r[3] or 0)) for r in rows}
+    return {
+        int(i): None if status == "RUNNING" else f"{PAIR_V}|{made}|{status}|{done}|{'|'.join(map(str, trades.get(int(i), (0, 0, 0))))}"
+        for i, status, done, made in runs
+    }
+
+
+def _pair(run_id: int, basis: str) -> dict | None:
+    out = grid(run_id, basis)
+    _CACHE.pop(run_id, None)   # a long list must not keep every run's curves in memory
+    if out is None:
+        return None
+    best = out["best"]
+    keep = ("target", "loss", "total", "gain", "holds", "target_days", "stop_days", "worst", "green", "red")
+    return {"days": out["days"], "logged_days": out["logged_days"], "as_run": out["baseline"]["total"],
+            "best": {k: best[k] for k in keep} if best and out["logged_days"] else None}
+
+
+def best_pairs(run_ids: list[int], basis: str = "gross", budget: float = PAIR_BUDGET_SEC) -> dict:
+    """Each run's best day stop loss + day target: the "Best pair" of its analysis page (`grid`), kept once worked out.
+    `pairs` = the answers there are, `pending` = runs still to work out (ask again). A playing run is left out. Blocking."""
+    k = _key(basis)
+    ids = list(dict.fromkeys(int(i) for i in run_ids))
+    stamps = {i: s for i, s in _pair_stamps(ids).items() if s} if ids else {}
+    pairs: dict[int, dict] = {}
+
+    def known() -> list[int]:
+        kept = open_pnl_log.saved_best([i for i in stamps if i not in pairs], k)
+        for i, (stamp, result) in kept.items():
+            if stamp == stamps[i]:
+                pairs[i] = result
+        for i, stamp in stamps.items():
+            if i not in pairs and _NO_LOG.get((i, k)) == stamp:
+                pairs[i] = {"days": 0, "logged_days": 0, "as_run": 0.0, "best": None}
+        return [i for i in ids if i in stamps and i not in pairs]
+
+    todo = known()
+    if todo and _PAIR_LOCK.acquire(timeout=budget):
+        try:
+            until = time.monotonic() + budget
+            for i in known():   # another page may have worked some out while this one waited
+                try:
+                    result = _pair(i, k)
+                except Exception:  # noqa: BLE001 - one odd run must not empty the whole column
+                    log.exception("could not work out run %s's best stop / target", i)
+                    result = None
+                if result is None or not result["logged_days"]:
+                    _NO_LOG[(i, k)] = stamps[i]
+                    pairs[i] = result or {"days": 0, "logged_days": 0, "as_run": 0.0, "best": None}
+                else:
+                    open_pnl_log.save_best(i, k, stamps[i], result)
+                    pairs[i] = result
+                if time.monotonic() >= until:
+                    break
+                time.sleep(PAIR_REST_SEC)
+        finally:
+            _PAIR_LOCK.release()
+    return {"basis": k, "pairs": pairs, "pending": [i for i in ids if i in stamps and i not in pairs]}

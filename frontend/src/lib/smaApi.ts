@@ -1776,6 +1776,14 @@ export type GridCell = {
   target: number; loss: number; total: number; gain: number; trades: number; green: number; red: number; worst: number;
   first_half: number; second_half: number; target_days: number; stop_days: number; holds: boolean;
 };
+/** One run's best day stop loss + target in the Backtests list (run_analysis.best_pairs: the analysis page's Best pair). */
+export type RunBestPair = {
+  days: number;
+  logged_days: number;
+  as_run: number;
+  best: Pick<GridCell, "target" | "loss" | "total" | "gain" | "holds" | "target_days" | "stop_days" | "worst" | "green" | "red"> | null;
+};
+export type RunBestPairs = { basis: "gross" | "net"; pairs: Record<string, RunBestPair>; pending: number[] };
 export type SquareOffGrid = {
   basis: "gross" | "net"; days: number; logged_days: number; targets: number[]; losses: number[]; typed: boolean;
   baseline: Omit<GridCell, "gain" | "holds">; cells: GridCell[]; best: GridCell | null; safest: GridCell | null;
@@ -3732,6 +3740,8 @@ export type ReplayRun = {
   days_total: number;
   days_done: number;
   totals: ReplayRunTotals;
+  /** The different quantities its trades were sized at, smallest first, with how many trades used each. */
+  quantities?: { qty: number; trades: number }[];
   /** Money in open trades at the run's busiest moment, and each day's own peak. */
   capital?: ReplayCapitalPeak & { days: (ReplayCapitalPeak & { date: string })[] };
   /** Played hand-offs (handoff_chain.py): closed trades per bot they were played as (Bot 2, Bot 3). */
@@ -5553,6 +5563,9 @@ export const smaApi = {
       undefined,
       60000
     ),
+  /** Each listed run's best day stop loss + target; `pending` runs are still being worked out (ask again). Read-only. */
+  replayBestPairs: (ids: number[], basis: "gross" | "net") =>
+    request<RunBestPairs>(`/api/replay/best-pairs?ids=${ids.join(",")}&basis=${basis}`, undefined, 30000, false),
   /** Star or un-star a backtest run (display only). */
   replayRunFavorite: (id: number, favorite: boolean) =>
     request<{ id: number; favorite: boolean }>(`/api/replay/runs/${id}/favorite`, { method: "PUT", body: JSON.stringify({ favorite }) }),

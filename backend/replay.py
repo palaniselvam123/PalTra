@@ -1516,6 +1516,16 @@ def _capital(trades: list[TradeLog]) -> dict:
     return {**best, "days": by_day}
 
 
+def _quantities(trades: list[TradeLog]) -> list[dict]:
+    """The different quantities the run's trades were sized at, smallest first, with how many trades used each."""
+    count: dict[int, int] = {}
+    for t in trades:
+        q = abs(int(t.qty or 0))
+        if q:
+            count[q] = count.get(q, 0) + 1
+    return [{"qty": q, "trades": n} for q, n in sorted(count.items())]
+
+
 def _fast_move_part(trades: list[TradeLog]) -> dict | None:
     """The fast-mover hand-off's part of a run (fast_bot.py): the trades cut on the source bot and the
     trades opened at once with Bot 5's settings, closed trades only. None when the run had none."""
@@ -1661,6 +1671,7 @@ def _run_dict(run: ReplayRun, trades: list[TradeLog], with_days: bool) -> dict:
         "days_done": run.days_done,
         "totals": _totals(day_rows),
         "capital": _capital(trades),
+        "quantities": _quantities(trades),
         "fast_move": _fast_move_part(trades),
         "handoffs": _handoff_part(trades),
         "fills": _fills_part(run),
