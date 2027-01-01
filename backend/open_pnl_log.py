@@ -98,6 +98,13 @@ def _connect() -> sqlite3.Connection:
             PRIMARY KEY (run_id, minute)
         );
         CREATE INDEX IF NOT EXISTS replay_pnl_bot ON replay_pnl (bot, run_id);
+        CREATE TABLE IF NOT EXISTS replay_best (
+            run_id INTEGER NOT NULL,
+            basis TEXT NOT NULL,
+            stamp TEXT NOT NULL,
+            result TEXT NOT NULL,
+            PRIMARY KEY (run_id, basis)
+        );
         """
     )
     # Files made before closed P&L was kept: add the two columns (older rows read 0 closed).
@@ -310,6 +317,7 @@ def delete_replay(run_id: int) -> None:
     try:
         with _lock, _connect() as con:
             con.execute("DELETE FROM replay_pnl WHERE run_id = ?", (int(run_id),))
+            con.execute("DELETE FROM replay_best WHERE run_id = ?", (int(run_id),))
     except Exception:  # noqa: BLE001
         log.exception("could not delete a replay's open P&L log")
 
@@ -353,6 +361,50 @@ def replay_points(run_id: int, day: str) -> list[dict]:
             (int(run_id), day),
         ).fetchall()
     return [_point(r, "REPLAY") for r in out]
+
+
+def replay_totals(run_id: int) -> dict[str, list[tuple[str, float, float]]]:
+    """Each replayed day's P&L (closed + open) per logged minute as ("HH:MM", before charges, after charges): the same
+    figures as `replay_points`, without reading every held stock, so a long run is read quickly."""
+    with _lock, _connect() as con:
+        rows = con.execute(
+            "SELECT day, minute, gross, net, closed_gross, closed_net FROM replay_pnl WHERE run_id = ? ORDER BY minute",
+            (int(run_id),),
+        ).fetchall()
+    out: dict[str, list[tuple[str, float, float]]] = {}
+    for day, minute, gross, net, cg, cn in rows:
+        out.setdefault(day, []).append(
+            (str(minute)[11:16], round(float(cg or 0.0) + float(gross or 0.0), 2), round(float(cn or 0.0) + float(net or 0.0), 2))
+        )
+    return out
+
+
+def saved_best(run_ids: list[int], basis: str) -> dict[int, tuple[str, dict]]:
+    """The kept best stop loss / target of each run (run_analysis.best_pairs): run id -> (stamp, result). Never raises."""
+    if not run_ids:
+        return {}
+    try:
+        with _lock, _connect() as con:
+            rows = con.execute(
+                f"SELECT run_id, stamp, result FROM replay_best WHERE basis = ? AND run_id IN ({','.join('?' * len(run_ids))})",
+                (basis, *map(int, run_ids)),
+            ).fetchall()
+        return {int(r["run_id"]): (r["stamp"], json.loads(r["result"])) for r in rows}
+    except Exception:  # noqa: BLE001
+        log.exception("could not read the kept best stop / target")
+        return {}
+
+
+def save_best(run_id: int, basis: str, stamp: str, result: dict) -> None:
+    """Keep a run's best stop loss / target, so the list does not work it out again. Never raises."""
+    try:
+        with _lock, _connect() as con:
+            con.execute(
+                "INSERT OR REPLACE INTO replay_best (run_id, basis, stamp, result) VALUES (?, ?, ?, ?)",
+                (int(run_id), basis, stamp, json.dumps(result, separators=(",", ":"))),
+            )
+    except Exception:  # noqa: BLE001
+        log.exception("could not keep replay %s's best stop / target", run_id)
 
 
 def stock_windows(asks: list[dict]) -> dict:

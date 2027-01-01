@@ -711,6 +711,12 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   = money blocked: a trade's value × the wallet's margin % (`tradePct`, `useMarginPct`), a day's or a run's the most at
   one moment (`run.capital`, `peakMargin`). The day table has a sortable "% of capital" column, and every book's trades one
   too (`TradeHistoryTable.PctCell`; day subtotals, phone cards, CSV; no day % when a day mixes backtest runs).
+  **Qty and best stop / target columns** (display only; owner's request; `components/Terminal/BacktestRunExtras.tsx`): the
+  runs list's Qty column lists the different quantities the run's trades used, comma-separated (`_run_dict` `quantities`,
+  `replay._quantities`), and Best stop / target each finished run's "Best pair" from its Analysis page with the P&L it
+  would have made (`run_analysis.best_pairs` → `grid`, `GET /api/replay/best-pairs?ids=&basis=`; about 2 s of work an
+  answer, the rest `pending` and asked for again). Kept in `replay_best` of the P&L log file by basis and the run's stamp
+  (status, days, trades; raise `PAIR_V` when `grid`'s arithmetic changes), dropped with `delete_run`.
   **Run analysis page** (`backend/run_analysis.py`, read-only; owner's request): each run's Analysis button (and "Open
   analysis" in its day-wise P&L) opens `/terminal/run/?id=N` (`components/Terminal/RunAnalysis.tsx`) in a new tab:
   day-wise P&L (running total line + signed bars), stock-wise P&L (each stock's running total line, best 3 + worst 3 by

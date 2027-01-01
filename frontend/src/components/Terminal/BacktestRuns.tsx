@@ -22,6 +22,7 @@ import { BacktestBasisSwitch, useBacktestBasis } from "@/components/ui/BacktestB
 import type { BacktestBasis } from "@/lib/pnlBasis";
 import { backtestBasis as backtestBasisNow, basisWords, tradesOnBasis } from "@/lib/pnlBasis";
 import { ApplyRunStrategy } from "./ApplyRunStrategy";
+import { QtyCell, BestPairCell, useBestPairs } from "./BacktestRunExtras";
 import { daySplit, pctOf, pctText, useMarginPct } from "@/lib/runMoney";
 
 // The runs list and the open run's detail are re-read this often (they were every 5 s; owner's case: replays slowed).
@@ -957,8 +958,8 @@ export function filtersShort(s: Settings): string {
 }
 
 // Column keys of the three Backtests tables; their order is dragged and kept per browser (columnOrder.tsx).
-type RunColKey = "run" | "days" | "strategy" | "trades" | "win" | "profit" | "loss" | "net" | "dd" | "actions";
-const RUN_COLS: RunColKey[] = ["run", "days", "strategy", "trades", "win", "profit", "loss", "net", "dd", "actions"];
+type RunColKey = "run" | "days" | "strategy" | "trades" | "win" | "profit" | "loss" | "net" | "dd" | "qty" | "best" | "actions";
+const RUN_COLS: RunColKey[] = ["run", "days", "strategy", "trades", "qty", "win", "profit", "loss", "net", "dd", "best", "actions"];
 type DayColKey = "date" | "trades" | "wl" | "profit" | "loss" | "gross" | "charges" | "net" | "roc" | "cumulative" | "swing" | "capital";
 const DAY_COLS: DayColKey[] = ["date", "trades", "wl", "profit", "loss", "gross", "charges", "net", "roc", "cumulative", "swing", "capital"];
 
@@ -1516,7 +1517,7 @@ export function BacktestRuns() {
     };
   }, [openId, basis]);
 
-  type RunKey = "id" | "days" | "strategy" | "trades" | "win" | "profit" | "loss" | "net" | "dd";
+  type RunKey = "id" | "days" | "strategy" | "trades" | "win" | "profit" | "loss" | "net" | "dd" | "qty" | "best";
   const shownRuns = useMemo(
     () => orderRuns(keepBest((runs ?? []).filter((run) => runMatches(run, filters, capitalOf)), filters, capitalOf), filters.order),
     // capitalOf follows the wallet's margin %.
@@ -1525,6 +1526,7 @@ export function BacktestRuns() {
   );
   const filtering = JSON.stringify(filters) !== JSON.stringify(NO_FILTERS);
   const runCols = useColumnOrder<RunColKey>("backtests.cols.runs", RUN_COLS);
+  const bestPairs = useBestPairs(shownRuns, basis, runCols.order.includes("best"));
   const { sorted: sortedRuns, sort: runSort, onSort: onRunSort } = useSort<ReplayRun, RunKey>(shownRuns, (r, k) =>
     k === "id"
       ? r.id
@@ -1544,7 +1546,11 @@ export function BacktestRuns() {
                   ? r.totals.loss
                   : k === "net"
                     ? r.totals.net
-                    : capitalOf(r)
+                    : k === "qty"
+                      ? (r.quantities?.[r.quantities.length - 1]?.qty ?? null)
+                      : k === "best"
+                        ? (bestPairs[r.id]?.best?.total ?? null)
+                        : capitalOf(r)
   );
 
   // "Select to delete": its own ticks (not the Compare ones, which stop at 8), deleted one after another.
@@ -1774,6 +1780,17 @@ export function BacktestRuns() {
                   days: <SortTh label="Days" k="days" text sort={runSort} onSort={onRunSort} drag={runCols.dragProps("days")} />,
                   strategy: <SortTh label="Strategy" k="strategy" text sort={runSort} onSort={onRunSort} drag={runCols.dragProps("strategy")} />,
                   trades: <SortTh label="Trades" k="trades" num sort={runSort} onSort={onRunSort} drag={runCols.dragProps("trades")} />,
+                  qty: (
+                    <SortTh
+                      label={<>Qty <NewTag id="bt-runs-qty" link={false} /></>}
+                      k="qty"
+                      num
+                      title="Shares per trade. Different quantities are separated by commas, smallest first (sorts by the largest)"
+                      sort={runSort}
+                      onSort={onRunSort}
+                      drag={runCols.dragProps("qty")}
+                    />
+                  ),
                   win: <SortTh label="Win %" k="win" num sort={runSort} onSort={onRunSort} drag={runCols.dragProps("win")} />,
                   profit: <SortTh label="Profit" k="profit" num sort={runSort} onSort={onRunSort} drag={runCols.dragProps("profit")} />,
                   loss: <SortTh label="Loss" k="loss" num sort={runSort} onSort={onRunSort} drag={runCols.dragProps("loss")} />,
@@ -1787,6 +1804,17 @@ export function BacktestRuns() {
                       sort={runSort}
                       onSort={onRunSort}
                       drag={runCols.dragProps("dd")}
+                    />
+                  ),
+                  best: (
+                    <SortTh
+                      label={<>Best stop / target <NewTag id="bt-runs-best-pair" link={false} /></>}
+                      k="best"
+                      num
+                      title={`The day stop loss and day target that would have made this run the most, and the run's P&L with them (${basisWords(basis)}): the Best pair on its Analysis page. Sorts by that P&L`}
+                      sort={runSort}
+                      onSort={onRunSort}
+                      drag={runCols.dragProps("best")}
                     />
                   ),
                   actions: <th {...runCols.dragProps("actions")} className={clsx("px-2 py-2", runCols.dragProps("actions").className)} />,
@@ -1891,6 +1919,8 @@ strategy: <td className="max-w-[22rem] px-2 py-2 align-top text-slate-300">
                         </div>
                       </td>,
 trades: <td className="px-2 py-2 text-right align-top font-mono text-slate-200">{t.trades}</td>,
+qty: <QtyCell run={run} />,
+best: <BestPairCell run={run} pair={bestPairs[run.id]} />,
 win: <td className="px-2 py-2 text-right align-top font-mono text-slate-200">{t.win_rate.toFixed(1)}%</td>,
 profit: <td className="px-2 py-2 text-right align-top font-mono text-emerald-300" title="Top: the winning trades added up. Below: the days that ended in profit added up.">
                         {signed(t.profit)}
@@ -1915,7 +1945,7 @@ dd: (() => {
                           </td>
                         );
                       })(),
-actions: <td className="px-2 py-2 text-right align-top">
+actions: <td className="min-w-[11rem] whitespace-normal px-2 py-2 text-right align-top [&>*]:mb-1 [&>*]:whitespace-nowrap">
                         {(run.status === "INTERRUPTED" || run.status === "STOPPED") &&
                         run.days_done < run.days_total &&
                         (!scalpPickOf(run.settings) || scalpPickOf(run.settings)?.resumable) ? (
@@ -2049,7 +2079,7 @@ actions: <td className="px-2 py-2 text-right align-top">
 </tr>
                     {on ? (
                       <tr id={`run-${run.id}-days`} className="hidden bg-white/[0.015] sm:table-row">
-                        <td colSpan={10} className="p-0 whitespace-normal">
+                        <td colSpan={runCols.order.length} className="p-0 whitespace-normal">
                           <RunDetail
                             run={detail?.id === run.id ? detail : null}
                             onOtherPrice={otherPrice(run)}
