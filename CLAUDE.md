@@ -717,6 +717,12 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   would have made (`run_analysis.best_pairs` → `grid`, `GET /api/replay/best-pairs?ids=&basis=`; about 2 s of work an
   answer, the rest `pending` and asked for again). Kept in `replay_best` of the P&L log file by basis and the run's stamp
   (status, days, trades; raise `PAIR_V` when `grid`'s arithmetic changes), dropped with `delete_run`.
+  **Profit and loss trades on the analysis page** (display only; owner's request; `components/Terminal/StockProfitLoss.tsx`,
+  anchor `#winloss`): `run_analysis._tally` gives each stock, the whole run (`totals`) and each share-price range
+  (`price_bands`, `PRICE_BANDS` ₹0 / 250 / 500 / 1,000 / 2,500 / 5,000 / 10,000, by each trade's entry price) the trades
+  that ended in profit / loss / at zero, what the winners and the losers added up to, best / worst trade and the entry
+  prices (average, low, high). The card: tiles, By stock / By share price, a chart (losers left, winners right; money or
+  number of trades), a sortable table with a total row, search, CSV.
   **Run analysis page** (`backend/run_analysis.py`, read-only; owner's request): each run's Analysis button (and "Open
   analysis" in its day-wise P&L) opens `/terminal/run/?id=N` (`components/Terminal/RunAnalysis.tsx`) in a new tab:
   day-wise P&L (running total line + signed bars), stock-wise P&L (each stock's running total line, best 3 + worst 3 by

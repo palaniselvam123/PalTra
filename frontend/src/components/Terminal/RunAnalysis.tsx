@@ -17,6 +17,8 @@ import { Bars, C, DayRanges, DivergingBars, Legend, TimeChart, money, short, tic
 import { saveFile } from "@/lib/chartTable";
 import { useArming } from "@/components/Scalp/useArming";
 import { MissedEntries } from "@/components/Terminal/MissedEntries";
+import { Card, Tile, tone } from "@/components/Terminal/runAnalysisParts";
+import { StockProfitLoss } from "@/components/Terminal/StockProfitLoss";
 import { daySplit, pctOf, pctText, useMarginPct } from "@/lib/runMoney";
 import { smaApi, type ReplayRun, type RunAnalysis as Analysis, type RunSquareOff, type SquareOffBest, type SquareOffPick, type SquareOffGrid, type GridCell } from "@/lib/smaApi";
 
@@ -30,29 +32,6 @@ const TIMES = (() => {
 const HIT_WORDS: Record<string, string> = { TARGET: "Target hit", LOSS: "Loss limit hit", NET: "Profit safety net", TIME: "Time", END: "Ran to the end", NO_LOG: "No minute log" };
 
 const day5 = (d: string) => d.slice(5);
-const tone = (v: number) => (v > 0 ? "text-profit" : v < 0 ? "text-loss" : "text-slate-300");
-
-function Card({ title, children, right, id }: { title: ReactNode; children: ReactNode; right?: ReactNode; id?: string }) {
-  return (
-    <section id={id} className="space-y-3 rounded-xl border border-border bg-surface p-3 shadow-card sm:p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-slate-100">{title}</h2>
-        {right}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-function Tile({ label, value, sub, cls }: { label: string; value: ReactNode; sub?: ReactNode; cls?: string }) {
-  return (
-    <div className="rounded-lg border border-border bg-black/10 px-3 py-2">
-      <div className="text-[11px] uppercase tracking-wider text-slate-400">{label}</div>
-      <div className={clsx("font-mono text-lg tabular-nums", cls)}>{value}</div>
-      {sub ? <div className="text-xs text-slate-400">{sub}</div> : null}
-    </div>
-  );
-}
 
 /** Vertical bars around zero: green above, red below. */
 function SignedBars({ items, height = 240 }: { items: { key: string; value: number; note?: string }[]; height?: number }) {
@@ -217,6 +196,7 @@ function Body({ data, runId }: { data: Analysis; runId: number }) {
       </div>
       <DayCharts data={data} capByDay={capByDay} />
       <StockCharts data={data} />
+      <StockProfitLoss data={data} />
       <MissedEntries runId={runId} />
       <nav aria-label="Day high, low, stop loss and target" className="flex flex-wrap gap-2 text-xs">
         <a href="#highlow" className="rounded-full border border-white/15 px-3 py-1 text-accentSky hover:bg-white/5">Day high and low</a>

@@ -1740,8 +1740,14 @@ export type RunAnalysisDay = {
   day: string; pnl: number; trades: number; wins: number; high: number | null; high_at: string | null;
   low: number | null; low_at: string | null; close: number; first: "HIGH" | "LOW" | null; logged: boolean;
 };
-export type RunAnalysisStock = {
-  symbol: string; pnl: number; trades: number; wins: number; days: number; days_up: number; days_down: number;
+/** How a group of trades ended: counts, what each side added up to, and the prices they were entered at. */
+export type TradeTally = {
+  trades: number; wins: number; losses: number; flat: number; profit: number; loss: number; pnl: number;
+  best: number | null; worst: number | null; price: number | null; price_low: number | null; price_high: number | null;
+};
+export type RunPriceBand = TradeTally & { from: number; to: number | null; stocks: number; stocks_up: number; stocks_down: number };
+export type RunAnalysisStock = TradeTally & {
+  symbol: string; days: number; days_up: number; days_down: number;
   always: "PROFIT" | "LOSS" | null; by_day: Record<string, number>;
 };
 export type RunAnalysis = {
@@ -1749,6 +1755,8 @@ export type RunAnalysis = {
   basis: "gross" | "net";
   days: RunAnalysisDay[];
   stocks: RunAnalysisStock[];
+  price_bands: RunPriceBand[];
+  totals: TradeTally;
   summary: {
     days: number; logged_days: number; green: number; red: number; total: number; trades: number;
     best_day: string | null; worst_day: string | null; avg_high: number | null; avg_low: number | null;

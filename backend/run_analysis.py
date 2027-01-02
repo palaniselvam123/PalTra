@@ -56,6 +56,7 @@ def load(run_id: int) -> dict | None:
             "symbol": r.symbol,
             "side": r.direction,
             "qty": r.qty,
+            "price": round(float(r.entry_price or 0.0), 2),
             "entry_at": _hhmm(r.entry_time),
             "exit_at": _hhmm(r.exit_time),
             "exit_reason": r.exit_reason,
@@ -105,16 +106,51 @@ def _days(data: dict, basis: str) -> list[dict]:
     return out
 
 
+PRICE_BANDS = (0, 250, 500, 1_000, 2_500, 5_000, 10_000)   # ₹, each range from its number up to the next
+
+
+def _tally(trades: list[dict], k: str) -> dict:
+    """How many of these trades ended in profit / in loss / at zero, what each side adds up to, and the prices they
+    were entered at."""
+    won = [t[k] for t in trades if t[k] > 0]
+    lost = [t[k] for t in trades if t[k] < 0]
+    prices = [t["price"] for t in trades if t.get("price")]
+    return {
+        "trades": len(trades), "wins": len(won), "losses": len(lost), "flat": len(trades) - len(won) - len(lost),
+        "profit": round(sum(won), 2), "loss": round(sum(lost), 2), "pnl": round(sum(won) + sum(lost), 2),
+        "best": round(max(won), 2) if won else None, "worst": round(min(lost), 2) if lost else None,
+        "price": round(sum(prices) / len(prices), 2) if prices else None,
+        "price_low": min(prices) if prices else None, "price_high": max(prices) if prices else None,
+    }
+
+
+def _price_bands(data: dict, basis: str) -> list[dict]:
+    """The same counts per share-price range, by the price each trade was entered at (ranges without a trade are left
+    out). `stocks_up` / `stocks_down`: the stocks whose trades in that range added up to a profit / a loss."""
+    k = _key(basis)
+    groups: dict[int, list[dict]] = defaultdict(list)
+    for t in data["trades"]:
+        if t.get("price"):
+            groups[bisect.bisect_right(PRICE_BANDS, t["price"]) - 1].append(t)
+    out = []
+    for i, ts in sorted(groups.items()):
+        per: dict[str, float] = defaultdict(float)
+        for t in ts:
+            per[t["symbol"]] += t[k]
+        out.append({"from": PRICE_BANDS[i], "to": PRICE_BANDS[i + 1] if i + 1 < len(PRICE_BANDS) else None,
+                    "stocks": len(per), "stocks_up": sum(1 for v in per.values() if round(v, 2) > 0),
+                    "stocks_down": sum(1 for v in per.values() if round(v, 2) < 0), **_tally(ts, k)})
+    return out
+
+
 def _stocks(data: dict, basis: str) -> list[dict]:
     """Each stock: P&L, trades, and per day (days in profit / loss; every day a loss or every day a profit)."""
     k = _key(basis)
     per: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
-    count: dict[str, int] = defaultdict(int)
-    wins: dict[str, int] = defaultdict(int)
+    own: dict[str, list[dict]] = defaultdict(list)
     for t in data["trades"]:
         per[t["symbol"]][t["day"]] += t[k]
-        count[t["symbol"]] += 1
-        wins[t["symbol"]] += t[k] > 0
+        own[t["symbol"]].append(t)
     out = []
     for sym, days in per.items():
         vals = list(days.values())
@@ -122,9 +158,7 @@ def _stocks(data: dict, basis: str) -> list[dict]:
         down = sum(1 for v in vals if v < 0)
         out.append({
             "symbol": sym,
-            "pnl": round(sum(vals), 2),
-            "trades": count[sym],
-            "wins": wins[sym],
+            **_tally(own[sym], k),
             "days": len(vals),
             "days_up": up,
             "days_down": down,
@@ -170,6 +204,7 @@ def analyze(run_id: int, basis: str = "gross") -> dict | None:
         return None
     days = _days(data, basis)
     return {"run": data["run"], "basis": _key(basis), "days": days, "stocks": _stocks(data, basis),
+            "price_bands": _price_bands(data, basis), "totals": _tally(data["trades"], k=_key(basis)),
             "summary": _summary(days)}
 
 

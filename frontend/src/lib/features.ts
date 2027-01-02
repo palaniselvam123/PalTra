@@ -48,6 +48,8 @@ const TERM = "/terminal/";
 const S = (anchor: string) => `/settings/#${anchor}`;
 
 export const FEATURES: Feature[] = [
+  { id: "bt-analysis-winloss", area: "terminal", added: "2027-01-02", pr: 753, href: TERM, where: "Terminal → Blotter → Backtests → a run's Analysis button → Profit and loss trades, stock by stock", title: "Run analysis: how many trades won and lost, per stock and per share price",
+    purpose: "For each stock: its price, how many trades ended in profit and in loss, how much the winners made, how much the losers lost and the total, as a chart and as a table you can sort and download. Switch to By share price to see the same for cheap and costly stocks (for example ₹500 to ₹1,000), so you can tell which price range your strategy does best on." },
   { id: "set-stock-qty", area: "settings", added: "2027-01-02", pr: 752, href: S("sma-stock-qty"), where: "Settings → Strategy → 6. Size, daily limits and times → Own quantity for some stocks", title: "Your own quantity for each stock, in one list",
     purpose: "Type a stock and its quantity, as many stocks as you like, and save them together: for example BOSCHLTD 500 and MRF 2, while every other stock uses the bot's usual quantity. You can paste a list, or bring in the stocks armed on the bot, and it shows roughly how much money one trade of each is. It works for stocks that are not armed yet, and each bot has its own list. The quantity is used for new trades in practice, LIVE and backtests; an open trade is never changed." },
   { id: "bt-runs-best-pair", area: "terminal", added: "2027-01-01", pr: 751, href: TERM, where: "Terminal → Blotter → Backtests → Best stop / target column", title: "Backtests list: each run's best day stop loss and target",
