@@ -19,7 +19,7 @@ export function useBestPairs(runs: ReplayRun[], basis: "gross" | "net", on: bool
   const known = useRef(got);
   known.current = got;
   const keyOf = (run: ReplayRun) => `${basis}|${run.id}|${stampOf(run)}`;
-  const asked = on ? runs.filter((r) => r.id > 0 && r.status !== "RUNNING" && r.totals.trades > 0) : [];
+  const asked = on ? runs.filter((r) => r.status !== "RUNNING" && r.totals.trades > 0) : [];
   const list = asked.map((r) => `${r.id}=${keyOf(r)}`).join(",");
 
   useEffect(() => {
@@ -84,11 +84,11 @@ export function BestPairCell({ run, pair }: { run: ReplayRun; pair: RunBestPair 
       {text}
     </td>
   );
-  if (run.status === "RUNNING") return empty("—", "Worked out once the run has finished");
+  if (run.status === "RUNNING") return empty("—", run.id < 0 ? "Worked out after the market closes" : "Worked out once the run has finished");
   if (!run.totals.trades) return empty("—", "No trades");
   if (!pair) return empty("…", "Working it out");
   const best = pair.best;
-  if (!best) return empty("—", "This run has no minute-by-minute P&L log, so a stop loss and target cannot be tried on it");
+  if (!best) return empty("—", run.id < 0 ? "These days have no minute-by-minute P&L log (it is kept for 90 days), so a stop loss and target cannot be tried on them" : "This run has no minute-by-minute P&L log, so a stop loss and target cannot be tried on it");
   const helps = best.gain > 0;
   const few = pair.days < 15;
   const note = !helps ? null : few ? `only ${pair.days} day${pair.days === 1 ? "" : "s"}` : !best.holds ? "helped in one half only" : null;
@@ -96,12 +96,12 @@ export function BestPairCell({ run, pair }: { run: ReplayRun; pair: RunBestPair 
     ? `Day stop loss ${best.loss ? rs(best.loss) : "none"}, day target ${best.target ? rs(best.target) : "none"}: ${signedRs(best.total)} instead of ${signedRs(pair.as_run)}.\n` +
       `Target reached on ${best.target_days} of ${pair.days} days, stop on ${best.stop_days}. Worst day ${signedRs(best.worst)}.\n` +
       (few
-        ? "Too few days to trust: run more days first."
+        ? "Too few days to trust: look at more days first."
         : best.holds
-          ? "It helped in both halves of the run."
-          : "It helped in only one half of the run, so it may be luck.") +
+          ? "It helped in both halves of the days."
+          : "It helped in only one half of the days, so it may be luck.") +
       "\nFound on the same days it is measured on: an estimate, not a promise. Click for the full table."
-    : `No day stop loss or target tried did better than leaving the run alone (${signedRs(pair.as_run)}).`;
+    : `No day stop loss or target tried did better than leaving it alone (${signedRs(pair.as_run)}).`;
   return (
     <td className={cls}>
       <a

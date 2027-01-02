@@ -117,6 +117,56 @@ def all_runs() -> list[dict]:
         return [_run_row(r, backtest_compare._settings(r.settings)) for r in runs]
 
 
+def live_runs(book: str) -> list[dict]:
+    """The bots' own trades (NSE live, practice, research) as one "run" per bot, so the page ranks the stocks they really
+    traded (owner's request: the backtest tools for NSE live too). Ids -1..-5 (-6 = the research desk)."""
+    from sqlalchemy import func
+
+    import live_book
+    from database import session_factory
+    from models import TradeLog
+
+    book = str(book).upper()
+    if book not in live_book.BOOK_CODE:
+        raise ValueError("book must be LIVE, PAPER or RESEARCH")
+    with session_factory()() as db:
+        found = (
+            db.query(TradeLog.bot, TradeLog.date)
+            .filter(TradeLog.mode == book, TradeLog.run_id.is_(None), TradeLog.exit_price.isnot(None))
+            .group_by(TradeLog.bot, TradeLog.date).order_by(func.min(TradeLog.date)).all()
+        )
+    days: dict[int, set[str]] = {}
+    for bot, day in found:
+        days.setdefault(6 if book == "RESEARCH" else int(bot or 1), set()).add(day)
+    out = []
+    for bot, got in sorted(days.items()):
+        name = live_book.BOOK_WORD[book] if book == "RESEARCH" else f"Bot {bot} {live_book.BOOK_WORD[book]}"
+        ordered = sorted(d for d in got if d)
+        out.append({"id": -bot, "status": "LIVE_BOOK", "start_date": ordered[0], "end_date": ordered[-1], "created_at": None,
+                    "days": ordered, "days_done": len(ordered), "bot": bot, "source": run_source.describe({"book": book}),
+                    "favorite": False, "note": "", "strategy": f"{book}-{bot}", "strategy_label": name})
+    return out
+
+
+def load_live_trades(book: str, runs: list[dict]) -> list[dict]:
+    """Closed trades of the picked bots' own book, in `load_trades`' shape. Blocking DB read."""
+    if not runs:
+        return []
+    from database import session_factory
+    from models import TradeLog
+
+    picked = {r["bot"] for r in runs}
+    with session_factory()() as db:
+        rows = db.query(TradeLog).filter(TradeLog.mode == str(book).upper(), TradeLog.run_id.is_(None),
+                                         TradeLog.exit_price.isnot(None)).all()
+        out = []
+        for t in rows:
+            bot = 6 if str(book).upper() == "RESEARCH" else int(t.bot or 1)
+            if bot in picked:
+                out.append(_trade_row(t, -bot))
+        return out
+
+
 def options(runs: list[dict]) -> dict:
     """The filter choices: strategies (with their runs and days), bots, sources, the dates covered."""
     strategies: dict[str, dict] = {}
@@ -190,13 +240,13 @@ def load_trades(run_ids: list[int]) -> list[dict]:
 
     with session_factory()() as db:
         rows = db.query(TradeLog).filter(TradeLog.run_id.in_(run_ids), TradeLog.exit_price.isnot(None)).all()
-        return [
-            {"run_id": int(t.run_id), "symbol": (t.symbol or "").upper(), "date": t.date,
-             "gross": float(t.gross_pnl or 0.0),
-             "net": float(t.net_pnl if t.net_pnl is not None else (t.gross_pnl or 0.0)),
-             "entry_price": t.entry_price, "qty": t.qty, "exit_reason": t.exit_reason or ""}
-            for t in rows
-        ]
+        return [_trade_row(t, int(t.run_id)) for t in rows]
+
+
+def _trade_row(t, run_id: int) -> dict:
+    return {"run_id": run_id, "symbol": (t.symbol or "").upper(), "date": t.date, "gross": float(t.gross_pnl or 0.0),
+            "net": float(t.net_pnl if t.net_pnl is not None else (t.gross_pnl or 0.0)),
+            "entry_price": t.entry_price, "qty": t.qty, "exit_reason": t.exit_reason or ""}
 
 
 def _red_streak(days: dict[str, float]) -> int:
@@ -228,7 +278,7 @@ def analyze(runs: list[dict], trades: list[dict], *, start: str | None = None, e
     newest: dict[tuple, int] = {}
     for t in kept:
         k = (t["strategy"], t["symbol"], t["date"])
-        newest[k] = max(newest.get(k, 0), t["run_id"])
+        newest[k] = max(newest.get(k, t["run_id"]), t["run_id"])
     by_stock: dict[str, list[dict]] = {}
     for t in kept:
         if t["run_id"] == newest[(t["strategy"], t["symbol"], t["date"])]:
@@ -289,22 +339,25 @@ def _money(v: float) -> str:
 
 
 def _summary(rows: list[dict], runs: list[dict]) -> dict:
+    live = bool(runs) and runs[0]["id"] < 0
+    what = "bot(s)" if live else "backtest(s)"
     counts = {v: sum(1 for r in rows if r["verdict"] == v) for v in stock_rank.VERDICTS}
     steady = [r for r in rows if r["steady"]]
     lines = []
     if not runs:
-        lines.append("No backtest matches these filters.")
+        lines.append("No backtest (or live trade) matches these filters.")
     elif not rows:
-        lines.append("The picked backtests have no closed trades inside these dates.")
+        lines.append(f"The picked {what} have no closed trades inside these dates.")
     else:
         days = {d for r in rows for d, _ in r["daily"]}
         lines.append(
-            f"{len(rows)} stocks over {len(runs)} backtest(s) and {len(days)} trading day(s): {counts['STRONG']} strong, "
+            f"{len(rows)} stocks over {len(runs)} {what} and {len(days)} trading day(s): {counts['STRONG']} strong, "
             f"{counts['GOOD']} good, {counts['WEAK']} weak, {counts['AVOID']} lost money, {counts['FEW']} with too few trades."
         )
         if steady:
             names = ", ".join(r["symbol"] for r in steady[:8]) + (f" and {len(steady) - 8} more" if len(steady) > 8 else "")
-            lines.append(f"Made money in every backtest that traded them ({STEADY_MIN_RUNS}+ runs): {names}.")
+            lines.append(f"Made money on every bot that traded them: {names}." if live else
+                         f"Made money in every backtest that traded them ({STEADY_MIN_RUNS}+ runs): {names}.")
         keep = [r for r in rows if r["verdict"] in ("STRONG", "GOOD")]
         if keep:
             lines.append(

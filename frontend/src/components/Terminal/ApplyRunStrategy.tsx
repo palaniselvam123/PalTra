@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { smaApi, type BotSummary } from "@/lib/smaApi";
 import { NewTag } from "@/components/ui/NewTag";
+import { isLiveBook, runWords } from "@/lib/liveBook";
 
 type Target = "1" | "2" | "3" | "4" | "5" | "research";
 const TARGETS: Target[] = ["1", "2", "3", "4", "5", "research"];
@@ -23,9 +24,9 @@ export function ApplyRunStrategy({ runId, runBot, hasBot5 = false }: { runId: nu
   const [to, setTo] = useState<Target>(runBot && runBot >= 1 && runBot <= 5 ? (String(runBot) as Target) : "1");
   // Which settings of the run: the replayed bot's strategy, or the Bot 5 settings its fast-mover hand-off played with.
   const [source, setSource] = useState<"run" | "bot5">("run");
-  const from = source === "bot5" ? `run #${runId}'s Bot 5 settings` : `run #${runId}'s strategy`;
+  const from = source === "bot5" ? `run #${runId}'s Bot 5 settings` : isLiveBook(runId) ? `the strategy of ${runWords(runId)}` : `run #${runId}'s strategy`;
   const [reset, setReset] = useState(false);
-  const [withStocks, setWithStocks] = useState(true);
+  const [withStocks, setWithStocks] = useState(!isLiveBook(runId)); // real days only know the stocks they traded
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 

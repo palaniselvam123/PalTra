@@ -19,6 +19,7 @@ import { useArming } from "@/components/Scalp/useArming";
 import { MissedEntries } from "@/components/Terminal/MissedEntries";
 import { Card, Tile, tone } from "@/components/Terminal/runAnalysisParts";
 import { StockProfitLoss } from "@/components/Terminal/StockProfitLoss";
+import { decodeLiveBook, isLiveBook, isSavedRun, runName } from "@/lib/liveBook";
 import { daySplit, pctOf, pctText, useMarginPct } from "@/lib/runMoney";
 import { smaApi, type ReplayRun, type RunAnalysis as Analysis, type RunSquareOff, type SquareOffBest, type SquareOffPick, type SquareOffGrid, type GridCell } from "@/lib/smaApi";
 
@@ -100,8 +101,9 @@ export function RunAnalysis() {
 
   useEffect(() => {
     const id = Number(new URLSearchParams(window.location.search).get("id"));
-    setRunId(Number.isFinite(id) && id > 0 ? id : null);
-    if (!(id > 0)) setError("No run picked. Open this page from a run in the Backtests tab.");
+    const ok = Number.isInteger(id) && isSavedRun(id);
+    setRunId(ok ? id : null);
+    if (!ok) setError("No run picked. Open this page from a run in the Backtests tab, or a day in the Live results tab.");
   }, []);
 
   useEffect(() => {
@@ -122,7 +124,7 @@ export function RunAnalysis() {
   }, [runId, basis]);
 
   useEffect(() => {
-    if (runId) document.title = `Run #${runId} analysis · PalTra`;
+    if (runId) document.title = `${isLiveBook(runId) ? runName(runId) : `Run #${runId}`} analysis · PalTra`;
   }, [runId]);
 
   return (
@@ -133,13 +135,14 @@ export function RunAnalysis() {
             <ArrowLeft className="h-3.5 w-3.5" /> Back to the terminal
           </Link>
           <h1 className="mt-1 flex items-center gap-2 text-lg font-semibold text-slate-100">
-            Run #{runId ?? "…"} · analysis <NewTag id="bt-run-analysis" />
+            {runId && isLiveBook(runId) ? runName(runId) : `Run #${runId ?? "…"}`} · analysis <NewTag id={runId && isLiveBook(runId) ? "live-results" : "bt-run-analysis"} />
           </h1>
           {data ? (
             <p className="text-xs text-slate-400">
               {data.run.start_date}
-              {data.run.end_date !== data.run.start_date ? ` → ${data.run.end_date}` : ""} · {data.run.status.toLowerCase()} · practice money,
-              read-only
+              {data.run.end_date !== data.run.start_date ? ` → ${data.run.end_date}` : ""} · {isLiveBook(data.run.id)
+                ? `${data.run.status === "RUNNING" ? "still trading, " : ""}${decodeLiveBook(data.run.id)?.book === "LIVE" ? "real trades" : "practice trades"}, read-only`
+                : `${data.run.status.toLowerCase()} · practice money, read-only`}
             </p>
           ) : null}
         </div>

@@ -11,6 +11,7 @@ import { Download, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { NewTag } from "@/components/ui/NewTag";
 import { BestSettings } from "@/components/Terminal/BestSettings";
+import { isAllBots } from "@/lib/liveBook";
 import { Bars, C } from "@/components/PnlDashboard/charts";
 import { saveFile } from "@/lib/chartTable";
 import { entryReasonShort } from "@/lib/entryReason";
@@ -554,7 +555,7 @@ export function MissedEntries({ runId }: { runId: number }) {
     );
   return (
     <>
-      <BestSettings runId={runId} />
+      {isAllBots(runId) ? null : <BestSettings runId={runId} />}
       <MissedView data={data} title={title} csvName={`run-${runId}-missed-entries.csv`} />
     </>
   );

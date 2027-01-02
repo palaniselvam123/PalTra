@@ -231,6 +231,7 @@ from strategy_engine import (
     pack_strategies,
     stock_settings,
     MAX_TRADE_SYMBOLS,
+    SNAPSHOT_FIELDS,
     ForceRefused,
     StrategyEngine,
     attach_market_prices,
@@ -4890,7 +4891,7 @@ async def _queue_start(body: dict, kind: str = "AUTOARM") -> None:
 
 
 #: Backtest starts the "bot is busy" prompt may queue (path → its body model); tune-backtest carries the run id.
-_TUNE_PATH = re.compile(r"^/api/replay/runs/(\d+)/tune-backtest$")
+_TUNE_PATH = re.compile(r"^/api/replay/runs/(-?\d+)/tune-backtest$")
 
 
 def _queue_route_model(path: str):
@@ -5850,11 +5851,15 @@ async def replay_compare(runs: str, base: int | None = None, basis: Literal["gro
         raise HTTPException(400, str(exc)) from exc
 
 
+def _leader_runs(book: str | None) -> list[dict]:
+    return stock_leaders.live_runs(book) if book else stock_leaders.all_runs()
+
+
 @app.get("/api/replay/stock-leaders/options")
-async def replay_stock_leaders_options():
+async def replay_stock_leaders_options(book: Literal["LIVE", "PAPER", "RESEARCH"] | None = None):
     """Best stocks across backtests (stock_leaders.py): the filter choices (strategies, bots, sources, dates) and every
-    run, light. Read-only."""
-    runs = await asyncio.to_thread(stock_leaders.all_runs)
+    run, light. `book` = the bots' own trades of that book instead of backtests. Read-only."""
+    runs = await asyncio.to_thread(_leader_runs, book)
     return {**stock_leaders.options(runs), "runs": runs}
 
 
@@ -5862,8 +5867,9 @@ async def replay_stock_leaders_options():
 async def replay_stock_leaders(
     start: str | None = None, end: str | None = None, bots: str = "", strategies: str = "", sources: str = "",
     runs: str = "", starred: bool = False, basis: Literal["gross", "net"] = "gross", min_days: int = Query(0, ge=0, le=60),
+    book: Literal["LIVE", "PAPER", "RESEARCH"] | None = None,
 ):
-    """Best stocks across backtests: every saved backtest the filters keep, one row per stock (days, green days, P&L,
+    """Best stocks across backtests (or, with `book`, the bots' own trades): every saved backtest the filters keep, one row per stock (days, green days, P&L,
     in how many runs / strategies it made money, its day-by-day P&L, a verdict), best first. Read-only, no order."""
     try:
         first, last = stock_leaders.check_date(start), stock_leaders.check_date(end)
@@ -5871,12 +5877,13 @@ async def replay_stock_leaders(
         raise HTTPException(400, "Dates must be YYYY-MM-DD.") from exc
     if first and last and last < first:
         raise HTTPException(400, "The end date is before the start date.")
-    every = await asyncio.to_thread(stock_leaders.all_runs)
+    every = await asyncio.to_thread(_leader_runs, book)
     picked = stock_leaders.pick_runs(
         every, start=first, end=last, bots=stock_leaders.parse_list(bots, int), strategies=stock_leaders.parse_list(strategies),
         sources=stock_leaders.parse_list(sources), run_ids=stock_leaders.parse_list(runs, int), starred=starred,
     )
-    trades = await asyncio.to_thread(stock_leaders.load_trades, [r["id"] for r in picked])
+    trades = (await asyncio.to_thread(stock_leaders.load_live_trades, book, picked) if book
+              else await asyncio.to_thread(stock_leaders.load_trades, [r["id"] for r in picked]))
     result = await asyncio.to_thread(stock_leaders.analyze, picked, trades, start=first, end=last, basis=basis, min_days=min_days)
     return {**result, "runs": [r["id"] for r in picked]}
 
@@ -5912,6 +5919,21 @@ async def replay_compare_live_days(bot: int = Query(1, ge=1, le=5), book: Litera
     page takes for it (live_book.py: negative), so a real day can be compared with a backtest of it. Read-only."""
     try:
         return await asyncio.to_thread(live_book.days_with_trades, bot, book, limit)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/replay/live-results")
+async def replay_live_results(
+    bot: int = Query(1, ge=0, le=5), book: Literal["LIVE", "PAPER", "RESEARCH"] = "LIVE",
+    by: Literal["day", "week", "month", "range"] = "day",
+    start: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"), end: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    limit: int = Query(30, ge=1, le=90),
+):
+    """The blotter's Live results tab (live_book.listing): a bot's real days (0 = all bots) per day, week, month or the
+    picked dates, each row shaped like a backtest run with a negative id every run page takes. Read-only."""
+    try:
+        return await asyncio.to_thread(live_book.listing, bot, book, by, start, end, limit)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -5962,14 +5984,13 @@ async def replay_run_skips(run_id: int):
     stock, day and half hour, and what the price did afterwards. Read-only; nothing is replayed or ordered."""
 
     def read() -> dict | None:
-        from models import ReplayRun, TradeLog
+        from models import TradeLog
 
         with session_factory()() as db:
-            run = db.get(ReplayRun, run_id)
-            if run is None:
+            if live_book.find(db, run_id) is None:
                 return None
-            trades = db.query(TradeLog).filter(TradeLog.run_id == run_id).count()
-        return {"run_id": run_id, **skip_log.analyze(skip_log.for_run(run_id), trades)}
+            trades = db.query(TradeLog).filter(*live_book.trade_filter(run_id)).count()
+        return {"run_id": run_id, **skip_log.analyze(_missed_of(run_id), trades)}
 
     out = await asyncio.to_thread(read)
     if out is None:
@@ -5977,19 +5998,32 @@ async def replay_run_skips(run_id: int):
     return out
 
 
+def _missed_of(run_id: int) -> list[dict]:
+    """A run's missed entries; for a bot's real days (a negative id, live_book.py) what the live desks kept, with
+    today's so far."""
+    if not live_book.is_live(run_id):
+        return skip_log.for_run(run_id)
+    _save_live_skips()
+    return live_book.skips(run_id)
+
+
 def _run_and_trades(run_id: int):
-    from models import ReplayRun, TradeLog
+    from models import TradeLog
     from replay import _run_settings
 
     with session_factory()() as db:
-        run = db.get(ReplayRun, run_id)
+        run = live_book.find(db, run_id)
         if run is None:
             return None, None, None
-        rows = db.query(TradeLog.gross_pnl, TradeLog.net_pnl, TradeLog.exit_reason).filter(TradeLog.run_id == run_id).all()
+        rows = db.query(TradeLog.gross_pnl, TradeLog.net_pnl, TradeLog.exit_reason).filter(
+            *live_book.trade_filter(run_id), TradeLog.exit_price.isnot(None)).all()
         pnl = {"gross": sum(float(r[0] or 0) for r in rows if r[2] != "REPLAY_STOPPED"),
                "net": sum(float(r[1] or 0) for r in rows if r[2] != "REPLAY_STOPPED"),
                "trades": sum(1 for r in rows if r[2] != "REPLAY_STOPPED")}
-        return run, _run_settings(run), pnl
+        settings = _run_settings(run)
+        if live_book.is_live(run_id):
+            settings = {**settings, **live_book.played_settings(db, run_id, STOCK_FIELDS)}
+        return run, settings, pnl
 
 
 def _run_trade_spans(run_id: int) -> list[dict]:
@@ -6005,7 +6039,7 @@ def _run_trade_spans(run_id: int) -> list[dict]:
     out = []
     with session_factory()() as db:
         q = db.query(TradeLog.id, TradeLog.symbol, TradeLog.entry_time, TradeLog.exit_time, TradeLog.gross_pnl,
-                     TradeLog.net_pnl, TradeLog.exit_reason).filter(TradeLog.run_id == run_id)
+                     TradeLog.net_pnl, TradeLog.exit_reason).filter(*live_book.trade_filter(run_id))
         for tid, symbol, entry, exit_, gross, net, why in q.all():
             if why == "REPLAY_STOPPED" or entry is None:
                 continue
@@ -6026,7 +6060,7 @@ async def replay_run_skips_tune(run_id: int):
         run, settings, pnl = _run_and_trades(run_id)
         if run is None:
             return None
-        rows = skip_log.analyze(skip_log.for_run(run_id), pnl["trades"])["rows"]
+        rows = skip_log.analyze(_missed_of(run_id), pnl["trades"])["rows"]
         miss_follow.follow_all(rows, settings)  # the run's stop / target / square-off on cached candles; no download
         return {"run_id": run_id, **miss_tune.tune(rows, settings, pnl, _run_trade_spans(run_id))}
 
@@ -6039,6 +6073,9 @@ async def replay_run_skips_tune(run_id: int):
 class TuneBacktest(BaseModel):
     changes: dict
     speed: int = 300
+    #: A bot's real days (a negative run id): whose replay player plays them, 1-4 and in PAPER. Blank = its own, else
+    #: the first free one.
+    bot: int | None = Field(default=None, ge=1, le=4)
 
 
 #: The fields "Backtest these settings" may change, and their types (miss_tune.KNOBS plus the RSI range).
@@ -6047,6 +6084,95 @@ _TUNE_FIELDS: dict[str, type] = {
     **{k.level: float for k in miss_tune.KNOBS if k.level},
     **{f"rsi_{s}_{e}": float for s in ("long", "short") for e in ("min", "max")},
 }
+
+
+def _live_days_player(book: dict, want: int | None) -> tuple[int, ReplaySession]:
+    """The replay player for a bot's real days. The days carry their own settings, so any PAPER bot's player can play
+    them: a LIVE bot itself is never replayed."""
+
+    def mode(n: int) -> str:
+        eng = engine if n == 1 else bot_engines.get(n)
+        return "" if eng is None else (eng.load_config().trading_mode or "PAPER").upper()
+
+    def busy(n: int) -> bool:
+        return _replay_for(n).status in ("LOADING", "PLAYING", "PAUSED")
+
+    if want is not None:
+        if mode(want) != "PAPER":
+            raise HTTPException(409, f"Bot {want} trades LIVE, so its replay player cannot be used. Pick a bot in PAPER.")
+        if busy(want):
+            raise HTTPException(409, f"Bot {want} is already playing a backtest: stop it first, or pick another bot.")
+        return want, _replay_for(want)
+    order = [n for n in (book["bot"], 1, 2, 3, 4) if 1 <= n <= 4]
+    free = [n for n in order if mode(n) == "PAPER"]
+    if not free:
+        raise HTTPException(409, "Bots 1-4 are all LIVE: a backtest needs one bot in PAPER to play on.")
+    for n in free:
+        if not busy(n):
+            return n, _replay_for(n)
+    raise HTTPException(409, "Every PAPER bot is already playing a backtest: stop one first.")
+
+
+async def _replay_live_days(run_id: int, changes: dict, speed: int, want: int | None) -> dict:
+    """Backtest a bot's real days (live_book.py) with the settings its trades were entered with, plus any changes: the
+    stocks armed on that bot then, each while it was armed, at the quantities it traded. Nothing of the bot is read for
+    the play or changed; practice money, never an order."""
+    try:
+        book = live_book.decode(run_id)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    if book["book"] != "RESEARCH" and not book["bot"]:
+        raise HTTPException(400, "Pick one bot: all bots together did not trade one set of settings.")
+    run, played, _pnl = await asyncio.to_thread(_run_and_trades, run_id)
+    traded = [x for x in (run.symbols or "").split(",") if x] if run else []
+    if not run or not run.days_total:
+        raise HTTPException(400, "That bot closed no trade on those days.")
+    strategy = {k: v for k, v in played.items() if k in SNAPSHOT_FIELDS}
+    if len(strategy) < 5:
+        raise HTTPException(400, "Those trades were saved before the app kept each trade's settings, so they cannot be played again.")
+    days = [d for d in run.days.split(",") if d]
+    try:
+        day, end_day = parse_replay_range(days[0], days[-1], allow_today=_replay_today_ok())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    bot, session = _live_days_player(book, want)
+    desk = live_book.desks(run_id)[0]
+    sources: dict[str, str] = {}
+    armed: list[str] = []
+    cid = arm_log.config_id_of(desk)
+
+    def arms() -> None:
+        at = day
+        while at <= end_day:
+            armed.extend(s for s in arm_log.windows(cid, at) if s not in armed)
+            sources.update({r["symbol"]: r["source"] for r in arm_log.rows(cid, at) if r.get("source")})
+            at += dt.timedelta(days=1)
+
+    await asyncio.to_thread(arms)
+    if not armed:
+        raise HTTPException(400, "The arm log has no stock armed on that bot on those days, so they cannot be played again.")
+    own_bot = _desk_engine(desk)
+    first = [s for s in traded if s in armed]
+    symbols = [*first, *(s for s in armed if s not in first)][:MAX_TRADE_SYMBOLS]
+    if not engine.broker.token:
+        engine.broker.adopt_saved_session()
+    if not engine.broker.token:
+        raise HTTPException(400, "Replay needs Groww candles. Log in to Groww on the desk Settings page first.")
+    name = live_book.label(run_id)
+    settings = miss_tune.tuned_settings({**strategy_defaults(), **strategy, "stock_settings": played.get("stock_settings") or {}}, changes, run_id)
+    settings.pop("from_run", None)
+    fills = await asyncio.to_thread(fill_model.snapshot, symbols)
+    label = f"{live_book.BOOK_WORD['RESEARCH'].capitalize() if desk == 'research' else 'Bot ' + desk} real days"
+    lines = ", ".join(f"{k} → {v}" for k, v in changes.items())
+    settings.update({
+        "bot": bot, "bot_name": label, "origin": "live_days", "as_armed": True, "armed_of": desk,
+        "trade_sources": json.dumps(sources), "price_basis": split_adjust.CURRENT,
+        "run_note": f"{name} played again" + (f" with {lines}" if lines else " with the settings it traded then"),
+        **day_cap_part(own_bot.load_config(), True), **({"fill_model": fills} if fills else {}),
+    })
+    await session.begin(_history_broker(), symbols, day, parse_start("09:15"), speed, end_day=end_day,
+                        settings=settings, bot=bot, bot_name=label)
+    return {**session.info(), "bot": bot}
 
 
 @app.post("/api/replay/runs/{run_id}/tune-backtest")
@@ -6074,10 +6200,12 @@ async def replay_run_tune_backtest(run_id: int, body: TuneBacktest):
             if not 0 <= number <= 100:
                 raise HTTPException(400, f"{name} must be between 0 and 100.")
             changes[name] = number
-    if not changes:
-        raise HTTPException(400, "No change to test.")
     if body.speed not in SPEEDS:
         raise HTTPException(400, f"Speed must be one of {', '.join(str(s) for s in SPEEDS)}.")
+    if live_book.is_live(run_id):
+        return await _replay_live_days(run_id, changes, body.speed, body.bot)
+    if not changes:
+        raise HTTPException(400, "No change to test.")
     run, saved, _pnl = await asyncio.to_thread(_run_and_trades, run_id)
     if run is None:
         raise HTTPException(404, "No such replay run")
@@ -6390,12 +6518,11 @@ async def replay_run_trend_reads(run_id: int, symbol: str = "", day: str = "", w
     (trend_log.py). A run saved before readings were kept has none: with `work_out`, one stock and day are read again
     from the cached 1-minute candles with the run's own settings (no positions, so only what the trend rule would have
     said). Read-only."""
-    from models import ReplayRun
     from replay import _run_settings
 
     def run_row():
         with session_factory()() as db:
-            run = db.get(ReplayRun, run_id)
+            run = live_book.find(db, run_id)
             return None if run is None else (_run_settings(run), [d for d in (run.days or "").split(",") if d])
 
     found = await asyncio.to_thread(run_row)
@@ -6533,14 +6660,8 @@ def run_apply_data(saved: dict, reset: bool, with_stocks: bool) -> tuple[dict, l
 async def replay_run_apply(run_id: int, body: RunApply):
     """Write the strategy a backtest run played with onto a bot: the same fields, checked like Save. The Trade list,
     PAPER/LIVE switch and name stay. No order is placed."""
-    from models import ReplayRun
-
-    def _saved() -> dict | None:
-        with session_factory()() as db:
-            run = db.get(ReplayRun, int(run_id))
-            return None if run is None else replay_mod._run_settings(run)
-
-    saved = await asyncio.to_thread(_saved)
+    # A bot's real days (a negative id, live_book.py): the settings its trades were entered with.
+    _run, saved, _pnl = await asyncio.to_thread(_run_and_trades, int(run_id))
     if saved is None:
         raise HTTPException(404, "No such replay run")
     if body.source == "bot5":
@@ -11074,7 +11195,7 @@ async def _router_work(body: RouterRun) -> None:
         )
         _router_state.update(status="DONE", result=result, error=None, at=time.time())
     except Exception as exc:  # noqa: BLE001
-        logger.exception("strategy router failed")
+        logging.getLogger("sma.router").exception("strategy router failed")
         _router_state.update(status="FAILED", error=str(exc) or type(exc).__name__, at=time.time())
 
 

@@ -15,13 +15,14 @@ import { ColumnHint, inOrder, useColumnOrder } from "@/components/ui/columnOrder
 import { Badge, Skeleton, pnlTone } from "./ui";
 import { REASON_SHORT } from "./TradeHistoryTable";
 import { chartHref } from "./StockTabs";
-import { runName } from "@/lib/liveBook";
+import { decodeLiveBook, isAllBots, isLiveBook, isSavedRun, runName, runWords } from "@/lib/liveBook";
 import { PRICE_WORDS, type PriceBasis } from "@/lib/priceBasis";
 import { NewTag } from "@/components/ui/NewTag";
 import { BacktestBasisSwitch, useBacktestBasis } from "@/components/ui/BacktestBasisSwitch";
 import type { BacktestBasis } from "@/lib/pnlBasis";
 import { backtestBasis as backtestBasisNow, basisWords, tradesOnBasis } from "@/lib/pnlBasis";
 import { ApplyRunStrategy } from "./ApplyRunStrategy";
+import { ReplayLiveDays } from "./ReplayLiveDays";
 import { QtyCell, BestPairCell, useBestPairs } from "./BacktestRunExtras";
 import { daySplit, pctOf, pctText, useMarginPct } from "@/lib/runMoney";
 
@@ -31,9 +32,15 @@ const RUNS_REFRESH_MS = 15_000;
 /** Opens one stock's chart for one day of a finished (or playing) run, in a new tab. */
 function RunChartLink({ run, symbol, date }: { run: ReplayRun; symbol: string; date: string }) {
   const bot = Number(run.settings.bot ?? 1) || 1;
+  const live = decodeLiveBook(run.id);
+  if (isAllBots(run.id)) return null; // a chart shows one bot's trades
   return (
     <a
-      href={chartHref(symbol, { date, runId: run.id, desk: bot === 1 ? "live" : bot === MCX_REPLAY_BOT ? "mcx" : `bot${bot}` })}
+      href={
+        live
+          ? chartHref(symbol, { date, book: live.book, desk: live.book === "RESEARCH" ? "research" : live.bot === 1 ? "live" : `bot${live.bot}` })
+          : chartHref(symbol, { date, runId: run.id, desk: bot === 1 ? "live" : bot === MCX_REPLAY_BOT ? "mcx" : `bot${bot}` })
+      }
       target="_blank"
       rel="noreferrer"
       title={`Chart of ${symbol} on ${date} with this run's trades`}
@@ -48,11 +55,11 @@ function RunChartLink({ run, symbol, date }: { run: ReplayRun; symbol: string; d
 
 export type Settings = ReplayRun["settings"];
 
-function signed(v: number): string {
+export function signed(v: number): string {
   return `${v > 0 ? "+" : ""}${inr(v)}`;
 }
 
-function shortDate(iso: string): string {
+export function shortDate(iso: string): string {
   const d = new Date(`${iso}T00:00:00+05:30`);
   if (Number.isNaN(d.getTime())) return iso;
   return new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short" }).format(d);
@@ -108,7 +115,7 @@ function sourceColor(code: string): "violet" | "sky" | "amber" | "green" | "slat
 export function RunSourceTag({ run }: { run: ReplayRun }) {
   const s = runSourceOf(run);
   return (
-    <Badge color={sourceColor(s.code)} className="normal-case tracking-normal" title={`Started from: ${runSourceText(run)}`}>
+    <Badge color={sourceColor(s.code)} className="normal-case tracking-normal" title={isLiveBook(run.id) ? runSourceText(run) : `Started from: ${runSourceText(run)}`}>
       {s.label}
       {s.via ? <span className="font-normal opacity-80">· {s.via}</span> : null}
     </Badge>
@@ -177,7 +184,7 @@ export function FavoriteStar({ run, onChange }: { run: ReplayRun; onChange?: () 
       onClick={flip}
       disabled={busy}
       aria-pressed={on}
-      aria-label={on ? `Remove run ${run.id} from favourites` : `Add run ${run.id} to favourites`}
+      aria-label={on ? `Remove ${runWords(run.id)} from favourites` : `Add ${runWords(run.id)} to favourites`}
       title={on ? "Favourite: click to remove" : "Add to favourites"}
       className={clsx("rounded p-0.5", on ? "text-amber-400" : "text-slate-500 hover:text-amber-300")}
     >
@@ -224,7 +231,11 @@ function RunNotes({ run }: { run: ReplayRun }) {
           setText(e.target.value);
           setMsg(null);
         }}
-        placeholder="What you changed or noticed in this run, e.g. tighter stop, 5-minute candles, VWAP check on"
+        placeholder={
+          isLiveBook(run.id)
+            ? "What you noticed on these days, e.g. late fills, stopped out on news, changed the stop at 11:00"
+            : "What you changed or noticed in this run, e.g. tighter stop, 5-minute candles, VWAP check on"
+        }
         className="w-full resize-y rounded border border-slate-700 bg-base px-2 py-1 text-slate-200"
       />
       <div className="mt-1 flex items-center gap-2">
@@ -245,6 +256,53 @@ function RunNotes({ run }: { run: ReplayRun }) {
       </div>
     </div>
   );
+}
+
+/** A run as a PDF: its settings, totals, day-wise P&L and every trade. A bot's real days (a negative id) the same way. */
+export async function downloadRunPdf(run: ReplayRun): Promise<void> {
+  const live = decodeLiveBook(run.id);
+  // The practice wallet's margin share (20% = 5x) sizes the "margin" amounts; without a wallet 20% is assumed.
+  const [full, book, wallet, marketReads] = await Promise.all([
+    smaApi.replayRun(run.id),
+    live ? smaApi.reportBook(live.book) : smaApi.tradeBook("REPLAY"),
+    smaApi.wallet().catch(() => null),
+    // Volume vs usual / money traded at each entry from the saved Most active scans (none = "-" in the PDF).
+    smaApi.replayRunMarketReads(run.id).catch(() => ({})),
+  ]);
+  const mine = live
+    ? book.rows.filter(
+        (t) => t.exit_price != null && t.date >= live.start && t.date <= live.end && (live.book === "RESEARCH" || !live.bot || (t.bot ?? 1) === live.bot)
+      )
+    : book.rows.filter((t) => t.run_id === run.id);
+  const { downloadBacktestPdf } = await import("@/lib/backtestPdf");
+  await downloadBacktestPdf({
+    run: full,
+    trades: tradesOnBasis(mine),
+    basis: backtestBasisNow(),
+    marginPct: wallet?.margin_pct ?? 20,
+    strategy: strategyLabel(full.settings),
+    ...(live
+      ? {
+          title: runName(run.id),
+          note: live.book === "LIVE" ? "Real trades filled on Groww (NSE)." : live.book === "PAPER" ? "Practice fills (Simulation book). No order was sent." : "Research desk: practice fills. No order was sent.",
+          fileName: `${runName(run.id).toLowerCase().replace(/[^a-z0-9]+/g, "-")}.pdf`,
+        }
+      : {}),
+    settings: [
+      [live ? "Book" : "Started from", runSourceText(full)] as [string, string],
+      ...(full.not_loaded
+        ? [["Stocks left out", `${full.not_loaded.count}${full.not_loaded.of ? ` of ${full.not_loaded.of}` : ""}: Groww did not send their candles`] as [string, string]]
+        : []),
+      ...(full.from_run ? [["From run", `#${full.from_run}`] as [string, string]] : []),
+      ...(full.note ? [["Notes", full.note] as [string, string]] : []),
+      ...SETTING_ROWS.map(([label, value]) => [label, value(full.settings)] as [string, string]),
+      ...bot5Rows(full.settings),
+    ],
+    reasons: REASON_SHORT,
+    pickRule: pickRuleRows(full),
+    pickLog: pickLogRows(full.settings),
+    marketReads,
+  });
 }
 
 /** Which backtest made the picks, in words. */
@@ -707,7 +765,7 @@ export function strategyLabel(s: Settings): string {
     if (s.as_armed) parts.push("as armed live");
     if (s.play_handoffs) parts.push("hand-offs played as Bot 2 / Bot 3");
     // Runs saved before the setting, and ones with it unticked, played without the bot's day limit.
-    parts.push(Number(s.day_trade_cap ?? 0) > 0 ? `max ${s.day_trade_cap} trades a day` : "no max trades a day");
+    if (!s.book) parts.push(Number(s.day_trade_cap ?? 0) > 0 ? `max ${s.day_trade_cap} trades a day` : "no max trades a day");
     if (s.wallet_locked) parts.push(`wallet locked (₹${Math.round(Number(s.wallet_free ?? 0)).toLocaleString("en-IN")} free at start)`);
     if (s.slow_sma_exit) parts.push("slow SMA exit");
     if (s.recovery_hold) parts.push(`recovery hold (${s.recovery_tolerance_pct ?? 0.15}%, ${s.recovery_max_candles ?? 6} candles)`);
@@ -739,7 +797,7 @@ export function strategyLabel(s: Settings): string {
   if (s.use_candle_dir) filters.push(`Candles ${s.candle_dir_count ?? 2} ${String(s.candle_dir_rule ?? "CLOSES").toLowerCase()}`);
   if (s.use_adx_filter) filters.push(`ADX ≥${s.adx_threshold}`);
   parts.push(filters.length ? filters.join(", ") : "no filters");
-  parts.push(`qty ${s.qty ?? "—"}`);
+  if (s.qty != null) parts.push(`qty ${s.qty}`);
   return parts.join(" · ");
 }
 
@@ -935,7 +993,7 @@ function runMatches(run: ReplayRun, f: RunFilters, capital: (r: ReplayRun) => nu
 // The runs list asks for the newest RUNS_PAGE runs, then RUNS_PAGE more per "Show older runs" (server cap 500).
 const RUNS_PAGE = 50;
 /** Runs one comparison takes (backend backtest_compare.MAX_RUNS: one colour each). */
-const COMPARE_MAX = 8;
+export const COMPARE_MAX = 8;
 const RUNS_MAX = 500;
 
 /** The Bollinger exit in a few words, or "" when it was off. */
@@ -1195,7 +1253,7 @@ export const SETTING_ROWS: [string, (s: Settings) => string][] = [
   ["Live SMA re-check at the order", (s) => (s.live_sma_check ? `On${Number(s.live_sma_min_gap ?? 0) > 0 ? ` (SMA 9 at least ${s.live_sma_min_gap}% beyond SMA 21)` : ""}` : "Off")],
   ["Candle-extreme limit", (s) => (s.extreme_entry ? `On (${s.extreme_anchor === "SMA_9" ? "low/high or fast SMA" : "low/high"}, cancel beyond ${s.extreme_invalid_pct ?? 0.05}%, wait ${s.extreme_expiry_candles ?? 2} candles${s.extreme_cancel_on_cross === false ? "" : ", cancel on a cross against"})` : "Off")],
   ["Late entry", (s) => (Number(s.late_entry_min ?? 0) > 0 ? `${s.late_entry_min} min after a refused cross` : "Off")],
-  ["Quantity", (s) => String(s.qty)],
+  ["Quantity", (s) => (s.qty == null ? "As each trade had" : String(s.qty))],
   ["VWAP filter", (s) => (s.use_vwap ? "On" : "Off")],
   ["Volume filter", (s) => (s.use_volume ? `≥ ${s.volume_min_ratio}× avg of 20` : "Off")],
   ["Density filter", (s) => (s.use_density ? `≥ ${s.density_min_pct}%` : "Off")],
@@ -1424,40 +1482,10 @@ export function BacktestRuns() {
     }
   };
 
-  /** One run as a PDF: its settings, totals, day-wise P&L and every trade. */
   const downloadPdf = useCallback(async (run: ReplayRun) => {
     setPrinting(run.id);
     try {
-      // The practice wallet's margin share (20% = 5x) sizes the "margin" amounts; without a wallet 20% is assumed.
-      const [full, book, wallet, marketReads] = await Promise.all([
-        smaApi.replayRun(run.id),
-        smaApi.tradeBook("REPLAY"),
-        smaApi.wallet().catch(() => null),
-        // Volume vs usual / money traded at each entry from the saved Most active scans (none = "-" in the PDF).
-        smaApi.replayRunMarketReads(run.id).catch(() => ({})),
-      ]);
-      const { downloadBacktestPdf } = await import("@/lib/backtestPdf");
-      await downloadBacktestPdf({
-        run: full,
-        trades: tradesOnBasis(book.rows.filter((trade) => trade.run_id === run.id)),
-        basis: backtestBasisNow(),
-        marginPct: wallet?.margin_pct ?? 20,
-        strategy: strategyLabel(full.settings),
-        settings: [
-          ["Started from", runSourceText(full)] as [string, string],
-          ...(full.not_loaded
-            ? [["Stocks left out", `${full.not_loaded.count}${full.not_loaded.of ? ` of ${full.not_loaded.of}` : ""}: Groww did not send their candles`] as [string, string]]
-            : []),
-          ...(full.from_run ? [["From run", `#${full.from_run}`] as [string, string]] : []),
-          ...(full.note ? [["Notes", full.note] as [string, string]] : []),
-          ...SETTING_ROWS.map(([label, value]) => [label, value(full.settings)] as [string, string]),
-          ...bot5Rows(full.settings),
-        ],
-        reasons: REASON_SHORT,
-        pickRule: pickRuleRows(full),
-        pickLog: pickLogRows(full.settings),
-        marketReads,
-      });
+      await downloadRunPdf(run);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? `PDF for run #${run.id} failed: ${err.message}` : "PDF failed");
@@ -2509,19 +2537,19 @@ function RunDetailBody({
   const partStartAt = useMemo(() => partStarts(run.parts, days), [run.parts, days]);
   const { sorted: sortedDays, sort: daySort, onSort: onDaySort } = useSort<ReplayDayRow, DayKey>(days, (d, k) => (k === "roc" ? pctOf(d.net, capOf(d.date)) : d[k]));
   return (
-    <section aria-label={heading ?? `Run ${run.id} day-wise P&L`} className="border-t border-white/10 px-2 py-3 sm:px-4">
+    <section aria-label={heading ?? `${runWords(run.id)} day-wise P&L`} className="border-t border-white/10 px-2 py-3 sm:px-4">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2 px-2">
         <h3 className="text-sm font-semibold text-slate-100">
-          {heading ?? `Run #${run.id} · day-wise P&L`}
+          {heading ?? `${isLiveBook(run.id) ? runName(run.id) : `Run #${run.id}`} · day-wise P&L`}
           <span className="ml-2 font-normal text-slate-400">
             {subheading ??
               (run.start_date
-                ? `${dayLabel(run.start_date)}${run.end_date !== run.start_date ? ` → ${dayLabel(run.end_date)}` : ""} · start ${run.start_time}${run.created_at ? ` · run ${runAt(run.created_at)} IST` : ""}`
+                ? `${dayLabel(run.start_date)}${run.end_date !== run.start_date ? ` → ${dayLabel(run.end_date)}` : ""}${isLiveBook(run.id) ? "" : ` · start ${run.start_time}`}${run.created_at ? ` · run ${runAt(run.created_at)} IST` : ""}`
                 : "")}
           </span>
         </h3>
         <span className="flex items-center gap-2">
-          {run.id > 0 && !heading ? (
+          {isSavedRun(run.id) && !heading ? (
             <a
               href={`/terminal/run/?id=${run.id}`}
               target="_blank"
@@ -2532,12 +2560,13 @@ function RunDetailBody({
               <LineChart size={13} aria-hidden /> Open analysis <NewTag id="bt-run-analysis" link={false} />
             </a>
           ) : null}
-          {run.id > 0 ? <RunSourceTag run={run} /> : null}
+          {isSavedRun(run.id) ? <RunSourceTag run={run} /> : null}
           {run.id > 0 ? <FromRunTag run={run} /> : null}
           <span className={clsx("font-mono text-sm font-semibold", pnlTone(t.net))}>P&amp;L {signed(t.net)}</span>
         </span>
       </div>
-      {run.id > 0 ? <RunNotes run={run} /> : null}
+      {isSavedRun(run.id) ? <RunNotes run={run} /> : null}
+      {isLiveBook(run.id) && isSavedRun(run.id) && !isAllBots(run.id) ? <ReplayLiveDays id={run.id} live={run.totals} /> : null}
       {days.length ? <MoneyStrip days={days} net={t.net} capital={runCap} marginPct={marginPct} basis={basis} /> : null}
       {run.parts && run.parts.length > 1 ? <RunParts parts={run.parts} basis={basis} /> : null}
       {armedTooOf(run.settings).length ? (
@@ -2632,7 +2661,7 @@ function RunDetailBody({
       {(run.stocks ?? []).length > 1 ? <ByStock stocks={run.stocks ?? []} settings={run.settings} /> : null}
       {(run.by_regime ?? []).length ? <ByTrend groups={run.by_regime ?? []} /> : null}
       {(run.by_gap ?? []).length ? <ByGap groups={run.by_gap ?? []} /> : null}
-      <TrendReadings runId={run.id} symbols={run.symbols ?? []} />
+      {isAllBots(run.id) ? null : <TrendReadings runId={run.id} symbols={run.symbols ?? []} />}
       {(run.handoff_trail ?? []).length ? (
         <HandoffSection rows={[...(run.handoff_trail ?? [])].reverse()} showDay={run.start_date !== run.end_date} basis={basis} />
       ) : null}
@@ -2705,7 +2734,7 @@ date: <td className="px-2 py-1.5 font-sans text-slate-200">
                       dayLabel(d.date)
                     )}
                     {/* A real run (not a trade-book summary) with one stock: its chart for that day. */}
-                    {!heading && run.id > 0 && run.symbols.length === 1 ? (
+                    {!heading && isSavedRun(run.id) && run.symbols.length === 1 ? (
                       <RunChartLink run={run} symbol={run.symbols[0]} date={d.date} />
                     ) : null}
                   </td>,
@@ -2730,7 +2759,7 @@ capital: <td className="px-2 py-1.5 text-xs"><DayCapital peak={capByDay.get(d.da
 {inOrder(dayCols.order, {
 date: <td className="px-2 py-1 pl-8 font-sans font-semibold text-amber-300">
                           {symbol}
-                          {!heading && run.id > 0 ? <RunChartLink run={run} symbol={symbol} date={d.date} /> : null}
+                          {!heading && isSavedRun(run.id) ? <RunChartLink run={run} symbol={symbol} date={d.date} /> : null}
                         </td>,
 trades: <td className="px-2 py-1 text-right">{sd.trades}</td>,
 wl: <td className="px-2 py-1 text-right">
@@ -2796,8 +2825,8 @@ capital: <td className="px-2 py-2 text-xs">{run.capital?.peak_value ? <DayCapita
             <dd className="text-right text-slate-200">{run.symbols.join(", ")}</dd>
           </div>
         </dl>
-        {/* A real backtest run (a live book has a negative id and no saved strategy of its own). */}
-        {run.id > 0 && !settingsRows && Number(run.settings.bot ?? 1) !== MCX_REPLAY_BOT ? <ApplyRunStrategy runId={run.id} runBot={Number(run.settings.bot ?? 1) || 1} hasBot5={Boolean(fastBotOf(run.settings)?.bot5)} /> : null}
+        {/* A backtest run, or one bot's real days (the settings its trades were entered with). */}
+        {isSavedRun(run.id) && !isAllBots(run.id) && !settingsRows && Number(run.settings.bot ?? 1) !== MCX_REPLAY_BOT ? <ApplyRunStrategy runId={run.id} runBot={Number(run.settings.bot ?? 1) || 1} hasBot5={Boolean(fastBotOf(run.settings)?.bot5)} /> : null}
       </div>
     </section>
   );

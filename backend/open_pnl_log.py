@@ -229,6 +229,25 @@ def points(day: str, desk: str) -> list[dict]:
     return [_point(r, r["mode"]) for r in out]
 
 
+def market_totals(days: list[str], desks: list[str], mode: str) -> dict[str, dict[str, list[tuple[str, float, float]]]]:
+    """Market days' P&L (closed + open) per logged minute of each desk while it was in `mode`: {day: {desk: [("HH:MM",
+    before charges, after charges)]}}. The figures of `points` without reading every held stock (live_book.curves)."""
+    if not days or not desks:
+        return {}
+    marks = lambda xs: ",".join("?" * len(xs))  # noqa: E731
+    with _lock, _connect() as con:
+        rows = con.execute(
+            "SELECT day, desk, minute, gross, net, closed_gross, closed_net FROM open_pnl"
+            f" WHERE mode = ? AND day IN ({marks(days)}) AND desk IN ({marks(desks)}) ORDER BY minute",
+            (mode, *days, *desks),
+        ).fetchall()
+    out: dict[str, dict[str, list[tuple[str, float, float]]]] = {}
+    for day, desk, minute, gross, net, cg, cn in rows:
+        out.setdefault(day, {}).setdefault(desk, []).append(
+            (str(minute)[11:16], round(float(cg or 0.0) + float(gross or 0.0), 2), round(float(cn or 0.0) + float(net or 0.0), 2)))
+    return out
+
+
 def by_stock(series: list[dict], closed: list[tuple[str, str, float]]) -> dict[str, list[dict]]:
     """Each stock's P&L through the day, one point per logged minute (before charges).
 

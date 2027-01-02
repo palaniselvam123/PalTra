@@ -41,7 +41,7 @@ HEADER = "x-replay-worker"
 #: Route prefixes the worker serves (the desk passes them on while the worker is on).
 PROXIED = ("/api/replay", "/api/backtest-queue", "/api/stock-rank", "/api/trend-picks")
 #: ... except these: they write a live bot's settings, which the desk itself must do (it knows the open positions).
-DESK_ONLY = (re.compile(r"^/api/replay/runs/\d+/apply/?$"), re.compile(r"^/api/replay-worker(/|$)"))
+DESK_ONLY = (re.compile(r"^/api/replay/runs/-?\d+/apply/?$"), re.compile(r"^/api/replay-worker(/|$)"))
 PING = "/api/replay-worker/ping"
 BUSY = "/api/replay-worker/busy"
 

@@ -22,7 +22,8 @@ import {
   type CompareMetrics,
   type CompareRank,
 } from "@/lib/smaApi";
-import { isLiveBook, runName } from "@/lib/liveBook";
+import { ReplayLiveDays } from "./ReplayLiveDays";
+import { isAllBots, isLiveBook, runName } from "@/lib/liveBook";
 import { gateBacktest, gateNote } from "@/lib/backtestGate";
 import { useTitle } from "@/lib/useTitle";
 import { strategyLabel, type Settings } from "./BacktestRuns";
@@ -282,7 +283,7 @@ export function BacktestCompare() {
         <div>
           <h1 className="text-lg font-semibold text-slate-100">Compare backtests</h1>
           <p className="text-xs text-slate-400">
-            Practice results on Groww&apos;s past candles, P&amp;L {basis === "net" ? "after" : "before"} charges. Nothing here
+            {data?.runs.some((r) => isLiveBook(r.id)) ? "The bots' own trades next to practice results" : "Practice results"} on Groww&apos;s past candles, P&amp;L {basis === "net" ? "after" : "before"} charges. Nothing here
             changes a setting or places an order.
           </p>
         </div>
@@ -394,7 +395,7 @@ export function BacktestCompare() {
  * refusal is shown with what to do.
  */
 function LiveBacktest({ data, onAdd }: { data: Compare; onAdd: (id: number) => void }) {
-  const books = data.runs.filter((r) => isLiveBook(r.id) && r.settings?.book !== "RESEARCH");
+  const books = data.runs.filter((r) => isLiveBook(r.id) && !isAllBots(r.id));
   const [state, setState] = useState<Record<number, { note: string; busy: boolean; error?: boolean }>>({});
   if (!books.length) return null;
   const note = (id: number, v: { note: string; busy: boolean; error?: boolean }) => setState((s) => ({ ...s, [id]: v }));
@@ -453,7 +454,7 @@ function LiveBacktest({ data, onAdd }: { data: Compare; onAdd: (id: number) => v
   return (
     <Section
       title="Backtest the same days"
-      hint="Plays the same bot's settings over these days with the stocks it really had armed, each only while it was armed (As armed live), hand-offs played. Practice money: no order is sent. The finished run is added to this comparison."
+      hint="Plays these days again with the stocks the bot really had armed, each only while it was armed. Practice money: no order is sent. The finished run is added to this comparison."
     >
       <ul className="space-y-2">
         {books.map((run) => {
@@ -462,6 +463,12 @@ function LiveBacktest({ data, onAdd }: { data: Compare; onAdd: (id: number) => v
           return (
             <li key={run.id} className="flex flex-wrap items-center gap-2 text-xs">
               <span className="font-semibold text-slate-100">{run.label ?? runName(run.id)}</span>
+              <div className="w-full">
+                <ReplayLiveDays id={run.id} onDone={onAdd} />
+              </div>
+              {run.settings?.book === "RESEARCH" ? null : (
+              <>
+              <span className="text-slate-400">Or with the bot&apos;s settings as they are now:</span>
               <button
                 type="button"
                 disabled={st?.busy}
@@ -477,6 +484,8 @@ function LiveBacktest({ data, onAdd }: { data: Compare; onAdd: (id: number) => v
                 </span>
               ) : (
                 <span className="text-slate-400">Uses Bot {bot}&apos;s settings as they are now: if you changed them since, the backtest plays the new ones.</span>
+              )}
+              </>
               )}
             </li>
           );

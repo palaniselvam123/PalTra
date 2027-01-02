@@ -194,7 +194,7 @@ export async function downloadBacktestPdf({
   const more = run.symbols.length - shown.length;
   lines(
     subtitle ??
-      `${range} · from ${run.start_time} · ${run.status.toLowerCase()} · ${run.days_done}/${run.days_total} days · ${run.symbols.length} stock${
+      `${range} · ${run.id < 0 ? "" : `from ${run.start_time} · ${run.status.toLowerCase()} · ${run.days_done}/`}${run.days_total} day${run.days_total === 1 ? "" : "s"} · ${run.symbols.length} stock${
         run.symbols.length === 1 ? "" : "s"
       }: ${shown.join(", ")}${more > 0 ? ` and ${more} more` : ""}`
   );
