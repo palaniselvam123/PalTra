@@ -21,6 +21,7 @@ ORIGINS: dict[str, str] = {
     "queue_schedule": "Backtest queue (daily schedule)",
     "live_compare": "Compare: Backtest the same days",
     "mcp": "AI tool (MCP)",
+    "live_days": "Live results: Backtest these days",
     "best_settings": "Missed entries: Backtest these settings",
 }
 
@@ -45,6 +46,9 @@ _PICKS = {
 }
 
 
+_BOOKS = {"LIVE": "NSE live", "PAPER": "Practice trades", "RESEARCH": "Research desk"}
+
+
 def clean(origin: str | None) -> str | None:
     """A known origin code, or None (an unknown one is not saved)."""
     code = (origin or "").strip().lower()
@@ -64,6 +68,8 @@ def describe(settings: dict | None) -> dict:
 
 def _describe(settings: dict | None) -> dict:
     s = settings if isinstance(settings, dict) else {}
+    if s.get("book") in _BOOKS:   # a bot's real days (live_book.py)
+        return {"code": f"BOOK_{s['book']}", "label": _BOOKS[s["book"]], "via": None}
     origin = clean(s.get("origin") if isinstance(s.get("origin"), str) else None)
     via = ORIGINS[origin] if origin else None
     pick = s.get("scalp_pick")

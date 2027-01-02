@@ -8,6 +8,7 @@ import { handToWalkForward, plainChanges } from "@/lib/walkForwardHandover";
 import { backtestBasis } from "@/lib/pnlBasis";
 import { smaApi, type ReplayRun, type RunTune, type TunePlan } from "@/lib/smaApi";
 import { gateBacktest, gateNote } from "@/lib/backtestGate";
+import { isLiveBook, paperPlayers, runName, runWords } from "@/lib/liveBook";
 
 /**
  * Find better settings from a backtest's missed entries (backend/miss_tune.py): loosen the checks that held trades
@@ -71,16 +72,22 @@ export function BestSettings({ runId }: { runId: number }) {
     setTests((t) => ({ ...t, [key]: { runId: null, bot: 0, status: "Starting…" } }));
     try {
       const run = await smaApi.replayRun(runId).catch(() => null);
-      const bot = Math.min(4, Math.max(1, Number(run?.settings?.bot ?? 1) || 1));
+      let bot = Math.min(4, Math.max(1, Number(run?.settings?.bot ?? 1) || 1));
+      if (isLiveBook(runId)) {
+        // A bot's real days: played on a bot in PAPER (its own when it is), with the settings those trades had.
+        const free = paperPlayers(runId, await smaApi.bots())[0];
+        if (!free) throw new Error("Bots 1-4 are all LIVE: a backtest needs one bot in PAPER to play on.");
+        bot = free;
+      }
       const g = await gateBacktest(bot, {
-        label: `best-settings test of run #${runId} (${Object.keys(plan.changes).length} change(s))`,
-        queue: { path: `/api/replay/runs/${runId}/tune-backtest`, payload: { changes: plan.changes, speed: 300 } },
+        label: `best-settings test of ${runWords(runId)} (${Object.keys(plan.changes).length} change(s))`,
+        queue: { path: `/api/replay/runs/${runId}/tune-backtest`, payload: { changes: plan.changes, speed: 300, ...(isLiveBook(runId) ? { bot } : {}) } },
       });
       if (g !== "go") {
         setTests((t) => ({ ...t, [key]: { runId: null, bot, status: gateNote(g, bot) ?? "" } }));
         return;
       }
-      const info = await smaApi.replayRunTuneBacktest(runId, plan.changes);
+      const info = await smaApi.replayRunTuneBacktest(runId, plan.changes, bot);
       follow(key, info.bot ?? 1, info.run_id ?? null);
     } catch (e) {
       setTests((t) => ({ ...t, [key]: { runId: null, bot: 0, status: "", error: e instanceof Error ? e.message : "Could not start the backtest" } }));
@@ -90,12 +97,12 @@ export function BestSettings({ runId }: { runId: number }) {
   const walkForward = async () => {
     if (!data?.best) return;
     const run = await smaApi.replayRun(runId).catch(() => null);
-    const sets = [{ label: `Best found from run #${runId}`, changes: plainChanges(data.best.changes as Record<string, unknown>) }];
+    const sets = [{ label: `Best found from ${runWords(runId)}`, changes: plainChanges(data.best.changes as Record<string, unknown>) }];
     if (data.safe && JSON.stringify(data.safe.changes) !== JSON.stringify(data.best.changes)) {
-      sets.push({ label: `Safer pick from run #${runId}`, changes: plainChanges(data.safe.changes as Record<string, unknown>) });
+      sets.push({ label: `Safer pick from ${runWords(runId)}`, changes: plainChanges(data.safe.changes as Record<string, unknown>) });
     }
     handToWalkForward({
-      from: `Find best settings on run #${runId}`,
+      from: `Find best settings on ${runWords(runId)}`,
       bot: Math.min(4, Math.max(1, Number(run?.settings?.bot ?? 1) || 1)),
       symbols: (run?.symbols ?? []).slice(0, 24),
       sets,
@@ -266,7 +273,7 @@ function PlanCard({ title, plan, run, test, base, basis, onTest }: {
             Real backtest, run #{result.id} ({result.status.toLowerCase()}), {basis}:
           </p>
           <div className="mt-1 grid grid-cols-3 gap-2">
-            <Stat label={`Run #${base.id}`} value={rs(base.totals.net, false)} sub={`${base.totals.trades} trades · ${Math.round(base.totals.win_rate)}% win`} />
+            <Stat label={isLiveBook(base.id) ? runName(base.id) : `Run #${base.id}`} value={rs(base.totals.net, false)} sub={`${base.totals.trades} trades · ${Math.round(base.totals.win_rate)}% win`} />
             <Stat label={`Run #${result.id}`} value={rs(result.totals.net, false)} sub={`${result.totals.trades} trades · ${Math.round(result.totals.win_rate)}% win`} />
             <Stat label="Difference" value={rs(result.totals.net - base.totals.net)}
               cls={result.totals.net >= base.totals.net ? "text-profit" : "text-loss"}

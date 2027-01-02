@@ -615,6 +615,24 @@ README.md, SMA_TERMINAL.md, PLAN.md   Product docs
   (`BacktestCompare.LiveBacktest`) starts that bot's replay of those days "As armed live" with hand-offs played at full
   speed (`smaApi.replayStart`, `replayInfoFor` polled) and adds the finished run; a LIVE bot cannot replay (refused as
   always), and the page says what to do. Nothing is ordered.
+  **Live results** (owner's request: the backtest tools for NSE live too; read-only, no order path, no bot setting changed;
+  the blotter's "Live results" tab next to Backtests, `components/Terminal/LiveResults.tsx`): a live book has the shape of a
+  `ReplayRun` row (`live_book.find`) and its trades a filter (`live_book.trade_filter`), so everything keyed by a run id takes
+  the negative id: run detail, trades, market reads, trend reads (`work_out` only), Analysis page and its calculators, best
+  stop / target (`replay_best`), missed entries and best settings, PDF (`BacktestRuns.downloadRunPdf`), "Use this strategy
+  on". Bot 0 of the LIVE / PAPER book = all bots together (no tuning or replay: no one set of settings). `GET
+  /api/replay/live-results?bot=0-5&book=&by=day|week|month|range&start=&end=&limit=` (`live_book.listing`, rows shaped like
+  runs; at most `MAX_SPAN` + 1 calendar days an id). Minute P&L = the open P&L log's market days that kept the closed P&L,
+  only minutes the bot was in that mode (`curves` / `swings` / `day_points`; kept 90 days, older days read "no log"); missed
+  entries = `skip_log`'s live rows; notes and ★ in `live_notes.json` next to the SMA DB (`LIVE_NOTES_FILE`). A new page that
+  takes a run id should use `live_book.find` / `trade_filter` (frontend `isSavedRun`, `runName`, `isAllBots`), not
+  `run.id > 0`. **Backtest these days again** (`main._replay_live_days`, through `POST /api/replay/runs/{negative id}/
+  tune-backtest` {changes, speed, bot}; `components/Terminal/ReplayLiveDays.tsx`, also on the Compare page): the settings the
+  trades were entered with (`live_book.played_settings`: the most common snapshot, each stock's differences and quantity as
+  its own), the stocks armed on that bot then (`as_armed` + `armed_of`, its arm log and source chips), today's max trades a day
+  of that bot, no hand-offs; played as a `tuned` run on the replay player of a bot in PAPER (1-4), so it works while the bot
+  itself is LIVE. Practice money. **Best stocks** reads the bots' own trades with `?book=LIVE|PAPER|RESEARCH`
+  (`stock_leaders.live_runs` / `load_live_trades`, one "run" per bot).
 - `backend/stock_leaders.py` – **Best stocks across backtests** (read-only; owner's request: compare every backtest and
   pick the stocks that do well on all the days, by dates and strategy): every saved `ReplayRun` and its closed trades,
   filtered by trade dates, bots, strategy (`fingerprint`: the snapshot fields in use, `backtest_compare.in_use`, minus

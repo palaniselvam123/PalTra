@@ -14,7 +14,7 @@ import { GrowwLink } from "@/components/ui/growwLink";
 import { NewTag } from "@/components/ui/NewTag";
 import { money } from "@/lib/format";
 import { backtestBasis, setBacktestBasis } from "@/lib/pnlBasis";
-import { smaApi, type StockLeaderRow, type StockLeadersOptions, type StockLeadersResult, type StockRankVerdict } from "@/lib/smaApi";
+import { smaApi, type StockLeaderRow, type StockLeadersOptions, type StockLeadersResult, type LiveBookName, type StockRankVerdict } from "@/lib/smaApi";
 import { useTitle } from "@/lib/useTitle";
 import { ThemeToggle } from "./Header";
 import { StrategyPick } from "./StrategyPick";
@@ -27,6 +27,7 @@ const VERDICT: Record<StockRankVerdict, { text: string; cls: string; hint: strin
   AVOID: { text: "Lost", cls: "bg-rose-500/15 text-rose-300 ring-rose-400/40", hint: "Lost money over these backtests" },
   FEW: { text: "Too few", cls: "bg-slate-500/15 text-slate-300 ring-slate-400/30", hint: "Under 5 trades or 3 days: not enough to judge" },
 };
+const BOOK_WORD: Record<LiveBookName, string> = { LIVE: "NSE live", PAPER: "simulation", RESEARCH: "research desk" };
 type Show = "all" | "good" | "steady" | "lost";
 type Key = "rank" | "symbol" | "days" | "green_pct" | "trades" | "win_rate" | "pnl" | "per_day" | "avg_return_pct" | "profit_factor" | "worst_day" | "red_streak" | "runs_green";
 
@@ -58,7 +59,10 @@ function DayStrip({ daily }: { daily: [string, number][] }) {
 }
 
 export function BestStocks() {
-  useTitle("Best stocks across backtests · PalTra");
+  // `?book=` = the bots' own trades (NSE live, practice, research) instead of backtests.
+  const [book, setBook] = useState<LiveBookName | null | undefined>(undefined);
+  const title = book ? `Best stocks of the bots' ${BOOK_WORD[book]} trades` : "Best stocks across backtests";
+  useTitle(`${title} · PalTra`);
   const [opts, setOpts] = useState<StockLeadersOptions | null>(null);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
@@ -82,11 +86,32 @@ export function BestStocks() {
     const q = new URLSearchParams(window.location.search);
     const picked = (q.get("runs") ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);
     if (picked.length) setRuns(picked);
-    smaApi
-      .stockLeadersOptions()
-      .then(setOpts)
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not read the backtests"));
+    const asked = (q.get("book") ?? "").toUpperCase();
+    setBook(asked === "LIVE" || asked === "PAPER" || asked === "RESEARCH" ? asked : null);
   }, []);
+
+  useEffect(() => {
+    if (book === undefined) return;
+    let alive = true;
+    setOpts(null);
+    setData(null);
+    smaApi
+      .stockLeadersOptions(book)
+      .then((o) => alive && setOpts(o))
+      .catch((e: unknown) => alive && setError(e instanceof Error ? e.message : "Could not read the backtests"));
+    return () => {
+      alive = false;
+    };
+  }, [book]);
+
+  const pickBook = (next: LiveBookName | null) => {
+    setBots([]);
+    setStrategies([]);
+    setSources([]);
+    setRuns([]);
+    setStarred(false);
+    setBook(next);
+  };
 
   useEffect(() => {
     if (!opts) return;
@@ -94,7 +119,7 @@ export function BestStocks() {
     setLoading(true);
     const id = window.setTimeout(() => {
       smaApi
-        .stockLeaders({ start: start || undefined, end: end || undefined, bots, strategies, sources, runs, starred, min_days: minDays, basis })
+        .stockLeaders({ book, start: start || undefined, end: end || undefined, bots, strategies, sources, runs, starred, min_days: minDays, basis })
         .then((v) => alive && (setData(v), setError(null)))
         .catch((e: unknown) => alive && setError(e instanceof Error ? e.message : "Could not read the backtests"))
         .finally(() => alive && setLoading(false));
@@ -103,6 +128,8 @@ export function BestStocks() {
       alive = false;
       window.clearTimeout(id);
     };
+    // `book` comes with its own `opts`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opts, start, end, bots, strategies, sources, runs, starred, minDays, basis]);
 
   const rows = useMemo(() => {
@@ -143,11 +170,13 @@ export function BestStocks() {
         </a>
         <div>
           <h1 className="text-lg font-semibold text-slate-100">
-            Best stocks across backtests <NewTag id="bt-best-stocks" />
+            {title} <NewTag id={book ? "live-best-stocks" : "bt-best-stocks"} />
           </h1>
           <p className="text-xs text-slate-400">
-            Every saved backtest you pick, stock by stock: which ones made money on most days and in every run. Practice results;
-            nothing here changes a setting or places an order.
+            {book
+              ? "The bots' own trades, stock by stock: which ones made money on most days and on every bot."
+              : "Every saved backtest you pick, stock by stock: which ones made money on most days and in every run. Practice results;"}{" "}
+            Nothing here changes a setting or places an order.
           </p>
         </div>
         <div className="ml-auto flex items-center gap-2">
@@ -160,6 +189,15 @@ export function BestStocks() {
       <section className="space-y-3 rounded-xl border border-white/10 p-3 text-sm">
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex flex-col gap-1 text-xs text-slate-400">
+            <span>Read <NewTag id="live-best-stocks" link={false} /></span>
+            <select value={book ?? ""} onChange={(e) => pickBook((e.target.value || null) as LiveBookName | null)} className={input}>
+              <option value="">Backtests</option>
+              <option value="LIVE">NSE live trades</option>
+              <option value="PAPER">Simulation trades</option>
+              <option value="RESEARCH">Research desk trades</option>
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
             From
             <input type="date" value={start} min={opts?.first ?? undefined} max={opts?.last ?? undefined} onChange={(e) => setStart(e.target.value)} className={input} />
           </label>
@@ -171,7 +209,7 @@ export function BestStocks() {
             Bots
             <span className="flex flex-wrap gap-1">
               {(opts?.bots ?? []).map((b) => (
-                <button key={b} type="button" onClick={() => setBots(toggle(bots, b))} className={chip(bots.includes(b))} aria-pressed={bots.includes(b)}>
+                book === "RESEARCH" ? null : <button key={b} type="button" onClick={() => setBots(toggle(bots, b))} className={chip(bots.includes(b))} aria-pressed={bots.includes(b)}>
                   Bot {b}
                 </button>
               ))}
@@ -196,11 +234,11 @@ export function BestStocks() {
               <option value="net">After charges</option>
             </select>
           </label>
-          <button type="button" onClick={() => setStarred(!starred)} className={clsx(chip(starred), "min-h-9 inline-flex items-center gap-1")} aria-pressed={starred}>
+          {book ? null : <button type="button" onClick={() => setStarred(!starred)} className={clsx(chip(starred), "min-h-9 inline-flex items-center gap-1")} aria-pressed={starred}>
             <Star size={13} aria-hidden /> Starred runs only
-          </button>
+          </button>}
         </div>
-        <StrategyPick all={opts?.strategies ?? []} picked={strategies} onChange={setStrategies} />
+        {book ? null : <StrategyPick all={opts?.strategies ?? []} picked={strategies} onChange={setStrategies} />}
         {(opts?.sources ?? []).length > 1 ? (
           <div>
             <div className="mb-1 text-xs text-slate-400">Started from (none ticked = all)</div>
@@ -222,8 +260,10 @@ export function BestStocks() {
           </p>
         ) : null}
         <p className="text-xs text-slate-500">
-          {data ? `${data.runs.length} of ${runCount} backtests match.` : null} A stock-day played by several runs of the same strategy counts once (the newest
-          run); different strategies count apart. Days a run did not finish and trades closed by Stop are left out.
+          {book
+            ? "Each bot's closed trades of this book. A stock traded by two bots on one day counts once for each."
+            : <>{data ? `${data.runs.length} of ${runCount} backtests match.` : null} A stock-day played by several runs of the same strategy counts once (the newest
+          run); different strategies count apart. Days a run did not finish and trades closed by Stop are left out.</>}
         </p>
       </section>
 
@@ -241,7 +281,7 @@ export function BestStocks() {
             {(
               [
                 ["good", `Strong and good (${data.summary.counts.STRONG + data.summary.counts.GOOD})`],
-                ["steady", `Made money in every run (${data.summary.steady})`],
+                ["steady", `Made money ${book ? "on every bot" : "in every run"} (${data.summary.steady})`],
                 ["lost", `Lost money (${data.summary.counts.AVOID})`],
                 ["all", `All (${data.rows.length})`],
               ] as [Show, string][]
@@ -255,7 +295,7 @@ export function BestStocks() {
               <Download size={13} aria-hidden /> CSV
             </button>
           </div>
-          <TickBar ticks={ticks} onArm={(list) => armSeveral(list, "Best stocks (backtests)")} />
+          <TickBar ticks={ticks} onArm={(list) => armSeveral(list, book ? `Best stocks (${BOOK_WORD[book]})` : "Best stocks (backtests)")} />
           <div className="overflow-x-auto">
             <table className="w-full min-w-[1100px] text-sm">
               <thead className="whitespace-nowrap text-left text-[11px] uppercase tracking-wider text-slate-500">
@@ -274,7 +314,7 @@ export function BestStocks() {
                   <SortTh label="Profit factor" k="profit_factor" sort={sort} onSort={onSort} num />
                   <SortTh label="Worst day" k="worst_day" sort={sort} onSort={onSort} num />
                   <SortTh label="Red streak" k="red_streak" sort={sort} onSort={onSort} num title="Most losing days in a row" />
-                  <SortTh label="Runs won" k="runs_green" sort={sort} onSort={onSort} num title="Backtests in which this stock made money, of those that traded it" />
+                  <SortTh label={book ? "Bots won" : "Runs won"} k="runs_green" sort={sort} onSort={onSort} num title="Backtests (or bots) in which this stock made money, of those that traded it" />
                   <th className="px-2 pb-2 font-medium" title="Strategies in which this stock made money">Strategies won</th>
                   <th className="px-2 pb-2 text-right font-medium">Arm</th>
                 </tr>
@@ -294,8 +334,8 @@ export function BestStocks() {
                           {v.text}
                         </span>
                         {r.steady ? (
-                          <span title="Made money in every backtest and strategy that traded it" className="ml-1 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[11px] text-emerald-300">
-                            every run
+                          <span title={book ? "Made money on every bot that traded it" : "Made money in every backtest and strategy that traded it"} className="ml-1 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[11px] text-emerald-300">
+                            {book ? "every bot" : "every run"}
                           </span>
                         ) : null}
                       </td>

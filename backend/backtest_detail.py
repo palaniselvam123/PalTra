@@ -545,8 +545,7 @@ def stock_day(run_ids: list[int], symbol: str, day: str) -> dict:
         closed = [(name, t["exit_at"][:5], float(t["gross"] or 0.0)) for t in mine]
         try:
             if live_book.is_live(i):
-                book = live_book.decode(i)["book"]
-                series = [p for p in open_pnl_log.points(day, live_book.desk(i)) if p.get("mode") == book]
+                series = live_book.day_points(i, day)
             else:
                 series = open_pnl_log.replay_points(i, day)
             curve = open_pnl_log.by_stock(series, closed).get(name, [])

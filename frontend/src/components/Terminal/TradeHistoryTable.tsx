@@ -10,6 +10,7 @@ import { istStamp, parseClock } from "@/lib/format";
 import { inr, pnlAtPrice, px, smaApi, type SmaState, type TradeBook, type TradeRow } from "@/lib/smaApi";
 import { Badge, Skeleton, pnlTone } from "./ui";
 import { chartHref } from "./StockTabs";
+import { LiveResults } from "./LiveResults";
 import { BacktestRuns, RunDetail, filtersShort, stopShort, strategyLabel, type Settings } from "./BacktestRuns";
 import { strategiesUsed, summarizeBook } from "@/lib/bookSummary";
 import { pctOf, pctText, peakMargin, tradePct, tradeValue, useMarginPct } from "@/lib/runMoney";
@@ -478,7 +479,8 @@ export function TradeHistoryTable({
     return () => ro.disconnect();
   }, []);
   // The Backtests tab shows replay runs instead of a trade book.
-  const [backtests, setBacktests] = useState(false);
+  // Its "Live results" neighbour shows the bots' own days with the same tools.
+  const [panel, setPanel] = useState<"backtests" | "live" | null>(null);
   const [picked, setPicked] = useState(false);
   // Stock search (comma = several) and the stocks picked from the dropdown (several at once).
   const [query, setQuery] = useState("");
@@ -498,9 +500,9 @@ export function TradeHistoryTable({
   // Replay book only: one backtest run's trades (its number from the Backtests tab).
   const [runPick, setRunPick] = useState("");
   const runId = book === "REPLAY" && /^\d+$/.test(runPick.trim()) ? Number(runPick.trim()) : null;
-  const runChoices = useRunChoices(book === "REPLAY" && !backtests);
+  const runChoices = useRunChoices(book === "REPLAY" && !panel);
   const [sort, setSort] = useState<Sort>(null);
-  const full = useTradeBook(book, trades, !backtests, runId);
+  const full = useTradeBook(book, trades, !panel, runId);
   const runs = useRunSettings(full.rows);
   const [closedFolded, setClosedFolded] = useState(false);
   useEffect(() => {
@@ -818,13 +820,13 @@ export function TradeHistoryTable({
               simulation ? "text-[#F59E0B]" : book === "REPLAY" ? "text-violet-300" : "text-[#EF5350]"
             )}
           >
-            {backtests ? "Backtests" : selected.title}
+            {panel === "backtests" ? "Backtests" : panel === "live" ? "Live results" : selected.title}
           </h2>
         </div>
         <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:items-center">
           {BOOKS.map((item) => {
             const count = full.countOf(item.id);
-            const on = !backtests && item.id === book;
+            const on = !panel && item.id === book;
             return (
               <button
                 key={item.id}
@@ -832,7 +834,7 @@ export function TradeHistoryTable({
                 onClick={() => {
                   setPicked(true);
                   setBook(item.id);
-                  setBacktests(false);
+                  setPanel(null);
                 }}
                 className={clsx(
                   "min-h-11 whitespace-nowrap rounded-md px-3 text-xs font-semibold sm:min-h-9",
@@ -848,16 +850,28 @@ export function TradeHistoryTable({
           })}
           <button
             type="button"
-            aria-pressed={backtests}
-            onClick={() => setBacktests((v) => !v)}
+            aria-pressed={panel === "live"}
+            onClick={() => setPanel((v) => (v === "live" ? null : "live"))}
+            title="The bots' real days with the backtest tools: analysis, compare, best stop loss and target, PDF"
             className={clsx(
               "min-h-11 whitespace-nowrap rounded-md px-3 text-xs font-semibold sm:min-h-9",
-              backtests ? "bg-sky-500 text-white" : "border border-white/10 text-slate-300 hover:bg-white/5"
+              panel === "live" ? "bg-sky-500 text-white" : "border border-white/10 text-slate-300 hover:bg-white/5"
+            )}
+          >
+            Live results <NewTag id="live-results" link={false} />
+          </button>
+          <button
+            type="button"
+            aria-pressed={panel === "backtests"}
+            onClick={() => setPanel((v) => (v === "backtests" ? null : "backtests"))}
+            className={clsx(
+              "min-h-11 whitespace-nowrap rounded-md px-3 text-xs font-semibold sm:min-h-9",
+              panel === "backtests" ? "bg-sky-500 text-white" : "border border-white/10 text-slate-300 hover:bg-white/5"
             )}
           >
             Backtests
           </button>
-          {backtests ? null : (
+          {panel ? null : (
           <>
           <button
             type="button"
@@ -898,8 +912,10 @@ export function TradeHistoryTable({
           )}
         </div>
       </div>
-      {backtests ? (
+      {panel === "backtests" ? (
         <BacktestRuns />
+      ) : panel === "live" ? (
+        <LiveResults startBook={picked && (book === "PAPER" || book === "RESEARCH") ? book : "LIVE"} />
       ) : (
       <>
       {pickedList.length > 0 && (

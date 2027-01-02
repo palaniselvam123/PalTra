@@ -1751,7 +1751,8 @@ export type RunAnalysisStock = TradeTally & {
   always: "PROFIT" | "LOSS" | null; by_day: Record<string, number>;
 };
 export type RunAnalysis = {
-  run: { id: number; start_date: string; end_date: string; status: string; symbols: string[] };
+  /** `label` = a bot's real days by name (a negative id). */
+  run: { id: number; start_date: string; end_date: string; status: string; symbols: string[]; label?: string };
   basis: "gross" | "net";
   days: RunAnalysisDay[];
   stocks: RunAnalysisStock[];
@@ -5506,6 +5507,13 @@ export const smaApi = {
   /** The newest `limit` runs (server default 50, at most 500). */
   replayRuns: (limit?: number): Promise<ReplayRun[]> =>
     request<ReplayRun[]>(limit ? `/api/replay/runs?limit=${limit}` : "/api/replay/runs").then((runs) => runs.map((r) => runOnBasis(r))),
+  /** A bot's real days (0 = all bots) per day, week, month or the picked dates, each shaped like a run (live_book.py). */
+  liveResults: (q: LiveResultsQuery): Promise<ReplayRun[]> => {
+    const p = new URLSearchParams({ bot: String(q.bot), book: q.book, by: q.by, limit: String(q.limit) });
+    if (q.start) p.set("start", q.start);
+    if (q.end) p.set("end", q.end);
+    return request<ReplayRun[]>(`/api/replay/live-results?${p.toString()}`, undefined, 30000, false).then((runs) => runs.map((r) => runOnBasis(r)));
+  },
   replayRun: (id: number): Promise<ReplayRun> =>
     request<ReplayRun>(`/api/replay/runs/${id}`).then((r) => runOnBasis(r)),
   /** Each trade's latest saved Most active read before its entry (by trade id); trades without one are left out. */
@@ -5546,8 +5554,9 @@ export const smaApi = {
   /** Better settings found from the run's missed entries (miss_tune.py; an estimate, nothing saved). */
   replayRunTune: (id: number) => request<RunTune>(`/api/replay/runs/${id}/skips/tune`, undefined, 60000),
   /** Play the run's days again with its settings plus these changes; the bot's own settings are not touched. */
-  replayRunTuneBacktest: (id: number, changes: Record<string, number | boolean | string>) =>
-    request<ReplayInfo>(`/api/replay/runs/${id}/tune-backtest`, { method: "POST", body: JSON.stringify({ changes, speed: 300 }) }, 30000, false),
+  /** A bot's real days (a negative id): `bot` = whose replay player plays them, with the settings its trades had. */
+  replayRunTuneBacktest: (id: number, changes: Record<string, number | boolean | string>, bot?: number) =>
+    request<ReplayInfo>(`/api/replay/runs/${id}/tune-backtest`, { method: "POST", body: JSON.stringify({ changes, speed: 300, bot }) }, 30000, false),
   replayRunSkips: (id: number) => request<RunSkips>(`/api/replay/runs/${id}/skips`, undefined, 30000),
   /** The auto square-off calculator on a run's minute P&L log (an estimate; nothing replays). */
   replayRunSquareOff: (
@@ -5585,10 +5594,13 @@ export const smaApi = {
   deleteReplayRun: (id: number) => request<{ deleted: number }>(`/api/replay/runs/${id}`, { method: "DELETE" }),
   /** Compare 2-8 runs on the days and stocks they all played: ranking, verdict, by stock / day / exit reason, settings. */
   /** Best stocks across backtests (backend stock_leaders.py): the filter choices and every run, light. Read-only. */
-  stockLeadersOptions: () => request<StockLeadersOptions>("/api/replay/stock-leaders/options", undefined, 30000, false),
+  /** `book` = the bots' own trades of that book instead of backtests. */
+  stockLeadersOptions: (book?: LiveBookName | null) =>
+    request<StockLeadersOptions>(`/api/replay/stock-leaders/options${book ? `?book=${book}` : ""}`, undefined, 30000, false),
   /** Best stocks across backtests: one row per stock over the runs the filters keep. Read-only. */
   stockLeaders: (f: StockLeadersFilter) => {
     const q = new URLSearchParams();
+    if (f.book) q.set("book", f.book);
     if (f.start) q.set("start", f.start);
     if (f.end) q.set("end", f.end);
     if (f.bots?.length) q.set("bots", f.bots.join(","));
@@ -6274,7 +6286,10 @@ export type StockLeadersOptions = {
   last: string | null;
   runs: StockLeadersRun[];
 };
+export type LiveBookName = "LIVE" | "PAPER" | "RESEARCH";
+export type LiveResultsQuery = { bot: number; book: LiveBookName; by: "day" | "week" | "month" | "range"; start?: string; end?: string; limit: number };
 export type StockLeadersFilter = {
+  book?: LiveBookName | null;
   start?: string;
   end?: string;
   bots?: number[];

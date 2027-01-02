@@ -61,6 +61,7 @@ import groww_pressure
 import handoff_chain
 import paper_wallet
 import handoff_log
+import live_book
 import open_pnl_log
 import skip_log
 import trend_log
@@ -1691,9 +1692,10 @@ def _run_dict(run: ReplayRun, trades: list[TradeLog], with_days: bool) -> dict:
         news = news_picks.result(_run_settings(run).get("scalp_pick"), trades)
         if news:
             out["news"] = news
-        out["handoff_trail"] = handoff_log.with_pnl(handoff_log.rows(run_id=run.id), trades)
+        out["handoff_trail"] = handoff_log.with_pnl(
+            live_book.handoffs(run.id) if live_book.is_live(run.id) else handoff_log.rows(run_id=run.id), trades)
         # Each day's highest / lowest P&L on the run's own P&L log, with when and which came first (display only).
-        out["day_swings"] = open_pnl_log.replay_swings(run.id)
+        out["day_swings"] = live_book.swings(run.id) if live_book.is_live(run.id) else open_pnl_log.replay_swings(run.id)
     return out
 
 
@@ -1726,6 +1728,12 @@ def _run_note(run: ReplayRun) -> str:
 def set_run_note(run_id: int, note: str) -> dict | None:
     """Save (or, blank, clear) the person's notes on a run. Display only: nothing replays differently. Blocking."""
     text = (note or "").strip()[:RUN_NOTE_MAX]
+    if live_book.is_live(run_id):
+        with session_factory()() as db:
+            if live_book.find(db, run_id) is None:
+                return None
+        live_book.set_note(run_id, note=text)
+        return {"id": run_id, "note": text}
     with session_factory()() as db:
         run = db.get(ReplayRun, run_id)
         if run is None:
@@ -1747,6 +1755,12 @@ def is_favorite(run: ReplayRun) -> bool:
 
 def set_run_favorite(run_id: int, on: bool) -> dict | None:
     """Star (or un-star) a run. Display only: nothing replays differently. Blocking."""
+    if live_book.is_live(run_id):
+        with session_factory()() as db:
+            if live_book.find(db, run_id) is None:
+                return None
+        live_book.set_note(run_id, favorite=bool(on))
+        return {"id": run_id, "favorite": bool(on)}
     with session_factory()() as db:
         run = db.get(ReplayRun, run_id)
         if run is None:
@@ -1820,9 +1834,9 @@ def run_trades(run_id: int, symbol: str | None = None) -> list[dict] | None:
     rupees per share, for the real position's side.
     """
     with session_factory()() as db:
-        if db.get(ReplayRun, run_id) is None:
+        if live_book.find(db, run_id) is None:
             return None
-        query = db.query(TradeLog).filter(TradeLog.run_id == run_id)
+        query = db.query(TradeLog).filter(*live_book.trade_filter(run_id))
         if symbol:
             query = query.filter(TradeLog.symbol == symbol.upper())
         rows = query.order_by(TradeLog.id).all()
@@ -1865,12 +1879,12 @@ def run_market_reads(run_id: int) -> dict[str, dict] | None:
     import pressure_exit
 
     with session_factory()() as db:
-        if db.get(ReplayRun, run_id) is None:
+        if live_book.find(db, run_id) is None:
             return None
         # Oldest first, so each day's saved scans are unpacked once (the cache holds only a few days).
         rows = (
             db.query(TradeLog.id, TradeLog.symbol, TradeLog.entry_time)
-            .filter(TradeLog.run_id == run_id)
+            .filter(*live_book.trade_filter(run_id))
             .order_by(TradeLog.entry_time, TradeLog.id)
             .all()
         )
@@ -1886,11 +1900,12 @@ def run_market_reads(run_id: int) -> dict[str, dict] | None:
 
 
 def get_run(run_id: int) -> dict | None:
+    """One run with its days and stocks; a negative id is a bot's real days (live_book.py), in the same shape."""
     with session_factory()() as db:
-        run = db.get(ReplayRun, run_id)
+        run = live_book.find(db, run_id)
         if run is None:
             return None
-        trades = db.query(TradeLog).filter(TradeLog.run_id == run_id).all()
+        trades = db.query(TradeLog).filter(*live_book.trade_filter(run_id)).all()
         return _run_dict(run, trades, with_days=True)
 
 
@@ -2592,7 +2607,9 @@ class ReplaySession:
             windows = None
             if settings.get("as_armed"):
                 # Each stock only while it was armed live on this bot that day (arm_log.py).
-                windows = arm_log.windows(self.config_id, day)
+                # A backtest of another bot's real days (live_book.py) follows that bot's Trade list.
+                armed_of = settings.get("armed_of")
+                windows = arm_log.windows(arm_log.config_id_of(armed_of) if armed_of else self.config_id, day)
                 symbols = [s for s in symbols if s in windows]
             if auto_windows is not None:
                 windows = auto_windows

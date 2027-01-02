@@ -1,4 +1,5 @@
-"""One backtest run, looked at closely (read-only; the run analysis page, owner's request).
+"""One backtest run, or a bot's real days (a negative id, live_book.py), looked at closely (read-only; the run
+analysis page, owner's request).
 
 Day by day and stock by stock P&L, each day's highest and lowest P&L (closed + open, from the run's minute P&L log,
 `open_pnl_log.replay_points`), the stocks that lost (or made money) on every day they were traded, and an auto
@@ -20,6 +21,7 @@ from sqlalchemy import func
 from database import session_factory
 from models import ReplayRun, TradeLog
 import all_bots_guard
+import live_book
 import open_pnl_log
 
 log = logging.getLogger(__name__)
@@ -39,17 +41,18 @@ def load(run_id: int) -> dict | None:
     if hit and time.monotonic() - hit[0] < CACHE_SEC:
         return hit[1]
     with session_factory()() as db:
-        run = db.get(ReplayRun, run_id)
+        run = live_book.find(db, run_id)   # a backtest run, or a bot's real days (a negative id)
         if run is None:
             return None
         rows = (
             db.query(TradeLog)
-            .filter(TradeLog.run_id == run_id, TradeLog.exit_time.isnot(None))
+            .filter(*live_book.trade_filter(run_id), TradeLog.exit_time.isnot(None))
             .order_by(TradeLog.entry_time, TradeLog.id)
             .all()
         )
         meta = {"id": run.id, "start_date": run.start_date, "end_date": run.end_date, "status": run.status,
-                "symbols": [s for s in (run.symbols or "").split(",") if s]}
+                "symbols": [s for s in (run.symbols or "").split(",") if s],
+                **({"label": live_book.label(run_id)} if live_book.is_live(run_id) else {})}
     trades = [
         {
             "day": r.date,
@@ -68,7 +71,7 @@ def load(run_id: int) -> dict | None:
     ]
     curves: dict[str, list[tuple[str, float, float]]] = {}
     try:
-        curves = open_pnl_log.replay_totals(run_id)
+        curves = live_book.curves(run_id) if live_book.is_live(run_id) else open_pnl_log.replay_totals(run_id)
     except Exception:  # noqa: BLE001 - no log = no curves; the trades still answer
         curves = {}
     data = {"run": meta, "trades": trades, "curves": curves}
@@ -626,8 +629,15 @@ def _pair_stamps(run_ids: list[int]) -> dict[int, str | None]:
             .group_by(TradeLog.run_id)
             .all()
         )
+        live: dict[int, str | None] = {}
+        for i in (x for x in run_ids if live_book.is_live(x)):
+            run = live_book.find(db, i)
+            if run is not None:
+                n, top = db.query(func.count(TradeLog.id), func.max(TradeLog.id)).filter(
+                    *live_book.trade_filter(i), TradeLog.exit_time.isnot(None)).one()
+                live[int(i)] = None if run.status == "RUNNING" else f"{PAIR_V}|live|{run.end_date}|{n}|{top}"
     trades = {int(r[0]): (int(r[1] or 0), int(r[2] or 0), int(r[3] or 0)) for r in rows}
-    return {
+    return live | {
         int(i): None if status == "RUNNING" else f"{PAIR_V}|{made}|{status}|{done}|{'|'.join(map(str, trades.get(int(i), (0, 0, 0))))}"
         for i, status, done, made in runs
     }
