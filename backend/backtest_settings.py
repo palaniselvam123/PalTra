@@ -34,7 +34,7 @@ KEEP_LIVE = frozenset({
     "all_bots_tsl", "all_bots_tsl_unit", "all_bots_tsl_sl", "all_bots_tsl_step", "all_bots_tsl_move",
     "pnl_alert_profit", "pnl_alert_loss", "pnl_alert_telegram", "pnl_alert_call", "pnl_alert_basis",
     "news_entry_bot", "news_entry_impact", "news_entry_scope", "news_entry_max_age_min", "news_entry_max_day",
-    "auto_start",
+    "auto_start", "qty_list",
 })
 #: A replay reads the copy on every pass; it is read again at most this often (a Save applies within it).
 CACHE_SEC = 1.0

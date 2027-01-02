@@ -3549,6 +3549,14 @@ spinning top), body and range) / Matched / Call columns
   the usual quantity. A replay reads it on its own day; at `price_basis` CURRENT (`plays_todays_price`) the days before the
   split count too, at OLD only from the ex date. `GET /api/split-qty` (recent splits and the bots that have them armed).
   The Strategy lab does not know it; the stock research baseline keeps it off.
+- `backend/stock_qty.py` – **Each stock's own quantity as one list, per bot** (owner's request: special quantities for several
+  stocks, like Bosch; Settings → 6. Size, daily limits and times, `components/Settings/StockQuantities.tsx`, anchor
+  `#sma-stock-qty`, its own "Save quantities"). The number is the stock's own `qty` in `stock_settings`, which entries
+  already read, so no order rule is new; `PUT …/config/stock-qty` {changes: {SYMBOL: shares | null}, confirm_live} (main,
+  research, MCX, `/api/bots/{n}` and the Backtest copy) saves all or nothing: names checked against NSE's list when it is
+  loaded, a LIVE bot needs `confirm_live` (409), an open trade of another size refuses it (`HeldError`). `BotConfig.qty_list`
+  (in `COPY_SKIP`) names the stocks typed there: the wallet's auto quantity (`_auto_size`) leaves them alone, and a typed
+  quantity equal to the bot's is kept. The Arm prompt and Arm ticked still write a stock's quantity over it.
 - `backend/stock_net.py` – **Stock-wise safety net: best numbers** (read-only; owner's request: the all-bots "Find the best
   numbers" per stock, from past backtest records; nothing in the strategy reads it, no order path). Each stock's own
   P&L per past day (closed trades + open trade per minute, before charges: the P&L dashboard's built days' `stocks`

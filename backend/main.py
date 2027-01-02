@@ -71,6 +71,7 @@ import fast_bot
 import fill_model
 import split_adjust
 import split_qty as split_qty_mod
+import stock_qty
 import tsl_calc as tsl_calc_mod
 import regime_study
 import second_candle
@@ -1651,6 +1652,7 @@ def _config_dict(row: BotConfig) -> dict:
         "trading_mode": row.trading_mode,
         # Each stock's own strategy settings over the shared ones above.
         "stock_settings": stock_settings(row),
+        "qty_list": sorted(stock_qty.names(row)),
         "stock_fields": list(STOCK_FIELDS),
     }
 
@@ -1966,6 +1968,11 @@ async def _auto_size(eng: StrategyEngine, symbol: str) -> dict | None:
     plan = paper_wallet.auto_plan()
     if plan is None:
         return None
+    row = eng.load_config()
+    if row is not None and stock_qty.typed(row, symbol):
+        qty = stock_settings(row)[symbol]["qty"]
+        return {"price": None, "pct": plan["pct"], "free": plan["free"], "qty": None,
+                "note": f"{symbol} keeps its own quantity of {qty} (your quantity list)."}
     price = await _arm_price(symbol)
     qty = paper_wallet.qty_for(price, plan)
     out = {"price": price, "pct": plan["pct"], "free": plan["free"], "qty": qty or None}
@@ -2087,7 +2094,7 @@ COPY_SKIP = frozenset({
     "all_bots_tsl", "all_bots_tsl_unit", "all_bots_tsl_sl", "all_bots_tsl_step", "all_bots_tsl_move",
     "pnl_alert_profit", "pnl_alert_loss", "pnl_alert_telegram", "pnl_alert_call", "pnl_alert_basis",
     "news_entry_bot", "news_entry_impact", "news_entry_scope", "news_entry_max_age_min", "news_entry_max_day",
-    "auto_start",
+    "auto_start", "qty_list",
 })
 
 
@@ -2989,7 +2996,7 @@ async def _put_stock_config(eng: StrategyEngine, symbol: str, body: StockConfigU
         if "small_exit_upper" in data:
             data["small_exit_upper"] = small_candles.clean_upper(data["small_exit_upper"])
         for key, value in data.items():
-            if value == getattr(row, key):
+            if value == getattr(row, key) and not (key == "qty" and own.get("qty") == value and name in stock_qty.names(row)):
                 own.pop(key, None)
             else:
                 own[key] = value
@@ -3050,6 +3057,67 @@ async def reset_stock_config(symbol: str):
 @app.delete("/api/research/config/stock/{symbol}")
 async def research_reset_stock_config(symbol: str):
     return await _reset_stock_config(_research(), symbol)
+
+
+class StockQuantities(BaseModel):
+    """Each stock's own quantity, many at once (stock_qty.py): shares, or null = the bot's quantity again."""
+
+    changes: dict[str, int | None] = Field(min_length=1, max_length=stock_qty.MAX_STOCKS)
+    confirm_live: bool = False
+
+
+async def _put_stock_quantities(eng: StrategyEngine, body: StockQuantities):
+    """Save the quantity list: all of it or none. New trades use it; no order is placed."""
+    with session_factory()() as db:
+        row = db.get(BotConfig, eng.config_id)
+        if row is None:
+            raise HTTPException(500, "BotConfig missing")
+        if (row.trading_mode or "PAPER").upper() == "LIVE" and not body.confirm_live:
+            raise HTTPException(409, "This bot is LIVE: confirm the new quantities first")
+        commodities = isinstance(eng, McxEngine)
+        if commodities:
+            for name in body.changes:
+                _commodity_only(eng, name.strip().upper())
+        held = {s: int(p.qty) for s, p in eng.positions.items() if p is not None}
+        try:
+            stock_qty.apply(row, body.changes, held, check_list=not commodities)
+        except stock_qty.QtyError as exc:
+            raise HTTPException(409 if isinstance(exc, stock_qty.HeldError) else 400, str(exc)) from exc
+        db.commit()
+        db.refresh(row)
+        payload = _config_dict(row)
+        db.expunge(row)
+    _reload(eng, payload)
+    return payload
+
+
+@app.put("/api/config/stock-qty")
+async def put_stock_quantities(body: StockQuantities):
+    return await _put_stock_quantities(engine, body)
+
+
+@app.put("/api/research/config/stock-qty")
+async def research_put_stock_quantities(body: StockQuantities):
+    return await _put_stock_quantities(_research(), body)
+
+
+@app.put("/api/commodity/config/stock-qty")
+async def mcx_desk_put_stock_quantities(body: StockQuantities):
+    return await _put_stock_quantities(_mcx(), body)
+
+
+@app.put("/api/bots/{bot}/config/stock-qty")
+async def bot_put_stock_quantities(bot: int, body: StockQuantities):
+    return await _put_stock_quantities(_bot(bot), body)
+
+
+@app.put("/api/backtest-settings/{bot}/config/stock-qty")
+async def backtest_settings_put_stock_quantities(bot: int, body: StockQuantities):
+    eng = _bt_desk(bot)
+    await asyncio.to_thread(backtest_settings.ensure, bot)
+    out = await _put_stock_quantities(eng, body)  # type: ignore[arg-type]
+    backtest_settings.touched(bot)
+    return out
 
 
 # ---- Backtest settings: each bot's own copy for backtests (backtest_settings.py) ---------------------------------
