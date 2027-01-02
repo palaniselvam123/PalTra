@@ -88,6 +88,33 @@ def test_days_stocks_and_the_day_high_low(db, monkeypatch):
     assert run_analysis.analyze(999_999) is None
 
 
+def test_winning_and_losing_trades_per_stock_and_price_range(db, monkeypatch):
+    import run_analysis
+    from models import TradeLog
+
+    rid = _run(db, monkeypatch)
+    with db.session_factory()() as s:  # SBIN at 250 (the edge belongs to the range above), TCS at 3,000
+        s.query(TradeLog).filter_by(symbol="SBIN").update({"entry_price": 250})
+        s.query(TradeLog).filter_by(symbol="TCS", date="2026-11-17").update({"entry_price": 3000})
+        s.query(TradeLog).filter_by(symbol="TCS", date="2026-11-18").update({"entry_price": 3100})
+        s.commit()
+    out = run_analysis.analyze(rid)
+    t = out["totals"]  # the row closed by a Stop is left out
+    assert (t["trades"], t["wins"], t["losses"], t["flat"], t["profit"], t["loss"], t["pnl"]) == (6, 2, 4, 0, 700, -800, -100)
+    st = {x["symbol"]: x for x in out["stocks"]}
+    assert (st["TCS"]["wins"], st["TCS"]["losses"], st["TCS"]["profit"], st["TCS"]["loss"]) == (2, 0, 700, 0)
+    assert (st["TCS"]["price"], st["TCS"]["price_low"], st["TCS"]["price_high"], st["TCS"]["worst"]) == (3050, 3000, 3100, None)
+    assert (st["INFY"]["wins"], st["INFY"]["losses"], st["INFY"]["loss"], st["INFY"]["worst"]) == (0, 2, -350, -250)
+    bands = [(b["from"], b["to"], b["stocks"], b["stocks_up"], b["stocks_down"], b["trades"], b["pnl"]) for b in out["price_bands"]]
+    assert bands == [(0, 250, 1, 0, 1, 2, -350), (250, 500, 1, 0, 1, 2, -450), (2500, 5000, 1, 1, 0, 2, 700)]
+    # Every way of grouping adds up to the same totals, before and after charges.
+    for basis in ("gross", "net"):
+        o = run_analysis.analyze(rid, basis)
+        for key in ("trades", "wins", "losses", "flat", "profit", "loss", "pnl"):
+            assert sum(x[key] for x in o["stocks"]) == sum(x[key] for x in o["price_bands"]) == o["totals"][key]
+    assert run_analysis.analyze(rid, "net")["totals"]["profit"] == 680
+
+
 def test_square_off_on_a_target_a_loss_or_a_time(db, monkeypatch):
     import run_analysis
 
