@@ -461,6 +461,7 @@ def _ensure_bot_config_columns(engine) -> None:
             "split_qty": "VARCHAR(8) DEFAULT 'OFF'",
             "split_qty_own": "INTEGER DEFAULT 0",
             "split_qty_days": "INTEGER DEFAULT 90",
+            "qty_list": "TEXT DEFAULT ''",
             "use_or_volume": "BOOLEAN DEFAULT 0",
             "use_or_vwap": "BOOLEAN DEFAULT 0",
             "use_or_spread": "BOOLEAN DEFAULT 0",

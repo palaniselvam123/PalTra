@@ -846,6 +846,9 @@ class BotConfig(Base):
     split_qty: Mapped[str | None] = mapped_column(String(8), nullable=True, default="OFF")
     split_qty_own: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)
     split_qty_days: Mapped[int | None] = mapped_column(Integer, nullable=True, default=90)
+    # Stocks whose own quantity was typed in the quantity list (stock_qty.py), comma-separated; the numbers are in
+    # stock_settings. The wallet's auto quantity leaves these alone.
+    qty_list: Mapped[str | None] = mapped_column(String, nullable=True, default="")
     # Opening range (opening_range.py): four checks on 09:15–09:30, each its own tick box.
     use_or_volume: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     use_or_vwap: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)

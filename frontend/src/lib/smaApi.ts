@@ -607,6 +607,8 @@ export type SmaConfig = {
   trading_mode: "PAPER" | "LIVE" | "RESEARCH";
   /** Each stock's own strategy settings over the shared ones: {TCS: {qty: 50}}. */
   stock_settings?: Record<string, Partial<SmaConfig>>;
+  /** Stocks whose own quantity was typed in the quantity list (backend stock_qty.py). */
+  qty_list?: string[];
   /** The fields a stock may set for itself. */
   stock_fields?: string[];
 };
@@ -4643,6 +4645,9 @@ export const smaApi = {
       method: "POST",
       body: JSON.stringify({ confirm_live: confirmLive, stock_settings: withStocks }),
     }),
+  /** Many stocks' own quantity in one save, all or none (backend stock_qty.py); null = the bot's quantity again. */
+  saveStockQuantities: (changes: Record<string, number | null>, confirmLive = false) =>
+    request<SmaConfig>("/api/config/stock-qty", { method: "PUT", body: JSON.stringify({ changes, confirm_live: confirmLive }) }),
   stockConfig: (symbol: string) => request<StockConfig>(`/api/config/stock/${encodeURIComponent(symbol)}`),
   saveStockConfig: (symbol: string, body: Partial<SmaConfig>) =>
     request<StockConfig>(`/api/config/stock/${encodeURIComponent(symbol)}`, {

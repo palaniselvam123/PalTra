@@ -1,5 +1,6 @@
 "use client";
 
+import { StockQuantities } from "@/components/Settings/StockQuantities";
 import { SplitQuantity, type SplitQtyMode } from "@/components/Settings/SplitQuantity";
 import { usePinned } from "@/lib/usePinned";
 import { PinToggle } from "@/components/ui/PinToggle";
@@ -21,7 +22,7 @@ import { SETTING_LABELS } from "@/lib/settingLabels";
 import { TslCalculator } from "@/components/Settings/TslCalculator";
 import { BasketStopCalculator } from "@/components/Settings/BasketStopCalculator";
 import { OpenLockBest } from "@/components/Settings/OpenLockBest";
-import { BB_EXITS, CANDLE_MINUTES, EXIT_CANDLE_MINUTES, SLOPE_MINUTES, currentDesk, smaApi, type BbExit, type CandleMinutes, type SmaConfig } from "@/lib/smaApi";
+import { BB_EXITS, CANDLE_MINUTES, EXIT_CANDLE_MINUTES, SLOPE_MINUTES, currentDesk, currentSettingsBook, smaApi, type BbExit, type CandleMinutes, type SmaConfig } from "@/lib/smaApi";
 import { takeTradeStrategy } from "@/lib/tradeStrategyHandover";
 import { crossExitOn, exitOrder, noExitOn, strategyNotes, type StrategyNote } from "@/lib/strategyChecks";
 
@@ -3699,6 +3700,15 @@ export function StrategyConfigPanel({ config, onChanged, wide = false }: Props) 
           <div className="mt-2 grid grid-cols-2 items-end gap-2">
             <Field label="Quantity" own={isOwn("qty")} value={String(form.qty)} onChange={(v) => set("qty", v)} />
           </div>
+          {!stockScope ? (
+            <StockQuantities
+              // Another bot, or its Live / Backtest tab: start from that one's list.
+              key={`${currentDesk()}-${currentSettingsBook()}`}
+              config={config}
+              qty={Number(config?.qty ?? form.qty) || 0}
+              onSaved={onChanged}
+            />
+          ) : null}
           {!stockScope ? (
             <SplitQuantity
               mode={(form.split_qty as SplitQtyMode | undefined) ?? "OFF"}
